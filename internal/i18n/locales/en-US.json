@@ -1056,6 +1056,7 @@
   "web.workers.role_hint_heading": "Role hint",
   "web.workers.expand": "Expand",
   "web.workers.collapse": "Collapse",
+  "web.workers.collapse_all": "Collapse all",
   "web.workers.summary_turns": "{count} turns",
   "web.workers.summary_turns_seconds": "Turn time {duration}",
   "web.workers.summary_wall_seconds": "Wall clock {duration}",

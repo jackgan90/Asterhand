@@ -1056,6 +1056,7 @@
   "web.workers.role_hint_heading": "角色提示",
   "web.workers.expand": "展开",
   "web.workers.collapse": "收起",
+  "web.workers.collapse_all": "折叠全部",
   "web.workers.summary_turns": "共 {count} 轮",
   "web.workers.summary_turns_seconds": "累计轮次时长 {duration}",
   "web.workers.summary_wall_seconds": "墙钟时长 {duration}",

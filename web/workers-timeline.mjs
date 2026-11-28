@@ -304,6 +304,19 @@ function isOlder(a, b) {
   return (a.turn_id || "") < (b.turn_id || "");
 }
 
+function collapseAllIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const make = tag => (typeof document.createElementNS === "function" ? document.createElementNS(ns, tag) : document.createElement(tag));
+  const svg = make("svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = make("path");
+  path.setAttribute("d", "m7 4 5 5 5-5M7 20l5-5 5 5");
+  svg.append(path);
+  return svg;
+}
+
 function formatLogsHeading(d) {
   const suffix = d.logsHasMore ? `${d.logs.length}+` : String(d.logs.length);
   return `${t("web.workers.logs_heading")} · ${suffix}`;
@@ -525,6 +538,14 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
     else render();
   }
 
+  function collapseAll() {
+    let changed = false;
+    for (const x of items) {
+      if (expanded.delete(x.turn_id)) changed = true;
+    }
+    if (changed) render();
+  }
+
   function setFilter(next) {
     if (next === filter || disposed) return;
     filter = next;
@@ -536,6 +557,10 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
       hasMore = false;
       nextCursor = "";
       itemsFilter = next;
+    }
+    const scroller = root.parentElement;
+    if (scroller && typeof scroller.scrollTop === "number" && typeof root.offsetTop === "number" && scroller.scrollTop > root.offsetTop) {
+      scroller.scrollTop = root.offsetTop;
     }
     render();
     void guarded(async () => {
@@ -613,17 +638,27 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
   }
 
   let headTitleEl = null;
+  let collapseBtn = null;
+  let collapseLabelEl = null;
   let filterBtns = null;
 
   function renderHead() {
     const title = t("web.workers.turns_heading");
+    const collapseText = t("web.workers.collapse_all");
     const allText = t("web.workers.filter_all");
     const attText = t("web.workers.filter_attention");
-    const sig = `${filter}|${title}|${allText}|${attText}`;
+    const hasVisibleExpanded = items.some(x => expanded.has(x.turn_id));
+    const sig = `${filter}|${hasVisibleExpanded ? 1 : 0}|${title}|${collapseText}|${allText}|${attText}`;
     if (sig === headSig) return;
     headSig = sig;
     if (!filterBtns) {
       headTitleEl = node("h4", title);
+      const actions = node("div", null, "worker-turns-actions");
+      collapseBtn = node("button", null, "worker-collapse-btn");
+      collapseBtn.type = "button";
+      collapseLabelEl = node("span", collapseText);
+      collapseBtn.append(collapseAllIcon(), collapseLabelEl);
+      collapseBtn.addEventListener("click", collapseAll);
       const group = node("div", null, "worker-filter-group");
       filterBtns = [
         ["all", node("button", allText, "worker-filter-btn")],
@@ -634,12 +669,15 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
         btn.addEventListener("click", () => setFilter(value));
         group.append(btn);
       }
-      headEl.replaceChildren(headTitleEl, group);
+      actions.append(collapseBtn, group);
+      headEl.replaceChildren(headTitleEl, actions);
     } else {
       if (headTitleEl.textContent !== title) headTitleEl.textContent = title;
+      if (collapseLabelEl.textContent !== collapseText) collapseLabelEl.textContent = collapseText;
       if (filterBtns[0][1].textContent !== allText) filterBtns[0][1].textContent = allText;
       if (filterBtns[1][1].textContent !== attText) filterBtns[1][1].textContent = attText;
     }
+    collapseBtn.disabled = !hasVisibleExpanded;
     for (const [value, btn] of filterBtns) {
       btn.setAttribute("aria-pressed", String(filter === value));
     }

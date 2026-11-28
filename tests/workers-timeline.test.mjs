@@ -459,7 +459,14 @@ test("P2/P3: failed turn paginates partial output, prompt loadRest preserves scr
   const css = readFileSync(new URL("../web/workers.css", import.meta.url), "utf8");
   const codeIdx = css.indexOf(".worker-code-block {");
   const promptIdx = css.indexOf(".worker-code-block.worker-prompt-block { max-height: 160px; }");
+  const answerIdx = css.indexOf(".worker-code-block.worker-answer-block { max-height: 340px; }");
   assert.ok(codeIdx >= 0 && promptIdx > codeIdx, "prompt max-height rule must have higher specificity and follow .worker-code-block");
+  assert.ok(answerIdx > codeIdx, "answer max-height rule must have higher specificity and follow .worker-code-block");
+  const ruleOf = sel => { const i = css.indexOf(`${sel} {`); assert.ok(i >= 0, `missing ${sel}`); return css.slice(i, css.indexOf("}", i) + 1); };
+  assert.ok(!ruleOf(".worker-code-block").includes("overscroll-behavior") && !ruleOf(".worker-logs-box").includes("overscroll-behavior"), "inner blocks must chain scroll");
+  for (const outer of [".workers-dialog", ".workers-sidebar", ".workers-detail"]) assert.ok(ruleOf(outer).includes("overscroll-behavior: contain"));
+  assert.ok(ruleOf(".worker-turns-head").includes("position: sticky; top: 0;") && ruleOf(".worker-turns-head").includes("var(--bg)"));
+  assert.ok(ruleOf(".worker-turn-item").includes("scroll-margin-top:") && css.slice(css.indexOf("@media (max-width: 780px)")).includes("position: static;"));
   panel.stop();
 });
 
@@ -952,4 +959,38 @@ test("fourth-review regression: concurrent loadRest arriving after log expiry re
     }
     panel.stop();
   }
+});
+
+test("collapse all button collapses only visible expanded turns, preserves cache, and stays collapsed across polls", async () => {
+  installFakeDOM();
+  const [{createTurnTimeline}, {setLocale}] = await Promise.all([import("../web/workers-timeline.mjs"), import("../web/i18n.mjs")]);
+  const tick = () => new Promise(r => setTimeout(r, 15));
+  const t2 = {turn_id: "t2", turn_seq: 2, state: "completed", prompt_preview: "ok", started_at: "2026-04-20T00:02:00Z"};
+  const t1 = {turn_id: "t1", turn_seq: 1, state: "failed", prompt_preview: "err", started_at: "2026-04-20T00:01:00Z"};
+  const logHits = new Map();
+  const api = async url => {
+    if (url.startsWith("/api/workers/turns")) return {items: url.includes("filter=attention") ? [t1] : [t2, t1], has_more: false};
+    const id = new URLSearchParams(url.split("?")[1]).get("turn_id");
+    logHits.set(id, (logHits.get(id) || 0) + 1);
+    return {turn: id === "t2" ? t2 : t1, entries: [], has_more: false, result: {text: `ans-${id}`, complete: true}};
+  };
+  const tl = createTurnTimeline({api, workerID: "w_col"});
+  await tl.applyFirstPage({turns: [t2, t1], turns_has_more: false}, tl.queryToken()); tl.render();
+  const btn = tl.root.querySelector(".worker-collapse-btn");
+  assert.ok(btn && btn.querySelectorAll("svg").length === 1 && !btn.disabled);
+  tl.root.querySelectorAll(".worker-turn-row")[1].click(); await tick();
+  assert.equal(tl.root.querySelectorAll(".worker-turn-detail").length, 2);
+  const scroller = new FakeElement("div"); scroller.append(tl.root); tl.root.offsetTop = 120; scroller.scrollTop = 500;
+  tl.root.querySelectorAll(".worker-filter-btn")[1].click(); await tick();
+  assert.equal(scroller.scrollTop, 120, "switching filter while scrolled down aligns to sticky turns head");
+  btn.click(); assert.ok(btn.disabled && tl.root.querySelectorAll(".worker-turn-detail").length === 0);
+  tl.root.querySelectorAll(".worker-filter-btn")[0].click(); await tick();
+  assert.ok(!btn.disabled && tl.root.querySelectorAll(".worker-turn-detail").length === 1);
+  btn.click(); await tl.applyFirstPage({turns: [t2, t1], turns_has_more: false}, tl.queryToken()); tl.render();
+  assert.ok(btn.disabled && tl.root.querySelectorAll(".worker-turn-detail").length === 0);
+  tl.root.querySelectorAll(".worker-turn-row")[0].click(); await tick();
+  assert.equal(logHits.get("t2"), 1);
+  setLocale("en-US"); tl.invalidateLocale(); tl.render();
+  assert.ok(btn.textContent === "Collapse all" && btn.querySelectorAll("svg").length === 1);
+  setLocale("zh-CN"); tl.dispose();
 });

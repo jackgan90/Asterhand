@@ -30,6 +30,16 @@ func defaultSpawnWorkerProcess(executable string, args []string, workdir string,
 	return spawnManagedProcess(executable, args, workdir, env)
 }
 
+func defaultSpawnWorkerProcessWithAdmit(
+	executable string,
+	args []string,
+	workdir string,
+	env []string,
+	admit func(proc workerProcess, resume func() error) error,
+) (workerProcess, error) {
+	return spawnManagedProcessWithAdmit(executable, args, workdir, env, admit)
+}
+
 type tailBuffer struct {
 	mu  sync.Mutex
 	max int
@@ -60,11 +70,15 @@ func (b *tailBuffer) String() string {
 }
 
 type ClaudeAdapter struct {
-	spawn spawnProcessFunc
+	spawn      spawnProcessFunc
+	spawnAdmit spawnWithAdmitFunc
 }
 
 func NewClaudeAdapter() *ClaudeAdapter {
-	return &ClaudeAdapter{spawn: defaultSpawnWorkerProcess}
+	return &ClaudeAdapter{
+		spawn:      defaultSpawnWorkerProcess,
+		spawnAdmit: defaultSpawnWorkerProcessWithAdmit,
+	}
 }
 
 func (a *ClaudeAdapter) HarnessID() string { return harnesses.HarnessClaudeCode }

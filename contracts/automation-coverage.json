@@ -193,13 +193,16 @@
       "tests": [
         "internal/harnesses/service_test.go",
         "internal/workers/service_test.go",
+        "internal/workers/model_catalog_test.go",
         "internal/app/automation_workers_test.go",
+        "internal/app/automation_harnesses_models_test.go",
         "tests/workers-panel.test.mjs",
         "tests/workers-timeline.test.mjs"
       ],
       "operations": [
         "harnesses_list",
         "harnesses_get",
+        "harnesses_models",
         "workers_create",
         "workers_list",
         "workers_get",

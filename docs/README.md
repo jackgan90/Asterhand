@@ -1,5 +1,7 @@
 # 文档导航
 
+[协作 Harness 原生实时模型列表查询计划](development/features/harness-model-catalog/plan.md)：`harnesses.Capabilities` 新增 `supports_model_catalog`（首版 `codex` / `claude-code` 为 `true`，`deepseek-harness` / `antigravity` 为 `false`），新增 `collab` 只读公共操作 `harnesses_models` 在隔离空目录执行零提示词探测（`AdmitResume` + `WithWorkerPolicyAdmit` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存与 44 KiB/48 KiB 响应裁剪），且不硬拦截 `workers_create`/`workers_send` 透传。
+
 [跨 Harness Worker 记忆控制计划](development/features/worker-memory-control/plan.md)：`workers_create` 新增可选枚举参数 `memory_mode`（`default` / `disabled`），按 Worker 禁用 Codex / Claude Code 跨会话历史记忆并保留仓库静态规范与会话恢复，`harnesses_list/get` 声明 `supports_memory_control`，Web「编程协作者」展示「无记忆 / Memory off」徽标。
 
 [编程协作者轮次时间线与任务上下文计划](development/features/worker-turn-timeline/plan.md)：持久化发起方任务说明、轮次序号与协作耗时汇总，新增 `workers_turns` 分页与 `workers_result(part="prompt")`，Web「编程协作者」改为任务概要加纵向时间线。

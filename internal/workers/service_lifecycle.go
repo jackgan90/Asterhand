@@ -128,17 +128,24 @@ func (s *Service) restoreRetainedWriteLockOnStartup(t Turn, now time.Time) error
 }
 
 // BeginStop integrates into App.RequestStop(confirmed). Active worker turns
-// block unconfirmed stop; idle resident adapter processes do not.
+// block unconfirmed stop; idle resident adapter processes and read-only probes
+// do not (and probes are cancelled immediately once stop is committed).
 func (s *Service) BeginStop(confirmed bool, next func() bool) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !confirmed && len(s.activeTurns) > 0 {
+		s.mu.Unlock()
 		return false
 	}
 	if next != nil && !next() {
+		s.mu.Unlock()
 		return false
 	}
 	s.stopping = true
+	toCancel := s.detachAllActiveProbesLocked()
+	probeCancel := s.probeCancel
+	s.mu.Unlock()
+
+	cancelDetachedModelProbes(probeCancel, toCancel)
 	return true
 }
 
@@ -154,8 +161,11 @@ func (s *Service) Close(ctx context.Context) error {
 		rt.cancelled = true
 		turns = append(turns, rt)
 	}
+	toCancel := s.detachAllActiveProbesLocked()
+	probeCancel := s.probeCancel
 	s.mu.Unlock()
 
+	cancelDetachedModelProbes(probeCancel, toCancel)
 	s.reaperOnce.Do(func() { close(s.reaperStop) })
 
 	for _, rt := range turns {
@@ -220,7 +230,18 @@ func (s *Service) Close(ctx context.Context) error {
 			errs = append(errs, rt.persistErr)
 		}
 	}
+	stoppingProbes := append([]*activeModelProbe(nil), s.stoppingProbes...)
+	s.stoppingProbes = nil
 	s.mu.Unlock()
+
+	for _, ap := range stoppingProbes {
+		if ap == nil {
+			continue
+		}
+		if kErr := ap.awaitKill(ctx); kErr != nil {
+			errs = append(errs, kErr)
+		}
+	}
 
 	if !drained {
 		// Never close the database while background goroutines may still touch it.
@@ -450,7 +471,8 @@ func (s *Service) RevokeWorkspace(workspaceID, newMaxAccess string) {
 	}
 }
 
-// RevokeWorkerHarness aborts pending or in-flight turns running on harnessID.
+// RevokeWorkerHarness aborts pending or in-flight turns running on harnessID,
+// and revokes stale model-catalog probes and cached entries for that harness.
 func (s *Service) RevokeWorkerHarness(harnessID string) {
 	reason := "Worker harness collaboration authorization was disabled"
 	s.mu.Lock()
@@ -463,10 +485,24 @@ func (s *Service) RevokeWorkerHarness(harnessID string) {
 			targets = append(targets, rt)
 		}
 	}
+	// Read live harness policy & epoch while holding s.mu so re-enables and new
+	// probes cannot interleave between reading the snapshot and revoking state.
+	latestEnabled, latestEpoch := false, uint64(0)
+	hasPolicy := false
+	if s.harnesses != nil {
+		hasPolicy = true
+		_ = s.harnesses.WithWorkerPolicySnapshot(harnessID, func(snap harnesses.WorkerPolicySnapshot) error {
+			latestEnabled = snap.Enabled
+			latestEpoch = snap.Epoch
+			return nil
+		})
+	}
+	staleProbes := s.revokeModelCatalogLocked(harnessID, hasPolicy, latestEnabled, latestEpoch)
 	s.mu.Unlock()
 	for _, rt := range targets {
 		rt.signalCancel()
 	}
+	cancelDetachedModelProbes(nil, staleProbes)
 }
 
 // RevokeWorkerWriteHarness aborts only workspace_write turns on harnessID when

@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
 type harnessesListInput struct {
@@ -14,6 +15,12 @@ type harnessesListInput struct {
 
 type harnessesGetInput struct {
 	HarnessID string `json:"harness_id" description:"Target harness identifier (antigravity, codex, claude-code, or deepseek-harness)"`
+}
+
+type harnessesModelsInput struct {
+	HarnessID     string `json:"harness_id" description:"Target harness identifier (codex, claude-code, deepseek-harness, or antigravity)"`
+	Refresh       bool   `json:"refresh,omitempty" description:"When true, bypass the short in-memory cache and probe the harness CLI directly"`
+	IncludeHidden bool   `json:"include_hidden,omitempty" description:"When true, include hidden models on harnesses that distinguish hidden catalog entries (e.g. codex)"`
 }
 
 type harnessesListView struct {
@@ -72,6 +79,30 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 			}
 			return automation.Outcome{Data: h}, nil
 		})
+
+	automation.Register(r, automation.Definition{
+		Name:        "harnesses_models",
+		Description: "Discover native models, defaults, and supported reasoning_effort levels for a supported worker harness using read-only, non-credential probing",
+		Role:        "read",
+		Toolset:     automation.ToolsetCollab,
+	}, func(v harnessesModelsInput) string { return strings.TrimSpace(v.HarnessID) },
+		func(p automation.Principal, v harnessesModelsInput) error {
+			return scopeHarnesses(p, strings.TrimSpace(v.HarnessID))
+		},
+		func(ctx context.Context, call automation.Call, v harnessesModelsInput) (automation.Outcome, error) {
+			if a.Workers == nil {
+				return automation.Outcome{}, automation.Fail("unavailable", "Workers service is unavailable")
+			}
+			cat, err := a.Workers.ListHarnessModels(ctx, workers.HarnessModelsQuery{
+				HarnessID:     v.HarnessID,
+				Refresh:       v.Refresh,
+				IncludeHidden: v.IncludeHidden,
+			})
+			if err != nil {
+				return automation.Outcome{}, err
+			}
+			return automation.Outcome{Data: cat}, nil
+		})
 }
 
 func describeHarnessAutomationResults(r *automation.Registry) {
@@ -79,4 +110,5 @@ func describeHarnessAutomationResults(r *automation.Registry) {
 		"items": arrayOf(automation.Schema[harnesses.HarnessView]()),
 	}))
 	r.DescribeData("harnesses_get", automation.Schema[harnesses.HarnessView]())
+	r.DescribeData("harnesses_models", automation.Schema[workers.HarnessModelCatalog]())
 }

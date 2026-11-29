@@ -15,10 +15,16 @@ import (
 )
 
 type CodexAdapter struct {
-	spawn spawnProcessFunc
+	spawn      spawnProcessFunc
+	spawnAdmit spawnWithAdmitFunc
 }
 
-func NewCodexAdapter() *CodexAdapter { return &CodexAdapter{spawn: defaultSpawnWorkerProcess} }
+func NewCodexAdapter() *CodexAdapter {
+	return &CodexAdapter{
+		spawn:      defaultSpawnWorkerProcess,
+		spawnAdmit: defaultSpawnWorkerProcessWithAdmit,
+	}
+}
 
 func (a *CodexAdapter) HarnessID() string { return harnesses.HarnessCodex }
 

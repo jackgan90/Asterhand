@@ -83,4 +83,6 @@
 
 `tasks.resolve` 与 Web 的关闭未知结果操作共用同一任务状态检查。提供处置原因，结果记录为失败、执行结果未知。认证、凭据、加密和配对仍由人类在原入口处理。
 
+对于多 Harness 协作，可用只读操作 `harnesses_models` 在创建或派发 Worker 前查询支持实时目录探测的 Harness（如 `codex`、`claude-code`）当前账号实际可用的模型列表与支持的推理档位（如 `asterhand-cli automation harnesses_models --args '{"harness_id":"codex"}'`，支持可选 `refresh: true` 与 Codex `include_hidden: true`）；`deepseek-harness` 首版声明 `supports_model_catalog: false` 并返回 `unsupported_model_catalog`，创建或派发时可直接省略 `model` 沿用其原生默认。
+
 完整操作分类见[覆盖清单](coverage.md)，可复现测试和真实设备验收见[验证说明](../development/features/agent-automation/validation.md)。

@@ -2,6 +2,8 @@
 
 ## 本机助手工具能力优先
 
+[协作 Harness 原生实时模型列表查询](features/harness-model-catalog/plan.md)（**已完成实现、工程测试、本机真实 CLI 验证、独立代码审查收敛与用户验收**）：`harnesses_list/get` 声明 `supports_model_catalog`（首版支持 `codex` 与 `claude-code`，`deepseek-harness` 诚实声明 `false`）；新增 `collab` 只读公共操作 `harnesses_models` 在空临时隔离目录执行零凭据、零提示词原生协议探测，具备 `AdmitResume` + `WithWorkerPolicySnapshot` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存及 44 KiB 领域预算裁剪。
+
 [跨 Harness Worker 记忆控制](features/worker-memory-control/plan.md)（**已完成实现与工程验证，待用户验收**）：`harnesses_list/get` 声明 `supports_memory_control`；`workers_create` 新增创建期枚举参数 `memory_mode`（`default` / `disabled`），按 Worker 屏蔽 Codex 与 Claude Code 的跨会话历史记忆（DeepSeek Harness 为合法 no-op），同时保留 `AGENTS.md`/`CLAUDE.md`、同 Worker 多轮恢复与宿主认证；Web「编程协作者」头部显示本地化「无记忆 / Memory off」徽标。
 
 [编程协作者轮次时间线与任务上下文](features/worker-turn-timeline/plan.md)（**已完成实现与工程验证，待用户验收**）：持久化发起方任务说明与轮次序号、提供 Worker 协作耗时汇总、新增 `workers_turns` 分页与 `workers_result(part="prompt")`，Web「编程协作者」改为任务概要加纵向时间线，解决超过 10 轮的历史不可见与轮次顺序不稳定的问题。

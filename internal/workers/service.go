@@ -144,6 +144,15 @@ type Service struct {
 	interactions             map[string]*pendingInteraction
 	onInteractionsChanged    func([]InteractionView)
 	beforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) ([]string, error)
+	probeCtx                 context.Context
+	probeCancel              context.CancelFunc
+	modelCache               map[modelCacheKey]*modelCacheEntry
+	modelFlights             map[modelFlightKey]*modelProbeFlight
+	activeProbes             map[uint64]*activeModelProbe
+	stoppingProbes           []*activeModelProbe
+	nextProbeID              uint64
+	probeGlobalSlots         chan struct{}
+	probeHarnessSlots        map[string]chan struct{}
 	wg                       sync.WaitGroup
 	reaperStop               chan struct{}
 	reaperOnce               sync.Once
@@ -162,6 +171,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 	for _, a := range adapters {
 		am[a.HarnessID()] = a
 	}
+	probeCtx, probeCancel := context.WithCancel(context.Background())
 	s := &Service{
 		home:                     home,
 		store:                    st,
@@ -178,6 +188,13 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		turnCommentaries:         map[string][]CommentaryEntry{},
 		interactions:             map[string]*pendingInteraction{},
 		beforePruneTerminalTurns: hooks.BeforePruneTerminalTurns,
+		probeCtx:                 probeCtx,
+		probeCancel:              probeCancel,
+		modelCache:               map[modelCacheKey]*modelCacheEntry{},
+		modelFlights:             map[modelFlightKey]*modelProbeFlight{},
+		activeProbes:             map[uint64]*activeModelProbe{},
+		probeGlobalSlots:         make(chan struct{}, maxGlobalModelProbes),
+		probeHarnessSlots:        map[string]chan struct{}{},
 		reaperStop:               make(chan struct{}),
 	}
 	if err := s.markInterruptedOnStartup(); err != nil {

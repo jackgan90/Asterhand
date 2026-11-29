@@ -3,12 +3,14 @@
 package workers
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -78,6 +80,16 @@ func validateWindowsCommandLine(executable, cmdLine string) error {
 }
 
 func spawnManagedProcess(executable string, args []string, workdir string, env []string) (*managedProc, error) {
+	return spawnManagedProcessWithAdmit(executable, args, workdir, env, nil)
+}
+
+func spawnManagedProcessWithAdmit(
+	executable string,
+	args []string,
+	workdir string,
+	env []string,
+	admit func(proc workerProcess, resume func() error) error,
+) (*managedProc, error) {
 	spawnExe, cmdLine := buildWindowsCommandLine(executable, args)
 	if err := validateWindowsCommandLine(executable, cmdLine); err != nil {
 		return nil, err
@@ -117,6 +129,15 @@ func spawnManagedProcess(executable string, args []string, workdir string, env [
 		return nil, err
 	}
 
+	mp := &managedProc{
+		job:    job,
+		stdin:  inW,
+		stdout: outR,
+		stderr: errR,
+		done:   make(chan struct{}),
+	}
+
+	var resumed atomic.Bool
 	res, err := userprocess.SpawnAttachedJob(userprocess.SpawnConfig{
 		Job:         job,
 		Token:       token,
@@ -127,30 +148,108 @@ func spawnManagedProcess(executable string, args []string, workdir string, env [
 		Stdin:       windows.Handle(inR.Fd()),
 		Stdout:      windows.Handle(outW.Fd()),
 		Stderr:      windows.Handle(errW.Fd()),
+		AfterSuspended: func(proc windows.Handle) error {
+			mp.mu.Lock()
+			mp.process = proc
+			mp.mu.Unlock()
+			return nil
+		},
+		AdmitResume: func(resume func() error) error {
+			wrappedResume := func() error {
+				if rErr := resume(); rErr != nil {
+					return rErr
+				}
+				resumed.Store(true)
+				return nil
+			}
+			if admit != nil {
+				return admit(mp, wrappedResume)
+			}
+			return wrappedResume()
+		},
 	})
 	inR.Close()
 	outW.Close()
 	errW.Close()
 	if err != nil {
-		_ = windows.CloseHandle(job)
-		closeAll(inW, outR, errR)
+		if stopErr := mp.closeOnSpawnFailure(res.Process, resumed.Load()); stopErr != nil {
+			return nil, errors.Join(err, stopErr)
+		}
 		return nil, err
 	}
 
-	mp := &managedProc{
-		job:     job,
-		process: res.Process,
-		stdin:   inW,
-		stdout:  outR,
-		stderr:  errR,
-		done:    make(chan struct{}),
-	}
 	go func() {
 		_, _ = windows.WaitForSingleObject(res.Process, windows.INFINITE)
 		_ = windows.CloseHandle(res.Process)
 		close(mp.done)
 	}()
 	return mp, nil
+}
+
+func (p *managedProc) closeOnSpawnFailure(procHandle windows.Handle, wasResumed bool) error {
+	p.mu.Lock()
+	job := p.job
+	p.job = 0
+	if procHandle == 0 {
+		procHandle = p.process
+	}
+	p.process = 0
+	closeStdin := !p.stdinClosed && p.stdin != nil
+	p.stdinClosed = true
+	p.mu.Unlock()
+
+	if closeStdin {
+		_ = p.stdin.Close()
+	}
+
+	var stopErr error
+	deadline := time.Now().Add(2 * time.Second)
+	if job != 0 {
+		jobConfirmed := true
+		if tErr := windows.TerminateJobObject(job, 1); tErr != nil {
+			if active, qErr := queryJobActiveProcesses(job); qErr != nil || active != 0 {
+				jobConfirmed = false
+				if wasResumed {
+					stopErr = fmt.Errorf("%w: terminate worker process tree failed: %v", ErrProcessStopUnconfirmed, tErr)
+				}
+			}
+		} else if wasResumed && !waitJobEmpty(job, deadline) {
+			jobConfirmed = false
+			stopErr = ErrProcessStopUnconfirmed
+		}
+		_ = jobConfirmed
+		_ = windows.CloseHandle(job)
+	}
+	if procHandle != 0 {
+		if wasResumed && stopErr == nil {
+			remMs := uint32(250)
+			if rem := time.Until(deadline); rem > 0 {
+				remMs = uint32(rem / time.Millisecond)
+			}
+			st, wErr := windows.WaitForSingleObject(procHandle, remMs)
+			if wErr != nil || st != windows.WAIT_OBJECT_0 {
+				stopErr = ErrProcessStopUnconfirmed
+			}
+		}
+		_ = windows.CloseHandle(procHandle)
+	}
+	p.closeOutputPipes()
+	return stopErr
+}
+
+func (p *managedProc) closeOutputPipes() {
+	p.mu.Lock()
+	closeIO := !p.ioClosed
+	p.ioClosed = true
+	p.mu.Unlock()
+	if closeIO {
+		if p.stdout != nil {
+			_ = p.stdout.Close()
+		}
+		if p.stderr != nil {
+			_ = p.stderr.Close()
+		}
+	}
 }
 
 func (p *managedProc) Stdin() io.WriteCloser { return p.stdin }
@@ -217,19 +316,10 @@ func (p *managedProc) killOnceImpl() error {
 		}
 	}
 
+	// Always close stdout/stderr pipes after the bounded stop wait so any pipe
+	// reader goroutines unblock even when a descendant refused to exit.
+	p.closeOutputPipes()
 	if rootExited && jobConfirmed {
-		p.mu.Lock()
-		closeIO := !p.ioClosed
-		p.ioClosed = true
-		p.mu.Unlock()
-		if closeIO {
-			if p.stdout != nil {
-				_ = p.stdout.Close()
-			}
-			if p.stderr != nil {
-				_ = p.stderr.Close()
-			}
-		}
 		return nil
 	}
 	if termErr != nil {

@@ -455,3 +455,105 @@ func TestStableAsterhandMCPEntryMigrationOnStartup(t *testing.T) {
 		t.Fatalf("expected stable entry args [--caller antigravity], got %+v", rawArgs)
 	}
 }
+
+func TestCapabilitiesSupportsModelCatalogAndPolicyEpoch(t *testing.T) {
+	want := map[string]bool{
+		HarnessCodex:       true,
+		HarnessClaudeCode:  true,
+		HarnessDeepSeek:    false,
+		HarnessAntigravity: false,
+	}
+	for id, exp := range want {
+		caps, ok := StaticCapabilities(id)
+		if !ok || caps.SupportsModelCatalog != exp {
+			t.Fatalf("StaticCapabilities(%q).SupportsModelCatalog = %v (ok=%v), want %v", id, caps.SupportsModelCatalog, ok, exp)
+		}
+	}
+
+	home := t.TempDir()
+	svc, err := Open(home, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	var gotEnabled bool
+	var gotEpoch uint64
+	if err := svc.WithWorkerPolicyAdmit(HarnessCodex, func(enabled bool, epoch uint64) error {
+		gotEnabled = enabled
+		gotEpoch = epoch
+		return nil
+	}); err != nil {
+		t.Fatalf("WithWorkerPolicyAdmit: %v", err)
+	}
+	if gotEnabled || gotEpoch != 1 {
+		t.Fatalf("initial policy admit = (%v, %d), want (false, 1)", gotEnabled, gotEpoch)
+	}
+
+	tr := true
+	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, CollabWorkerEnabled: &tr}); err != nil {
+		t.Fatalf("enable codex: %v", err)
+	}
+	var epochAfterEnable uint64
+	_ = svc.WithWorkerPolicyAdmit(HarnessCodex, func(enabled bool, epoch uint64) error {
+		gotEnabled = enabled
+		epochAfterEnable = epoch
+		return nil
+	})
+	if !gotEnabled || epochAfterEnable != 1 {
+		t.Fatalf("after enable = (%v, %d), want (true, 1)", gotEnabled, epochAfterEnable)
+	}
+
+	fl := false
+	var observedDuringRevoke uint64
+	svc.OnRevokeWorker = func(id string) {
+		_ = svc.WithWorkerPolicyAdmit(id, func(enabled bool, epoch uint64) error {
+			if enabled {
+				t.Fatalf("expected disabled inside OnRevokeWorker")
+			}
+			observedDuringRevoke = epoch
+			return nil
+		})
+	}
+	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, CollabWorkerEnabled: &fl}); err != nil {
+		t.Fatalf("disable codex: %v", err)
+	}
+	if observedDuringRevoke != 2 {
+		t.Fatalf("expected workerEpoch incremented to 2 on disable, got %d", observedDuringRevoke)
+	}
+
+	// Changing ManualPath must also bump epoch cleanly so stale executable snapshots cannot borrow an epoch.
+	customExe := filepath.Join(home, "custom-codex.exe")
+	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, CollabWorkerEnabled: &tr, ManualPath: &customExe}); err != nil {
+		t.Fatalf("update manual path: %v", err)
+	}
+	var snapAfterPath WorkerPolicySnapshot
+	_ = svc.WithWorkerPolicySnapshot(HarnessCodex, func(snap WorkerPolicySnapshot) error {
+		snapAfterPath = snap
+		return nil
+	})
+	if !snapAfterPath.Enabled || snapAfterPath.ManualPath != customExe || snapAfterPath.Epoch != 3 {
+		t.Fatalf("unexpected snapshot after manual path update: %+v", snapAfterPath)
+	}
+
+	// Failed save on revoke must NOT mutate in-memory policy, increment epoch, or invoke revoke callback.
+	revokeCalled := false
+	svc.OnRevokeWorker = func(string) { revokeCalled = true }
+	origSave := svc.saveFile
+	svc.saveFile = func(path string, data []byte) error {
+		return errors.New("simulated disk full")
+	}
+	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, CollabWorkerEnabled: &fl}); err == nil {
+		t.Fatal("expected UpdatePolicy to fail when persistence fails")
+	}
+	if revokeCalled {
+		t.Fatal("OnRevokeWorker must not run when persistence fails")
+	}
+	var snapAfterFailedSave WorkerPolicySnapshot
+	_ = svc.WithWorkerPolicySnapshot(HarnessCodex, func(snap WorkerPolicySnapshot) error {
+		snapAfterFailedSave = snap
+		return nil
+	})
+	if !snapAfterFailedSave.Enabled || snapAfterFailedSave.Epoch != 3 {
+		t.Fatalf("in-memory policy/epoch mutated despite save failure: %+v", snapAfterFailedSave)
+	}
+	svc.saveFile = origSave
+}

@@ -31,6 +31,7 @@ type Capabilities struct {
 	SupportsAutoApproval  bool     `json:"supports_auto_approval"`
 	SupportsSteer         bool     `json:"supports_steer"`
 	SupportsMemoryControl bool     `json:"supports_memory_control" description:"Whether this harness has native cross-session memory that can be disabled per worker via memory_mode"`
+	SupportsModelCatalog  bool     `json:"supports_model_catalog" description:"Whether this harness supports read-only native model catalog discovery via harnesses_models"`
 	ReasoningEfforts      []string `json:"reasoning_efforts,omitempty"`
 	WorkerNoticeKey       string   `json:"worker_notice_key,omitempty"`
 }
@@ -48,6 +49,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsAutoApproval:  false,
 			SupportsSteer:         false,
 			SupportsMemoryControl: false,
+			SupportsModelCatalog:  false,
 			WorkerNoticeKey:       "harnesses.notice.antigravity_caller_only",
 		}, true
 	case HarnessCodex:
@@ -62,6 +64,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsAutoApproval:  true,
 			SupportsSteer:         true,
 			SupportsMemoryControl: true,
+			SupportsModelCatalog:  true,
 			ReasoningEfforts:      []string{"low", "medium", "high", "xhigh"},
 		}, true
 	case HarnessClaudeCode:
@@ -76,6 +79,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsAutoApproval:  true,
 			SupportsSteer:         true,
 			SupportsMemoryControl: true,
+			SupportsModelCatalog:  true,
 			ReasoningEfforts:      []string{"low", "medium", "high", "xhigh", "max"},
 		}, true
 	case HarnessDeepSeek:
@@ -90,6 +94,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsAutoApproval:  false,
 			SupportsSteer:         false,
 			SupportsMemoryControl: false,
+			SupportsModelCatalog:  false,
 			ReasoningEfforts:      []string{"off", "low", "high", "max"},
 		}, true
 	default:
@@ -158,6 +163,13 @@ type HarnessView struct {
 type StatusView struct {
 	Revision  string        `json:"revision"`
 	Harnesses []HarnessView `json:"harnesses"`
+}
+
+type WorkerPolicySnapshot struct {
+	Enabled             bool
+	AllowWorkspaceWrite bool
+	ManualPath          string
+	Epoch               uint64
 }
 
 func AccessModeRank(mode string) int {

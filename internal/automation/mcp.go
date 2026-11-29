@@ -135,7 +135,7 @@ func mcpInstructions(principal Principal, cliPath string) string {
 		parts = append(parts, "Write tools auto-generate an operation_id when omitted and return it on both success and disconnection errors; pass an explicit operation_id from operations_new_id only when you need pre-generated cross-retry idempotency, and use operations_get to recover an unknown outcome.")
 	}
 	if principal.AllowsToolset(ToolsetCollab) {
-		parts = append(parts, "For multi-harness collaboration: inspect available harnesses via harnesses_list, reuse an existing project worker via workers_list (or create one via workers_create), dispatch with workers_send (serialize workspace_write turns on the same physical worktree), wait with workers_wait (or workers_wait_any for multiple concurrent turns), inspect recent logs with workers_logs(tail=true), and read truncated output with workers_result(cursor=...).")
+		parts = append(parts, "For multi-harness collaboration: inspect available harnesses via harnesses_list, check supported native models before specifying a non-default model via harnesses_models, reuse an existing project worker via workers_list (or create one via workers_create), dispatch with workers_send (serialize workspace_write turns on the same physical worktree), wait with workers_wait (or workers_wait_any for multiple concurrent turns), inspect recent logs with workers_logs(tail=true), and read truncated output with workers_result(cursor=...).")
 		if strings.TrimSpace(cliPath) != "" {
 			callerFlag := ""
 			if principal.CallerID != "" {

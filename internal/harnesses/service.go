@@ -42,7 +42,9 @@ type Service struct {
 
 	mu           sync.RWMutex
 	state        State
+	workerEpochs map[string]uint64
 	now          func() time.Time
+	saveFile     func(path string, data []byte) error
 	cacheMu      sync.Mutex
 	versionCache map[string]versionCacheEntry
 	codexObs     codexObserveCache
@@ -54,9 +56,16 @@ func Open(home, executable string) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		home:       absHome,
-		executable: executable,
-		now:        time.Now,
+		home:         absHome,
+		executable:   executable,
+		workerEpochs: map[string]uint64{},
+		now:          time.Now,
+		saveFile: func(path string, data []byte) error {
+			return config.AtomicFile(path, data, 0600)
+		},
+	}
+	for _, id := range KnownHarnessIDs() {
+		s.workerEpochs[id] = 1
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -118,12 +127,24 @@ func defaultState() State {
 }
 
 func (s *Service) saveLocked() error {
-	s.state.Revision = model.ID()
-	b, err := json.MarshalIndent(s.state, "", "  ")
+	next := s.state
+	next.Revision = model.ID()
+	if err := s.saveStateLocked(next); err != nil {
+		return err
+	}
+	s.state = next
+	return nil
+}
+
+func (s *Service) saveStateLocked(st State) error {
+	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
+	if s.saveFile != nil {
+		return s.saveFile(s.statePath(), b)
+	}
 	return config.AtomicFile(s.statePath(), b, 0600)
 }
 
@@ -382,6 +403,7 @@ func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
 	p := s.state.Harnesses[in.HarnessID]
 	wasWorker := p.CollabWorkerEnabled
 	wasWrite := p.AllowWorkspaceWrite
+	wasPath := p.ManualPath
 	if in.GeneralToolsEnabled != nil {
 		p.GeneralToolsEnabled = *in.GeneralToolsEnabled
 	}
@@ -407,18 +429,48 @@ func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
 	}
 
 	mcpDesired := p.GeneralToolsEnabled || p.CollabCallerEnabled
+	issuedNewCred := false
+	revokeCredFile := false
 	if mcpDesired && p.CredentialHash == "" {
 		if err := s.issueCredentialLocked(&p); err != nil {
 			s.mu.Unlock()
 			return StatusView{}, err
 		}
+		issuedNewCred = true
 	} else if !mcpDesired && p.CredentialHash != "" {
-		s.revokeCredentialLocked(&p)
+		p.CredentialHash = ""
+		p.CredentialIssuedAt = time.Time{}
+		revokeCredFile = true
 	}
-	s.state.Harnesses[in.HarnessID] = p
-	if err := s.saveLocked(); err != nil {
+
+	harnessesCopy := make(map[string]HarnessPolicy, len(s.state.Harnesses)+1)
+	for k, v := range s.state.Harnesses {
+		harnessesCopy[k] = v
+	}
+	harnessesCopy[in.HarnessID] = p
+	nextState := s.state
+	nextState.Revision = model.ID()
+	nextState.Harnesses = harnessesCopy
+
+	if err := s.saveStateLocked(nextState); err != nil {
+		if issuedNewCred {
+			_ = os.Remove(s.callerTokenPath(p.ID))
+		}
 		s.mu.Unlock()
 		return StatusView{}, err
+	}
+	s.state = nextState
+	if revokeCredFile {
+		_ = os.Remove(s.callerTokenPath(p.ID))
+	}
+	if (wasWorker && !p.CollabWorkerEnabled) || wasPath != p.ManualPath {
+		if s.workerEpochs == nil {
+			s.workerEpochs = map[string]uint64{}
+		}
+		if s.workerEpochs[in.HarnessID] == 0 {
+			s.workerEpochs[in.HarnessID] = 1
+		}
+		s.workerEpochs[in.HarnessID]++
 	}
 	revokeWorkerCB := s.OnRevokeWorker
 	revokeWriteCB := s.OnRevokeWorkerWrite
@@ -582,6 +634,45 @@ func (s *Service) IsWorkerEnabled(harnessID string) (bool, string) {
 		return true, ""
 	}
 	return true, exe
+}
+
+// WithWorkerPolicySnapshot invokes fn synchronously while holding the harnesses
+// policy read lock so callers can atomically verify authorization, ManualPath,
+// and worker epoch alongside an action without releasing the lock in between.
+func (s *Service) WithWorkerPolicySnapshot(harnessID string, fn func(WorkerPolicySnapshot) error) error {
+	if fn == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p := s.state.Harnesses[harnessID]
+	epoch := s.workerEpochs[harnessID]
+	if epoch == 0 {
+		epoch = 1
+	}
+	return fn(WorkerPolicySnapshot{
+		Enabled:             p.CollabWorkerEnabled,
+		AllowWorkspaceWrite: p.AllowWorkspaceWrite,
+		ManualPath:          p.ManualPath,
+		Epoch:               epoch,
+	})
+}
+
+// WithWorkerPolicyAdmit invokes fn synchronously while holding the harnesses
+// policy read lock so callers can atomically verify authorization and epoch.
+func (s *Service) WithWorkerPolicyAdmit(harnessID string, fn func(enabled bool, epoch uint64) error) error {
+	if fn == nil {
+		return nil
+	}
+	return s.WithWorkerPolicySnapshot(harnessID, func(snap WorkerPolicySnapshot) error {
+		return fn(snap.Enabled, snap.Epoch)
+	})
+}
+
+// ResolveWorkerExecutable resolves the target harness executable from a captured
+// ManualPath snapshot without holding the policy mutex during filesystem I/O.
+func (s *Service) ResolveWorkerExecutable(harnessID, manualPath string) (string, bool) {
+	return s.resolveExecutable(harnessID, manualPath)
 }
 
 // IsWorkerAccessEnabled checks both worker authorization and per-harness

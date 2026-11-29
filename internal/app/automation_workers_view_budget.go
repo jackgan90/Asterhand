@@ -63,6 +63,7 @@ func minimalWorkerSummary(w workers.Worker) workers.Worker {
 		AccessMode:            w.AccessMode,
 		ApprovalMode:          w.ApprovalMode,
 		EffectiveApprovalMode: w.EffectiveApprovalMode,
+		MemoryMode:            w.MemoryMode,
 		SessionAutoApprove:    w.SessionAutoApprove,
 		ProtectionLevel:       w.ProtectionLevel,
 		State:                 w.State,

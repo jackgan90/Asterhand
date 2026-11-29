@@ -70,7 +70,7 @@ func TestStrictSchemaRejectsUnspecifiedInput(t *testing.T) {
 		Name     string `json:"name"`
 		Optional int    `json:"optional,omitempty"`
 	}
-	for _, input := range []string{`{}`, `{"name":null}`, `{"name":"one","secret":"x"}`, `{"name":"one","name":"two"}`, `{"name":"one"} {}`, `{"name":"\ud800"}`, `{"name":"\udc00"}`, "{\"name\":\"\xff\"}"} {
+	for _, input := range []string{`{}`, `{"name":null}`, `{"name":"one","secret":"x"}`, `{"NAME":"one"}`, `{"name":"one","NAME":"two"}`, `{"name":"one","name":"two"}`, `{"name":"one"} {}`, `{"name":"\ud800"}`, `{"name":"\udc00"}`, "{\"name\":\"\xff\"}"} {
 		if _, err := automation.Decode[args](json.RawMessage(input)); err == nil {
 			t.Fatalf("accepted %s", input)
 		}

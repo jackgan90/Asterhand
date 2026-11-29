@@ -72,6 +72,11 @@ const (
 )
 
 const (
+	MemoryModeDefault  = "default"
+	MemoryModeDisabled = "disabled"
+)
+
+const (
 	InteractionApproval = "approval"
 	InteractionInput    = "input"
 )
@@ -110,6 +115,7 @@ type Worker struct {
 	AccessMode                   string     `json:"access_mode"`
 	ApprovalMode                 string     `json:"approval_mode,omitempty"`
 	EffectiveApprovalMode        string     `json:"effective_approval_mode,omitempty"`
+	MemoryMode                   string     `json:"memory_mode,omitempty"`
 	SessionAutoApprove           bool       `json:"session_auto_approve,omitempty"`
 	ProtectionLevel              string     `json:"protection_level"`
 	RoleHint                     string     `json:"role_hint,omitempty"`
@@ -193,6 +199,8 @@ type CreateInput struct {
 	Alias           string
 	AccessMode      string
 	ApprovalMode    string
+	MemoryMode      string
+	MemoryModeSet   bool
 	RoleHint        string
 	Model           string
 	ReasoningEffort string
@@ -240,6 +248,7 @@ func workerOpSummary(w Worker) map[string]any {
 		"state":                   w.State,
 		"approval_mode":           w.ApprovalMode,
 		"effective_approval_mode": w.EffectiveApprovalMode,
+		"memory_mode":             w.MemoryMode,
 	}
 }
 
@@ -469,6 +478,7 @@ type ThreadOpenSpec struct {
 	WorkspaceRoot                string
 	AccessMode                   string
 	ApprovalMode                 string
+	MemoryMode                   string
 	SessionAutoApprove           bool
 	Model                        string
 	ReasoningEffort              string

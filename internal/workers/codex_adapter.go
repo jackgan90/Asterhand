@@ -69,10 +69,7 @@ func (a *CodexAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (Thr
 	if strings.TrimSpace(spec.Executable) == "" {
 		return ThreadHandle{}, errors.New("codex executable not found")
 	}
-	args := []string{
-		"app-server",
-		"-c", `mcp_servers.asterhand={command='disabled',enabled=false}`,
-	}
+	args := buildCodexAppServerArgs(spec)
 	spawnFn := a.spawn
 	if spawnFn == nil {
 		spawnFn = defaultSpawnWorkerProcess

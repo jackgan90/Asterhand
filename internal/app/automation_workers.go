@@ -17,8 +17,9 @@ type workerCreateInput struct {
 	WorkspaceRoot   string `json:"workspace_root" description:"Absolute path to the local project directory"`
 	Alias           string `json:"alias,omitempty" description:"Optional stable worker alias unique within the project (e.g. \"codex-reviewer\")"`
 	AccessMode      string `json:"access_mode,omitempty" enum:"read_only,workspace_write" description:"Worker access mode: \"read_only\" (default) or \"workspace_write\" (requires enabling workspace write for the target harness in Asterhand settings)"`
-	ApprovalMode    string `json:"approval_mode,omitempty" enum:"auto,ask_human,strict_deny" description:"Approval policy for writable workers: \"auto\" (default: uses harness native auto-approve when supported, falls back to ask_human otherwise), \"ask_human\" (routes escalations to Asterhand human popup/Web), or \"strict_deny\""`
-	RoleHint        string `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
+	ApprovalMode    string                    `json:"approval_mode,omitempty" enum:"auto,ask_human,strict_deny" description:"Approval policy for writable workers: \"auto\" (default: uses harness native auto-approve when supported, falls back to ask_human otherwise), \"ask_human\" (routes escalations to Asterhand human popup/Web), or \"strict_deny\""`
+	MemoryMode      automation.OptionalString `json:"memory_mode,omitempty,omitzero" enum:"default,disabled" description:"Cross-session memory policy for this worker: \"default\" (inherit harness memory behavior) or \"disabled\" (disable harness cross-session auto-memory while preserving repository instruction files such as AGENTS.md/CLAUDE.md and multi-turn session resume; no-op for harnesses without native memory)"`
+	RoleHint        string                    `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
 	Model           string `json:"model,omitempty" description:"Optional default model name for this worker"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
 }
@@ -229,7 +230,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 
 	automation.Register(r, automation.Definition{
 		Name:        "workers_create",
-		Description: "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model and reasoning_effort (e.g. low, medium, high, xhigh)",
+		Description: "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), and memory_mode (default or disabled)",
 		Role:        "execute",
 		Toolset:     automation.ToolsetCollab,
 		Write:       true,
@@ -248,6 +249,8 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 				Alias:           v.Alias,
 				AccessMode:      v.AccessMode,
 				ApprovalMode:    v.ApprovalMode,
+				MemoryMode:      v.MemoryMode.Value,
+				MemoryModeSet:   v.MemoryMode.Set,
 				RoleHint:        v.RoleHint,
 				Model:           v.Model,
 				ReasoningEffort: v.ReasoningEffort,
@@ -265,6 +268,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 					"state":                   w.State,
 					"approval_mode":           w.ApprovalMode,
 					"effective_approval_mode": w.EffectiveApprovalMode,
+					"memory_mode":             w.MemoryMode,
 				},
 			}, nil
 		})

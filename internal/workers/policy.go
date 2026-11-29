@@ -49,6 +49,26 @@ func NormalizeApprovalMode(accessMode, requested string, caps harnesses.Capabili
 	}
 }
 
+// NormalizeMemoryMode validates and normalizes the worker cross-session memory policy.
+// An omitted value ("" when explicit is false) defaults to MemoryModeDefault; any
+// explicit value (including "" when explicit is true) must match the exact enum.
+func NormalizeMemoryMode(requested string, explicit ...bool) (string, error) {
+	isExplicit := len(explicit) > 0 && explicit[0]
+	switch requested {
+	case "":
+		if isExplicit {
+			return "", automation.Fail("invalid_parameters", "memory_mode must be default or disabled")
+		}
+		return MemoryModeDefault, nil
+	case MemoryModeDefault:
+		return MemoryModeDefault, nil
+	case MemoryModeDisabled:
+		return MemoryModeDisabled, nil
+	default:
+		return "", automation.Fail("invalid_parameters", "memory_mode must be default or disabled")
+	}
+}
+
 var (
 	reDestructiveOS = regexp.MustCompile(`(?i)\b(format(\.com|\.exe)?\s+[a-z]:|diskpart\b|bcdedit\b|shutdown(\.exe)?\b|restart-computer\b|stop-computer\b|reg(\.exe)?\s+(delete|add)\s+[^\n]*(hklm|hkey_local_machine)|sc(\.exe)?\s+(delete|config|stop)\b|net(\.exe)?\s+(user|localgroup)\b|takeown(\.exe)?\b|mkfs(\.[a-z0-9]+)?\b|dd\s+if=)`)
 	reRootOrHomeDel = regexp.MustCompile(`(?i)(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|remove-item\b[^\n]*-recurse|rd\s+/s|rmdir\s+/s|del\s+/s)[^\n]*([a-z]:[\\/]\s*$|[a-z]:[\\/](windows|program files|users|programdata)|\s+/\s*$|\s+~([\\/]|\s|$)|\$env:userprofile|%userprofile%)`)

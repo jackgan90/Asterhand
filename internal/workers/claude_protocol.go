@@ -31,6 +31,9 @@ func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume
 		"--strict-mcp-config",
 		"--mcp-config", `{"mcpServers":{}}`,
 	}
+	if spec.MemoryMode == MemoryModeDisabled {
+		args = append(args, "--settings", `{"autoMemoryEnabled":false}`)
+	}
 	if spec.AccessMode == harnesses.AccessWorkspaceWrite {
 		if spec.ApprovalMode == "" || spec.ApprovalMode == ApprovalModeAuto {
 			args = append(args,
@@ -71,6 +74,15 @@ func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume
 		args = append(args, "--session-id", sessionID)
 	}
 	return args
+}
+
+func buildClaudeWorkerEnv(spec ThreadOpenSpec) []string {
+	if spec.MemoryMode == MemoryModeDisabled {
+		return sanitizedWorkerEnvWith(map[string]string{
+			"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+		})
+	}
+	return sanitizedWorkerEnv()
 }
 
 func claudeMessageHasToolResult(raw json.RawMessage) bool {

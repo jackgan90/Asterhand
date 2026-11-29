@@ -52,7 +52,7 @@
 
 工具名称与 CLI 操作名称统一使用下划线规范名（`[a-zA-Z0-9_-]`），输入参数来自同一 schema；写工具的 `operation_id` 为可选字段——省略时由 `asterhand-mcp` 自动按节点规范时钟生成并随成功响应或断连 `result_unknown` 报错原样返回；若需要调用前预先固化跨进程重放身份，仍可先调用 `operations_new_id`（对应 `node_start` 传 `{"operation":"node_start"}`）再显式传入。MCP 请求编号只识别本次通信，不能替代业务操作 ID。结果在 `structuredContent` 与有界 `content[].text` 中双通道返回，业务错误设置 `isError`；守护进程短暂重启期间已注册工具清单保留不清除，仅在显式鉴权拒绝或策略撤销时即时收回。敏感操作不在工具列表内。
 
-协作历史较长时，用 `workers_turns`（参数 `worker_id`、`limit`、`cursor`、`filter`）按开始时间从新到旧翻页查看全部轮次，`filter: "attention"` 只返回失败、取消、中断、待对账、受阻和等待中的轮次；用 `workers_result` 传 `part: "prompt"` 分页读回某一轮发起方提交的完整任务说明。`workers_get` 的 `summary` 给出轮次数、累计轮次时长与墙钟时长。
+协作历史较长时，用 `workers_turns`（参数 `worker_id`、`limit`、`cursor`、`filter`）按开始时间从新到旧翻页查看全部轮次，`filter: "attention"` 只返回失败、取消、中断、待对账、受阻和等待中的轮次；用 `workers_result` 传 `part: "prompt"` 分页读回某一轮发起方提交的完整任务说明。`workers_get` 的 `summary` 给出轮次数、累计轮次时长与墙钟时长。创建审查类 Worker 时，可向 `workers_create` 传入 `"memory_mode": "disabled"`（默认 `"default"`），在不影响仓库 `AGENTS.md`/`CLAUDE.md` 与单 Worker 多轮恢复的前提下屏蔽跨会话历史记忆（对无原生跨会话记忆的 Harness 为安全 no-op）。
 
 ## 续改未保存内容
 

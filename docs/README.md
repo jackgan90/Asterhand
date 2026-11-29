@@ -1,5 +1,7 @@
 # 文档导航
 
+[跨 Harness Worker 记忆控制计划](development/features/worker-memory-control/plan.md)：`workers_create` 新增可选枚举参数 `memory_mode`（`default` / `disabled`），按 Worker 禁用 Codex / Claude Code 跨会话历史记忆并保留仓库静态规范与会话恢复，`harnesses_list/get` 声明 `supports_memory_control`，Web「编程协作者」展示「无记忆 / Memory off」徽标。
+
 [编程协作者轮次时间线与任务上下文计划](development/features/worker-turn-timeline/plan.md)：持久化发起方任务说明、轮次序号与协作耗时汇总，新增 `workers_turns` 分页与 `workers_result(part="prompt")`，Web「编程协作者」改为任务概要加纵向时间线。
 
 [多 Harness 协作长程等待、MCP 容错与精简回传优化计划](development/features/harness-collab-usability/plan.md)：修复 `workers_wait` / `workers_wait_any` 截断 `next_cursor` 与超限文本定位字段、守护进程重启瞬断保持 MCP 工具清单及等待态重启对账、默认精简 `workers_wait` 响应（可选 `verbose`）、MCP 写工具 `operation_id` 可选自动生成，以及稳定无版本号 CLI 转发入口 `asterhand-cli.exe` 与客户端侧阻塞长等待 `wait` 子命令（详见 [ADR-006](automation/adr/006-long-wait-cli-and-mcp-usability.md)）。

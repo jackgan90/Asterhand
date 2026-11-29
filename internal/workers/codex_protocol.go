@@ -62,6 +62,21 @@ type codexTurnCompletedNotification struct {
 	} `json:"turn"`
 }
 
+func buildCodexAppServerArgs(spec ThreadOpenSpec) []string {
+	args := []string{
+		"app-server",
+		"-c", `mcp_servers.asterhand={command='disabled',enabled=false}`,
+	}
+	if spec.MemoryMode == MemoryModeDisabled {
+		args = append(args,
+			"-c", "features.memories=false",
+			"-c", "memories.use_memories=false",
+			"-c", "memories.generate_memories=false",
+		)
+	}
+	return args
+}
+
 func buildCodexThreadOpenRequest(spec ThreadOpenSpec, sandbox, approvalPolicy, reviewer string) (string, map[string]any, bool) {
 	freshThread := spec.NativeSessionID == ""
 	params := map[string]any{

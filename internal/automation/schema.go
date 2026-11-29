@@ -72,6 +72,35 @@ func (o *OptionalInt64) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// OptionalString distinguishes an omitted JSON string from an explicit empty or
+// non-canonical string while still presenting a clean {"type":"string"} schema.
+type OptionalString struct {
+	Set   bool
+	Value string
+}
+
+func String(v string) OptionalString { return OptionalString{Set: true, Value: v} }
+
+func (o OptionalString) IsZero() bool { return !o.Set }
+
+func (o OptionalString) MarshalJSON() ([]byte, error) {
+	return json.Marshal(o.Value)
+}
+
+func (o *OptionalString) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return Fail("invalid_parameters", "Value cannot be null")
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return Fail("invalid_parameters", "Expected a string")
+	}
+	o.Set = true
+	o.Value = s
+	return nil
+}
+
 // Decode rejects unknown fields, trailing JSON, duplicate keys, invalid Unicode
 // and missing required fields, identically for CLI, MCP and the local transport.
 func Decode[T any](raw json.RawMessage) (T, error) {
@@ -112,7 +141,7 @@ func requiredFields(value any, typ reflect.Type, field string) error {
 	if value == nil {
 		return &Error{Code: "invalid_parameters", Message: "Value cannot be null", Field: field}
 	}
-	if typ == reflect.TypeFor[OptionalInt]() || typ == reflect.TypeFor[OptionalInt64]() {
+	if typ == reflect.TypeFor[OptionalInt]() || typ == reflect.TypeFor[OptionalInt64]() || typ == reflect.TypeFor[OptionalString]() {
 		return nil
 	}
 	if typ.Kind() == reflect.Struct {
@@ -120,26 +149,13 @@ func requiredFields(value any, typ reflect.Type, field string) error {
 		if !ok {
 			return Fail("invalid_parameters", "Expected an object")
 		}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
-				if err := requiredFields(value, f.Type, field); err != nil {
-					return err
-				}
-				continue
-			}
-			name, optional := jsonField(f)
-			if name == "" {
-				continue
-			}
-			v, found := obj[name]
-			if !found && !optional {
-				return &Error{Code: "invalid_parameters", Message: "Required field is missing", Field: field + "." + name}
-			}
-			if found {
-				if err := requiredFields(v, f.Type, field+"."+name); err != nil {
-					return err
-				}
+		known := map[string]bool{}
+		if err := requiredStructFields(obj, typ, field, known); err != nil {
+			return err
+		}
+		for key := range obj {
+			if !known[key] {
+				return Fail("invalid_parameters", "Unknown field or incorrect value type")
 			}
 		}
 	}
@@ -149,6 +165,33 @@ func requiredFields(value any, typ reflect.Type, field string) error {
 				if err := requiredFields(item, typ.Elem(), fmt.Sprintf("%s[%d]", field, i)); err != nil {
 					return err
 				}
+			}
+		}
+	}
+	return nil
+}
+
+func requiredStructFields(obj map[string]any, typ reflect.Type, field string, known map[string]bool) error {
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+			if err := requiredStructFields(obj, f.Type, field, known); err != nil {
+				return err
+			}
+			continue
+		}
+		name, optional := jsonField(f)
+		if name == "" {
+			continue
+		}
+		known[name] = true
+		v, found := obj[name]
+		if !found && !optional {
+			return &Error{Code: "invalid_parameters", Message: "Required field is missing", Field: field + "." + name}
+		}
+		if found {
+			if err := requiredFields(v, f.Type, field+"."+name); err != nil {
+				return err
 			}
 		}
 	}
@@ -177,6 +220,9 @@ func typeSchema(typ reflect.Type) map[string]any {
 	}
 	if typ == reflect.TypeFor[OptionalInt]() || typ == reflect.TypeFor[OptionalInt64]() {
 		return map[string]any{"type": "integer"}
+	}
+	if typ == reflect.TypeFor[OptionalString]() {
+		return map[string]any{"type": "string"}
 	}
 	if typ == reflect.TypeFor[[]byte]() {
 		return map[string]any{"type": "string", "contentEncoding": "base64"}

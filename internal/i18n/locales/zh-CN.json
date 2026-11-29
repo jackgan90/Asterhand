@@ -1099,6 +1099,7 @@
   "web.workers.approval_auto": "自动审单",
   "web.workers.approval_ask_human": "人工审批",
   "web.workers.approval_strict_deny": "严格拒绝",
+  "web.workers.memory_disabled": "无记忆",
   "web.workers.session_auto_badge": "本会话免审",
   "web.workers.revoke_session_auto": "撤销免审",
   "web.workers.input_caller_verifying": "主控核实中（约 {seconds}s 后转人工，可提前代答）",

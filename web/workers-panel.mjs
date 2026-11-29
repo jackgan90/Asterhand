@@ -203,6 +203,9 @@ export function workersPanel({api, post, listen, session, notice, now = () => Da
     const modeBadge = node("span", accessLabel(w.access_mode), "badge");
     if (w.access_mode === "workspace_write") modeBadge.dataset.tone = "warn";
     titleRow.append(modeBadge);
+    if (w.memory_mode === "disabled") {
+      titleRow.append(node("span", t("web.workers.memory_disabled"), "badge"));
+    }
     if (w.access_mode === "workspace_write") {
       const apprText = approvalModeLabel(w.effective_approval_mode || w.approval_mode);
       if (apprText) titleRow.append(node("span", apprText, "badge"));
@@ -239,7 +242,7 @@ export function workersPanel({api, post, listen, session, notice, now = () => Da
   function workerBarSignature(w) {
     return JSON.stringify([
       w.worker_id, w.alias, w.state, w.access_mode, w.approval_mode,
-      w.effective_approval_mode, Boolean(w.session_auto_approve),
+      w.effective_approval_mode, w.memory_mode, Boolean(w.session_auto_approve),
       w.workspace_root, w.harness_id, w.model, w.reasoning_effort,
       busyAction, localeRev, t("web.workers.close_worker"),
     ]);

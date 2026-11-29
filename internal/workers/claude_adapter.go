@@ -188,7 +188,7 @@ func (s *claudeSession) spawnAndInit(ctx context.Context, resume bool, modelName
 		hintFile = path
 	}
 	args := buildClaudeArgsWithPromptFile(s.openSpec, s.sessionID, resume, modelName, effort, hintFile)
-	proc, err := spawnFn(s.openSpec.Executable, args, s.openSpec.WorkspaceRoot, sanitizedWorkerEnv())
+	proc, err := spawnFn(s.openSpec.Executable, args, s.openSpec.WorkspaceRoot, buildClaudeWorkerEnv(s.openSpec))
 	if err != nil {
 		if hintFile != "" {
 			_ = os.Remove(hintFile)

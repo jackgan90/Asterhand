@@ -904,3 +904,44 @@ test("polling auto-expands a newly started turn without refetching finished expa
   assert.match(rows[1].textContent, /#1/);
   panel.stop();
 });
+
+test("displays localized memory-disabled badge for read_only workers and omits it for default", async () => {
+  const byId = installFakeDOM();
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+  const {setLocale} = await import("../web/i18n.mjs");
+
+  const wDis = {worker_id: "w_dis", alias: "mem-off-reviewer", harness_id: "codex", access_mode: "read_only", memory_mode: "disabled", state: "idle", workspace_root: "F:\\proj"};
+  const wDef = {worker_id: "w_def", alias: "mem-on-reviewer", harness_id: "codex", access_mode: "read_only", memory_mode: "default", state: "idle", workspace_root: "F:\\proj"};
+
+  const api = async (url) => {
+    if (url.startsWith("/api/workers/list")) return {items: [wDis, wDef]};
+    if (url.includes("worker_id=w_dis")) return {worker: wDis, turns: []};
+    if (url.includes("worker_id=w_def")) return {worker: wDef, turns: []};
+    throw new Error("unexpected url " + url);
+  };
+
+  setLocale("zh-CN");
+  const panel = workersPanel({
+    api,
+    post: async () => ({}),
+    listen: (t, e, cb) => t.addEventListener(e, cb),
+    session: () => ({active: true}),
+    notice: () => {},
+  });
+
+  await panel.open();
+  const detailEl = byId.get("workers-detail");
+  assert.match(detailEl.textContent, /无记忆/);
+
+  setLocale("en-US");
+  panel.relocalize();
+  assert.match(detailEl.textContent, /Memory off/);
+
+  const buttons = byId.get("workers-list").querySelectorAll(".worker-list-item");
+  buttons[1].click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.doesNotMatch(detailEl.textContent, /Memory off|无记忆/);
+
+  setLocale("zh-CN");
+  panel.stop();
+});

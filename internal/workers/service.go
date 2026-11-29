@@ -270,6 +270,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	memoryMode, err := NormalizeMemoryMode(in.MemoryMode, in.MemoryModeSet)
+	if err != nil {
+		return Worker{}, err
+	}
 	ws, canonRoot, err := s.harnesses.ResolveWorkspace(in.WorkspaceRoot, in.AccessMode)
 	if err != nil {
 		return Worker{}, err
@@ -311,6 +315,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 		AccessMode:            in.AccessMode,
 		ApprovalMode:          reqApprovalMode,
 		EffectiveApprovalMode: effApprovalMode,
+		MemoryMode:            memoryMode,
 		ProtectionLevel:       protLevel,
 		RoleHint:              strings.TrimSpace(in.RoleHint),
 		Model:                 strings.TrimSpace(in.Model),

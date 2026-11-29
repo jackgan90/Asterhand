@@ -1099,6 +1099,7 @@
   "web.workers.approval_auto": "Auto-review",
   "web.workers.approval_ask_human": "Ask human",
   "web.workers.approval_strict_deny": "Strict deny",
+  "web.workers.memory_disabled": "Memory off",
   "web.workers.session_auto_badge": "Session auto-approve",
   "web.workers.revoke_session_auto": "Revoke auto-approve",
   "web.workers.input_caller_verifying": "Coordinator verifying (~{seconds}s until human prompt; you can answer now)",

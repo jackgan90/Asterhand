@@ -458,22 +458,6 @@ func TestCodexAdapterMemoryModeArgsAndThreadStart(t *testing.T) {
 	}
 }
 
-func TestClaudeAdapterMemoryModeArgs(t *testing.T) {
-	defArgs := buildClaudeArgs(ThreadOpenSpec{AccessMode: harnesses.AccessReadOnly, MemoryMode: MemoryModeDefault}, "11111111-1111-4111-8111-111111111111", false, "", "")
-	if slices.Contains(defArgs, "--settings") {
-		t.Fatalf("default memory_mode must not pass --settings: %v", defArgs)
-	}
-	disArgs := buildClaudeArgs(ThreadOpenSpec{AccessMode: harnesses.AccessReadOnly, MemoryMode: MemoryModeDisabled}, "11111111-1111-4111-8111-111111111111", false, "", "")
-	if !strings.Contains(strings.Join(disArgs, " "), `--settings {"autoMemoryEnabled":false}`) {
-		t.Fatalf("disabled memory_mode missing --settings autoMemoryEnabled=false: %v", disArgs)
-	}
-	for _, forbid := range []string{"--bare", "--safe-mode", "--restricted", "--no-session-persistence"} {
-		if slices.Contains(disArgs, forbid) {
-			t.Fatalf("disabled memory_mode must not pass %s: %v", forbid, disArgs)
-		}
-	}
-}
-
 func spawnFakeClaudeMemoryProc(spawnArgs, spawnEnvs *[][]string, mu *sync.Mutex) spawnProcessFunc {
 	return func(exe string, args []string, workdir string, env []string) (workerProcess, error) {
 		mu.Lock()
@@ -546,9 +530,7 @@ func TestClaudeAdapterMemoryModeEnvAndRespawn(t *testing.T) {
 		t.Fatalf("expected 3 spawns, got %d", len(spawnArgs))
 	}
 	for _, idx := range []int{0, 1} {
-		if !strings.Contains(strings.Join(spawnArgs[idx], " "), `--settings {"autoMemoryEnabled":false}`) {
-			t.Fatalf("disabled spawn %d missing --settings: %v", idx, spawnArgs[idx])
-		}
+		assertClaudeWorkerSettings(t, spawnArgs[idx], true)
 		if runtime.GOOS == "windows" {
 			assertEnvKeyValue(t, spawnEnvs[idx], "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
 		}
@@ -556,9 +538,7 @@ func TestClaudeAdapterMemoryModeEnvAndRespawn(t *testing.T) {
 	if !slices.Contains(spawnArgs[1], "--resume") {
 		t.Fatalf("expected --resume on model respawn: %v", spawnArgs[1])
 	}
-	if slices.Contains(spawnArgs[2], "--settings") {
-		t.Fatalf("default spawn must not pass --settings: %v", spawnArgs[2])
-	}
+	assertClaudeWorkerSettings(t, spawnArgs[2], false)
 	if runtime.GOOS == "windows" {
 		assertEnvKeyAbsentOrNot(t, spawnEnvs[2], "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
 	}

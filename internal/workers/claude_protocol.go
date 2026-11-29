@@ -21,18 +21,18 @@ func buildClaudeArgs(spec ThreadOpenSpec, sessionID string, resume bool, modelNa
 }
 
 func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume bool, modelName, effort, roleHintFile string) []string {
+	const mcpDenylist = `"deniedMcpServers":[{"serverName":"asterhand"}]`
+	settings := `{` + mcpDenylist + `}`
+	if spec.MemoryMode == MemoryModeDisabled {
+		settings = `{` + mcpDenylist + `,"autoMemoryEnabled":false}`
+	}
 	args := []string{
 		"-p",
 		"--verbose",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--include-partial-messages",
-		"--no-chrome",
-		"--strict-mcp-config",
-		"--mcp-config", `{"mcpServers":{}}`,
-	}
-	if spec.MemoryMode == MemoryModeDisabled {
-		args = append(args, "--settings", `{"autoMemoryEnabled":false}`)
+		"--settings", settings,
 	}
 	if spec.AccessMode == harnesses.AccessWorkspaceWrite {
 		if spec.ApprovalMode == "" || spec.ApprovalMode == ApprovalModeAuto {

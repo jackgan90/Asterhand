@@ -31,7 +31,7 @@
    - 不放在 `workers_send` 单轮覆盖中，确保整个 Worker 生命周期与空闲回收重连保持一致（避免 Claude Code `--system-prompt-snapshot on` 在首轮固化的系统提示词与后续轮次出现策略漂移）。
 3. **三家适配器映射**：
    - **Codex（`codex-cli 0.171.0`）**：`memory_mode == "disabled"` 时在 `codex app-server` 启动参数追加 `-c features.memories=false -c memories.use_memories=false -c memories.generate_memories=false`（覆盖用户 `config.toml` 开启状态且通过 `--strict-config`）；不传 `thread/start.ephemeral=true`（保留 `thread/resume`），不改动 `project_doc_max_bytes`（保留 `AGENTS.md`）。
-   - **Claude Code（`claude 2.1.330`）**：`memory_mode == "disabled"` 时同时注入进程环境变量 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`（经 `sanitizedWorkerEnvWith` 覆盖宿主可能存在的 `=0`）并追加 CLI 参数 `--settings '{"autoMemoryEnabled":false}'`；保留用户认证配置、`CLAUDE.md` 与 `--resume` 会话持久化，不使用 `--bare`、`--safe-mode`、`--restricted` 或 `--no-session-persistence`。
+   - **Claude Code（`claude 2.1.330`）**：`memory_mode == "disabled"` 时同时注入进程环境变量 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`（经 `sanitizedWorkerEnvWith` 覆盖宿主可能存在的 `=0`）并在 Worker 的内联 `--settings` 对象中加入 `autoMemoryEnabled: false`；保留用户认证配置、`CLAUDE.md` 与 `--resume` 会话持久化，不使用 `--bare`、`--safe-mode`、`--restricted` 或 `--no-session-persistence`。
    - **DeepSeek Harness（`dsh 0.2.2-rc.5` ACP v1）**：本机无跨会话自动记忆插件（`@deepseek-ai/dsh-agent-instructions` 仅读取静态 `AGENTS.md`/`CLAUDE.md`）；收到 `memory_mode: "disabled"` 时直接合法接纳并按原协议无副作用执行（no-op），便于调用方使用统一审查模板。
 4. **自动化契约、视图预算与 Web 观测**：
    - `workers_create` 公开入参新增可选 `memory_mode`（`enum:"default,disabled"`），写入 `Outcome.Summary` 与 `OperationLookup` 恢复摘要；`minimalWorkerSummary` 超限兜底保留 `memory_mode`；

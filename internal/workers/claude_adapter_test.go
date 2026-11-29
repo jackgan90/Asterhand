@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -65,22 +66,40 @@ func writeJSONLine(w io.Writer, v any) {
 	_, _ = w.Write(b)
 }
 
+func assertClaudeWorkerSettings(t *testing.T, args []string, memoryDisabled bool) {
+	t.Helper()
+	for _, flag := range []string{"--strict-mcp-config", "--mcp-config", "--chrome", "--no-chrome", "--bare", "--safe-mode", "--restricted", "--no-session-persistence"} {
+		if slices.Contains(args, flag) {
+			t.Fatalf("unexpected worker flag %s", flag)
+		}
+	}
+	i := slices.Index(args, "--settings")
+	if i < 0 || i+1 >= len(args) || slices.Contains(args[i+1:], "--settings") {
+		t.Fatalf("expected one inline --settings value in %v", args)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(args[i+1]), &got); err != nil {
+		t.Fatalf("invalid worker settings: %v", err)
+	}
+	want := map[string]any{"deniedMcpServers": []any{map[string]any{"serverName": "asterhand"}}}
+	if memoryDisabled {
+		want["autoMemoryEnabled"] = false
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("worker settings = %v, want %v", got, want)
+	}
+}
+
 func TestClaudeAdapterBuildArgsAndAntiRecursion(t *testing.T) {
 	ro := buildClaudeArgs(ThreadOpenSpec{
 		AccessMode: harnesses.AccessReadOnly,
 		RoleHint:   "Be concise",
 	}, "11111111-1111-4111-8111-111111111111", false, "claude-sonnet", "low")
 
-	if !slices.Contains(ro, "--strict-mcp-config") {
-		t.Fatalf("expected --strict-mcp-config in %v", ro)
-	}
-	if slices.Contains(ro, "--restricted") {
-		t.Fatalf("must not pass --restricted (breaks user auth settings): %v", ro)
-	}
+	assertClaudeWorkerSettings(t, ro, false)
 	joined := strings.Join(ro, " ")
 	for _, want := range []string{
 		"--include-partial-messages",
-		`--mcp-config {"mcpServers":{}}`,
 		"--tools Read,Glob,Grep,AskUserQuestion",
 		"--allowed-tools Read,Glob,Grep",
 		"--permission-mode default",
@@ -99,6 +118,7 @@ func TestClaudeAdapterBuildArgsAndAntiRecursion(t *testing.T) {
 		AccessMode: harnesses.AccessWorkspaceWrite,
 	}, "22222222-2222-4222-8222-222222222222", true, "", "")
 	joinedAuto := strings.Join(wwAuto, " ")
+	assertClaudeWorkerSettings(t, wwAuto, false)
 	for _, want := range []string{
 		"--include-partial-messages",
 		"--tools Read,Glob,Grep,Edit,Write,Bash,AskUserQuestion",

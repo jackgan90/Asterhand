@@ -42,7 +42,7 @@
   - 该 `Principal` 的有效工具集与权限策略在 **`tools/list`、单次 `Dispatch`、`batches.submit` 逐项子调用、`operations.get` 收据作用域以及 `Client.Call` 中的本地特殊操作（如 `node.start`）** 上强制一致生效；
   - 既有的无 `--caller` 兼容 CLI/MCP 入口明确界定为“本机当前用户显式全量自动化入口”，不与受管 Harness 的三开关策略混用。
 - **受管 Worker B 的双层防递归隔离**：
-  - **第一层（启动侧隔离）**：Asterhand 启动 Worker B 子进程时，通过该 Harness 的原生参数/隔离配置显式禁用 `asterhand` MCP（如 Codex 传入 `-c mcp_servers.asterhand.enabled=false`；Claude Code 通过受控 MCP 配置排除 `asterhand`；DeepSeek Harness 通过 profile/patch 排除），且不向 B 注入任何 Asterhand 自动化登录凭证；
+  - **第一层（启动侧隔离）**：Asterhand 启动 Worker B 子进程时，通过该 Harness 的原生参数/隔离配置显式禁用 `asterhand` MCP（如 Codex 传入 `-c mcp_servers.asterhand.enabled=false`；Claude Code 通过进程级 `deniedMcpServers` 排除注册名 `asterhand`；DeepSeek Harness 通过 profile/patch 排除），且不向 B 注入任何 Asterhand 自动化登录凭证；
   - **第二层（服务端兜底）**：受管上下文附加 `max_delegation_depth = 1` 门禁，禁止 B 再次调用 `workers.*` 写操作或访问 `general` 通用自动化工具集。
 - **人工独占边界**：外部 MCP 注册/反注册、三开关、路径覆盖、授权委派工作区与最高访问档位配置，以及 Milestone 4 的高危权限审批，全部保留为人类专用入口（`AUTO-19`、`AUTO-20`），严禁暴露给发起方 A 的模型自动修改或代批。
 
@@ -204,7 +204,7 @@
 
 ### Milestone 3：补齐 Claude Code & DeepSeek Harness 适配器 + Worker 角色模板
 - **第 1—2 步（已完成实现、工程验证及本机三路长程用户验收）**：
-  - 按同一 `HarnessAdapter` 契约接入 `ClaudeAdapter`（`claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages --strict-mcp-config`，不传 `--restricted` 保留用户登录态，预绑定 `--session-id` + 发过首轮后统一走 `--resume`，`stream_event` 心跳 + `content_block_start`/`tool_result` 实时刷新 `progress`，`workspace_write` 经 `--allowed-tools` 放行常用工作区检查/测试命令，Windows 诚实声明 `harness_tool_restricted`）与 `DeepSeekAdapter`（`dsh --profile acp` 标准 Agent Client Protocol v1 stdio JSON-RPC，`DSH_PERMISSION_MODE` + `mcpServers: []` 防递归，实时匹配 `configOptions`、工具前旁白冲刷为 `commentary`、非零 `pwsh` 退出码标为 `(exit N)`、Windows 只读 DACL 预检预警 `warnings`）；
+  - 按同一 `HarnessAdapter` 契约接入 `ClaudeAdapter`（`claude -p --verbose --input-format stream-json --output-format stream-json --include-partial-messages`，不传 `--restricted` 保留用户登录态，预绑定 `--session-id` + 发过首轮后统一走 `--resume`，`stream_event` 心跳 + `content_block_start`/`tool_result` 实时刷新 `progress`，`workspace_write` 经 `--allowed-tools` 放行常用工作区检查/测试命令，Windows 诚实声明 `harness_tool_restricted`）与 `DeepSeekAdapter`（`dsh --profile acp` 标准 Agent Client Protocol v1 stdio JSON-RPC，`DSH_PERMISSION_MODE` + `mcpServers: []` 防递归，实时匹配 `configOptions`、工具前旁白冲刷为 `commentary`、非零 `pwsh` 退出码标为 `(exit N)`、Windows 只读 DACL 预检预警 `warnings`）；
   - 共享层长程编排加固：`workers_wait_any` 多轮次批量监听、`workers_send` 可选 `wall_clock_seconds`（30..3600s，默认 1800s，静默默认 600s）、`workers_logs(tail=true)` 尾部查询、`worktree_busy` 写锁冲突码与占锁主体提示、`caller_credential_active` + `has_native_file_tools` / `reasoning_efforts` 能力画像、`workers_wait` 实时流式遥测与非成功终态 `after_vcs.changed_files` 提示、`Kill()` 同步等进程退出、异常终态淘汰脏常驻进程与前置启动失败不误锁 `reconciliation_required`；
   - `internal/harnesses` 开启 `claude-code` 与 `deepseek-harness` 的 `worker_managed = true`（`deepseek-harness` 因桌面版无独立 MCP CLI 继续诚实保持 `caller_managed = false`），同步中文化 Web 界面（「编程智能体 / 协作者 / 编程协作者」）。
 ### Milestone 4（前置实施，拆为 M4.1 + M4.2）：审批模式分档、人机审批桥、业务提问流转、交互浮窗与 Git Worktree 隔离

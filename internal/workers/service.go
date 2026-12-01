@@ -55,13 +55,26 @@ type runningTurn struct {
 	workspaceID     string
 	workspaceRoot   string
 	worktreeKey     string
-	harnessID       string
-	accessMode      string
-	nativeTurnID    string
+	harnessID           string
+	accessMode          string
+	callerID               string
+	callerEpoch            uint64
+	targetWorkerEpoch      uint64
+	targetDisableEpoch     uint64
+	targetWriteEpoch       uint64
+	contextSnapshotID      string
+	contextDispatched      bool
+	contextAccepted        bool
+	contextAcceptPersisted bool
+	contextAttemptEpoch    int
+	contextCandidateSID    string
+	contextDeliveredAt     time.Time
+	nativeTurnID        string
 	handle          *ThreadHandle
-	revoked         bool
-	revokeReason    string
-	cancelled       bool
+	revoked          bool
+	revokeReason     string
+	cancelled        bool
+	enteredReconcile bool
 	turnCtx         context.Context
 	turnCancel      context.CancelFunc
 	cancelCh        chan struct{}
@@ -115,10 +128,12 @@ type worktreeLock struct {
 }
 
 type residentProc struct {
-	workerID   string
-	harnessID  string
-	handle     ThreadHandle
-	lastUsedAt time.Time
+	workerID    string
+	harnessID   string
+	executable  string
+	policyEpoch uint64
+	handle      ThreadHandle
+	lastUsedAt  time.Time
 }
 
 type Service struct {
@@ -136,6 +151,7 @@ type Service struct {
 	workerTurn               map[string]string               // workerID -> active turnID
 	writeLocks               map[string]worktreeLock         // turnID -> held write lock
 	pendingReconcile         map[string]pendingReconcileInfo // turnID -> unpersisted reconciliation
+	pendingLateAcks          map[string]pendingLateAckInfo   // turnID -> unpersisted late Codex ACK
 	residents                map[string]*residentProc
 	nextResidentID           uint64
 	waiters                  map[string][]chan struct{} // turnID -> notification chans
@@ -146,6 +162,10 @@ type Service struct {
 	beforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) ([]string, error)
 	probeCtx                 context.Context
 	probeCancel              context.CancelFunc
+	extractCtx               context.Context
+	extractCancel            context.CancelFunc
+	ctxExtractSlots          chan struct{}
+	reconcileProbeSlots      chan struct{}
 	modelCache               map[modelCacheKey]*modelCacheEntry
 	modelFlights             map[modelFlightKey]*modelProbeFlight
 	activeProbes             map[uint64]*activeModelProbe
@@ -172,6 +192,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		am[a.HarnessID()] = a
 	}
 	probeCtx, probeCancel := context.WithCancel(context.Background())
+	extractCtx, extractCancel := context.WithCancel(context.Background())
 	s := &Service{
 		home:                     home,
 		store:                    st,
@@ -183,6 +204,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		workerTurn:               map[string]string{},
 		writeLocks:               map[string]worktreeLock{},
 		pendingReconcile:         map[string]pendingReconcileInfo{},
+		pendingLateAcks:          map[string]pendingLateAckInfo{},
 		residents:                map[string]*residentProc{},
 		waiters:                  map[string][]chan struct{}{},
 		turnCommentaries:         map[string][]CommentaryEntry{},
@@ -190,6 +212,10 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		beforePruneTerminalTurns: hooks.BeforePruneTerminalTurns,
 		probeCtx:                 probeCtx,
 		probeCancel:              probeCancel,
+		extractCtx:               extractCtx,
+		extractCancel:            extractCancel,
+		ctxExtractSlots:          make(chan struct{}, maxGlobalContextExtracts),
+		reconcileProbeSlots:      make(chan struct{}, maxGlobalContextExtracts),
 		modelCache:               map[modelCacheKey]*modelCacheEntry{},
 		modelFlights:             map[modelFlightKey]*modelProbeFlight{},
 		activeProbes:             map[uint64]*activeModelProbe{},
@@ -204,6 +230,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 	if hs != nil {
 		hs.OnRevokeWorker = s.RevokeWorkerHarness
 		hs.OnRevokeWorkerWrite = s.RevokeWorkerWriteHarness
+		hs.OnRevokeCaller = s.RevokeCaller
 	}
 	s.wg.Add(1)
 	go s.idleReaperLoop()
@@ -304,95 +331,75 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 		return Worker{}, err
 	}
 	wtKey, _ := harnesses.WorktreeKey(canonRoot)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopping || s.closed {
-		return Worker{}, automation.Fail("unavailable", "Node is stopping")
-	}
-	opKey := dedupKey(in.OperationKey, in.OperationID)
-	if opKey != "" {
-		if existing, err := s.store.WorkerByOperationID(opKey); err == nil {
-			return existing, nil
-		}
-	}
-	if alias != "" {
-		if _, err := s.store.FindActiveWorkerByAlias(ws.ID, alias); err == nil {
-			return Worker{}, automation.Fail("conflict", "An active worker with this alias already exists in this workspace")
-		}
-	}
-	now := s.now().UTC()
-	w := Worker{
-		ID:                    "wkr_" + model.ID()[:16],
-		WorkspaceID:           ws.ID,
-		WorkspaceRoot:         canonRoot,
-		WorktreeKey:           wtKey,
-		Alias:                 alias,
-		HarnessID:             in.HarnessID,
-		AccessMode:            in.AccessMode,
-		ApprovalMode:          reqApprovalMode,
-		EffectiveApprovalMode: effApprovalMode,
-		MemoryMode:            memoryMode,
-		ProtectionLevel:       protLevel,
-		RoleHint:              strings.TrimSpace(in.RoleHint),
-		Model:                 strings.TrimSpace(in.Model),
-		ReasoningEffort:       effort,
-		State:                 WorkerIdle,
-		SessionEpoch:          1,
-		OperationID:           in.OperationID,
-		OperationKey:          opKey,
-		ActorID:               in.ActorID,
-		CreatedAt:             now,
-		UpdatedAt:             now,
-	}
-	if err := s.store.SaveWorker(w); err != nil {
-		return Worker{}, err
-	}
-	if w.HarnessID == harnesses.HarnessDeepSeek {
-		w.Warnings = checkDeepSeekWorkspaceACL(w.WorkspaceRoot)
-	}
-	return w, nil
+	return s.createWorkerWithOptionalContext(ctx, in, caps, ws.ID, canonRoot, wtKey, alias, reqApprovalMode, effApprovalMode, memoryMode, protLevel, effort)
 }
 
-func (s *Service) validateSendLocked(in SendInput) (Worker, string, []string, error) {
+type sendPolicySample struct {
+	manualPath   string
+	workerEpoch  uint64
+	disableEpoch uint64
+	writeEpoch   uint64
+}
+
+func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySample, []string, error) {
 	w, err := s.store.GetWorker(in.WorkerID)
 	if errors.Is(err, ErrNotFound) {
-		return Worker{}, "", nil, automation.Fail("not_found", "Worker not found")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("not_found", "Worker not found")
 	}
 	if err != nil {
-		return Worker{}, "", nil, err
+		return Worker{}, "", sendPolicySample{}, nil, err
 	}
 	if in.ExpectedWorkspaceID != "" && w.WorkspaceID != in.ExpectedWorkspaceID {
-		return Worker{}, "", nil, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	if w.State == WorkerClosed {
-		return Worker{}, "", nil, automation.Fail("conflict", "Worker is closed")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("conflict", "Worker is closed")
 	}
 	if w.State == WorkerReconcile || s.hasPendingOrRetainedForWorkerLocked(w.ID) {
-		return Worker{}, "", nil, automation.Fail("reconciliation_required", "Worker has an unresolved turn requiring reconciliation")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("reconciliation_required", "Worker has an unresolved turn requiring reconciliation")
 	}
 	if _, busy := s.workerTurn[w.ID]; busy {
-		return Worker{}, "", nil, automation.Fail("worker_busy", "Worker already has an active turn")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worker_busy", "Worker already has an active turn")
 	}
 	if len(s.activeTurns) >= s.budgets.MaxActiveTurns {
-		return Worker{}, "", nil, automation.Fail("worker_capacity", "Node active worker turn capacity reached")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worker_capacity", "Node active worker turn capacity reached")
 	}
-	exe, err := s.harnesses.IsWorkerAccessEnabled(w.HarnessID, w.AccessMode)
-	if err != nil {
-		return Worker{}, "", nil, err
+	var sample sendPolicySample
+	var exe string
+	if s.harnesses != nil {
+		if err := s.harnesses.WithCollabPolicyAdmit(in.CallerID, w.HarnessID, func(snap harnesses.CollabPolicySnapshot) error {
+			if !snap.WorkerEnabled {
+				return automation.Fail("forbidden", "Target harness worker authorization is disabled")
+			}
+			if w.AccessMode == harnesses.AccessWorkspaceWrite && !snap.AllowWorkspaceWrite {
+				return automation.Fail("forbidden", "Workspace write mode is not enabled for this harness")
+			}
+			sample = sendPolicySample{
+				manualPath:   snap.WorkerManualPath,
+				workerEpoch:  snap.WorkerEpoch,
+				disableEpoch: snap.WorkerDisableEpoch,
+				writeEpoch:   snap.WorkerWriteEpoch,
+			}
+			return nil
+		}); err != nil {
+			return Worker{}, "", sendPolicySample{}, nil, err
+		}
+		if resolved, found := s.harnesses.ResolveWorkerExecutable(w.HarnessID, sample.manualPath); found {
+			exe = resolved
+		}
 	}
 	ws, _, err := s.harnesses.ResolveWorkspace(w.WorkspaceRoot, w.AccessMode)
 	if err != nil {
-		return Worker{}, "", nil, err
+		return Worker{}, "", sendPolicySample{}, nil, err
 	}
 	if ws.ID != w.WorkspaceID {
-		return Worker{}, "", nil, automation.Fail("forbidden", "Worker workspace authorization changed")
+		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("forbidden", "Worker workspace authorization changed")
 	}
 	resolvedArtifacts := make([]string, 0, len(in.ArtifactPaths))
 	for _, ap := range in.ArtifactPaths {
 		canonAP, err := harnesses.CheckArtifactPath(ws, ap)
 		if err != nil {
-			return Worker{}, "", nil, err
+			return Worker{}, "", sendPolicySample{}, nil, err
 		}
 		resolvedArtifacts = append(resolvedArtifacts, canonAP)
 	}
@@ -417,10 +424,10 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, []string, er
 			} else {
 				msg = "Workspace worktree already has an active write turn (" + lk.turnID + "); serialize workspace_write turns on the same worktree"
 			}
-			return Worker{}, "", nil, automation.Fail("worktree_busy", msg)
+			return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worktree_busy", msg)
 		}
 	}
-	return w, exe, resolvedArtifacts, nil
+	return w, exe, sample, resolvedArtifacts, nil
 }
 
 func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
@@ -437,6 +444,9 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	if in.WallClockSeconds != 0 && (in.WallClockSeconds < MinWallClockSeconds || in.WallClockSeconds > MaxWallClockSeconds) {
 		return Turn{}, automation.Fail("invalid_parameters", "wall_clock_seconds must be between 30 and 3600")
 	}
+	if err := s.flushPendingLateAcksForWorker(in.WorkerID); err != nil {
+		return Turn{}, err
+	}
 
 	s.mu.Lock()
 	if s.stopping || s.closed {
@@ -450,7 +460,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 			return existing, nil
 		}
 	}
-	w, exe, resolvedArtifacts, err := s.validateSendLocked(in)
+	w, exe, policySample, resolvedArtifacts, err := s.validateSendLocked(in)
 	if err != nil {
 		s.mu.Unlock()
 		return Turn{}, err
@@ -465,6 +475,12 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	}
 
 	now := s.now().UTC()
+	prompt := composePrompt(in.Prompt, resolvedArtifacts, strings.TrimSpace(in.GitRef), strings.TrimSpace(in.DiffBase), in.OutputContract)
+	hasPendingSnap, contextNotice, err := s.validatePendingSendLocked(in, w, effectiveModel, turnEffort, prompt, now)
+	if err != nil {
+		s.mu.Unlock()
+		return Turn{}, err
+	}
 	turnSeq, err := s.store.NextTurnSeq(w.ID, w.LastTurnSeq)
 	if err != nil {
 		s.mu.Unlock()
@@ -492,6 +508,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 		State:               TurnPrepared,
 		GitRef:              strings.TrimSpace(in.GitRef),
 		DiffBase:            strings.TrimSpace(in.DiffBase),
+		ContextNotice:       contextNotice,
 		StartedAt:           now,
 		UpdatedAt:           now,
 	}
@@ -503,7 +520,30 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	w.ActiveTurnID = t.ID
 	w.LastTurnSeq = turnSeq
 	w.UpdatedAt = now
-	if _, err := s.store.SaveNewTurn(t, &w, in.Prompt, now); err != nil {
+	targetWorkerEpoch := policySample.workerEpoch
+	targetDisableEpoch := policySample.disableEpoch
+	targetWriteEpoch := policySample.writeEpoch
+	saveTurnFn := func() error {
+		_, _, sErr := s.store.SaveNewTurnWithSnapshotCheck(t, &w, in.Prompt, now)
+		return sErr
+	}
+	if s.harnesses != nil {
+		err = s.harnesses.WithCollabPolicyAdmit(in.CallerID, w.HarnessID, func(snap harnesses.CollabPolicySnapshot) error {
+			if err := validateCollabPolicySnapshot(snap, in.CallerID, in.CollabCallerEpoch, w.AccessMode, policySample.workerEpoch, policySample.writeEpoch, hasPendingSnap); err != nil {
+				return err
+			}
+			if snap.WorkerManualPath != policySample.manualPath {
+				return automation.Fail("authorization_revoked", "Target worker harness executable path changed during admission")
+			}
+			targetWorkerEpoch = snap.WorkerEpoch
+			targetDisableEpoch = snap.WorkerDisableEpoch
+			targetWriteEpoch = snap.WorkerWriteEpoch
+			return saveTurnFn()
+		})
+	} else {
+		err = saveTurnFn()
+	}
+	if err != nil {
 		s.mu.Unlock()
 		return Turn{}, err
 	}
@@ -511,22 +551,27 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	forceKillCtx, forceKillCancel := context.WithCancel(context.Background())
 	rt := &runningTurn{
-		turnID:          t.ID,
-		workerID:        w.ID,
-		workspaceID:     w.WorkspaceID,
-		workspaceRoot:   w.WorkspaceRoot,
-		worktreeKey:     w.WorktreeKey,
-		harnessID:       w.HarnessID,
-		accessMode:      w.AccessMode,
-		turnCtx:         turnCtx,
-		turnCancel:      turnCancel,
-		cancelCh:        make(chan struct{}),
-		forceKillCtx:    forceKillCtx,
-		forceKillCancel: forceKillCancel,
-		forceKillCh:     make(chan struct{}),
-		wallClock:       time.Duration(in.WallClockSeconds) * time.Second,
-		lastEventAt:     now,
-		doneCh:          make(chan struct{}),
+		turnID:             t.ID,
+		workerID:           w.ID,
+		workspaceID:        w.WorkspaceID,
+		workspaceRoot:      w.WorkspaceRoot,
+		worktreeKey:        w.WorktreeKey,
+		harnessID:          w.HarnessID,
+		accessMode:         w.AccessMode,
+		callerID:           in.CallerID,
+		callerEpoch:        in.CollabCallerEpoch,
+		targetWorkerEpoch:  targetWorkerEpoch,
+		targetDisableEpoch: targetDisableEpoch,
+		targetWriteEpoch:   targetWriteEpoch,
+		turnCtx:           turnCtx,
+		turnCancel:        turnCancel,
+		cancelCh:          make(chan struct{}),
+		forceKillCtx:      forceKillCtx,
+		forceKillCancel:   forceKillCancel,
+		forceKillCh:       make(chan struct{}),
+		wallClock:         time.Duration(in.WallClockSeconds) * time.Second,
+		lastEventAt:       now,
+		doneCh:            make(chan struct{}),
 	}
 	s.activeTurns[t.ID] = rt
 	s.workerTurn[w.ID] = t.ID
@@ -541,7 +586,6 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	prompt := composePrompt(in.Prompt, resolvedArtifacts, t.GitRef, t.DiffBase, in.OutputContract)
 	go s.runTurn(rt, w, t, exe, prompt)
 	return t, nil
 }
@@ -687,6 +731,7 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	if w.State == WorkerClosed {
+		s.hydrateWorkerSnapshot(&w)
 		s.mu.Unlock()
 		return w, nil
 	}
@@ -702,10 +747,12 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 	w.ActiveTurnID = ""
 	w.UpdatedAt = now
 	w.ClosedAt = &now
-	if err := s.store.SaveWorker(w); err != nil {
+	snapView, err := s.store.CloseWorkerWithSnapshotExpire(w, now)
+	if err != nil {
 		s.mu.Unlock()
 		return Worker{}, err
 	}
+	w.ContextSnapshot = snapView
 	if rp, ok := s.residents[w.ID]; ok {
 		detached = rp
 		delete(s.residents, w.ID)

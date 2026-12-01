@@ -20,15 +20,15 @@ func (e *ExitError) Error() string { return fmt.Sprintf("automation exited with 
 
 func ErrorExit(code string) int {
 	switch code {
-	case "invalid_parameters", "invalid_operation_id", "invalid_cursor", "version_mismatch":
+	case "invalid_parameters", "invalid_operation_id", "invalid_cursor", "version_mismatch", "prompt_too_large":
 		return 2
 	case "forbidden", "authorization_required", "toolset_disabled":
 		return 3
-	case "conflict", "operation_conflict", "name_conflict", "lease_revoked", "lease_expired", "worker_busy", "worktree_busy", "workspace_mismatch":
+	case "conflict", "operation_conflict", "name_conflict", "lease_revoked", "lease_expired", "worker_busy", "worktree_busy", "workspace_mismatch", "context_workspace_mismatch", "context_snapshot_expired":
 		return 4
 	case "result_unknown", "submission_pending", "reconciliation_required":
 		return 5
-	case "capacity", "operation_capacity", "busy", "worker_capacity":
+	case "capacity", "operation_capacity", "busy", "worker_capacity", "storage_full":
 		return 6
 	case "node_unavailable", "instance_changed":
 		return 7
@@ -140,7 +140,13 @@ func RunCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return cliError(stdout, PublicError(err))
 	}
 	defer client.Close()
-	response, err := client.Call(ctx, name, *id, data)
+	callCtx := ctx
+	if name == "workers_create" && *caller != "" {
+		if hint := cliSourceHint(*caller, data, os.Getenv); hint != nil {
+			callCtx = WithSourceHint(callCtx, hint)
+		}
+	}
+	response, err := client.Call(callCtx, name, *id, data)
 	if err != nil {
 		response = Response{Version: APIVersion, Node: client.Profile.Node, ID: *id, Error: PublicError(err)}
 	}

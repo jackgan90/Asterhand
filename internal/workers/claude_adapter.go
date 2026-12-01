@@ -110,6 +110,9 @@ type claudeControlReply struct {
 
 type claudeActiveTurn struct {
 	turnID        string
+	attemptTurnID string
+	sessionID     string
+	acceptedSent  bool
 	items         []NativeItem
 	onEvent       func(AdapterEvent)
 	onInteraction InteractionHandler
@@ -293,6 +296,8 @@ func (a *ClaudeAdapter) StartTurn(ctx context.Context, handle ThreadHandle, spec
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	active := &claudeActiveTurn{
 		turnID:        turnID,
+		attemptTurnID: firstNonEmpty(spec.AttemptTurnID, turnID),
+		sessionID:     sess.sessionID,
 		onEvent:       onEvent,
 		onInteraction: spec.OnInteraction,
 		turnCtx:       turnCtx,
@@ -315,7 +320,7 @@ func (a *ClaudeAdapter) StartTurn(ctx context.Context, handle ThreadHandle, spec
 			"content": spec.Prompt,
 		},
 	}
-	if err := sess.writeJSONCtx(ctx, payload); err != nil {
+	if err := sess.writeJSONCtxWithGuard(ctx, payload, spec.MaxWireFrameBytes, spec.BeforeWriteFrame); err != nil {
 		sess.mu.Lock()
 		if sess.active == active {
 			sess.active = nil
@@ -413,11 +418,18 @@ func (s *claudeSession) writeJSON(v any) error {
 }
 
 func (s *claudeSession) writeJSONCtx(ctx context.Context, v any) error {
+	return s.writeJSONCtxWithGuard(ctx, v, 0, nil)
+}
+
+func (s *claudeSession) writeJSONCtxWithGuard(ctx context.Context, v any, maxWireBytes int, beforeWrite func() error) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 	}
 	b = append(b, '\n')
+	if maxWireBytes > 0 && len(b) > maxWireBytes {
+		return fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(b), maxWireBytes)
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
@@ -435,6 +447,11 @@ func (s *claudeSession) writeJSONCtx(ctx context.Context, v any) error {
 	// Final arbitration point after all locking and marshaling, immediately before Write.
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+		}
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
 			return fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
@@ -492,7 +509,7 @@ func (s *claudeSession) readLoop(proc workerProcess) {
 		if line == "" {
 			continue
 		}
-		s.handleLine(line)
+		s.handleLine(proc, line)
 	}
 	err := scanner.Err()
 	if err == nil {
@@ -543,7 +560,15 @@ func (s *claudeSession) onProcessExit(proc workerProcess, readErr error) {
 	}
 }
 
-func (s *claudeSession) handleLine(line string) {
+func (s *claudeSession) handleLine(proc workerProcess, line string) {
+	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
+	expectedSID := s.sessionID
+	s.mu.Unlock()
+
 	var env struct {
 		Type           string          `json:"type"`
 		Subtype        string          `json:"subtype"`
@@ -551,7 +576,7 @@ func (s *claudeSession) handleLine(line string) {
 		SessionID      string          `json:"session_id"`
 		Model          string          `json:"model"`
 		PermissionMode string          `json:"permissionMode"`
-		IsError        bool            `json:"is_error"`
+		IsError        *bool           `json:"is_error"`
 		Result         string          `json:"result"`
 		Errors         []string        `json:"errors"`
 		Request        json.RawMessage `json:"request"`
@@ -561,12 +586,21 @@ func (s *claudeSession) handleLine(line string) {
 	if err := json.Unmarshal([]byte(line), &env); err != nil {
 		return
 	}
+	envSID := strings.TrimSpace(env.SessionID)
+	expectedSID = strings.TrimSpace(expectedSID)
+	// Positive session identity proof required for native turn_accepted evidence.
+	sessionMatch := expectedSID != "" && envSID != "" && envSID == expectedSID
+	// Explicit wrong session_id must never mutate or terminate the active turn.
+	sessionMismatch := expectedSID != "" && envSID != "" && envSID != expectedSID
 	switch env.Type {
 	case "control_response":
 		s.handleControlResponse(env.Response)
 	case "control_request":
 		s.handleControlRequest(env.RequestID, env.Request)
 	case "system":
+		if sessionMismatch {
+			return
+		}
 		if env.Subtype == "init" {
 			summary := "Claude session initialized"
 			if env.Model != "" {
@@ -578,18 +612,35 @@ func (s *claudeSession) handleLine(line string) {
 			}
 		}
 	case "stream_event":
+		if sessionMismatch {
+			return
+		}
+		if sessionMatch && isClaudeMessageStart(line) {
+			s.emitAcceptedForProc(proc)
+		}
 		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
 		if prog := summarizeClaudeStreamStart(line); prog != "" {
 			s.emit(AdapterEvent{Kind: "progress", Summary: prog})
 		}
 	case "assistant":
-		s.handleAssistant(env.Message)
+		if sessionMismatch {
+			return
+		}
+		s.handleAssistant(proc, env.Message, sessionMatch)
 	case "user":
+		if sessionMismatch {
+			return
+		}
 		if claudeMessageHasToolResult(env.Message) {
 			s.emit(AdapterEvent{Kind: "progress", Summary: "Tool completed; waiting for model..."})
 		}
 	case "result":
-		s.handleResult(env.Subtype, env.IsError, env.Result, env.Errors)
+		if sessionMismatch {
+			return
+		}
+		isErr := env.IsError != nil && *env.IsError
+		explicitNotErr := env.IsError != nil && !*env.IsError
+		s.handleResult(proc, env.Subtype, isErr, explicitNotErr, env.Result, env.Errors, sessionMatch)
 	}
 }
 
@@ -735,19 +786,40 @@ func (s *claudeSession) handleControlRequest(reqID string, raw json.RawMessage) 
 	}()
 }
 
-func (s *claudeSession) handleAssistant(raw json.RawMessage) {
+func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage, sessionMatch bool) {
 	var msg struct {
 		ID      string `json:"id"`
 		Content []struct {
-			Type  string          `json:"type"`
-			ID    string          `json:"id"`
-			Name  string          `json:"name"`
-			Text  string          `json:"text"`
-			Input json.RawMessage `json:"input"`
+			Type     string          `json:"type"`
+			ID       string          `json:"id"`
+			Name     string          `json:"name"`
+			Text     string          `json:"text"`
+			Thinking string          `json:"thinking"`
+			Input    json.RawMessage `json:"input"`
 		} `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return
+	}
+	hasBusinessPayload := false
+	for _, b := range msg.Content {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) != "" {
+				hasBusinessPayload = true
+			}
+		case "thinking":
+			if strings.TrimSpace(b.Thinking) != "" || strings.TrimSpace(b.Text) != "" {
+				hasBusinessPayload = true
+			}
+		case "tool_use":
+			if strings.TrimSpace(b.Name) != "" && strings.TrimSpace(b.ID) != "" {
+				hasBusinessPayload = true
+			}
+		}
+	}
+	if sessionMatch && hasBusinessPayload {
+		s.emitAcceptedForProc(proc)
 	}
 	for _, b := range msg.Content {
 		switch b.Type {
@@ -768,7 +840,7 @@ func (s *claudeSession) handleAssistant(raw json.RawMessage) {
 				Text:   txt,
 			}
 			s.mu.Lock()
-			if s.active != nil {
+			if s.proc == proc && s.active != nil {
 				s.active.items = append(s.active.items, item)
 			}
 			s.mu.Unlock()
@@ -777,8 +849,12 @@ func (s *claudeSession) handleAssistant(raw json.RawMessage) {
 	}
 }
 
-func (s *claudeSession) handleResult(subtype string, isError bool, resultText string, errList []string) {
+func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError, explicitNotError bool, resultText string, errList []string, sessionMatch bool) {
 	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
 	active := s.active
 	s.active = nil
 	stderrText := ""
@@ -788,6 +864,9 @@ func (s *claudeSession) handleResult(subtype string, isError bool, resultText st
 	s.mu.Unlock()
 	if active == nil {
 		return
+	}
+	if sessionMatch && explicitNotError && !isError {
+		s.emitAcceptedFor(active)
 	}
 
 	if active.blockedCode != "" {
@@ -851,4 +930,35 @@ func (s *claudeSession) emit(ev AdapterEvent) {
 	if active != nil && active.onEvent != nil {
 		active.onEvent(ev)
 	}
+}
+
+func (s *claudeSession) emitAcceptedForProc(proc workerProcess) {
+	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
+	active := s.active
+	s.mu.Unlock()
+	s.emitAcceptedFor(active)
+}
+
+func (s *claudeSession) emitAcceptedFor(active *claudeActiveTurn) {
+	if active == nil {
+		return
+	}
+	s.mu.Lock()
+	if active.acceptedSent || active.onEvent == nil {
+		s.mu.Unlock()
+		return
+	}
+	active.acceptedSent = true
+	ev := AdapterEvent{
+		Kind:            "turn_accepted",
+		NativeSessionID: active.sessionID,
+		AttemptTurnID:   active.attemptTurnID,
+	}
+	fn := active.onEvent
+	s.mu.Unlock()
+	fn(ev)
 }

@@ -57,7 +57,7 @@ func (s *Service) runTurn(rt *runningTurn, w Worker, t Turn, exe, prompt string)
 		return
 	}
 
-	handle, err := s.acquireHandle(rt.turnCtx, adapter, w, exe, t.ID, false)
+	handle, err := s.acquireHandle(rt.turnCtx, adapter, w, exe, t.ID, false, rt.targetWorkerEpoch)
 	if err != nil {
 		if cancelled, revoked, reason := s.checkCancelOrRevoked(rt); cancelled {
 			if revoked {
@@ -78,19 +78,17 @@ func (s *Service) runTurn(rt *runningTurn, w Worker, t Turn, exe, prompt string)
 	rt.handle = &handle
 	s.mu.Unlock()
 
-	now := s.now().UTC()
-	if workerChanged, sessionBound := applyOpenedHandle(&w, &t, handle, now); workerChanged {
-		s.updateWorkerState(w.ID, func(cur *Worker) { applyOpenedHandle(cur, nil, handle, now) })
-		if sessionBound {
-			s.updateTurnState(t.ID, func(cur *Turn) {
-				cur.NativeSessionID = handle.NativeSessionID
-				cur.UpdatedAt = now
-			})
-		}
+	sendPrompt, isContextAttempt, handled := s.prepareContextDeliveryForTurn(rt, &w, &t, adapter, handle, prompt)
+	if handled {
+		return
 	}
 
 	// Re-check Window 1 immediately before issuing native turn/start.
 	if cancelled, revoked, reason := s.checkCancelOrRevoked(rt); cancelled {
+		if isContextAttempt {
+			s.finalizePreStartContextCancel(rt, &w, &t, adapter, handle, revoked, reason)
+			return
+		}
 		if revoked {
 			s.finalizeRevoked(rt, &w, &t, reason, "")
 		} else {
@@ -99,7 +97,7 @@ func (s *Service) runTurn(rt *runningTurn, w Worker, t Turn, exe, prompt string)
 		return
 	}
 
-	sr, ok := s.awaitTurnStart(rt, &w, &t, adapter, handle, prompt)
+	sr, ok := s.awaitTurnStart(rt, &w, &t, adapter, handle, sendPrompt)
 	if !ok {
 		return
 	}
@@ -136,11 +134,9 @@ func (s *Service) handleTurnAdapterEvent(rt *runningTurn, w *Worker, t *Turn, ev
 	case "approval_mode":
 		// Only reflect runtime fallback when worker was created with approval_mode="auto";
 		// never let runtime init overwrite explicit strict_deny or read_only deny_escalation.
-		if mode := strings.TrimSpace(ev.Summary); mode != "" && w.ApprovalMode == ApprovalModeAuto && w.EffectiveApprovalMode != mode {
-			w.EffectiveApprovalMode = mode
-			w.UpdatedAt = now
+		if mode := strings.TrimSpace(ev.Summary); mode != "" && w.ApprovalMode == ApprovalModeAuto {
 			s.updateWorkerState(w.ID, func(cur *Worker) {
-				if cur.ApprovalMode == ApprovalModeAuto {
+				if cur.ApprovalMode == ApprovalModeAuto && cur.EffectiveApprovalMode != mode {
 					cur.EffectiveApprovalMode = mode
 					cur.UpdatedAt = now
 				}
@@ -223,17 +219,28 @@ func (s *Service) persistTurnProgress(rt *runningTurn, turnID, summary string, n
 }
 
 func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Adapter, handle ThreadHandle, prompt string) (turnStartResult, bool) {
+	// Capture immutable snapshots for callbacks executed on adapter goroutines
+	// so adapter event/interaction callbacks never race with runTurn mutations.
+	workerSnap, turnSnap := *w, *t
 	onEvent := func(ev AdapterEvent) {
-		s.handleTurnAdapterEvent(rt, w, t, ev)
+		if ev.Kind == "turn_accepted" {
+			s.handleContextTurnAccepted(rt, workerSnap.ID, turnSnap.ID, handle, ev)
+			return
+		}
+		s.handleTurnAdapterEvent(rt, &workerSnap, &turnSnap, ev)
 	}
 
 	onInteraction := func(ictx context.Context, req InteractionRequest) (InteractionDecision, error) {
-		return s.handleTurnInteraction(ictx, rt, w, t, req)
+		return s.handleTurnInteraction(ictx, rt, &workerSnap, &turnSnap, req)
 	}
 
 	// Final synchronous arbitration before launching StartTurn: if cancel or
 	// revocation already happened, never dispatch to the adapter.
 	if cancelled, revoked, reason := s.checkCancelOrRevoked(rt); cancelled {
+		if s.isContextDispatched(rt) {
+			s.finalizePreStartContextCancel(rt, w, t, adapter, handle, revoked, reason)
+			return turnStartResult{}, false
+		}
 		if revoked {
 			s.finalizeRevoked(rt, w, t, reason, "")
 		} else {
@@ -241,6 +248,12 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 		}
 		return turnStartResult{}, false
 	}
+
+	maxWire := 0
+	if s.isContextDispatched(rt) {
+		maxWire = MaxWireFrameBytes
+	}
+	beforeWrite := s.makeBeforeWriteFrameGuard(rt, *w)
 
 	// Window 2: turn/start is in-flight before nativeTurnID returns.
 	startCtx, cancelStart := context.WithTimeout(rt.turnCtx, 30*time.Second)
@@ -254,8 +267,11 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 			SessionAutoApprove:  w.SessionAutoApprove,
 			Prompt:              prompt,
 			ClientCorrelationID: t.ClientCorrelationID,
+			AttemptTurnID:       t.ID,
 			Model:               t.Model,
 			ReasoningEffort:     t.ReasoningEffort,
+			MaxWireFrameBytes:   maxWire,
+			BeforeWriteFrame:    beforeWrite,
 			OnInteraction:       onInteraction,
 		}, onEvent)
 		startCh <- turnStartResult{nativeID: nid, doneCh: dch, err: sErr}
@@ -271,6 +287,10 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 	}
 
 	if sr.err != nil {
+		if s.isContextDispatched(rt) {
+			s.handleContextStartError(rt, w, t, adapter, handle, sr.err)
+			return turnStartResult{}, false
+		}
 		s.evictResidentByHandle(handle)
 		killErr := adapter.ForceKill(handle)
 		if killErr != nil {
@@ -298,6 +318,10 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 		return turnStartResult{}, false
 	}
 	if cancelled, revoked, reason := s.checkCancelOrRevoked(rt); cancelled {
+		if s.isContextDispatched(rt) {
+			s.handleContextCancelAfterStart(rt, w, t, adapter, handle, sr, revoked, reason)
+			return turnStartResult{}, false
+		}
 		t.NativeTurnID = sr.nativeID
 		if revoked {
 			t.RevocationRequested = true
@@ -348,33 +372,52 @@ func (s *Service) handleCancelDuringStart(
 		})
 	}
 	var killErr error
+	var alreadyKilled bool
+	var gotSR *turnStartResult
+	isCtx := s.isContextDispatched(rt)
 	grace := time.NewTimer(minDuration(s.budgets.InterruptGrace, 2*time.Second))
 	select {
 	case sr := <-startCh:
 		grace.Stop()
 		cancelStart()
+		gotSR = &sr
 		if sr.err == nil && sr.nativeID != "" {
 			t.NativeTurnID = sr.nativeID
+			if isCtx && w.HarnessID == harnesses.HarnessCodex {
+				s.commitCodexContextAccepted(rt, w, t, sr.nativeID, false)
+			}
 			_ = s.updateTurnState(t.ID, func(cur *Turn) {
-				cur.NativeTurnID = sr.nativeID
+				if cur.NativeTurnID == "" {
+					cur.NativeTurnID = sr.nativeID
+				}
 			})
 			_ = adapter.InterruptTurn(rt.forceKillCtx, handle, sr.nativeID)
-			_, _, killErr = s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+			var out TurnOutcome
+			var ok bool
+			out, ok, killErr = s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+			alreadyKilled = !ok || out.LocalClose
 		} else {
 			killErr = adapter.ForceKill(handle)
+			alreadyKilled = true
 			s.evictResidentByHandle(handle)
 		}
 	case <-rt.forceKillCh:
 		grace.Stop()
 		cancelStart()
 		killErr = adapter.ForceKill(handle)
+		alreadyKilled = true
 		s.evictResidentByHandle(handle)
-		s.watchLateStartResult(t.ID, startCh)
+		s.watchLateStartResult(t.ID, w.ID, w.HarnessID, w.SessionEpoch, isCtx, startCh)
 	case <-grace.C:
 		cancelStart()
 		killErr = adapter.ForceKill(handle)
+		alreadyKilled = true
 		s.evictResidentByHandle(handle)
-		s.watchLateStartResult(t.ID, startCh)
+		s.watchLateStartResult(t.ID, w.ID, w.HarnessID, w.SessionEpoch, isCtx, startCh)
+	}
+	if isCtx {
+		s.finishContextCancelDuringStart(rt, w, t, adapter, handle, gotSR, killErr, alreadyKilled, revoked, reason)
+		return
 	}
 	if killErr != nil {
 		s.recordTurnStopErr(rt, killErr)
@@ -388,19 +431,12 @@ func (s *Service) handleCancelDuringStart(
 	}
 }
 
-func (s *Service) watchLateStartResult(turnID string, startCh <-chan turnStartResult) {
+func (s *Service) watchLateStartResult(turnID, workerID, harnessID string, attemptEpoch int, isCtx bool, startCh <-chan turnStartResult) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		late := <-startCh
-		if late.err == nil && late.nativeID != "" {
-			_ = s.updateTurnState(turnID, func(cur *Turn) {
-				if cur.NativeTurnID == "" {
-					cur.NativeTurnID = late.nativeID
-					cur.UpdatedAt = s.now().UTC()
-				}
-			})
-		}
+		s.handleLateStartResultWithContext(turnID, workerID, harnessID, attemptEpoch, isCtx, late)
 	}()
 }
 
@@ -412,13 +448,15 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 	rt.lastEventAt = now
 	s.mu.Unlock()
 	t.NativeTurnID = sr.nativeID
-	s.updateTurnState(t.ID, func(cur *Turn) {
-		cur.NativeTurnID = sr.nativeID
-		if cur.State != TurnWaitingApproval && cur.State != TurnWaitingInput && !IsTurnTerminal(cur.State) && cur.State != TurnReconcile {
-			cur.State = TurnRunning
-		}
-		cur.UpdatedAt = now
-	})
+	if !s.commitCodexContextAccepted(rt, w, t, sr.nativeID, true) {
+		s.updateTurnState(t.ID, func(cur *Turn) {
+			cur.NativeTurnID = sr.nativeID
+			if cur.State != TurnWaitingApproval && cur.State != TurnWaitingInput && !IsTurnTerminal(cur.State) && cur.State != TurnReconcile {
+				cur.State = TurnRunning
+			}
+			cur.UpdatedAt = now
+		})
+	}
 	s.notifyWaiters(t.ID)
 
 	wallDur := rt.wallClock
@@ -447,6 +485,16 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 			if outcome.LocalClose || stopErr != nil {
 				s.evictResidentByHandle(handle)
 			}
+			if s.isContextDispatched(rt) && !s.isContextAccepted(rt) {
+				revoked, reason := s.checkRevoked(rt)
+				code := firstNonEmptyStr(outcome.ErrorCode, "context_delivery_unconfirmed")
+				msg := firstNonEmptyStr(outcome.ErrorMessage, "Turn ended before native context acceptance was confirmed")
+				if revoked {
+					code, msg = "authorization_revoked", reason
+				}
+				s.handleUnacceptedExecutionExit(rt, w, t, adapter, handle, stopErr, outcome.LocalClose, code, msg, revoked, reason)
+				return
+			}
 			if stopErr != nil {
 				s.recordTurnStopErr(rt, stopErr)
 				_ = s.enterReconciliationRetained(rt, w, t, "process_stop_unconfirmed", fmt.Sprintf("Unable to confirm worker process stopped: %v", stopErr))
@@ -471,6 +519,14 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 			}
 			_ = adapter.InterruptTurn(rt.forceKillCtx, handle, sr.nativeID)
 			outcome, ok, killErr := s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+			if s.isContextDispatched(rt) && !s.isContextAccepted(rt) {
+				code, msg := "cancelled", "Cancelled before native context acceptance was confirmed"
+				if revoked {
+					code, msg = "authorization_revoked", reason
+				}
+				s.handleUnacceptedExecutionExit(rt, w, t, adapter, handle, killErr, !ok || outcome.LocalClose, code, msg, revoked, reason)
+				return
+			}
 			if killErr != nil {
 				s.recordTurnStopErr(rt, killErr)
 				_ = s.enterReconciliationRetained(rt, w, t, "process_stop_unconfirmed", fmt.Sprintf("Unable to confirm worker process stopped after cancellation: %v", killErr))
@@ -497,7 +553,11 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 			}
 			if activeElapsed >= wallDur {
 				_ = adapter.InterruptTurn(rt.forceKillCtx, handle, sr.nativeID)
-				outcome, _, killErr := s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+				outcome, ok, killErr := s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+				if s.isContextDispatched(rt) && !s.isContextAccepted(rt) {
+					s.handleUnacceptedExecutionExit(rt, w, t, adapter, handle, killErr, !ok || outcome.LocalClose, "wall_clock_timeout", "Turn exceeded wall-clock budget before context acceptance was confirmed", false, "")
+					return
+				}
 				if killErr != nil {
 					s.recordTurnStopErr(rt, killErr)
 					_ = s.enterReconciliationRetained(rt, w, t, "process_stop_unconfirmed", fmt.Sprintf("Wall-clock timeout reached and worker termination could not be confirmed: %v", killErr))
@@ -508,7 +568,11 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 			}
 			if idleFor >= s.budgets.StallTimeout {
 				_ = adapter.InterruptTurn(rt.forceKillCtx, handle, sr.nativeID)
-				outcome, _, killErr := s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+				outcome, ok, killErr := s.waitStopOrKill(rt, adapter, handle, sr.doneCh)
+				if s.isContextDispatched(rt) && !s.isContextAccepted(rt) {
+					s.handleUnacceptedExecutionExit(rt, w, t, adapter, handle, killErr, !ok || outcome.LocalClose, "stall_timeout", "Worker stopped emitting events before context acceptance was confirmed", false, "")
+					return
+				}
 				if killErr != nil {
 					s.recordTurnStopErr(rt, killErr)
 					_ = s.enterReconciliationRetained(rt, w, t, "process_stop_unconfirmed", fmt.Sprintf("Stall timeout reached and worker termination could not be confirmed: %v", killErr))
@@ -588,9 +652,13 @@ func (s *Service) finalizeRevoked(rt *runningTurn, w *Worker, t *Turn, reason, n
 		s.mu.Unlock()
 	}
 	s.archiveTurnCommentaries(rt, "")
-	var checkTurn func(Turn) error
+	checkTurn := requireNonTerminalTurn
 	if rt == nil {
 		checkTurn = requireReconcileState
+	}
+	if err := s.ensureContextAcceptedPersisted(rt, w, t); err != nil {
+		s.recordPersistFailure(rt, w, t, "state_persist_failed", fmt.Sprintf("Failed to flush confirmed context acceptance: %v", err), true, "", "", nativeTurnID, true, reason, err)
+		return false, err
 	}
 	curTurn, workerUpdated, evicted, err := s.commitTurnAndWorker(t.ID, w.ID, residentActionEvict, checkTurn, func(cur *Turn) {
 		cur.RevocationRequested = true
@@ -692,57 +760,19 @@ func (s *Service) finalizeTurn(rt *runningTurn, w *Worker, t *Turn, state string
 	}
 	s.archiveTurnCommentaries(rt, archivedAnswer)
 
-	var checkTurn func(Turn) error
-	if rt == nil {
-		checkTurn = requireReconcileState
+	if err := s.ensureContextAcceptedPersisted(rt, w, t); err != nil {
+		s.recordPersistFailure(rt, w, t, "state_persist_failed", fmt.Sprintf("Failed to flush confirmed context acceptance: %v", err), true, "", "", t.NativeTurnID, false, "", err)
+		return false, err
 	}
-	resAction := residentActionEvict
-	if state == TurnCompleted {
-		resAction = residentActionTouch
-	}
-	curTurn, workerUpdated, evicted, err := s.commitTurnAndWorker(t.ID, w.ID, resAction, checkTurn, func(cur *Turn) {
-		cur.State = state
-		cur.PendingInteraction = nil
-		cur.AnswerSource = source
-		cur.AnswerAvailable = avail
-		cur.PartialOutput = truncateSummary(partial, 4096)
-		cur.ErrorCode = errCode
-		cur.ErrorMessage = errMsg
-		if t.NativeTurnID != "" && cur.NativeTurnID == "" {
-			cur.NativeTurnID = t.NativeTurnID
-		}
-		if latestSeq > cur.LatestCommentarySeq {
-			cur.LatestCommentarySeq = latestSeq
-		}
-		if bodyToSave != "" {
-			if avail && state == TurnCompleted {
-				cur.Progress = truncateSummary(answer, 160)
-			}
-			cur.ResultBytes = resultBytes
-			cur.ResultTruncated = resultTruncated
-		}
-		cur.WriteLockRetained = false
-		cur.WriteLockRoot = ""
-		cur.WriteLockKey = ""
-		cur.WriteLockReason = ""
-		cur.AfterVCS = afterVCS
-		cur.UpdatedAt = now
-		cur.FinishedAt = &now
-	}, func(cur *Worker) bool {
-		if cur.ActiveTurnID != t.ID {
-			return false
-		}
-		cur.State = WorkerIdle
-		cur.ActiveTurnID = ""
-		cur.UpdatedAt = now
-		return true
-	})
+	curTurn, workerUpdated, evicted, _, _, err := s.commitFinalizedTurn(
+		rt, w, t, state, answer, source, avail, partial, bodyToSave, errCode, errMsg,
+		resultBytes, resultTruncated, latestSeq, afterVCS, now,
+	)
 	if err != nil {
 		if errors.Is(err, errTurnStateStale) {
 			*t = curTurn
 			return false, nil
 		}
-		s.recordPersistFailure(rt, w, t, "state_persist_failed", fmt.Sprintf("Failed to persist terminal state (%s): %v", state, err), true, "", "", t.NativeTurnID, false, "", err)
 		return false, err
 	}
 	*t = curTurn
@@ -781,47 +811,12 @@ func (s *Service) enterReconciliationInternal(rt *runningTurn, w *Worker, t *Tur
 			s.retainWriteLock(rt.turnID)
 		}
 	}
-	curTurn, workerUpdated, _, err := s.commitTurnAndWorker(t.ID, w.ID, residentActionNone, nil, func(cur *Turn) {
-		cur.State = TurnReconcile
-		cur.PendingInteraction = nil
-		cur.AnswerAvailable = false
-		cur.AnswerSource = AnswerSourceNone
-		cur.ErrorCode = errCode
-		cur.ErrorMessage = errMsg
-		if t.NativeTurnID != "" && cur.NativeTurnID == "" {
-			cur.NativeTurnID = t.NativeTurnID
-		}
-		if t.RevocationRequested {
-			cur.RevocationRequested = true
-			cur.RevocationReason = t.RevocationReason
-		}
-		if retainLock && cur.AccessMode == harnesses.AccessWorkspaceWrite {
-			cur.WriteLockRetained = true
-			if cur.WriteLockRoot == "" {
-				cur.WriteLockRoot = lockRoot
-			}
-			if cur.WriteLockKey == "" {
-				cur.WriteLockKey = lockKey
-			}
-			cur.WriteLockReason = errCode
-		} else {
-			cur.WriteLockRetained = false
-			cur.WriteLockRoot = ""
-			cur.WriteLockKey = ""
-			cur.WriteLockReason = ""
-		}
-		cur.UpdatedAt = now
-	}, func(cur *Worker) bool {
-		if cur.ActiveTurnID != t.ID && cur.ActiveTurnID != "" {
-			return false
-		}
-		cur.State = WorkerReconcile
-		cur.ActiveTurnID = t.ID
-		cur.UpdatedAt = now
-		return true
-	})
-	if err != nil {
+	if err := s.ensureContextAcceptedPersisted(rt, w, t); err != nil {
 		s.recordPersistFailure(rt, w, t, errCode, errMsg, retainLock, lockRoot, lockKey, t.NativeTurnID, t.RevocationRequested, t.RevocationReason, err)
+		return err
+	}
+	curTurn, workerUpdated, err := s.commitReconciliationWithEffectiveRevocation(rt, w, t, errCode, errMsg, retainLock, lockRoot, lockKey, now)
+	if err != nil {
 		return err
 	}
 	*t = curTurn
@@ -854,12 +849,44 @@ func (s *Service) checkCancelOrRevoked(rt *runningTurn) (cancelled bool, revoked
 
 func (s *Service) releaseTurnLocks(rt *runningTurn) {
 	s.mu.Lock()
-	delete(s.activeTurns, rt.turnID)
-	if s.workerTurn[rt.workerID] == rt.turnID {
-		delete(s.workerTurn, rt.workerID)
+	syncAndClear := func() {
+		if rt.enteredReconcile && rt.revoked {
+			reason := firstNonEmptyStr(rt.revokeReason, "Authorization was revoked")
+			if pr, ok := s.pendingReconcile[rt.turnID]; ok {
+				if !pr.revoked {
+					pr.revoked = true
+					pr.revokeReason = firstNonEmptyStr(pr.revokeReason, reason)
+					s.pendingReconcile[rt.turnID] = pr
+				}
+			} else if err := s.store.MarkReconcileTurnRevoked(rt.turnID, reason, s.now().UTC()); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, errTurnStateStale) {
+				s.pendingReconcile[rt.turnID] = pendingReconcileInfo{
+					turnID:       rt.turnID,
+					workerID:     rt.workerID,
+					revoked:      true,
+					revokeReason: reason,
+				}
+			}
+		}
+		delete(s.activeTurns, rt.turnID)
+		if s.workerTurn[rt.workerID] == rt.turnID {
+			delete(s.workerTurn, rt.workerID)
+		}
+		if lk, ok := s.writeLocks[rt.turnID]; ok && !lk.retained {
+			delete(s.writeLocks, rt.turnID)
+		}
 	}
-	if lk, ok := s.writeLocks[rt.turnID]; ok && !lk.retained {
-		delete(s.writeLocks, rt.turnID)
+	if rt.enteredReconcile && !rt.revoked && s.harnesses != nil {
+		_ = s.harnesses.WithCollabPolicyAdmit(rt.callerID, rt.harnessID, func(snap harnesses.CollabPolicySnapshot) error {
+			if rev, rsn := checkCompletionPolicyRevoked(snap, rt, rt.accessMode); rev {
+				rt.revoked = true
+				rt.cancelled = true
+				rt.revokeReason = rsn
+			}
+			syncAndClear()
+			return nil
+		})
+	} else {
+		syncAndClear()
 	}
 	s.mu.Unlock()
 }

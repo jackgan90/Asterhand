@@ -38,12 +38,16 @@ type Service struct {
 	// MaxAccessMode caps allowed worker access mode (defaults to workspace_write in M2).
 	MaxAccessMode       string
 	OnRevokeWorker      func(harnessID string)
-	OnRevokeWorkerWrite func(harnessID string)
+	OnRevokeWorkerWrite func(harnessID string, newWriteEpoch uint64)
+	OnRevokeCaller      func(callerID string, newEpoch uint64)
 
-	mu           sync.RWMutex
-	state        State
-	workerEpochs map[string]uint64
-	now          func() time.Time
+	mu                  sync.RWMutex
+	state               State
+	workerEpochs        map[string]uint64
+	workerDisableEpochs map[string]uint64
+	workerWriteEpochs   map[string]uint64
+	collabCallerEpochs  map[string]uint64
+	now                func() time.Time
 	saveFile     func(path string, data []byte) error
 	cacheMu      sync.Mutex
 	versionCache map[string]versionCacheEntry
@@ -56,16 +60,22 @@ func Open(home, executable string) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		home:         absHome,
-		executable:   executable,
-		workerEpochs: map[string]uint64{},
-		now:          time.Now,
+		home:                absHome,
+		executable:          executable,
+		workerEpochs:        map[string]uint64{},
+		workerDisableEpochs: map[string]uint64{},
+		workerWriteEpochs:   map[string]uint64{},
+		collabCallerEpochs:  map[string]uint64{},
+		now:                 time.Now,
 		saveFile: func(path string, data []byte) error {
 			return config.AtomicFile(path, data, 0600)
 		},
 	}
 	for _, id := range KnownHarnessIDs() {
 		s.workerEpochs[id] = 1
+		s.workerDisableEpochs[id] = 1
+		s.workerWriteEpochs[id] = 1
+		s.collabCallerEpochs[id] = 1
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -209,14 +219,19 @@ func (s *Service) AuthenticateCaller(token string) (automation.Principal, bool, 
 		if len(ts) > 0 {
 			roles = []string{"read", "edit", "execute"}
 		}
+		collabEpoch := s.collabCallerEpochs[id]
+		if collabEpoch == 0 {
+			collabEpoch = 1
+		}
 		return automation.Principal{
-			ID:             "harness:" + id,
-			Name:           "Managed harness " + id,
-			CallerID:       id,
-			PolicyRevision: s.state.Revision,
-			Roles:          roles,
-			Scopes:         scopes,
-			Toolsets:       ts,
+			ID:                "harness:" + id,
+			Name:              "Managed harness " + id,
+			CallerID:          id,
+			PolicyRevision:    s.state.Revision,
+			Roles:             roles,
+			Scopes:            scopes,
+			Toolsets:          ts,
+			CollabCallerEpoch: collabEpoch,
 		}, true, nil
 	}
 	return automation.Principal{}, false, nil
@@ -401,6 +416,8 @@ func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
 	}
 	s.mu.Lock()
 	p := s.state.Harnesses[in.HarnessID]
+	wasCollabCaller := p.CollabCallerEnabled
+	wasCred := p.CredentialHash != ""
 	wasWorker := p.CollabWorkerEnabled
 	wasWrite := p.AllowWorkspaceWrite
 	wasPath := p.ManualPath
@@ -472,14 +489,45 @@ func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
 		}
 		s.workerEpochs[in.HarnessID]++
 	}
+	if wasWorker && !p.CollabWorkerEnabled {
+		if s.workerDisableEpochs == nil {
+			s.workerDisableEpochs = map[string]uint64{}
+		}
+		if s.workerDisableEpochs[in.HarnessID] == 0 {
+			s.workerDisableEpochs[in.HarnessID] = 1
+		}
+		s.workerDisableEpochs[in.HarnessID]++
+	}
+	var newWriteEpoch uint64
+	if wasWrite && !p.AllowWorkspaceWrite {
+		if s.workerWriteEpochs == nil {
+			s.workerWriteEpochs = map[string]uint64{}
+		}
+		if s.workerWriteEpochs[in.HarnessID] == 0 {
+			s.workerWriteEpochs[in.HarnessID] = 1
+		}
+		s.workerWriteEpochs[in.HarnessID]++
+		newWriteEpoch = s.workerWriteEpochs[in.HarnessID]
+	}
+	callerEpochBumped := false
+	var newCallerEpoch uint64
+	if (wasCollabCaller && !p.CollabCallerEnabled) || (!mcpDesired && wasCred) || issuedNewCred {
+		s.bumpCollabCallerEpochLocked(in.HarnessID)
+		callerEpochBumped = true
+		newCallerEpoch = s.collabCallerEpochs[in.HarnessID]
+	}
 	revokeWorkerCB := s.OnRevokeWorker
 	revokeWriteCB := s.OnRevokeWorkerWrite
+	revokeCallerCB := s.OnRevokeCaller
 	s.mu.Unlock()
 
 	if wasWorker && !p.CollabWorkerEnabled && revokeWorkerCB != nil {
 		revokeWorkerCB(in.HarnessID)
 	} else if wasWrite && !p.AllowWorkspaceWrite && revokeWriteCB != nil {
-		revokeWriteCB(in.HarnessID)
+		revokeWriteCB(in.HarnessID, newWriteEpoch)
+	}
+	if callerEpochBumped && revokeCallerCB != nil {
+		revokeCallerCB(in.HarnessID, newCallerEpoch)
 	}
 
 	if in.ReconcileMCP && caps.CallerManaged && s.executable != "" {
@@ -583,14 +631,30 @@ func (s *Service) RevokeCallerCredential(harnessID string) (StatusView, error) {
 	}
 	s.mu.Lock()
 	p := s.state.Harnesses[harnessID]
-	s.revokeCredentialLocked(&p)
+	p.CredentialHash = ""
+	p.CredentialIssuedAt = time.Time{}
 	p.GeneralToolsEnabled = false
 	p.CollabCallerEnabled = false
-	s.state.Harnesses[harnessID] = p
-	err := s.saveLocked()
-	s.mu.Unlock()
-	if err != nil {
+	harnessesCopy := make(map[string]HarnessPolicy, len(s.state.Harnesses)+1)
+	for k, v := range s.state.Harnesses {
+		harnessesCopy[k] = v
+	}
+	harnessesCopy[harnessID] = p
+	nextState := s.state
+	nextState.Revision = model.ID()
+	nextState.Harnesses = harnessesCopy
+	if err := s.saveStateLocked(nextState); err != nil {
+		s.mu.Unlock()
 		return StatusView{}, err
+	}
+	s.state = nextState
+	_ = os.Remove(s.callerTokenPath(harnessID))
+	s.bumpCollabCallerEpochLocked(harnessID)
+	newCallerEpoch := s.collabCallerEpochs[harnessID]
+	revokeCallerCB := s.OnRevokeCaller
+	s.mu.Unlock()
+	if revokeCallerCB != nil {
+		revokeCallerCB(harnessID, newCallerEpoch)
 	}
 	return s.Status(), nil
 }
@@ -602,16 +666,114 @@ func (s *Service) IssueCallerCredential(harnessID string) (string, error) {
 		return "", automation.Fail("invalid_parameters", "Unknown harness_id")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	p := s.state.Harnesses[harnessID]
-	if err := s.issueCredentialLocked(&p); err != nil {
+	path := s.callerTokenPath(harnessID)
+	if _, statErr := os.Stat(path); statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		s.mu.Unlock()
+		return "", statErr
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		s.mu.Unlock()
 		return "", err
 	}
-	s.state.Harnesses[harnessID] = p
-	if err := s.saveLocked(); err != nil {
+	token := hex.EncodeToString(raw[:])
+	sum := sha256.Sum256([]byte(token))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		s.mu.Unlock()
 		return "", err
 	}
-	return s.callerTokenPath(harnessID), nil
+	stagePath := path + ".next"
+	if err := config.AtomicFile(stagePath, []byte(token), 0600); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	p.CredentialHash = hex.EncodeToString(sum[:])
+	p.CredentialIssuedAt = s.now().UTC()
+	harnessesCopy := make(map[string]HarnessPolicy, len(s.state.Harnesses)+1)
+	for k, v := range s.state.Harnesses {
+		harnessesCopy[k] = v
+	}
+	harnessesCopy[harnessID] = p
+	prevState := s.state
+	nextState := s.state
+	nextState.Revision = model.ID()
+	nextState.Harnesses = harnessesCopy
+	if err := s.saveStateLocked(nextState); err != nil {
+		_ = os.Remove(stagePath)
+		s.mu.Unlock()
+		return "", err
+	}
+	if err := config.AtomicFile(path, []byte(token), 0600); err != nil {
+		_ = os.Remove(stagePath)
+		_ = s.saveStateLocked(prevState)
+		s.mu.Unlock()
+		return "", err
+	}
+	_ = os.Remove(stagePath)
+	s.state = nextState
+	s.bumpCollabCallerEpochLocked(harnessID)
+	newCallerEpoch := s.collabCallerEpochs[harnessID]
+	revokeCallerCB := s.OnRevokeCaller
+	s.mu.Unlock()
+	if revokeCallerCB != nil {
+		revokeCallerCB(harnessID, newCallerEpoch)
+	}
+	return path, nil
+}
+
+func (s *Service) bumpCollabCallerEpochLocked(harnessID string) {
+	if s.collabCallerEpochs == nil {
+		s.collabCallerEpochs = map[string]uint64{}
+	}
+	if s.collabCallerEpochs[harnessID] == 0 {
+		s.collabCallerEpochs[harnessID] = 1
+	}
+	s.collabCallerEpochs[harnessID]++
+}
+
+// WithCollabPolicyAdmit invokes fn synchronously while holding the harnesses
+// policy read lock so callers can atomically verify both caller and target
+// worker authorization, credential presence, and epochs with zero I/O.
+func (s *Service) WithCollabPolicyAdmit(callerID, workerHarnessID string, fn func(CollabPolicySnapshot) error) error {
+	if fn == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var snap CollabPolicySnapshot
+	if callerID != "" {
+		cp := s.state.Harnesses[callerID]
+		ce := s.collabCallerEpochs[callerID]
+		if ce == 0 {
+			ce = 1
+		}
+		snap.CallerEnabled = cp.CollabCallerEnabled
+		snap.CallerCredActive = cp.CredentialHash != ""
+		snap.CollabCallerEpoch = ce
+	}
+	if workerHarnessID != "" {
+		wp := s.state.Harnesses[workerHarnessID]
+		we := s.workerEpochs[workerHarnessID]
+		if we == 0 {
+			we = 1
+		}
+		wde := s.workerDisableEpochs[workerHarnessID]
+		if wde == 0 {
+			wde = 1
+		}
+		wwe := s.workerWriteEpochs[workerHarnessID]
+		if wwe == 0 {
+			wwe = 1
+		}
+		snap.WorkerEnabled = wp.CollabWorkerEnabled
+		snap.AllowWorkspaceWrite = wp.AllowWorkspaceWrite
+		snap.WorkerManualPath = wp.ManualPath
+		snap.WorkerEpoch = we
+		snap.WorkerDisableEpoch = wde
+		snap.WorkerWriteEpoch = wwe
+	}
+	return fn(snap)
 }
 
 func (s *Service) CallerTokenForTest(harnessID string) (string, error) {
@@ -711,12 +873,6 @@ func (s *Service) issueCredentialLocked(p *HarnessPolicy) error {
 	p.CredentialHash = hex.EncodeToString(sum[:])
 	p.CredentialIssuedAt = s.now().UTC()
 	return nil
-}
-
-func (s *Service) revokeCredentialLocked(p *HarnessPolicy) {
-	p.CredentialHash = ""
-	p.CredentialIssuedAt = time.Time{}
-	_ = os.Remove(s.callerTokenPath(p.ID))
 }
 
 func (s *Service) antigravityConfigPath() string {

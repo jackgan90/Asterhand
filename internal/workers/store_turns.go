@@ -86,18 +86,18 @@ func decodeTurnRow(seq int, body []byte) (Turn, error) {
 	return t, nil
 }
 
-// migrateSchema performs a one-time forward upgrade to DBSchemaVersion (v2).
-// Fresh databases (fromSchema == 0) already created all v2 tables/columns above
-// and only record user_version=2; v1 databases add missing timeline columns,
-// drop any interim trigger, backfill start/finish timestamps once, and set
-// user_version=2 so normal startups incur zero migration work.
+// migrateSchema performs one-time forward upgrades up to DBSchemaVersion (v3).
+// v1 databases add missing timeline columns and backfill once; all databases
+// below v3 run migrateSchemaToV3Locked inside a single SQLite transaction that
+// atomically creates worker_context_snapshots, safe partial unique indexes, and
+// updates PRAGMA user_version = 3.
 func (s *Store) migrateSchema(fromSchema int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return ErrStoreClosed
 	}
-	if fromSchema >= 1 {
+	if fromSchema == 1 {
 		cols := map[string]bool{}
 		rows, err := s.db.Query(`PRAGMA table_info(turns)`)
 		if err != nil {
@@ -140,6 +140,9 @@ func (s *Store) migrateSchema(fromSchema int) error {
 		if err := s.backfillTurnTimelineLocked(); err != nil {
 			return err
 		}
+	}
+	if fromSchema < 3 {
+		return s.migrateSchemaToV3Locked()
 	}
 	_, err := s.db.Exec(`PRAGMA user_version = ` + strconv.Itoa(DBSchemaVersion))
 	return err
@@ -255,7 +258,7 @@ func (s *Store) SaveNewTurn(t Turn, w *Worker, prompt string, now time.Time) (bo
 	}
 	var wb []byte
 	if w != nil {
-		if wb, err = json.Marshal(*w); err != nil {
+		if wb, err = marshalWorkerBody(*w); err != nil {
 			return false, err
 		}
 	}

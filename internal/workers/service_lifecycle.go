@@ -50,11 +50,15 @@ func (s *Service) markInterruptedOnStartup() error {
 			return err
 		}
 	}
+	if err := s.startupContextRecovery(now); err != nil {
+		return err
+	}
 	s.pruneHistory(now)
 	return nil
 }
 
 func (s *Service) pruneHistory(now time.Time) {
+	s.pruneContextSnapshots(now)
 	s.store.PruneDetailsAndCap(now)
 	expired, err := s.store.ListExpiredTerminalTurns(now)
 	if err != nil || len(expired) == 0 {
@@ -143,8 +147,12 @@ func (s *Service) BeginStop(confirmed bool, next func() bool) bool {
 	s.stopping = true
 	toCancel := s.detachAllActiveProbesLocked()
 	probeCancel := s.probeCancel
+	extractCancel := s.extractCancel
 	s.mu.Unlock()
 
+	if extractCancel != nil {
+		extractCancel()
+	}
 	cancelDetachedModelProbes(probeCancel, toCancel)
 	return true
 }
@@ -163,8 +171,12 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 	toCancel := s.detachAllActiveProbesLocked()
 	probeCancel := s.probeCancel
+	extractCancel := s.extractCancel
 	s.mu.Unlock()
 
+	if extractCancel != nil {
+		extractCancel()
+	}
 	cancelDetachedModelProbes(probeCancel, toCancel)
 	s.reaperOnce.Do(func() { close(s.reaperStop) })
 
@@ -247,6 +259,7 @@ func (s *Service) Close(ctx context.Context) error {
 		// Never close the database while background goroutines may still touch it.
 		go func() {
 			<-waitDone
+			_ = s.flushAllPendingLateAcks()
 			_ = s.store.Close()
 		}()
 		if closeTimeoutErr == nil {
@@ -254,6 +267,9 @@ func (s *Service) Close(ctx context.Context) error {
 		}
 		errs = append(errs, fmt.Errorf("workers service close timed out waiting for active goroutines: %w", closeTimeoutErr))
 		return errors.Join(errs...)
+	}
+	if flushErr := s.flushAllPendingLateAcks(); flushErr != nil {
+		errs = append(errs, flushErr)
 	}
 	if storeErr := s.store.Close(); storeErr != nil {
 		errs = append(errs, storeErr)
@@ -288,17 +304,48 @@ func (s *Service) forceKillActiveTurnsOnClose() {
 	}
 }
 
-func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, exe, ownerTurnID string, forReconcile bool) (ThreadHandle, error) {
+func residentMatchesPolicy(rp *residentProc, exe string, policyEpoch uint64, forReconcile bool) bool {
+	if forReconcile {
+		return true
+	}
+	if exe != "" && rp.executable != "" && !harnesses.SamePath(rp.executable, exe) {
+		return false
+	}
+	if exe != "" && rp.executable == "" {
+		return false
+	}
+	if policyEpoch > 0 && rp.policyEpoch > 0 && rp.policyEpoch != policyEpoch {
+		return false
+	}
+	return true
+}
+
+func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, exe, ownerTurnID string, forReconcile bool, policyEpoch uint64) (ThreadHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return ThreadHandle{}, err
 	}
+	var staleEvicted *residentProc
 	s.mu.Lock()
-	if rp, ok := s.residents[w.ID]; ok {
-		rp.lastUsedAt = s.now().UTC()
-		h := rp.handle
-		s.mu.Unlock()
-		return h, nil
+	if forReconcile {
+		if err := s.validateReconcileTargetLocked(w, ownerTurnID); err != nil {
+			s.mu.Unlock()
+			return ThreadHandle{}, err
+		}
 	}
+	if rp, ok := s.residents[w.ID]; ok {
+		if (!forReconcile || w.NativeSessionID == "" || rp.handle.NativeSessionID == w.NativeSessionID) &&
+			residentMatchesPolicy(rp, exe, policyEpoch, forReconcile) {
+			rp.lastUsedAt = s.now().UTC()
+			h := rp.handle
+			s.mu.Unlock()
+			return h, nil
+		}
+		if !forReconcile {
+			staleEvicted = rp
+			delete(s.residents, w.ID)
+		}
+	}
+	var oldestEvicted *residentProc
 	if len(s.residents) >= s.budgets.MaxResidentProcs {
 		var oldestKey string
 		var oldestTime time.Time
@@ -312,17 +359,20 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 			}
 		}
 		if oldestKey != "" {
-			evicted := s.residents[oldestKey]
+			oldestEvicted = s.residents[oldestKey]
 			delete(s.residents, oldestKey)
-			s.mu.Unlock()
-			if ad := s.adapters[evicted.harnessID]; ad != nil {
-				_ = ad.CloseThread(evicted.handle)
-			}
-		} else {
-			s.mu.Unlock()
 		}
-	} else {
-		s.mu.Unlock()
+	}
+	s.mu.Unlock()
+	if staleEvicted != nil {
+		if ad := s.adapters[staleEvicted.harnessID]; ad != nil {
+			_ = ad.CloseThread(staleEvicted.handle)
+		}
+	}
+	if oldestEvicted != nil {
+		if ad := s.adapters[oldestEvicted.harnessID]; ad != nil {
+			_ = ad.CloseThread(oldestEvicted.handle)
+		}
 	}
 
 	h, err := adapter.OpenThread(ctx, ThreadOpenSpec{
@@ -345,7 +395,7 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 		return ThreadHandle{}, err
 	}
 	s.mu.Lock()
-	chosen, redundant, regErr := s.registerResidentLocked(ctx, w, h, ownerTurnID, forReconcile)
+	chosen, redundant, regErr := s.registerResidentLocked(ctx, w, h, exe, policyEpoch, ownerTurnID, forReconcile)
 	s.mu.Unlock()
 	if redundant != nil {
 		_ = adapter.CloseThread(*redundant)
@@ -356,7 +406,7 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 	return chosen, nil
 }
 
-func (s *Service) registerResidentLocked(ctx context.Context, w Worker, h ThreadHandle, ownerTurnID string, forReconcile bool) (ThreadHandle, *ThreadHandle, error) {
+func (s *Service) registerResidentLocked(ctx context.Context, w Worker, h ThreadHandle, exe string, policyEpoch uint64, ownerTurnID string, forReconcile bool) (ThreadHandle, *ThreadHandle, error) {
 	if ctx.Err() != nil {
 		return ThreadHandle{}, &h, ctx.Err()
 	}
@@ -368,28 +418,37 @@ func (s *Service) registerResidentLocked(ctx context.Context, w Worker, h Thread
 		return ThreadHandle{}, &h, errTurnStateStale
 	}
 	if forReconcile {
-		if activeTID, busy := s.workerTurn[w.ID]; busy && activeTID != ownerTurnID {
-			return ThreadHandle{}, &h, errTurnStateStale
-		}
-		if curTurn, err := s.store.GetTurn(ownerTurnID); err != nil || curTurn.State != TurnReconcile {
-			return ThreadHandle{}, &h, errTurnStateStale
+		if err := s.validateReconcileTargetLocked(w, ownerTurnID); err != nil {
+			return ThreadHandle{}, &h, err
 		}
 	} else if activeTID, ok := s.workerTurn[w.ID]; !ok || activeTID != ownerTurnID {
 		return ThreadHandle{}, &h, errTurnStateStale
 	}
+	var replaced *ThreadHandle
 	if existing, exists := s.residents[w.ID]; exists {
-		existing.lastUsedAt = now
-		return existing.handle, &h, nil
+		if (!forReconcile || w.NativeSessionID == "" || existing.handle.NativeSessionID == w.NativeSessionID) &&
+			residentMatchesPolicy(existing, exe, policyEpoch, forReconcile) {
+			existing.lastUsedAt = now
+			return existing.handle, &h, nil
+		}
+		if forReconcile {
+			return ThreadHandle{}, &h, errTurnStateStale
+		}
+		prev := existing.handle
+		replaced = &prev
+		delete(s.residents, w.ID)
 	}
 	s.nextResidentID++
 	h.instanceID = s.nextResidentID
 	s.residents[w.ID] = &residentProc{
-		workerID:   w.ID,
-		harnessID:  w.HarnessID,
-		handle:     h,
-		lastUsedAt: now,
+		workerID:    w.ID,
+		harnessID:   w.HarnessID,
+		executable:  exe,
+		policyEpoch: policyEpoch,
+		handle:      h,
+		lastUsedAt:  now,
 	}
-	return h, nil, nil
+	return h, replaced, nil
 }
 
 func (s *Service) closeDetachedResident(rp *residentProc) {
@@ -444,6 +503,7 @@ func (s *Service) reapIdleResidents() {
 			_ = ad.CloseThread(rp.handle)
 		}
 	}
+	_ = s.flushAllPendingLateAcks()
 	s.pruneHistory(now)
 }
 
@@ -476,17 +536,8 @@ func (s *Service) RevokeWorkspace(workspaceID, newMaxAccess string) {
 func (s *Service) RevokeWorkerHarness(harnessID string) {
 	reason := "Worker harness collaboration authorization was disabled"
 	s.mu.Lock()
-	targets := []*runningTurn{}
-	for _, rt := range s.activeTurns {
-		if rt.harnessID == harnessID {
-			rt.revoked = true
-			rt.cancelled = true
-			rt.revokeReason = reason
-			targets = append(targets, rt)
-		}
-	}
 	// Read live harness policy & epoch while holding s.mu so re-enables and new
-	// probes cannot interleave between reading the snapshot and revoking state.
+	// turns/probes cannot interleave between reading the snapshot and revoking state.
 	latestEnabled, latestEpoch := false, uint64(0)
 	hasPolicy := false
 	if s.harnesses != nil {
@@ -497,6 +548,15 @@ func (s *Service) RevokeWorkerHarness(harnessID string) {
 			return nil
 		})
 	}
+	targets := []*runningTurn{}
+	for _, rt := range s.activeTurns {
+		if rt.harnessID == harnessID && (!hasPolicy || !latestEnabled || rt.targetWorkerEpoch == 0 || rt.targetWorkerEpoch < latestEpoch) {
+			rt.revoked = true
+			rt.cancelled = true
+			rt.revokeReason = reason
+			targets = append(targets, rt)
+		}
+	}
 	staleProbes := s.revokeModelCatalogLocked(harnessID, hasPolicy, latestEnabled, latestEpoch)
 	s.mu.Unlock()
 	for _, rt := range targets {
@@ -505,14 +565,14 @@ func (s *Service) RevokeWorkerHarness(harnessID string) {
 	cancelDetachedModelProbes(nil, staleProbes)
 }
 
-// RevokeWorkerWriteHarness aborts only workspace_write turns on harnessID when
-// write permission is disabled while read_only worker collaboration remains on.
-func (s *Service) RevokeWorkerWriteHarness(harnessID string) {
+// RevokeWorkerWriteHarness aborts only workspace_write turns on harnessID admitted
+// before newWriteEpoch when write permission is disabled while read_only remains on.
+func (s *Service) RevokeWorkerWriteHarness(harnessID string, newWriteEpoch uint64) {
 	reason := "Worker harness workspace_write authorization was disabled"
 	s.mu.Lock()
 	targets := []*runningTurn{}
 	for _, rt := range s.activeTurns {
-		if rt.harnessID == harnessID && rt.accessMode == harnesses.AccessWorkspaceWrite {
+		if rt.harnessID == harnessID && rt.accessMode == harnesses.AccessWorkspaceWrite && (newWriteEpoch == 0 || rt.targetWriteEpoch < newWriteEpoch) {
 			rt.revoked = true
 			rt.cancelled = true
 			rt.revokeReason = reason
@@ -523,4 +583,42 @@ func (s *Service) RevokeWorkerWriteHarness(harnessID string) {
 	for _, rt := range targets {
 		rt.signalCancel()
 	}
+}
+
+// RevokeCaller aborts active collaboration turns started by callerID under an
+// older collaboration epoch when caller collaboration is disabled or its
+// credential is revoked/rotated. General operations and turns authenticated
+// with a newer credential epoch are untouched.
+func (s *Service) RevokeCaller(callerID string, newEpoch uint64) {
+	if callerID == "" {
+		return
+	}
+	reason := "Caller collaboration authorization or credential was revoked or rotated"
+	s.mu.Lock()
+	targets := []*runningTurn{}
+	for _, rt := range s.activeTurns {
+		if rt.callerID == callerID && (newEpoch == 0 || rt.callerEpoch < newEpoch) {
+			rt.revoked = true
+			rt.cancelled = true
+			rt.revokeReason = reason
+			targets = append(targets, rt)
+		}
+	}
+	s.mu.Unlock()
+	for _, rt := range targets {
+		rt.signalCancel()
+	}
+}
+
+func (s *Service) validateReconcileTargetLocked(w Worker, ownerTurnID string) error {
+	if curW, err := s.store.GetWorker(w.ID); err != nil || curW.State == WorkerClosed || (w.SessionEpoch > 0 && curW.SessionEpoch != w.SessionEpoch) {
+		return errTurnStateStale
+	}
+	if activeTID, busy := s.workerTurn[w.ID]; busy && activeTID != ownerTurnID {
+		return errTurnStateStale
+	}
+	if curTurn, err := s.store.GetTurn(ownerTurnID); err != nil || curTurn.State != TurnReconcile {
+		return errTurnStateStale
+	}
+	return nil
 }

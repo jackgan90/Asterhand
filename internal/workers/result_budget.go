@@ -42,6 +42,9 @@ func CanReadStoredResult(t Turn) (readable bool, partial bool) {
 }
 
 func canReadStoredResult(t Turn) (readable bool, partial bool) {
+	if t.State == TurnCancelledRevoked {
+		return false, false
+	}
 	if t.State == TurnCompleted && t.AnswerAvailable {
 		return true, false
 	}
@@ -167,6 +170,9 @@ func (s *Service) ListPage(workspaceRoot, workspaceID string, includeClosed bool
 	}
 	if errors.Is(err, ErrListCursorStale) {
 		return nil, false, "", automation.Fail("conflict", "Worker list changed while paginating (a worker was created, updated, or closed); restart workers_list without cursor to read a consistent list")
+	}
+	if err == nil {
+		s.hydrateWorkerSnapshots(items)
 	}
 	return items, hasMore, rev, err
 }

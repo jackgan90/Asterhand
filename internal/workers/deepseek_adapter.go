@@ -53,6 +53,9 @@ type deepseekSession struct {
 
 type deepseekActiveTurn struct {
 	turnID             string
+	attemptTurnID      string
+	sessionID          string
+	acceptedSent       bool
 	answerBuf          strings.Builder
 	commentaryItems    []NativeItem
 	commentarySeq      int
@@ -234,6 +237,7 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	active := &deepseekActiveTurn{
 		turnID:        turnID,
+		attemptTurnID: firstNonEmpty(spec.AttemptTurnID, turnID),
 		toolTitles:    map[string]string{},
 		toolKinds:     map[string]string{},
 		toolRawInputs: map[string]json.RawMessage{},
@@ -249,6 +253,7 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 		turnCancel()
 		return "", nil, fmt.Errorf("%w: deepseek session closed", ErrPreStartFailed)
 	}
+	active.sessionID = sess.sessionID
 	sess.active = active
 	promptText := spec.Prompt
 	injectedRole := false
@@ -259,7 +264,7 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 	sid := sess.sessionID
 	sess.mu.Unlock()
 
-	replyCh, err := sess.dispatchPrompt(ctx, sid, promptText)
+	replyCh, err := sess.dispatchPromptWithGuard(ctx, sid, promptText, spec.MaxWireFrameBytes, spec.BeforeWriteFrame)
 	if err != nil {
 		sess.mu.Lock()
 		if sess.active == active {
@@ -280,6 +285,10 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 }
 
 func (s *deepseekSession) dispatchPrompt(ctx context.Context, sid, promptText string) (<-chan rpcReply, error) {
+	return s.dispatchPromptWithGuard(ctx, sid, promptText, 0, nil)
+}
+
+func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, promptText string, maxWireBytes int, beforeWrite func() error) (<-chan rpcReply, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if ctx != nil {
@@ -305,6 +314,9 @@ func (s *deepseekSession) dispatchPrompt(ctx context.Context, sid, promptText st
 		return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 	}
 	b = append(b, '\n')
+	if maxWireBytes > 0 && len(b) > maxWireBytes {
+		return nil, fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(b), maxWireBytes)
+	}
 
 	ch := make(chan rpcReply, 1)
 	s.mu.Lock()
@@ -336,6 +348,14 @@ func (s *deepseekSession) dispatchPrompt(ctx context.Context, sid, promptText st
 			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
+			s.mu.Lock()
+			delete(s.pending, id)
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+		}
+	}
 	if _, err := proc.Stdin().Write(b); err != nil {
 		s.mu.Lock()
 		delete(s.pending, id)
@@ -359,6 +379,21 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 	blockedMsg := active.blockedMsg
 	interrupted := active.interrupted
 	s.mu.Unlock()
+
+	var (
+		stopReason   string
+		unmarshalErr error
+	)
+	if err == nil {
+		var resp struct {
+			StopReason string `json:"stopReason"`
+		}
+		unmarshalErr = json.Unmarshal(raw, &resp)
+		stopReason = strings.TrimSpace(resp.StopReason)
+		if unmarshalErr == nil && isValidDeepSeekAcceptedStopReason(stopReason) {
+			s.emitAcceptedFor(active)
+		}
+	}
 
 	if blockedCode != "" {
 		items := buildDeepSeekItems(commentary, active.turnID, answerText, "partial_answer")
@@ -396,11 +431,17 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 		return
 	}
 
-	var resp struct {
-		StopReason string `json:"stopReason"`
+	if unmarshalErr != nil || stopReason == "" {
+		items := buildDeepSeekItems(commentary, active.turnID, answerText, "partial_answer")
+		active.finish(TurnOutcome{
+			State:        TurnFailed,
+			NativeTurnID: active.turnID,
+			Items:        items,
+			ErrorCode:    "deepseek_invalid_response",
+			ErrorMessage: "DeepSeek ACP prompt response missing valid stopReason",
+		})
+		return
 	}
-	_ = json.Unmarshal(raw, &resp)
-	stopReason := strings.TrimSpace(resp.StopReason)
 	if stopReason == "cancelled" || interrupted {
 		items := buildDeepSeekItems(commentary, active.turnID, answerText, "partial_answer")
 		active.finish(TurnOutcome{
@@ -412,7 +453,7 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 		})
 		return
 	}
-	if stopReason != "" && stopReason != "end_turn" {
+	if stopReason != "end_turn" {
 		items := buildDeepSeekItems(commentary, active.turnID, answerText, "partial_answer")
 		state, code, msg := classifyDeepSeekStopReason(stopReason)
 		active.finish(TurnOutcome{
@@ -584,7 +625,7 @@ func (s *deepseekSession) readLoop(proc workerProcess) {
 		if line == "" {
 			continue
 		}
-		s.handleMessage(line)
+		s.handleMessage(proc, line)
 	}
 	err := scanner.Err()
 	if err == nil {
@@ -608,7 +649,14 @@ func (s *deepseekSession) readLoop(proc workerProcess) {
 	s.mu.Unlock()
 }
 
-func (s *deepseekSession) handleMessage(line string) {
+func (s *deepseekSession) handleMessage(proc workerProcess, line string) {
+	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -628,6 +676,10 @@ func (s *deepseekSession) handleMessage(line string) {
 			return
 		}
 		s.mu.Lock()
+		if s.proc != proc {
+			s.mu.Unlock()
+			return
+		}
 		ch := s.pending[id]
 		delete(s.pending, id)
 		s.mu.Unlock()
@@ -641,18 +693,24 @@ func (s *deepseekSession) handleMessage(line string) {
 		return
 	}
 	if msg.Method != "" && len(msg.ID) > 0 {
-		s.handleServerRequest(msg.ID, msg.Method, msg.Params)
+		s.handleServerRequest(proc, msg.ID, msg.Method, msg.Params)
 		return
 	}
 	if msg.Method == "session/update" {
-		s.handleSessionUpdate(msg.Params)
+		s.handleSessionUpdate(proc, msg.Params)
 	}
 }
 
-func (s *deepseekSession) handleServerRequest(rawID json.RawMessage, method string, params json.RawMessage) {
+func (s *deepseekSession) handleServerRequest(proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
 	var idVal any
 	_ = json.Unmarshal(rawID, &idVal)
 	if method != "session/request_permission" {
+		s.mu.Lock()
+		stale := s.proc != proc
+		s.mu.Unlock()
+		if stale {
+			return
+		}
 		_ = s.writeJSON(map[string]any{"jsonrpc": "2.0", "id": idVal, "error": map[string]any{"code": -32601, "message": "unsupported client request"}})
 		return
 	}
@@ -664,6 +722,10 @@ func (s *deepseekSession) handleServerRequest(rawID json.RawMessage, method stri
 	}
 	_ = json.Unmarshal(params, &req)
 	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
 	active, sid := s.active, s.sessionID
 	detail := req.ToolCall.Title
 	var fallbackRaw json.RawMessage
@@ -692,9 +754,30 @@ func (s *deepseekSession) handleServerRequest(rawID json.RawMessage, method stri
 	rejectDeepSeekLegacyPermission(s, idVal, sid, active, detail)
 }
 
-func (s *deepseekSession) handleSessionUpdate(raw json.RawMessage) {
+func (s *deepseekSession) emitAcceptedFor(active *deepseekActiveTurn) {
+	if active == nil {
+		return
+	}
+	s.mu.Lock()
+	if active.acceptedSent || active.onEvent == nil || active.sessionID == "" {
+		s.mu.Unlock()
+		return
+	}
+	active.acceptedSent = true
+	ev := AdapterEvent{
+		Kind:            "turn_accepted",
+		NativeSessionID: active.sessionID,
+		AttemptTurnID:   active.attemptTurnID,
+	}
+	fn := active.onEvent
+	s.mu.Unlock()
+	fn(ev)
+}
+
+func (s *deepseekSession) handleSessionUpdate(proc workerProcess, raw json.RawMessage) {
 	var env struct {
-		Update struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
 			SessionUpdate string          `json:"sessionUpdate"`
 			ToolCallID    string          `json:"toolCallId"`
 			Title         string          `json:"title"`
@@ -710,13 +793,34 @@ func (s *deepseekSession) handleSessionUpdate(raw json.RawMessage) {
 	}
 	u := env.Update
 	s.mu.Lock()
+	if s.proc != proc {
+		s.mu.Unlock()
+		return
+	}
 	active := s.active
 	if active == nil {
 		s.mu.Unlock()
 		return
 	}
+	if env.SessionID != "" && s.sessionID != "" && env.SessionID != s.sessionID {
+		s.mu.Unlock()
+		return
+	}
+	sessionVerified := env.SessionID != "" && env.SessionID == s.sessionID
+	var acceptEv *AdapterEvent
+	claimAcceptLocked := func() {
+		if sessionVerified && !active.acceptedSent && active.onEvent != nil {
+			active.acceptedSent = true
+			acceptEv = &AdapterEvent{
+				Kind:            "turn_accepted",
+				NativeSessionID: s.sessionID,
+				AttemptTurnID:   active.attemptTurnID,
+			}
+		}
+	}
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
+		claimAcceptLocked()
 		chunkBytes := 0
 		if txt := extractACPChunkText(u.Content); txt != "" {
 			chunkBytes = len(txt)
@@ -731,20 +835,28 @@ func (s *deepseekSession) handleSessionUpdate(raw json.RawMessage) {
 		onEvent := active.onEvent
 		s.mu.Unlock()
 		if onEvent != nil {
+			if acceptEv != nil {
+				onEvent(*acceptEv)
+			}
 			onEvent(AdapterEvent{Kind: "delta", Bytes: chunkBytes})
 		}
 		return
 	case "agent_thought_chunk":
+		claimAcceptLocked()
 		if active.answerBuf.Len() > 0 {
 			active.needParagraphBreak = true
 		}
 		onEvent := active.onEvent
 		s.mu.Unlock()
 		if onEvent != nil {
+			if acceptEv != nil {
+				onEvent(*acceptEv)
+			}
 			onEvent(AdapterEvent{Kind: "progress", Summary: "Thinking...", Bytes: len(raw)})
 		}
 		return
 	case "tool_call":
+		claimAcceptLocked()
 		var flushed *NativeItem
 		if pre := strings.TrimSpace(active.answerBuf.String()); pre != "" {
 			active.commentarySeq++
@@ -773,6 +885,9 @@ func (s *deepseekSession) handleSessionUpdate(raw json.RawMessage) {
 		onEvent := active.onEvent
 		s.mu.Unlock()
 		if onEvent != nil {
+			if acceptEv != nil {
+				onEvent(*acceptEv)
+			}
 			if flushed != nil {
 				onEvent(AdapterEvent{
 					Kind:    "commentary",

@@ -73,6 +73,7 @@ func minimalWorkerSummary(w workers.Worker) workers.Worker {
 		CreatedAt:             w.CreatedAt,
 		UpdatedAt:             w.UpdatedAt,
 		ClosedAt:              w.ClosedAt,
+		ContextSnapshot:       compactContextSnapshotView(w.ContextSnapshot),
 		DetailsOmitted:        omitted,
 	}
 }
@@ -94,6 +95,7 @@ func minimalTurnSummary(t workers.Turn) workers.Turn {
 		ResultBytes:         t.ResultBytes,
 		ResultTruncated:     t.ResultTruncated,
 		ErrorCode:           t.ErrorCode,
+		ContextNotice:       truncateWaitText(t.ContextNotice, 256),
 		LatestCommentarySeq: t.LatestCommentarySeq,
 		StartedAt:           t.StartedAt,
 		UpdatedAt:           t.UpdatedAt,

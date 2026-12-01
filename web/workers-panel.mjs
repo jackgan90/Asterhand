@@ -2,6 +2,7 @@ import {$, localizeError, node, trapDialogWheel} from "./ui.mjs";
 import {t} from "./i18n.mjs";
 import {createWorkersInteractionsController} from "./workers-interactions.mjs";
 import {createTurnTimeline, createWorkerSummaryUpdater, stateTone} from "./workers-timeline.mjs";
+import {contextBadgeNode, contextMetaNode, contextSnapshotSignature} from "./workers-context.mjs";
 
 const WORKER_STATE_KEYS = {
   idle: "web.workers.state_idle",
@@ -206,6 +207,8 @@ export function workersPanel({api, post, listen, session, notice, now = () => Da
     if (w.memory_mode === "disabled") {
       titleRow.append(node("span", t("web.workers.memory_disabled"), "badge"));
     }
+    const ctxBadge = contextBadgeNode(w.context_snapshot);
+    if (ctxBadge) titleRow.append(ctxBadge);
     if (w.access_mode === "workspace_write") {
       const apprText = approvalModeLabel(w.effective_approval_mode || w.approval_mode);
       if (apprText) titleRow.append(node("span", apprText, "badge"));
@@ -220,6 +223,8 @@ export function workersPanel({api, post, listen, session, notice, now = () => Da
       node("small", w.workspace_root, "harness-path"),
       node("small", [w.harness_id, w.model, w.reasoning_effort].filter(Boolean).join(" · "), "worker-meta-line"),
     );
+    const ctxMeta = contextMetaNode(w.context_snapshot);
+    if (ctxMeta) info.append(ctxMeta);
     const headActions = node("div", null, "actions");
     if (w.state !== "closed" && w.session_auto_approve) {
       const revokeAutoBtn = node("button", t("web.workers.revoke_session_auto"), "secondary");
@@ -244,6 +249,7 @@ export function workersPanel({api, post, listen, session, notice, now = () => Da
       w.worker_id, w.alias, w.state, w.access_mode, w.approval_mode,
       w.effective_approval_mode, w.memory_mode, Boolean(w.session_auto_approve),
       w.workspace_root, w.harness_id, w.model, w.reasoning_effort,
+      contextSnapshotSignature(w.context_snapshot),
       busyAction, localeRev, t("web.workers.close_worker"),
     ]);
   }

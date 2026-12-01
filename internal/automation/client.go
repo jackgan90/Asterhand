@@ -168,7 +168,14 @@ func (c *Client) remoteCall(ctx context.Context, operation, id string, arguments
 			Error:   Fail("forbidden", "Managed caller credential is missing or revoked"),
 		}, nil
 	}
-	request := Request{Version: APIVersion, Node: c.Profile.Node, Operation: operation, ID: id, Arguments: arguments}
+	request := Request{
+		Version:    APIVersion,
+		Node:       c.Profile.Node,
+		Operation:  operation,
+		ID:         id,
+		Arguments:  arguments,
+		SourceHint: SourceHintFromContext(ctx),
+	}
 	b, err := json.Marshal(request)
 	if err != nil {
 		return Response{}, err

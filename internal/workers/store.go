@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	DBSchemaVersion     = 2
+	DBSchemaVersion     = 3
 	MaxResultBytes      = 2 << 20  // 2 MiB per turn full text
 	MaxTurnLogBytes     = 1 << 20  // 1 MiB per turn structured logs
 	MaxTotalDetailBytes = 64 << 20 // 64 MiB node-wide retention cap
@@ -32,21 +33,57 @@ var (
 	ErrListCursorStale = errors.New("list_cursor_stale")
 )
 
+type ctxMutex struct {
+	ch chan struct{}
+}
+
+func newCtxMutex() ctxMutex {
+	return ctxMutex{ch: make(chan struct{}, 1)}
+}
+
+func (m *ctxMutex) Lock() {
+	m.ch <- struct{}{}
+}
+
+func (m *ctxMutex) Unlock() {
+	<-m.ch
+}
+
+func (m *ctxMutex) LockContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case m.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 type Store struct {
-	mu                sync.Mutex
+	mu                ctxMutex
+	readMu            sync.RWMutex
 	db                *sql.DB
+	readDB            *sql.DB
 	detailBytes       int64
 	detailBytesLoaded bool
 	workersRev        uint64
 	wsRev             map[string]uint64
+	onBeforeV3Commit  func(*sql.Tx) error
 }
 
 func OpenStore(home string) (*Store, error) {
+	return openStoreWithHook(home, nil)
+}
+
+func openStoreWithHook(home string, beforeV3 func(*sql.Tx) error) (*Store, error) {
 	dir := filepath.Join(home, "workers")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "workers.db"))
+	dbPath := filepath.Join(dir, "workers.db")
+	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +167,7 @@ func OpenStore(home string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	st := &Store{db: db}
+	st := &Store{mu: newCtxMutex(), db: db, onBeforeV3Commit: beforeV3}
 	if schema < DBSchemaVersion {
 		if err := st.migrateSchema(schema); err != nil {
 			db.Close()
@@ -145,22 +182,39 @@ func OpenStore(home string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	readDB, err := sql.Open("sqlite", dbPath+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(2000)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readDB.SetMaxOpenConns(4)
+	st.readDB = readDB
 	return st, nil
 }
 
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readMu.Lock()
+	var readErr error
+	if s.readDB != nil {
+		readErr = s.readDB.Close()
+		s.readDB = nil
+	}
+	s.readMu.Unlock()
 	if s.db == nil {
-		return nil
+		return readErr
 	}
 	err := s.db.Close()
 	s.db = nil
-	return err
+	if err != nil {
+		return err
+	}
+	return readErr
 }
 
 func (s *Store) SaveWorker(w Worker) error {
-	b, err := json.Marshal(w)
+	b, err := marshalWorkerBody(w)
 	if err != nil {
 		return err
 	}
@@ -422,7 +476,7 @@ func (s *Store) SaveTurnAndWorker(t Turn, w *Worker) error {
 	}
 	var wb []byte
 	if w != nil {
-		wb, err = json.Marshal(*w)
+		wb, err = marshalWorkerBody(*w)
 		if err != nil {
 			return err
 		}

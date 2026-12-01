@@ -116,6 +116,7 @@ type DefinitionProvider interface {
 type MCPHost struct {
 	Server         *mcp.Server
 	client         Caller
+	callerID       string
 	mu             sync.Mutex
 	definitions    map[string]Definition
 	activeDigests  map[string]string
@@ -167,6 +168,7 @@ func NewMCPHostWithCLIPath(client Caller, principal Principal, definitions []Def
 	host := &MCPHost{
 		Server:        server,
 		client:        client,
+		callerID:      principal.CallerID,
 		definitions:   byName,
 		activeDigests: map[string]string{},
 		lastRev:       principal.PolicyRevision,
@@ -417,7 +419,13 @@ func (h *MCPHost) addDefinition(d Definition) {
 				return mcpResult(d.Name, Response{Version: APIVersion, ID: id, Error: PublicError(err)}), nil
 			}
 		}
-		response, err := h.client.Call(ctx, d.Name, id, arguments)
+		callCtx := ctx
+		if d.Name == "workers_create" && h.callerID != "" {
+			if hint := mcpSourceHint(h.callerID, request, os.Getenv); hint != nil {
+				callCtx = WithSourceHint(callCtx, hint)
+			}
+		}
+		response, err := h.client.Call(callCtx, d.Name, id, arguments)
 		if err != nil {
 			response = Response{Version: APIVersion, ID: id, Error: PublicError(err)}
 		} else if id != "" && response.ID == "" {

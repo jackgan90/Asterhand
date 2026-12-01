@@ -186,6 +186,7 @@ func NewTurnListItem(t Turn, now time.Time) TurnListItem {
 
 // GetWorker loads a worker and verifies its optional expected workspace.
 func (s *Service) GetWorker(workerID, expectedWorkspaceID string) (Worker, error) {
+	_ = s.flushPendingLateAcksForWorker(workerID)
 	w, err := s.store.GetWorker(workerID)
 	if errors.Is(err, ErrNotFound) {
 		return Worker{}, automation.Fail("not_found", "Worker not found")
@@ -196,6 +197,7 @@ func (s *Service) GetWorker(workerID, expectedWorkspaceID string) (Worker, error
 	if expectedWorkspaceID != "" && w.WorkspaceID != expectedWorkspaceID {
 		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
+	s.hydrateWorkerSnapshot(&w)
 	return w, nil
 }
 

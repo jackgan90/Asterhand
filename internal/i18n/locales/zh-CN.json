@@ -1133,5 +1133,21 @@
   "web.workers.vcs_dirty_baseline": "基线已有未提交改动",
   "web.workers.vcs_clean_baseline": "基线干净",
   "web.workers.vcs_counts": "暂存 {staged} · 未暂存 {unstaged} · 未跟踪 {untracked}",
-  "web.workers.vcs_external_note": "提示：目录与本机编辑器共享，窗口内变化可能包含用户或 IDE 的外部并发修改。"
+  "web.workers.vcs_external_note": "提示：目录与本机编辑器共享，窗口内变化可能包含用户或 IDE 的外部并发修改。",
+  "web.workers.context_pending": "上下文已冻结 · 待投递",
+  "web.workers.context_dispatched": "上下文投递确认中",
+  "web.workers.context_delivered": "已共享上下文 · {source}",
+  "web.workers.context_delivery_uncertain": "上下文交付待核对",
+  "web.workers.context_expired": "上下文快照已过期",
+  "web.workers.context_meta_source": "来源 {source}",
+  "web.workers.context_meta_windows": "{windows} 窗口",
+  "web.workers.context_meta_turns": "{turns} 轮",
+  "web.workers.context_meta_purged": "正文已清理",
+  "web.workers.context_meta_truncated": "已按预算裁剪",
+  "web.workers.context_meta_source_expired": "源历史部分过期",
+  "web.workers.context_meta_warnings": "告警：{warnings}",
+  "web.workers.context_warn_codex_encrypted_notes_omitted": "未包含 Codex 远端加密笔记",
+  "web.workers.context_warn_worker_source_turns_expired": "源协作者部分旧轮次或正文已按保留期淘汰",
+  "web.workers.context_warn_worker_secret_turns_omitted": "已跳过包含敏感输入的源轮次",
+  "web.workers.context_uncertain_hint": "原上下文到达未确认，后续轮次将以无共享新会话继续（如需可靠共享请新建协作者）。"
 }

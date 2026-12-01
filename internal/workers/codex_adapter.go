@@ -96,14 +96,22 @@ func (a *CodexAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (Thr
 
 	initCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	stopKill := context.AfterFunc(initCtx, func() {
+		_ = mp.Stdin().Close()
+		_ = mp.Kill()
+	})
 	if _, err := sess.request(initCtx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "asterhand", "version": "1.0"},
 		"capabilities": map[string]any{"experimentalApi": true},
 	}); err != nil {
+		stopKill()
+		_ = mp.Stdin().Close()
 		_ = mp.Kill()
 		return ThreadHandle{}, fmt.Errorf("codex initialize failed: %w", err)
 	}
 	if err := sess.notify("initialized", nil); err != nil {
+		stopKill()
+		_ = mp.Stdin().Close()
 		_ = mp.Kill()
 		return ThreadHandle{}, fmt.Errorf("codex initialized notify failed: %w", err)
 	}
@@ -112,6 +120,8 @@ func (a *CodexAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (Thr
 	method, params, freshThread := buildCodexThreadOpenRequest(spec, sandbox, approvalPolicy, reviewer)
 	raw, err := sess.request(initCtx, method, params)
 	if err != nil {
+		stopKill()
+		_ = mp.Stdin().Close()
 		_ = mp.Kill()
 		if !freshThread {
 			return ThreadHandle{}, fmt.Errorf("native_session_unrecoverable: %w", err)
@@ -120,8 +130,15 @@ func (a *CodexAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (Thr
 	}
 	opened, err := parseCodexThreadOpenResponse(raw, freshThread)
 	if err != nil {
+		stopKill()
+		_ = mp.Stdin().Close()
 		_ = mp.Kill()
 		return ThreadHandle{}, err
+	}
+	if !stopKill() || initCtx.Err() != nil {
+		_ = mp.Stdin().Close()
+		_ = mp.Kill()
+		return ThreadHandle{}, initCtx.Err()
 	}
 
 	seededDefaults := spec.NativeDefaultsCaptured || strings.TrimSpace(spec.NativeDefaultModel) != "" || strings.TrimSpace(spec.NativeDefaultReasoningEffort) != ""
@@ -182,7 +199,7 @@ func (a *CodexAdapter) StartTurn(ctx context.Context, handle ThreadHandle, spec 
 	sess.mu.Unlock()
 
 	params := buildCodexTurnStartParams(handle.NativeSessionID, spec, plan)
-	raw, err := sess.request(ctx, "turn/start", params)
+	raw, err := sess.requestWithGuard(ctx, "turn/start", params, spec.MaxWireFrameBytes, spec.BeforeWriteFrame, true)
 	if err != nil {
 		sess.clearActive(at)
 		return "", nil, err
@@ -291,6 +308,10 @@ func (a *CodexAdapter) InspectThreadTurns(ctx context.Context, handle ThreadHand
 }
 
 func (s *codexSession) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	return s.requestWithGuard(ctx, method, params, 0, nil, false)
+}
+
+func (s *codexSession) requestWithGuard(ctx context.Context, method string, params any, maxWireBytes int, beforeWrite func() error, postWriteAckWait bool) (json.RawMessage, error) {
 	s.mu.Lock()
 	if s.closed {
 		err := s.closeErr
@@ -315,9 +336,44 @@ func (s *codexSession) request(ctx context.Context, method string, params any) (
 		s.deletePending(id)
 		return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 	}
-	if err := s.writeLineCtx(ctx, payload); err != nil {
+	if maxWireBytes > 0 && len(payload)+1 > maxWireBytes {
+		s.deletePending(id)
+		return nil, fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(payload)+1, maxWireBytes)
+	}
+	if err := s.writeLineCtxWithGuard(ctx, payload, beforeWrite); err != nil {
 		s.deletePending(id)
 		return nil, err
+	}
+	if postWriteAckWait {
+		// Once the turn/start frame has been written to stdin, decouple ACK
+		// reception from pre-write context cancellation so late ACKs arriving
+		// during the interrupt grace window or just before ForceKill still
+		// reach startCh / watchLateStartResult instead of being silently dropped.
+		waitDur := 30 * time.Second
+		if dl, ok := ctx.Deadline(); ok {
+			rem := time.Until(dl)
+			if rem <= 0 {
+				select {
+				case rep := <-ch:
+					return rep.result, rep.err
+				default:
+					s.deletePending(id)
+					return nil, context.DeadlineExceeded
+				}
+			}
+			if rem < waitDur {
+				waitDur = rem
+			}
+		}
+		timer := time.NewTimer(waitDur)
+		defer timer.Stop()
+		select {
+		case rep := <-ch:
+			return rep.result, rep.err
+		case <-timer.C:
+			s.deletePending(id)
+			return nil, context.DeadlineExceeded
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -348,6 +404,10 @@ func (s *codexSession) writeLine(b []byte) error {
 }
 
 func (s *codexSession) writeLineCtx(ctx context.Context, b []byte) error {
+	return s.writeLineCtxWithGuard(ctx, b, nil)
+}
+
+func (s *codexSession) writeLineCtxWithGuard(ctx context.Context, b []byte, beforeWrite func() error) error {
 	line := append(append([]byte(nil), b...), '\n')
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -365,6 +425,11 @@ func (s *codexSession) writeLineCtx(ctx context.Context, b []byte) error {
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+		}
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
 			return fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
@@ -414,6 +479,7 @@ func (s *codexSession) close() error {
 	}
 	var killErr error
 	if proc != nil {
+		_ = proc.Stdin().Close()
 		killErr = proc.Kill()
 	}
 	if active != nil {

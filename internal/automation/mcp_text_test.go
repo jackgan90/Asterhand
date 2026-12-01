@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
 func TestFormatMCPTextHarnessesModelsOverBudget(t *testing.T) {
@@ -148,5 +150,24 @@ func TestFormatMCPTextHarnessesModelsLoginRequiredLongVersionValidJSON(t *testin
 	nextStep, _ := decoded["next_step"].(string)
 	if !strings.Contains(nextStep, "login") {
 		t.Fatalf("expected login_required next_step preserved instead of model-selection text, got %q", nextStep)
+	}
+}
+
+func TestNextStepHintWorkersSendFallsBackToReceiptContextNotice(t *testing.T) {
+	notice := "Previous context snapshot delivery was unconfirmed and has been discarded."
+	resp := Response{
+		Version: APIVersion,
+		Data: map[string]any{
+			"turn_id": "turn_fallback_1",
+			"state":   "prepared",
+		},
+		Receipt: &operations.Receipt{
+			State:  "completed",
+			Result: json.RawMessage(`{"turn_id":"turn_fallback_1","context_notice":"` + notice + `"}`),
+		},
+	}
+	hint := nextStepHint("workers_send", resp)
+	if !strings.Contains(hint, notice) {
+		t.Fatalf("expected nextStepHint to fall back to receipt context_notice, got %q", hint)
 	}
 }

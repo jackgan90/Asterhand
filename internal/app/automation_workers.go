@@ -20,8 +20,9 @@ type workerCreateInput struct {
 	ApprovalMode    string                    `json:"approval_mode,omitempty" enum:"auto,ask_human,strict_deny" description:"Approval policy for writable workers: \"auto\" (default: uses harness native auto-approve when supported, falls back to ask_human otherwise), \"ask_human\" (routes escalations to Asterhand human popup/Web), or \"strict_deny\""`
 	MemoryMode      automation.OptionalString `json:"memory_mode,omitempty,omitzero" enum:"default,disabled" description:"Cross-session memory policy for this worker: \"default\" (inherit harness memory behavior) or \"disabled\" (disable harness cross-session auto-memory while preserving repository instruction files such as AGENTS.md/CLAUDE.md and multi-turn session resume; no-op for harnesses without native memory)"`
 	RoleHint        string                    `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
-	Model           string `json:"model,omitempty" description:"Optional default model name for this worker"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
+	Model           string                   `json:"model,omitempty" description:"Optional default model name for this worker"`
+	ReasoningEffort string                   `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
+	ContextSource   workerContextSourceInput `json:"context_source,omitempty,omitzero" description:"Optional point-in-time read-only context snapshot frozen at worker creation and delivered once with the first workers_send turn"`
 }
 
 type workerListInput struct {
@@ -230,7 +231,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 
 	automation.Register(r, automation.Definition{
 		Name:        "workers_create",
-		Description: "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), and memory_mode (default or disabled)",
+		Description: "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), memory_mode (default or disabled), and context_source (none, caller_session, or worker)",
 		Role:        "execute",
 		Toolset:     automation.ToolsetCollab,
 		Write:       true,
@@ -240,20 +241,30 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			if a.Workers == nil {
 				return automation.Outcome{}, automation.Fail("unavailable", "Workers service is unavailable")
 			}
+			if call.Principal.CallerID != "" && call.Principal.CollabCallerEpoch == 0 {
+				return automation.Outcome{}, automation.Fail("unauthorized", "Caller collaboration epoch is missing")
+			}
+			ctxSpec, err := resolveWorkerContextSource(call, v)
+			if err != nil {
+				return automation.Outcome{}, err
+			}
 			w, err := a.Workers.Create(ctx, workers.CreateInput{
-				OperationID:     call.Identity.ID,
-				OperationKey:    call.Identity.NativeID(),
-				ActorID:         call.Principal.ID,
-				HarnessID:       v.HarnessID,
-				WorkspaceRoot:   v.WorkspaceRoot,
-				Alias:           v.Alias,
-				AccessMode:      v.AccessMode,
-				ApprovalMode:    v.ApprovalMode,
-				MemoryMode:      v.MemoryMode.Value,
-				MemoryModeSet:   v.MemoryMode.Set,
-				RoleHint:        v.RoleHint,
-				Model:           v.Model,
-				ReasoningEffort: v.ReasoningEffort,
+				OperationID:       call.Identity.ID,
+				OperationKey:      call.Identity.NativeID(),
+				ActorID:           call.Principal.ID,
+				CallerID:          call.Principal.CallerID,
+				CollabCallerEpoch: call.Principal.CollabCallerEpoch,
+				HarnessID:         v.HarnessID,
+				WorkspaceRoot:     v.WorkspaceRoot,
+				Alias:             v.Alias,
+				AccessMode:        v.AccessMode,
+				ApprovalMode:      v.ApprovalMode,
+				MemoryMode:        v.MemoryMode.Value,
+				MemoryModeSet:     v.MemoryMode.Set,
+				RoleHint:          v.RoleHint,
+				Model:             v.Model,
+				ReasoningEffort:   v.ReasoningEffort,
+				ContextSource:     ctxSpec,
 			})
 			if err != nil {
 				return automation.Outcome{}, err
@@ -261,15 +272,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			return automation.Outcome{
 				Accepted: true,
 				Data:     fitWorkerViewBudget(w),
-				Summary: map[string]any{
-					"worker_id":               w.ID,
-					"workspace_id":            w.WorkspaceID,
-					"alias":                   w.Alias,
-					"state":                   w.State,
-					"approval_mode":           w.ApprovalMode,
-					"effective_approval_mode": w.EffectiveApprovalMode,
-					"memory_mode":             w.MemoryMode,
-				},
+				Summary:  buildWorkerCreateReceiptSummary(w, w.CreateContextSummary),
 			}, nil
 		})
 
@@ -365,6 +368,9 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			if a.Workers == nil {
 				return automation.Outcome{}, automation.Fail("unavailable", "Workers service is unavailable")
 			}
+			if call.Principal.CallerID != "" && call.Principal.CollabCallerEpoch == 0 {
+				return automation.Outcome{}, automation.Fail("unauthorized", "Caller collaboration epoch is missing")
+			}
 			wallSec, err := optionalIntRange(v.WallClockSeconds, "wall_clock_seconds", 0, workers.MinWallClockSeconds, workers.MaxWallClockSeconds)
 			if err != nil {
 				return automation.Outcome{}, err
@@ -374,6 +380,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 				OperationKey:        call.Identity.NativeID(),
 				ActorID:             call.Principal.ID,
 				CallerID:            call.Principal.CallerID,
+				CollabCallerEpoch:   call.Principal.CollabCallerEpoch,
 				WorkerID:            v.WorkerID,
 				ExpectedWorkspaceID: v.WorkspaceID,
 				Prompt:              v.Prompt,
@@ -388,10 +395,14 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			if err != nil {
 				return automation.Outcome{}, err
 			}
+			summary := map[string]any{"worker_id": t.WorkerID, "turn_id": t.ID, "workspace_id": t.WorkspaceID, "state": t.State}
+			if t.ContextNotice != "" {
+				summary["context_notice"] = t.ContextNotice
+			}
 			return automation.Outcome{
 				Accepted: true,
 				Data:     fitTurnViewBudget(t, workerViewMaxPayloadJSONBytes),
-				Summary:  map[string]any{"worker_id": t.WorkerID, "turn_id": t.ID, "workspace_id": t.WorkspaceID, "state": t.State},
+				Summary:  summary,
 			}, nil
 		})
 

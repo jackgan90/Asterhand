@@ -104,7 +104,7 @@ func compactOverBudgetData(opName string, dataMap map[string]any) map[string]any
 	if opName == "harnesses_models" {
 		return compactHarnessesModelsOverBudget(dataMap)
 	}
-	keys := []string{"turn_id", "worker_id", "workspace_id", "alias", "state", "truncated", "expired", "result_truncated", "result_bytes", "next_cursor", "has_more", "next_after_seq", "earlier_before_seq", "triggered_turn_id", "error_code", "latest_commentary_seq", "delivered_commentary_seq", "commentaries_truncated", "details_omitted", "request_id", "delivery_mode"}
+	keys := []string{"turn_id", "worker_id", "workspace_id", "alias", "state", "truncated", "expired", "result_truncated", "result_bytes", "next_cursor", "has_more", "next_after_seq", "earlier_before_seq", "triggered_turn_id", "error_code", "latest_commentary_seq", "delivered_commentary_seq", "commentaries_truncated", "details_omitted", "request_id", "delivery_mode", "context_notice"}
 	if opName == "workers_result" {
 		// Do not advertise next_cursor when the page text was omitted; preserve offset
 		// so text-only clients retry the same page with a smaller max_bytes.
@@ -120,7 +120,24 @@ func compactOverBudgetData(opName string, dataMap map[string]any) map[string]any
 			compact[k] = v
 		}
 	}
+	if cs := compactContextSnapshotMap(dataMap["context_snapshot"]); len(cs) > 0 {
+		compact["context_snapshot"] = cs
+	}
 	return compact
+}
+
+func compactContextSnapshotMap(raw any) map[string]any {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	out := map[string]any{}
+	for _, k := range []string{"snapshot_id", "status", "source_harness", "source_windows", "byte_len", "body_purged", "truncated", "source_turns_expired", "hint"} {
+		if v, exists := m[k]; exists && v != nil && v != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func toMapSlice(v any) []map[string]any {
@@ -154,6 +171,9 @@ func compactWorkersGetOverBudget(dataMap map[string]any) map[string]any {
 			if v, exists := w[k]; exists && v != nil && v != "" {
 				cw[k] = v
 			}
+		}
+		if cs := compactContextSnapshotMap(w["context_snapshot"]); len(cs) > 0 {
+			cw["context_snapshot"] = cs
 		}
 		if len(cw) > 0 {
 			compact["worker"] = cw
@@ -328,9 +348,28 @@ func nextStepHint(opName string, response Response) string {
 		if id, _ := dataMap["operation_id"].(string); id != "" {
 			return fmt.Sprintf("Pass operation_id=%q to the next write tool; reuse unchanged if disconnected.", id)
 		}
+	case "workers_create":
+		if wid, _ := dataMap["worker_id"].(string); wid != "" {
+			if cs, ok := dataMap["context_snapshot"].(map[string]any); ok {
+				if st, _ := cs["status"].(string); st == "pending" {
+					return fmt.Sprintf("Worker created with frozen context snapshot (pending); call workers_send(worker_id=%q, prompt=...) to deliver the snapshot with the first turn.", wid)
+				}
+			}
+		}
 	case "workers_send":
 		if tid, _ := dataMap["turn_id"].(string); tid != "" {
-			return fmt.Sprintf("Turn accepted. Call workers_wait(turn_id=%q) in this conversation until terminal (or run the cli_path from capabilities with `wait %s` in a background shell for long turns).", tid, tid)
+			base := fmt.Sprintf("Turn accepted. Call workers_wait(turn_id=%q) in this conversation until terminal (or run the cli_path from capabilities with `wait %s` in a background shell for long turns).", tid, tid)
+			notice, _ := dataMap["context_notice"].(string)
+			if notice == "" && response.Receipt != nil && len(response.Receipt.Result) > 0 {
+				var rm map[string]any
+				if json.Unmarshal(response.Receipt.Result, &rm) == nil {
+					notice, _ = rm["context_notice"].(string)
+				}
+			}
+			if notice != "" {
+				return notice + " " + base
+			}
+			return base
 		}
 	case "workers_wait", "workers_get":
 		state, _ := dataMap["state"].(string)

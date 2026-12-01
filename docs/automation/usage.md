@@ -85,4 +85,6 @@
 
 对于多 Harness 协作，可用只读操作 `harnesses_models` 在创建或派发 Worker 前查询支持实时目录探测的 Harness（如 `codex`、`claude-code`）当前账号实际可用的模型列表与支持的推理档位（如 `asterhand-cli automation harnesses_models --args '{"harness_id":"codex"}'`，支持可选 `refresh: true` 与 Codex `include_hidden: true`）；`deepseek-harness` 首版声明 `supports_model_catalog: false` 并返回 `unsupported_model_catalog`，创建或派发时可直接省略 `model` 沿用其原生默认。
 
+需要把发起方 A 当前会话上下文点时共享给目标 Worker B 时，可在 `workers_create` 中传入可选 `context_source`（如 `{"mode":"caller_session","max_bytes":65536}` 或共享同工作区既有 Worker 的 `{"mode":"worker","source_worker_id":"wkr_..."}`）：服务端在创建时确定性冻结并脱敏裁剪为 `<shared_context_snapshot readonly="true">`，于该 Worker 首次 `workers_send` 时与首轮提示词合并为单条原生请求一次性投递（B 零工具调用依赖，第 2 轮起自动复用 B 原生会话不再重发）。Windows 首版支持 `codex`（MCP `_meta` / CLI 环境变量）、`claude-code`（MCP/CLI `CLAUDE_CODE_SESSION_ID`）与 `antigravity`（CLI `--caller antigravity` 读取 `ANTIGRAVITY_CONVERSATION_ID`；MCP 仅接受宿主逐请求 `_meta.conversationId`，缺失时拒绝 `source_session_unverified` 并建议使用 CLI 或 `mode="worker"`）；无 `--caller` 本机全量入口使用 `caller_session` 时须显式传入 `source_harness` 与 `source_session_id`。
+
 完整操作分类见[覆盖清单](coverage.md)，可复现测试和真实设备验收见[验证说明](../development/features/agent-automation/validation.md)。

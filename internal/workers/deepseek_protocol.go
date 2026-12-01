@@ -8,6 +8,15 @@ import (
 	"strings"
 )
 
+func isValidDeepSeekAcceptedStopReason(stopReason string) bool {
+	switch stopReason {
+	case "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
 func classifyDeepSeekStopReason(stopReason string) (state, code, msg string) {
 	switch stopReason {
 	case "max_tokens":

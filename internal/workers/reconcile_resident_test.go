@@ -82,7 +82,7 @@ func TestReconcileRevokedTurnWhileNativeStillRunningKeepsLock(t *testing.T) {
 	<-started
 
 	// Revoke write authorization -> ForceKill fails -> enters reconciliation_required + retained lock.
-	svc.RevokeWorkerWriteHarness(harnesses.HarnessCodex)
+	svc.RevokeWorkerWriteHarness(harnesses.HarnessCodex, 0)
 	mid, _, _, err := svc.Wait(context.Background(), t1.ID, ws.ID, 3*time.Second)
 	if err != nil || mid.State != TurnReconcile || !mid.RevocationRequested {
 		t.Fatalf("expected reconciliation_required with revocation_requested=true, got %+v err=%v", mid, err)
@@ -771,7 +771,7 @@ func TestSameHandleNeverPanicsOnUncomparableDynamicProcessRef(t *testing.T) {
 	svc.workerTurn[w.ID] = "turn_fake_1"
 	svc.mu.Unlock()
 
-	h1, err := svc.acquireHandle(context.Background(), fa, w, "codex.exe", "turn_fake_1", false)
+	h1, err := svc.acquireHandle(context.Background(), fa, w, "codex.exe", "turn_fake_1", false, 0)
 	if err != nil {
 		t.Fatalf("acquireHandle: %v", err)
 	}

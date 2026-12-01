@@ -117,6 +117,10 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		response.Error = Fail("wrong_node", "Target node does not match this endpoint")
 		return response
 	}
+	if err = ValidateSourceHint(request.SourceHint); err != nil {
+		response.Error = PublicError(err)
+		return response
+	}
 	d, found := r.definitions[request.Operation]
 	if !found || !p.Role(d.Role) {
 		response.Error = Fail("forbidden", "Operation is not available to this subject")
@@ -141,6 +145,9 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		}
 		if !current.AllowsToolset(d.EffectiveToolset()) {
 			return Fail("toolset_disabled", "This toolset is disabled for the current caller")
+		}
+		if d.EffectiveToolset() == ToolsetCollab && p.CallerID != "" && current.CollabCallerEpoch != p.CollabCallerEpoch {
+			return Fail("forbidden", "Collaboration authorization epoch changed")
 		}
 		if err = d.access(current, value); err != nil {
 			return err
@@ -198,7 +205,7 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 	if d.Write {
 		callContext = r.Context
 	} // The node owns an accepted operation, not its observer.
-	call := Call{Principal: p, Identity: identity, Authorize: authorize, Check: check}
+	call := Call{Principal: p, Identity: identity, SourceHint: cloneSourceHint(request.SourceHint), Authorize: authorize, Check: check}
 	call.Run = func(inner context.Context, req Request, extra func() error) Response {
 		return r.dispatchAuthorized(inner, authorize, req, func() error {
 			if err := check(); err != nil {

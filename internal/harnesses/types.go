@@ -1,6 +1,9 @@
 package harnesses
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
 const (
 	HarnessAntigravity = "antigravity"
@@ -28,74 +31,85 @@ type Capabilities struct {
 	ReadOnlyLevel        string   `json:"read_only_level"`
 	WorkspaceWriteLevel  string   `json:"workspace_write_level"`
 	HasNativeFileTools   bool     `json:"has_native_file_tools,omitempty"`
-	SupportsAutoApproval  bool     `json:"supports_auto_approval"`
-	SupportsSteer         bool     `json:"supports_steer"`
-	SupportsMemoryControl bool     `json:"supports_memory_control" description:"Whether this harness has native cross-session memory that can be disabled per worker via memory_mode"`
-	SupportsModelCatalog  bool     `json:"supports_model_catalog" description:"Whether this harness supports read-only native model catalog discovery via harnesses_models"`
-	ReasoningEfforts      []string `json:"reasoning_efforts,omitempty"`
-	WorkerNoticeKey       string   `json:"worker_notice_key,omitempty"`
+	SupportsAutoApproval   bool     `json:"supports_auto_approval"`
+	SupportsSteer          bool     `json:"supports_steer"`
+	SupportsMemoryControl  bool     `json:"supports_memory_control" description:"Whether this harness has native cross-session memory that can be disabled per worker via memory_mode"`
+	SupportsModelCatalog   bool     `json:"supports_model_catalog" description:"Whether this harness supports read-only native model catalog discovery via harnesses_models"`
+	SupportsContextSource  bool     `json:"supports_context_source" description:"Whether this harness supports safe read-only point-in-time context extraction on the current platform"`
+	SupportsContextReceive bool     `json:"supports_context_receive" description:"Whether this harness supports receiving a frozen point-in-time context snapshot on Turn 1"`
+	ReasoningEfforts       []string `json:"reasoning_efforts,omitempty"`
+	WorkerNoticeKey        string   `json:"worker_notice_key,omitempty"`
 }
 
 func StaticCapabilities(harnessID string) (Capabilities, bool) {
+	isWin := runtime.GOOS == "windows"
 	switch harnessID {
 	case HarnessAntigravity:
 		return Capabilities{
-			SupportsCaller:        true,
-			SupportsWorker:        false,
-			CallerManaged:         true,
-			WorkerManaged:         false,
-			ReadOnlyLevel:         ProtectionUnsupported,
-			WorkspaceWriteLevel:   ProtectionUnsupported,
-			SupportsAutoApproval:  false,
-			SupportsSteer:         false,
-			SupportsMemoryControl: false,
-			SupportsModelCatalog:  false,
-			WorkerNoticeKey:       "harnesses.notice.antigravity_caller_only",
+			SupportsCaller:         true,
+			SupportsWorker:         false,
+			CallerManaged:          true,
+			WorkerManaged:          false,
+			ReadOnlyLevel:          ProtectionUnsupported,
+			WorkspaceWriteLevel:    ProtectionUnsupported,
+			SupportsAutoApproval:   false,
+			SupportsSteer:          false,
+			SupportsMemoryControl:  false,
+			SupportsModelCatalog:   false,
+			SupportsContextSource:  isWin,
+			SupportsContextReceive: false,
+			WorkerNoticeKey:        "harnesses.notice.antigravity_caller_only",
 		}, true
 	case HarnessCodex:
 		return Capabilities{
-			SupportsCaller:        true,
-			SupportsWorker:        true,
-			CallerManaged:         true,
-			WorkerManaged:         true,
-			ReadOnlyLevel:         ProtectionOSSandbox,
-			WorkspaceWriteLevel:   ProtectionOSSandbox,
-			HasNativeFileTools:    true,
-			SupportsAutoApproval:  true,
-			SupportsSteer:         true,
-			SupportsMemoryControl: true,
-			SupportsModelCatalog:  true,
-			ReasoningEfforts:      []string{"low", "medium", "high", "xhigh"},
+			SupportsCaller:         true,
+			SupportsWorker:         true,
+			CallerManaged:          true,
+			WorkerManaged:          true,
+			ReadOnlyLevel:          ProtectionOSSandbox,
+			WorkspaceWriteLevel:    ProtectionOSSandbox,
+			HasNativeFileTools:     true,
+			SupportsAutoApproval:   true,
+			SupportsSteer:          true,
+			SupportsMemoryControl:  true,
+			SupportsModelCatalog:   true,
+			SupportsContextSource:  isWin,
+			SupportsContextReceive: true,
+			ReasoningEfforts:       []string{"low", "medium", "high", "xhigh"},
 		}, true
 	case HarnessClaudeCode:
 		return Capabilities{
-			SupportsCaller:        true,
-			SupportsWorker:        true,
-			CallerManaged:         true,
-			WorkerManaged:         true,
-			ReadOnlyLevel:         ProtectionHarnessRestrict,
-			WorkspaceWriteLevel:   ProtectionHarnessRestrict,
-			HasNativeFileTools:    true,
-			SupportsAutoApproval:  true,
-			SupportsSteer:         true,
-			SupportsMemoryControl: true,
-			SupportsModelCatalog:  true,
-			ReasoningEfforts:      []string{"low", "medium", "high", "xhigh", "max"},
+			SupportsCaller:         true,
+			SupportsWorker:         true,
+			CallerManaged:          true,
+			WorkerManaged:          true,
+			ReadOnlyLevel:          ProtectionHarnessRestrict,
+			WorkspaceWriteLevel:    ProtectionHarnessRestrict,
+			HasNativeFileTools:     true,
+			SupportsAutoApproval:   true,
+			SupportsSteer:          true,
+			SupportsMemoryControl:  true,
+			SupportsModelCatalog:   true,
+			SupportsContextSource:  isWin,
+			SupportsContextReceive: true,
+			ReasoningEfforts:       []string{"low", "medium", "high", "xhigh", "max"},
 		}, true
 	case HarnessDeepSeek:
 		return Capabilities{
-			SupportsCaller:        true,
-			SupportsWorker:        true,
-			CallerManaged:         false,
-			WorkerManaged:         true,
-			ReadOnlyLevel:         ProtectionHarnessRestrict,
-			WorkspaceWriteLevel:   ProtectionHarnessRestrict,
-			HasNativeFileTools:    true,
-			SupportsAutoApproval:  false,
-			SupportsSteer:         false,
-			SupportsMemoryControl: false,
-			SupportsModelCatalog:  false,
-			ReasoningEfforts:      []string{"off", "low", "high", "max"},
+			SupportsCaller:         true,
+			SupportsWorker:         true,
+			CallerManaged:          false,
+			WorkerManaged:          true,
+			ReadOnlyLevel:          ProtectionHarnessRestrict,
+			WorkspaceWriteLevel:    ProtectionHarnessRestrict,
+			HasNativeFileTools:     true,
+			SupportsAutoApproval:   false,
+			SupportsSteer:          false,
+			SupportsMemoryControl:  false,
+			SupportsModelCatalog:   false,
+			SupportsContextSource:  false,
+			SupportsContextReceive: true,
+			ReasoningEfforts:       []string{"off", "low", "high", "max"},
 		}, true
 	default:
 		return Capabilities{}, false
@@ -170,6 +184,18 @@ type WorkerPolicySnapshot struct {
 	AllowWorkspaceWrite bool
 	ManualPath          string
 	Epoch               uint64
+}
+
+type CollabPolicySnapshot struct {
+	CallerEnabled       bool
+	CallerCredActive    bool
+	CollabCallerEpoch   uint64
+	WorkerEnabled       bool
+	AllowWorkspaceWrite bool
+	WorkerManualPath    string
+	WorkerEpoch         uint64
+	WorkerDisableEpoch  uint64
+	WorkerWriteEpoch    uint64
 }
 
 func AccessModeRank(mode string) int {

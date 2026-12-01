@@ -105,6 +105,15 @@ func claudeMessageHasToolResult(raw json.RawMessage) bool {
 	return false
 }
 
+func isClaudeMessageStart(line string) bool {
+	var env struct {
+		Event struct {
+			Type string `json:"type"`
+		} `json:"event"`
+	}
+	return json.Unmarshal([]byte(line), &env) == nil && env.Event.Type == "message_start"
+}
+
 func summarizeClaudeStreamStart(line string) string {
 	var env struct {
 		Event struct {

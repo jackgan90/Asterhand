@@ -1133,5 +1133,21 @@
   "web.workers.vcs_dirty_baseline": "Dirty baseline",
   "web.workers.vcs_clean_baseline": "Clean baseline",
   "web.workers.vcs_counts": "Staged {staged} · Unstaged {unstaged} · Untracked {untracked}",
-  "web.workers.vcs_external_note": "Note: this directory is shared with your local IDE, so changes during the window may include external edits."
+  "web.workers.vcs_external_note": "Note: this directory is shared with your local IDE, so changes during the window may include external edits.",
+  "web.workers.context_pending": "Context frozen · pending",
+  "web.workers.context_dispatched": "Context delivery confirming",
+  "web.workers.context_delivered": "Shared context · {source}",
+  "web.workers.context_delivery_uncertain": "Context delivery uncertain",
+  "web.workers.context_expired": "Context snapshot expired",
+  "web.workers.context_meta_source": "Source {source}",
+  "web.workers.context_meta_windows": "{windows} windows",
+  "web.workers.context_meta_turns": "{turns} turns",
+  "web.workers.context_meta_purged": "Body purged",
+  "web.workers.context_meta_truncated": "Truncated to budget",
+  "web.workers.context_meta_source_expired": "Source history partially expired",
+  "web.workers.context_meta_warnings": "Warnings: {warnings}",
+  "web.workers.context_warn_codex_encrypted_notes_omitted": "Codex remote encrypted history notes were omitted",
+  "web.workers.context_warn_worker_source_turns_expired": "Some older turns or detail bodies from the source worker expired by retention",
+  "web.workers.context_warn_worker_secret_turns_omitted": "Source turns containing secret inputs were omitted",
+  "web.workers.context_uncertain_hint": "Original context delivery was unconfirmed; subsequent turns continue in a fresh session without shared context (create a new worker for reliable sharing)."
 }

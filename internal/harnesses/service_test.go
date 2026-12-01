@@ -352,8 +352,9 @@ func TestWorkspaceResolutionDenylistAndWriteOptIn(t *testing.T) {
 	// Per-harness AllowWorkspaceWrite opt-in & revocation callbacks.
 	revokedWorker := ""
 	revokedWrite := ""
+	var revokedWriteEpoch uint64
 	svc.OnRevokeWorker = func(id string) { revokedWorker = id }
-	svc.OnRevokeWorkerWrite = func(id string) { revokedWrite = id }
+	svc.OnRevokeWorkerWrite = func(id string, ep uint64) { revokedWrite = id; revokedWriteEpoch = ep }
 	tr, fl := true, false
 	fakeCodex := filepath.Join(t.TempDir(), "codex.exe")
 	_ = os.WriteFile(fakeCodex, []byte("stub"), 0600)
@@ -373,8 +374,8 @@ func TestWorkspaceResolutionDenylistAndWriteOptIn(t *testing.T) {
 	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, AllowWorkspaceWrite: &fl}); err != nil {
 		t.Fatal(err)
 	}
-	if revokedWrite != HarnessCodex || revokedWorker != "" {
-		t.Fatalf("expected only OnRevokeWorkerWrite to fire, got write=%q worker=%q", revokedWrite, revokedWorker)
+	if revokedWrite != HarnessCodex || revokedWriteEpoch <= 1 || revokedWorker != "" {
+		t.Fatalf("expected only OnRevokeWorkerWrite with bumped epoch to fire, got write=%q epoch=%d worker=%q", revokedWrite, revokedWriteEpoch, revokedWorker)
 	}
 	if _, err := svc.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, CollabWorkerEnabled: &fl}); err != nil {
 		t.Fatal(err)
@@ -556,4 +557,96 @@ func TestCapabilitiesSupportsModelCatalogAndPolicyEpoch(t *testing.T) {
 		t.Fatalf("in-memory policy/epoch mutated despite save failure: %+v", snapAfterFailedSave)
 	}
 	svc.saveFile = origSave
+}
+
+func TestCallerCredentialSaveFailureIsAtomic(t *testing.T) {
+	home := t.TempDir()
+	svc, err := Open(home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.DisableVersionProbe = true
+	tr := true
+	if _, err := svc.UpdatePolicy(UpdatePolicyInput{
+		HarnessID:           HarnessAntigravity,
+		CollabCallerEnabled: &tr,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	origToken, err := svc.CallerTokenForTest(HarnessAntigravity)
+	if err != nil || origToken == "" {
+		t.Fatalf("expected initial caller token, got %q err=%v", origToken, err)
+	}
+	var snapBefore CollabPolicySnapshot
+	_ = svc.WithCollabPolicyAdmit(HarnessAntigravity, "", func(snap CollabPolicySnapshot) error {
+		snapBefore = snap
+		return nil
+	})
+
+	revokeHits := 0
+	var revokedEpoch uint64
+	svc.OnRevokeCaller = func(id string, ep uint64) {
+		if id == HarnessAntigravity {
+			revokeHits++
+			revokedEpoch = ep
+		}
+	}
+
+	origSave := svc.saveFile
+	svc.saveFile = func(path string, data []byte) error {
+		return errors.New("simulated disk full")
+	}
+
+	// 1. RevokeCallerCredential failure must leave state, epoch, token file, and callback untouched.
+	if _, err := svc.RevokeCallerCredential(HarnessAntigravity); err == nil {
+		t.Fatal("expected RevokeCallerCredential to fail when save fails")
+	}
+	if revokeHits != 0 {
+		t.Fatalf("OnRevokeCaller must not fire on failed RevokeCallerCredential save, hits=%d", revokeHits)
+	}
+	var snapAfterFailRevoke CollabPolicySnapshot
+	_ = svc.WithCollabPolicyAdmit(HarnessAntigravity, "", func(snap CollabPolicySnapshot) error {
+		snapAfterFailRevoke = snap
+		return nil
+	})
+	if !snapAfterFailRevoke.CallerEnabled || !snapAfterFailRevoke.CallerCredActive || snapAfterFailRevoke.CollabCallerEpoch != snapBefore.CollabCallerEpoch {
+		t.Fatalf("state/epoch mutated despite RevokeCallerCredential save failure: %+v vs %+v", snapAfterFailRevoke, snapBefore)
+	}
+	if tok, err := svc.CallerTokenForTest(HarnessAntigravity); err != nil || tok != origToken {
+		t.Fatalf("token file mutated despite RevokeCallerCredential save failure: got %q err=%v", tok, err)
+	}
+
+	// 2. IssueCallerCredential rotation failure must restore prior token file and leave state/epoch/callback untouched.
+	if _, err := svc.IssueCallerCredential(HarnessAntigravity); err == nil {
+		t.Fatal("expected IssueCallerCredential to fail when save fails")
+	}
+	if revokeHits != 0 {
+		t.Fatalf("OnRevokeCaller must not fire on failed IssueCallerCredential save, hits=%d", revokeHits)
+	}
+	var snapAfterFailIssue CollabPolicySnapshot
+	_ = svc.WithCollabPolicyAdmit(HarnessAntigravity, "", func(snap CollabPolicySnapshot) error {
+		snapAfterFailIssue = snap
+		return nil
+	})
+	if !snapAfterFailIssue.CallerEnabled || !snapAfterFailIssue.CallerCredActive || snapAfterFailIssue.CollabCallerEpoch != snapBefore.CollabCallerEpoch {
+		t.Fatalf("state/epoch mutated despite IssueCallerCredential save failure: %+v vs %+v", snapAfterFailIssue, snapBefore)
+	}
+	if tok, err := svc.CallerTokenForTest(HarnessAntigravity); err != nil || tok != origToken {
+		t.Fatalf("token file not restored after IssueCallerCredential save failure: got %q want %q err=%v", tok, origToken, err)
+	}
+
+	// 3. Once storage recovers, rotation and revoke succeed and fire OnRevokeCaller with bumped epoch.
+	svc.saveFile = origSave
+	if _, err := svc.IssueCallerCredential(HarnessAntigravity); err != nil {
+		t.Fatalf("IssueCallerCredential after recovery: %v", err)
+	}
+	if revokeHits != 1 || revokedEpoch <= snapBefore.CollabCallerEpoch {
+		t.Fatalf("expected OnRevokeCaller once with bumped epoch after rotation, hits=%d epoch=%d prev=%d", revokeHits, revokedEpoch, snapBefore.CollabCallerEpoch)
+	}
+	if _, err := svc.RevokeCallerCredential(HarnessAntigravity); err != nil {
+		t.Fatalf("RevokeCallerCredential after recovery: %v", err)
+	}
+	if revokeHits != 2 || revokedEpoch <= snapBefore.CollabCallerEpoch+1 {
+		t.Fatalf("expected OnRevokeCaller second time on revoke, hits=%d epoch=%d", revokeHits, revokedEpoch)
+	}
 }

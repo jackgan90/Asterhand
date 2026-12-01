@@ -415,6 +415,11 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 
 	dec := s.awaitInteractionDecision(ctx, rt, reqID, turnID, req, pi)
 	pi.stopEscalationTimer()
+	if isSecretInput && dec.Decision == DecisionAnswer {
+		if err := s.ensureTurnSecretInputPersisted(turnID); err != nil {
+			dec = InteractionDecision{Decision: DecisionCancelTurn, Message: "Failed to persist secret-input protection flag", Actor: "policy"}
+		}
+	}
 
 	s.appendInteractionLog(turnID, "interaction_resolved", formatDecisionLog(req, dec))
 	s.notifyWaiters(turnID)
@@ -630,6 +635,21 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 			return InteractionView{}, err
 		}
 	}
+	if snap.Kind == InteractionInput && hasSecretQuestion(snap.Questions) && dec.Decision == DecisionAnswer {
+		curT, gErr := s.store.GetTurn(snap.TurnID)
+		if gErr != nil {
+			s.mu.Unlock()
+			return InteractionView{}, gErr
+		}
+		if !curT.HasSecretInput {
+			curT.HasSecretInput = true
+			curT.UpdatedAt = now
+			if sErr := s.store.SaveTurn(curT); sErr != nil {
+				s.mu.Unlock()
+				return InteractionView{}, sErr
+			}
+		}
+	}
 	if !pi.claim() {
 		s.mu.Unlock()
 		return InteractionView{}, automation.Fail("conflict", "Interaction was already resolved")
@@ -642,6 +662,21 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 	s.notifyWaiters(snap.TurnID)
 	s.notifyInteractionsChanged()
 	return snap, nil
+}
+
+func (s *Service) ensureTurnSecretInputPersisted(turnID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, err := s.store.GetTurn(turnID)
+	if err != nil {
+		return err
+	}
+	if cur.HasSecretInput {
+		return nil
+	}
+	cur.HasSecretInput = true
+	cur.UpdatedAt = s.now().UTC()
+	return s.store.SaveTurn(cur)
 }
 
 type ReplyInput struct {

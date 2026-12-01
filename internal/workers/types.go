@@ -22,16 +22,30 @@ var ErrProcessStopUnconfirmed = errors.New("process_stop_unconfirmed")
 var errTurnStateStale = errors.New("turn_state_stale")
 
 type pendingReconcileInfo struct {
+	turnID           string
+	workerID         string
+	errCode          string
+	errMsg           string
+	retainLock       bool
+	lockRoot         string
+	lockKey          string
+	nativeTurnID     string
+	revoked          bool
+	revokeReason     string
+	contextAttempt   bool
+	contextAccepted  bool
+	contextZeroWrite bool
+	attemptEpoch     int
+	attemptNativeSID string
+	deliveredAt      time.Time
+}
+
+type pendingLateAckInfo struct {
 	turnID       string
 	workerID     string
-	errCode      string
-	errMsg       string
-	retainLock   bool
-	lockRoot     string
-	lockKey      string
 	nativeTurnID string
-	revoked      bool
-	revokeReason string
+	attemptEpoch int
+	deliveredAt  time.Time
 }
 
 type residentCommitAction int
@@ -95,6 +109,63 @@ const (
 	AnswerSourceNone     = "none"
 )
 
+const (
+	SnapshotPending           = "pending"
+	SnapshotDispatched        = "dispatched"
+	SnapshotDelivered         = "delivered"
+	SnapshotDeliveryUncertain = "delivery_uncertain"
+	SnapshotExpired           = "expired"
+)
+
+// ContextSnapshotView projects the live status and bounded metadata of a
+// worker's frozen context snapshot (never exposing the raw snapshot body).
+type ContextSnapshotView struct {
+	SnapshotID         string     `json:"snapshot_id"`
+	Status             string     `json:"status"`
+	SourceHarness      string     `json:"source_harness"`
+	SourceRef          string     `json:"source_ref,omitempty"`
+	SourceWindows      int        `json:"source_windows,omitempty"`
+	CompactionMode     string     `json:"compaction_mode,omitempty"`
+	TurnsIncluded      int        `json:"turns_included,omitempty"`
+	TurnsOmitted       int        `json:"turns_omitted,omitempty"`
+	SourceTurnsExpired bool       `json:"source_turns_expired,omitempty"`
+	ByteLen            int        `json:"byte_len"`
+	BodyPurged         bool       `json:"body_purged,omitempty"`
+	Truncated          bool       `json:"truncated,omitempty"`
+	BudgetVersion      int        `json:"budget_version,omitempty"`
+	Warnings           []string   `json:"warnings,omitempty"`
+	AttemptTurnID      string     `json:"attempt_turn_id,omitempty"`
+	DeliveredTurnID    string     `json:"delivered_turn_id,omitempty"`
+	DeliveredAt        *time.Time `json:"delivered_at,omitempty"`
+	FrozenAt           time.Time  `json:"frozen_at"`
+	ExpiresAt          *time.Time `json:"expires_at,omitempty"`
+	Hint               string     `json:"hint,omitempty"`
+}
+
+// CreateContextSummary is the immutable snapshot metadata recorded in
+// workers_create receipts and operation reconciliation lookups.
+type CreateContextSummary struct {
+	SnapshotID     string `json:"snapshot_id"`
+	SourceMode     string `json:"source_mode"`
+	SourceHarness  string `json:"source_harness"`
+	FrozenBytes    int    `json:"frozen_bytes"`
+	SourceWindows  int    `json:"source_windows,omitempty"`
+	CompactionMode string `json:"compaction_mode,omitempty"`
+	Truncated      bool   `json:"truncated,omitempty"`
+}
+
+// ContextSourceSpec carries validated context extraction parameters into Service.Create.
+type ContextSourceSpec struct {
+	Mode            string
+	SourceHarness   string
+	SourceSessionID string
+	SourceWorkerID  string
+	SourceTurnID    string
+	SourceCallID    string
+	MaxBytes        int
+	UserHome        string
+}
+
 func IsTurnTerminal(state string) bool {
 	switch state {
 	case TurnCompleted, TurnInterrupted, TurnCancelled, TurnCancelledRevoked,
@@ -132,11 +203,13 @@ type Worker struct {
 	OperationID                  string     `json:"operation_id,omitempty"`
 	OperationKey                 string     `json:"-"`
 	ActorID                      string     `json:"actor_id,omitempty"`
-	CreatedAt                    time.Time  `json:"created_at"`
-	UpdatedAt                    time.Time  `json:"updated_at"`
-	ClosedAt                     *time.Time `json:"closed_at,omitempty"`
-	Warnings                     []string   `json:"warnings,omitempty"`
-	DetailsOmitted               []string   `json:"details_omitted,omitempty" description:"Field names omitted from this worker view (for example role_hint or warnings) to keep the response within budget; stored worker configuration is unchanged"`
+	CreatedAt                    time.Time            `json:"created_at"`
+	UpdatedAt                    time.Time            `json:"updated_at"`
+	ClosedAt                     *time.Time           `json:"closed_at,omitempty"`
+	Warnings                     []string              `json:"warnings,omitempty"`
+	ContextSnapshot              *ContextSnapshotView  `json:"context_snapshot,omitempty"`
+	CreateContextSummary         *CreateContextSummary `json:"-"`
+	DetailsOmitted               []string              `json:"details_omitted,omitempty" description:"Field names omitted from this worker view (for example role_hint or warnings) to keep the response within budget; stored worker configuration is unchanged"`
 }
 
 type InteractionOption struct {
@@ -191,19 +264,22 @@ type CommentaryEntry struct {
 }
 
 type CreateInput struct {
-	OperationID     string
-	OperationKey    string
-	ActorID         string
-	HarnessID       string
-	WorkspaceRoot   string
-	Alias           string
-	AccessMode      string
-	ApprovalMode    string
-	MemoryMode      string
-	MemoryModeSet   bool
-	RoleHint        string
-	Model           string
-	ReasoningEffort string
+	OperationID       string
+	OperationKey      string
+	ActorID           string
+	CallerID          string
+	CollabCallerEpoch uint64
+	HarnessID         string
+	WorkspaceRoot     string
+	Alias             string
+	AccessMode        string
+	ApprovalMode      string
+	MemoryMode        string
+	MemoryModeSet     bool
+	RoleHint          string
+	Model             string
+	ReasoningEffort   string
+	ContextSource     *ContextSourceSpec
 }
 
 type SendInput struct {
@@ -211,6 +287,7 @@ type SendInput struct {
 	OperationKey        string
 	ActorID             string
 	CallerID            string
+	CollabCallerEpoch   uint64
 	WorkerID            string
 	ExpectedWorkspaceID string
 	Prompt              string
@@ -253,7 +330,11 @@ func workerOpSummary(w Worker) map[string]any {
 }
 
 func turnOpSummary(t Turn) map[string]any {
-	return map[string]any{"worker_id": t.WorkerID, "turn_id": t.ID, "workspace_id": t.WorkspaceID, "state": t.State}
+	out := map[string]any{"worker_id": t.WorkerID, "turn_id": t.ID, "workspace_id": t.WorkspaceID, "state": t.State}
+	if t.ContextNotice != "" {
+		out["context_notice"] = t.ContextNotice
+	}
+	return out
 }
 
 func dedupKey(key, fallback string) string {
@@ -427,6 +508,8 @@ type Turn struct {
 	WriteLockRoot       string           `json:"write_lock_root,omitempty"`
 	WriteLockKey        string           `json:"write_lock_key,omitempty"`
 	WriteLockReason     string           `json:"write_lock_reason,omitempty"`
+	HasSecretInput      bool             `json:"has_secret_input,omitempty"`
+	ContextNotice       string           `json:"context_notice,omitempty" description:"Explicit notice when a previous context snapshot delivery was unconfirmed and this turn continues in a fresh session without shared context"`
 }
 
 type LogEntry struct {
@@ -454,12 +537,14 @@ type NativeTurnRecord struct {
 }
 
 type AdapterEvent struct {
-	Kind    string
-	ItemID  string
-	Phase   string
-	Summary string
-	Bytes   int
-	Item    *NativeItem
+	Kind            string
+	ItemID          string
+	Phase           string
+	Summary         string
+	Bytes           int
+	Item            *NativeItem
+	NativeSessionID string
+	AttemptTurnID   string
 }
 
 type TurnOutcome struct {
@@ -497,8 +582,11 @@ type TurnStartSpec struct {
 	SessionAutoApprove  bool
 	Prompt              string
 	ClientCorrelationID string
+	AttemptTurnID       string
 	Model               string
 	ReasoningEffort     string
+	MaxWireFrameBytes   int
+	BeforeWriteFrame    func() error
 	OnInteraction       InteractionHandler
 }
 

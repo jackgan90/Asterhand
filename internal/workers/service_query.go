@@ -16,6 +16,7 @@ import (
 )
 
 func (s *Service) List(workspaceRoot, workspaceID string, includeClosed bool, limit int) ([]Worker, error) {
+	_ = s.flushAllPendingLateAcks()
 	wsID := workspaceID
 	if wsID == "" && strings.TrimSpace(workspaceRoot) != "" {
 		ws, _, err := s.harnesses.ResolveWorkspace(workspaceRoot, harnesses.AccessReadOnly)
@@ -24,7 +25,11 @@ func (s *Service) List(workspaceRoot, workspaceID string, includeClosed bool, li
 		}
 		wsID = ws.ID
 	}
-	return s.store.ListWorkers(wsID, includeClosed, limit)
+	items, err := s.store.ListWorkers(wsID, includeClosed, limit)
+	if err == nil {
+		s.hydrateWorkerSnapshots(items)
+	}
+	return items, err
 }
 
 func (s *Service) Get(workerID, expectedWorkspaceID string) (Worker, []Turn, error) {
@@ -40,6 +45,7 @@ func (s *Service) Get(workerID, expectedWorkspaceID string) (Worker, []Turn, err
 }
 
 func (s *Service) GetTurn(turnID, expectedWorkspaceID string) (Turn, error) {
+	_ = s.flushPendingLateAck(turnID)
 	t, err := s.store.GetTurn(turnID)
 	if errors.Is(err, ErrNotFound) {
 		return Turn{}, automation.Fail("not_found", "Turn not found")

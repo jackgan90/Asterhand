@@ -56,6 +56,8 @@ type managedProc struct {
 	stdout      *os.File
 	stderr      *os.File
 	done        chan struct{}
+	exitCode    uint32
+	exitKnown   bool
 	stdinClosed bool
 	ioClosed    bool
 	killOnce    sync.Once
@@ -179,7 +181,10 @@ func spawnManagedProcessWithAdmit(
 	}
 
 	go func() {
-		_, _ = windows.WaitForSingleObject(res.Process, windows.INFINITE)
+		status, err := windows.WaitForSingleObject(res.Process, windows.INFINITE)
+		if err == nil && status == windows.WAIT_OBJECT_0 {
+			mp.exitKnown = windows.GetExitCodeProcess(res.Process, &mp.exitCode) == nil
+		}
 		_ = windows.CloseHandle(res.Process)
 		close(mp.done)
 	}()
@@ -256,6 +261,15 @@ func (p *managedProc) Stdin() io.WriteCloser { return p.stdin }
 func (p *managedProc) Stdout() io.ReadCloser { return p.stdout }
 func (p *managedProc) Stderr() io.ReadCloser { return p.stderr }
 func (p *managedProc) Done() <-chan struct{} { return p.done }
+
+func (p *managedProc) ExitCode() (uint32, bool) {
+	select {
+	case <-p.done:
+		return p.exitCode, p.exitKnown
+	default:
+		return 0, false
+	}
+}
 
 func (p *managedProc) Kill() error {
 	p.killOnce.Do(func() {

@@ -3,10 +3,131 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"time"
 )
+
+func (a *acpWorkerAdapter) SupportsTurnHistoryInspect() bool { return false }
+
+func (s *deepseekSession) dispatchPrompt(ctx context.Context, sid, promptText string) (<-chan rpcReply, error) {
+	_, ch, err := s.dispatchPromptWithGuard(ctx, sid, promptText, 0, nil, nil)
+	return ch, err
+}
+
+func (s *deepseekSession) writeJSONForProc(proc workerProcess, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	stale := s.closed || s.proc == nil || (proc != nil && s.proc != proc)
+	curProc := s.proc
+	s.mu.Unlock()
+	if stale || curProc == nil {
+		return nil
+	}
+	_, err = curProc.Stdin().Write(b)
+	return err
+}
+
+func (s *deepseekSession) sendTurnCancelOnce(proc workerProcess, active *deepseekActiveTurn, sid string) error {
+	if sid == "" || active == nil {
+		return nil
+	}
+	b, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/cancel",
+		"params":  map[string]any{"sessionId": sid},
+	})
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	if s.closed || s.proc == nil || (proc != nil && s.proc != proc) || s.active != active || active.cancelSent {
+		s.mu.Unlock()
+		return nil
+	}
+	active.cancelSent = true
+	curProc := s.proc
+	s.mu.Unlock()
+	_, err = curProc.Stdin().Write(b)
+	return err
+}
+
+func (s *deepseekSession) interruptTurnBounded(ctx context.Context, proc workerProcess, active *deepseekActiveTurn, sid string) error {
+	if sid == "" || active == nil {
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.sendTurnCancelOnce(proc, active, sid)
+	}()
+	timer := time.NewTimer(1 * time.Second)
+	defer timer.Stop()
+	var ctxDone <-chan struct{}
+	if ctx != nil {
+		ctxDone = ctx.Done()
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return errors.New("session/cancel write timed out")
+	case <-ctxDone:
+		return ctx.Err()
+	}
+}
+
+func (s *deepseekSession) startACPReaders(proc workerProcess, stderrBuf *tailBuffer) {
+	readDone := make(chan struct{})
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(stderrBuf, proc.Stderr())
+	}()
+	go func() {
+		defer close(readDone)
+		s.readLoop(proc)
+	}()
+	go func() {
+		<-proc.Done()
+		// Let stdout/stderr readers drain buffered bytes before reaping stuck descendants.
+		timer := time.NewTimer(250 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-readDone:
+			select {
+			case <-stderrDone:
+			case <-timer.C:
+			}
+		case <-timer.C:
+		}
+		_ = proc.Kill()
+	}()
+}
+
+type acpSessionUpdate struct {
+	SessionUpdate string          `json:"sessionUpdate"`
+	ToolCallID    string          `json:"toolCallId"`
+	Name          string          `json:"name"`
+	Title         string          `json:"title"`
+	Kind          string          `json:"kind"`
+	Status        string          `json:"status"`
+	Args          json.RawMessage `json:"args"`
+	RawInput      json.RawMessage `json:"rawInput"`
+	RawOutput     json.RawMessage `json:"rawOutput"`
+	Content       json.RawMessage `json:"content"`
+}
 
 func isValidDeepSeekAcceptedStopReason(stopReason string) bool {
 	switch stopReason {
@@ -17,16 +138,19 @@ func isValidDeepSeekAcceptedStopReason(stopReason string) bool {
 	}
 }
 
-func classifyDeepSeekStopReason(stopReason string) (state, code, msg string) {
+func classifyACPStopReason(harness, stopReason string) (state, code, msg string) {
 	switch stopReason {
 	case "max_tokens":
-		return TurnInterrupted, "max_tokens", "DeepSeek stopped before completing because the output token limit (max_tokens) was reached; partial output was preserved."
+		return TurnInterrupted, "max_tokens", harness + " stopped before completing because the output token limit (max_tokens) was reached; partial output was preserved."
 	case "max_turn_requests":
-		return TurnInterrupted, "max_turn_requests", "DeepSeek stopped before completing because the maximum number of model requests for this turn (max_turn_requests) was reached; partial output was preserved."
+		return TurnInterrupted, "max_turn_requests", harness + " stopped before completing because the maximum number of model requests for this turn (max_turn_requests) was reached; partial output was preserved."
 	case "refusal":
-		return TurnFailed, "refusal", "DeepSeek refused to complete this turn (refusal); any partial output was preserved."
+		return TurnFailed, "refusal", harness + " refused to complete this turn (refusal); any partial output was preserved."
 	default:
-		return TurnInterrupted, stopReason, fmt.Sprintf("DeepSeek stopped before completing the turn (stop_reason=%s); any partial output was preserved.", stopReason)
+		if harness == "Antigravity" {
+			return TurnInterrupted, "antigravity_unknown_stop_reason", "Antigravity returned an unrecognized stop reason. Any partial output was preserved."
+		}
+		return TurnInterrupted, stopReason, fmt.Sprintf("%s stopped before completing the turn (stop_reason=%s); any partial output was preserved.", harness, stopReason)
 	}
 }
 
@@ -73,7 +197,7 @@ func (s *deepseekSession) indexConfigOptionsLocked(opts []acpConfigOption, captu
 					s.modelOptions[strings.ToLower(tuple[0]+"/"+tuple[1])] = val
 				}
 			})
-		case "reasoning_effort":
+		case "reasoning_effort", "thought_level":
 			s.currentEffort = opt.CurrentValue
 			if captureNative && !s.nativeCaptured {
 				s.nativeEffort = opt.CurrentValue
@@ -165,6 +289,9 @@ func (s *deepseekSession) resolveEffectiveEffort(turnOverride string) string {
 }
 
 func (s *deepseekSession) applyConfigOverrides(ctx context.Context, modelReq, effortReq string) error {
+	if s.adapter != nil && s.adapter.agy != nil {
+		return s.applyAgyOverrides(ctx, modelReq, effortReq)
+	}
 	if resolvedModel := s.resolveEffectiveModel(modelReq); resolvedModel != "" {
 		s.mu.Lock()
 		changed := resolvedModel != s.currentModel
@@ -263,26 +390,35 @@ func summarizeDeepSeekToolCall(title string, rawInput json.RawMessage) string {
 		return title
 	}
 	var in struct {
-		FilePath  string `json:"file_path"`
-		Path      string `json:"path"`
-		Pattern   string `json:"pattern"`
-		Glob      string `json:"glob"`
-		Directory string `json:"directory"`
-		Command   string `json:"command"`
-		Script    string `json:"script"`
-		Query     string `json:"query"`
-		URL       string `json:"url"`
+		FilePath    string `json:"file_path"`
+		Path        string `json:"path"`
+		Pattern     string `json:"pattern"`
+		Glob        string `json:"glob"`
+		Directory   string `json:"directory"`
+		Command     string `json:"command"`
+		CommandLine string `json:"commandLine"`
+		Script      string `json:"script"`
+		Query       string `json:"query"`
+		URL         string `json:"url"`
 	}
 	if json.Unmarshal(rawInput, &in) != nil {
 		return title
 	}
-	cmd := firstNonEmpty(in.Command, in.Script)
+	cmd := firstNonEmpty(in.Command, in.CommandLine, in.Script)
 	if cmd != "" {
-		return title + ": " + firstLine(cmd, 120)
+		cmdLine := firstLine(cmd, 120)
+		if strings.Contains(title, cmdLine) {
+			return title
+		}
+		return title + ": " + cmdLine
 	}
 	target := firstNonEmpty(in.FilePath, in.Path, in.Pattern, in.Glob, in.Directory, in.Query, in.URL)
 	if target != "" {
-		return title + " " + firstLine(target, 120)
+		targetLine := firstLine(target, 120)
+		if strings.Contains(title, targetLine) {
+			return title
+		}
+		return title + " " + targetLine
 	}
 	return title
 }
@@ -365,7 +501,7 @@ func classifyDeepSeekToolKind(title string) string {
 	switch {
 	case strings.Contains(lower, "write") || strings.Contains(lower, "edit") || strings.Contains(lower, "patch"):
 		return "edit"
-	case strings.Contains(lower, "pwsh") || strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || strings.Contains(lower, "exec"):
+	case strings.Contains(lower, "pwsh") || strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || strings.Contains(lower, "exec") || strings.Contains(lower, "command"):
 		return "command"
 	case strings.Contains(lower, "glob") || strings.Contains(lower, "grep") || strings.Contains(lower, "search") || strings.Contains(lower, "web"):
 		return "search"

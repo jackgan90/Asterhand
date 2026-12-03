@@ -75,6 +75,9 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 	if adapter == nil {
 		return t, nil
 	}
+	if ins, ok := adapter.(TurnHistoryInspector); ok && !ins.SupportsTurnHistoryInspect() {
+		return t, nil
+	}
 	_, exe := s.harnesses.IsWorkerEnabled(w.HarnessID)
 
 	var handle ThreadHandle

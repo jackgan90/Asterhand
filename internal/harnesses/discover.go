@@ -33,6 +33,21 @@ func (s *Service) resolveExecutable(harnessID, manual string) (string, bool) {
 		}
 		return manual, false
 	}
+	if harnessID == HarnessAntigravity && runtime.GOOS == "windows" {
+		if path, err := exec.LookPath("agy.exe"); err == nil {
+			if abs, absErr := filepath.Abs(path); absErr == nil {
+				path = abs
+			}
+			return path, true
+		}
+		// Prefer the CLI binary over a caller-only shim or GUI on PATH.
+		if base := os.Getenv("LOCALAPPDATA"); base != "" {
+			path := filepath.Join(base, "agy", "bin", "agy.exe")
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				return path, true
+			}
+		}
+	}
 	pathNames := map[string][]string{
 		HarnessAntigravity: {"agy.exe", "agy.cmd", "agy"},
 		HarnessCodex:       {"codex.exe", "codex.cmd", "codex"},

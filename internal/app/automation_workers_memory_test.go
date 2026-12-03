@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/notifications"
 	"github.com/jackgan90/Asterhand/internal/operations"
 	"github.com/jackgan90/Asterhand/internal/workers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -85,6 +88,9 @@ func TestWorkersCreateMemoryModeMCPSchemaAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
 		t.Fatalf("unmarshal workers_create schema: %v", err)
 	}
+	if !slices.Contains(schemaMap.Properties["harness_id"].Enum, harnesses.HarnessAntigravity) {
+		t.Fatalf("workers_create MCP schema omits Antigravity: %+v", schemaMap.Properties["harness_id"])
+	}
 	prop := schemaMap.Properties["memory_mode"]
 	if prop.Type != "string" || !slices.Equal(prop.Enum, []string{"default", "disabled"}) {
 		t.Fatalf("expected memory_mode string enum [default disabled], got %+v", prop)
@@ -128,6 +134,230 @@ func TestWorkersCreateMemoryModeMCPSchemaAndPersistence(t *testing.T) {
 	}
 	if lm, _ := looked.(map[string]any); lm["memory_mode"] != workers.MemoryModeDisabled {
 		t.Fatalf("OperationLookup summary missing memory_mode=disabled: %+v", lm)
+	}
+}
+
+func TestWorkersCreateAntigravityRejectsDisabledMemory(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	a.Harnesses.AntigravityConfigPath = filepath.Join(a.Config.Home, "ag_mcp.json")
+	a.Harnesses.ClaudeConfigPath = filepath.Join(a.Config.Home, "claude.json")
+	a.Harnesses.DisableVersionProbe = true
+	a.Harnesses.CmdRunner = func(ctx context.Context, exe string, args ...string) (string, string, error) {
+		return "", "No MCP server named 'asterhand' found.", nil
+	}
+	fakeAgy := filepath.Join(a.Config.Home, "agy.exe")
+	if err := os.WriteFile(fakeAgy, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tr := true
+	if _, err := a.Harnesses.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID:           harnesses.HarnessAntigravity,
+		GeneralToolsEnabled: &tr,
+		CollabCallerEnabled: &tr,
+		CollabWorkerEnabled: &tr,
+		ManualPath:          &fakeAgy,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := a.Harnesses.CallerTokenForTest(harnesses.HarnessAntigravity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsDir := t.TempDir()
+	resp := testAutomationCall(a, tok, "workers_create", operations.NewID(time.Now()), workerCreateInput{
+		HarnessID:     harnesses.HarnessAntigravity,
+		WorkspaceRoot: wsDir,
+		Alias:         "agy-no-mem",
+		MemoryMode:    automation.String(workers.MemoryModeDisabled),
+	})
+	if resp.Error == nil || resp.Error.Code != "unsupported_memory_mode" {
+		t.Fatalf("expected antigravity memory_mode=disabled -> unsupported_memory_mode, got %+v", resp)
+	}
+}
+
+type captureNotificationPresenter struct {
+	snaps  chan notifications.Snapshot
+	events chan notifications.Event
+}
+
+func (p *captureNotificationPresenter) Apply(_ context.Context, snap notifications.Snapshot) error {
+	select {
+	case p.snaps <- snap:
+	default:
+	}
+	return nil
+}
+func (p *captureNotificationPresenter) Events() <-chan notifications.Event { return p.events }
+func (p *captureNotificationPresenter) Close() error                       { return nil }
+
+type stubSteerAgyAdapter struct {
+	stubWorkerAdapter
+	steered string
+}
+
+func (s *stubSteerAgyAdapter) HarnessID() string { return harnesses.HarnessAntigravity }
+func (s *stubSteerAgyAdapter) SteerTurn(_ context.Context, _ workers.ThreadHandle, _, text string) error {
+	s.steered = text
+	return nil
+}
+
+func TestWorkersSteerAntigravityReturnsNativeRPCAndNotificationPreservesQuestionFlags(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	adapter := &stubSteerAgyAdapter{}
+	adapter.startFn = func(ctx context.Context, _ workers.ThreadHandle, spec workers.TurnStartSpec, _ func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		started <- struct{}{}
+		ch := make(chan workers.TurnOutcome, 1)
+		go func() {
+			<-gate
+			if spec.OnInteraction != nil {
+				_, _ = spec.OnInteraction(context.Background(), workers.InteractionRequest{
+					Kind:             workers.InteractionInput,
+					Summary:          "clarify",
+					ExplicitRequired: true,
+					Questions: []workers.InteractionQuestion{
+						{
+							ID:       "env",
+							Question: "Target env?",
+							IsOther:  true,
+							Required: true,
+							Options:  []workers.InteractionOption{{Label: "prod"}},
+						},
+						{
+							ID:       "note",
+							Question: "Optional note?",
+							IsOther:  true,
+							Required: false,
+							Options:  []workers.InteractionOption{{Label: "none"}},
+						},
+					},
+				})
+			}
+			ch <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "agy_t1"}
+		}()
+		return "agy_t1", ch, nil
+	}
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	a.Harnesses.AntigravityConfigPath = filepath.Join(a.Config.Home, "ag_mcp.json")
+	a.Harnesses.ClaudeConfigPath = filepath.Join(a.Config.Home, "claude.json")
+	a.Harnesses.DisableVersionProbe = true
+	a.Harnesses.CmdRunner = func(ctx context.Context, exe string, args ...string) (string, string, error) {
+		return "", "No MCP server named 'asterhand' found.", nil
+	}
+	if a.Workers != nil {
+		_ = a.Workers.Close(context.Background())
+	}
+	wsSvc, err := workers.NewServiceWithHooks(a.Config.Home, a.Harnesses, a.workerServiceHooks(), adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Workers = wsSvc
+	pres := &captureNotificationPresenter{
+		snaps:  make(chan notifications.Snapshot, 16),
+		events: make(chan notifications.Event),
+	}
+	if a.Notifications != nil {
+		_ = a.Notifications.Close()
+	}
+	a.Notifications = notifications.New(pres, nil)
+	t.Cleanup(func() { _ = a.Notifications.Close() })
+	a.wireWorkerNotifications()
+	fakeAgy := filepath.Join(a.Config.Home, "agy.exe")
+	if err := os.WriteFile(fakeAgy, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tr := true
+	if _, err := a.Harnesses.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID:           harnesses.HarnessAntigravity,
+		GeneralToolsEnabled: &tr,
+		CollabCallerEnabled: &tr,
+		CollabWorkerEnabled: &tr,
+		ManualPath:          &fakeAgy,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := a.Harnesses.CallerTokenForTest(harnesses.HarnessAntigravity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsDir := t.TempDir()
+	cr := testAutomationCall(a, tok, "workers_create", operations.NewID(time.Now()), workerCreateInput{
+		HarnessID: harnesses.HarnessAntigravity, WorkspaceRoot: wsDir, Alias: "agy-steer-mode",
+	})
+	if cr.Error != nil {
+		t.Fatalf("create failed: %+v", cr.Error)
+	}
+	w := cr.Data.(workers.Worker)
+	sr := testAutomationCall(a, tok, "workers_send", operations.NewID(time.Now()), workerSendInput{
+		WorkerID: w.ID, Prompt: "run",
+	})
+	if sr.Error != nil {
+		t.Fatalf("send failed: %+v", sr.Error)
+	}
+	turn := sr.Data.(workers.Turn)
+	<-started
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, err := a.Workers.GetTurn(turn.ID, "")
+		if err == nil && cur.State == workers.TurnRunning {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	steerResp := testAutomationCall(a, tok, "workers_steer", operations.NewID(time.Now()), workerSteerInput{
+		TurnID: turn.ID, Text: "adjust",
+	})
+	close(gate)
+	if steerResp.Error != nil {
+		t.Fatalf("workers_steer failed: %+v", steerResp.Error)
+	}
+	sv := steerResp.Data.(workerSteerView)
+	if sv.DeliveryMode != "native_rpc" || adapter.steered != "adjust" {
+		t.Fatalf("expected delivery_mode=native_rpc and steered=adjust, got %+v steered=%q", sv, adapter.steered)
+	}
+	if steerResp.Receipt == nil || !strings.Contains(string(steerResp.Receipt.Result), `"delivery_mode":"native_rpc"`) {
+		t.Fatalf("expected receipt result delivery_mode=native_rpc, got %+v", steerResp.Receipt)
+	}
+	// Wait for the pending input interaction, escalate it to human UI, and verify
+	// wireWorkerNotifications preserves IsOther and Required on WorkerQuestion.
+	var reqID string
+	escDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(escDeadline) {
+		if pending := a.Workers.ListAllPendingInteractions(); len(pending) == 1 {
+			reqID = pending[0].RequestID
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if reqID == "" {
+		t.Fatal("timed out waiting for pending input interaction")
+	}
+	escResp := testAutomationCall(a, tok, "workers_reply", operations.NewID(time.Now()), workerReplyInput{
+		TurnID: turn.ID, RequestID: reqID, EscalateToHuman: true,
+	})
+	if escResp.Error != nil {
+		t.Fatalf("workers_reply(escalate) failed: %+v", escResp.Error)
+	}
+	waitDeadline := time.After(3 * time.Second)
+	for {
+		select {
+		case snap := <-pres.snaps:
+			if len(snap.Interactions) == 1 && len(snap.Interactions[0].Questions) == 2 {
+				q0, q1 := snap.Interactions[0].Questions[0], snap.Interactions[0].Questions[1]
+				if !snap.Interactions[0].ExplicitRequired || !q0.IsOther || !q0.Required || !q1.IsOther || q1.Required {
+					t.Fatalf("expected notification WorkerQuestions to preserve ExplicitRequired/IsOther/Required, got %+v", snap.Interactions[0])
+				}
+				_, _ = a.Workers.DecideInteractionHuman(snap.Interactions[0].RequestID, workers.InteractionDecision{
+					Decision: workers.DecisionAnswer,
+					Answers:  map[string][]string{"env": {"prod"}},
+				})
+				return
+			}
+		case <-waitDeadline:
+			t.Fatal("timed out waiting for worker interaction notification snapshot")
+		}
 	}
 }
 

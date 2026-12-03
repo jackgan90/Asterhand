@@ -598,14 +598,14 @@ func TestM2HarnessesDiscoveryOpsAndWorkspaceWritePolicy(t *testing.T) {
 		t.Fatalf("expected invalid_parameters for empty workers_steer text, got %+v", rSteer.Error)
 	}
 
-	// 9. harnesses_list advertises supports_steer accurately (codex/claude=true, deepseek/antigravity=false).
+	// 9. harnesses_list advertises each adapter's supported mid-turn delivery.
 	hl := testAutomationCall(a, tok, "harnesses_list", "", automation.Empty{})
 	if hl.Error != nil {
 		t.Fatalf("harnesses_list failed: %+v", hl.Error)
 	}
 	hlView := hl.Data.(harnessesListView)
 	for _, hView := range hlView.Items {
-		wantSteer := hView.ID == harnesses.HarnessCodex || hView.ID == harnesses.HarnessClaudeCode
+		wantSteer := hView.ID == harnesses.HarnessCodex || hView.ID == harnesses.HarnessClaudeCode || hView.ID == harnesses.HarnessAntigravity
 		if hView.Capabilities.SupportsSteer != wantSteer {
 			t.Fatalf("harness %s supports_steer=%v, want %v", hView.ID, hView.Capabilities.SupportsSteer, wantSteer)
 		}

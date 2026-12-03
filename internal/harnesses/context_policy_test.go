@@ -12,7 +12,7 @@ func TestContextCapabilitiesAndCollabCallerEpochs(t *testing.T) {
 		source bool
 		recv   bool
 	}{
-		{HarnessAntigravity, isWin, false},
+		{HarnessAntigravity, isWin, true},
 		{HarnessCodex, isWin, true},
 		{HarnessClaudeCode, isWin, true},
 		{HarnessDeepSeek, false, true},

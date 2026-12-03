@@ -33,7 +33,8 @@ func (a *App) wireWorkerNotifications() {
 					opts = append(opts, notifications.WorkerOption{Label: o.Label, Description: o.Description})
 				}
 				qs = append(qs, notifications.WorkerQuestion{
-					ID: q.ID, Header: q.Header, Question: q.Question, Multi: q.Multi, IsSecret: q.IsSecret, Options: opts,
+					ID: q.ID, Header: q.Header, Question: q.Question, Multi: q.Multi,
+					IsOther: q.IsOther, IsSecret: q.IsSecret, Required: q.Required, Options: opts,
 				})
 			}
 			cmd := v.Command
@@ -58,6 +59,7 @@ func (a *App) wireWorkerNotifications() {
 				OutsideWorkspace: v.OutsideWorkspace,
 				AllowSessionOK:   v.AllowSessionOK,
 				EscalationNote:   v.EscalationNote,
+				ExplicitRequired: v.ExplicitRequired,
 				Questions:        qs,
 			})
 		}

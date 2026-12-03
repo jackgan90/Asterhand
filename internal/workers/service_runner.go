@@ -68,7 +68,9 @@ func (s *Service) runTurn(rt *runningTurn, w Worker, t Turn, exe, prompt string)
 			return
 		}
 		code := "adapter_start_failed"
-		if strings.Contains(err.Error(), "native_session_unrecoverable") {
+		if errors.Is(err, errAgyLoginRequired) {
+			code = "login_required"
+		} else if strings.Contains(err.Error(), "native_session_unrecoverable") {
 			code = "native_session_unrecoverable"
 		}
 		s.finalizeTurn(rt, &w, &t, TurnFailed, nil, code, err.Error())
@@ -256,7 +258,11 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 	beforeWrite := s.makeBeforeWriteFrameGuard(rt, *w)
 
 	// Window 2: turn/start is in-flight before nativeTurnID returns.
-	startCtx, cancelStart := context.WithTimeout(rt.turnCtx, 30*time.Second)
+	startTimeout := 30 * time.Second
+	if w.HarnessID == harnesses.HarnessAntigravity {
+		startTimeout = 90 * time.Second
+	}
+	startCtx, cancelStart := context.WithTimeout(rt.turnCtx, startTimeout)
 	startCh := make(chan turnStartResult, 1)
 	go func() {
 		nid, dch, sErr := adapter.StartTurn(startCtx, handle, TurnStartSpec{
@@ -273,6 +279,11 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 			MaxWireFrameBytes:   maxWire,
 			BeforeWriteFrame:    beforeWrite,
 			OnInteraction:       onInteraction,
+			OnConfigResolved: func(model, effort string) error {
+				return s.updateTurnState(turnSnap.ID, func(cur *Turn) {
+					cur.Model, cur.ReasoningEffort = model, effort
+				})
+			},
 		}, onEvent)
 		startCh <- turnStartResult{nativeID: nid, doneCh: dch, err: sErr}
 	}()
@@ -308,7 +319,9 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 				return turnStartResult{}, false
 			}
 			code := "adapter_start_failed"
-			if strings.Contains(sr.err.Error(), "native_session_unrecoverable") {
+			if errors.Is(sr.err, errAgyLoginRequired) {
+				code = "login_required"
+			} else if strings.Contains(sr.err.Error(), "native_session_unrecoverable") {
 				code = "native_session_unrecoverable"
 			}
 			_, _ = s.finalizeTurn(rt, w, t, TurnFailed, nil, code, sr.err.Error())

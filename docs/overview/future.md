@@ -10,7 +10,7 @@
 
 ## Coding harness 与项目工作区
 
-按实际需求选择 OpenCode、Claude Code、Codex、Antigravity 等适配器。使用正式 API / SDK / headless 接口，能力声明明确，避免解析易变终端文本。不假设各执行器支持等价取消或恢复。
+本机编程协作已接入 Codex、Claude Code、DeepSeek Harness 与[官方 Antigravity CLI](../development/features/antigravity-worker/plan.md)。各执行器按实测声明取消、恢复和工具访问能力。新增其他适配器时优先使用官方 API、SDK 或结构化 CLI 接口。
 
 编码项目可使用独立 Git worktree，从固定版本开始，记录基线、diff、新增文件、验证与产物；worktree 是文件布局隔离，权限依赖 OS / harness。合并和推送单独授权。订阅认证遵循对应工具正式路径，不复制其他工具 token。
 

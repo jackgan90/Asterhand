@@ -51,6 +51,7 @@ type codexSession struct {
 }
 
 type rpcReply struct {
+	id         int64
 	result     json.RawMessage
 	err        error
 	localClose bool

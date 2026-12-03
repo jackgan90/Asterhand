@@ -318,6 +318,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	if memoryMode == MemoryModeDisabled && !caps.SupportsMemoryControl && in.HarnessID != harnesses.HarnessDeepSeek {
+		return Worker{}, automation.Fail("unsupported_memory_mode", "This harness cannot disable cross-session memory for an individual worker")
+	}
 	ws, canonRoot, err := s.harnesses.ResolveWorkspace(in.WorkspaceRoot, in.AccessMode)
 	if err != nil {
 		return Worker{}, err
@@ -467,11 +470,15 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	}
 
 	effectiveModel := strings.TrimSpace(in.Model)
-	if effectiveModel == "" {
-		effectiveModel = w.Model
-	}
-	if turnEffort == "" {
-		turnEffort = w.ReasoningEffort
+	// agy model variants include a reasoning level. Preserve omitted overrides
+	// until the live ACP session can resolve them against the worker defaults.
+	if w.HarnessID != harnesses.HarnessAntigravity {
+		if effectiveModel == "" {
+			effectiveModel = w.Model
+		}
+		if turnEffort == "" {
+			turnEffort = w.ReasoningEffort
+		}
 	}
 
 	now := s.now().UTC()
@@ -662,24 +669,50 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	var adapter Adapter
 	var handle ThreadHandle
 	var nativeTurnID string
+	var blocked bool
+	var harnessID, accessMode string
+	var policyEpoch uint64
 	if ok && rt != nil && rt.handle != nil {
+		blocked = rt.revoked || rt.cancelled || rt.enteredReconcile
 		adapter = s.adapters[rt.harnessID]
 		handle = *rt.handle
 		nativeTurnID = rt.nativeTurnID
+		harnessID = rt.harnessID
+		accessMode = rt.accessMode
+		policyEpoch = rt.targetWorkerEpoch
 	}
 	s.mu.Unlock()
 
-	if !ok || rt == nil || adapter == nil || nativeTurnID == "" {
+	if !ok || rt == nil || adapter == nil || nativeTurnID == "" || blocked {
 		return Turn{}, automation.Fail("turn_not_running", "Turn is not actively executing yet; wait briefly and retry")
+	}
+	if s.harnesses != nil {
+		if err := s.harnesses.WithWorkerPolicySnapshot(harnessID, func(snap harnesses.WorkerPolicySnapshot) error {
+			if !snap.Enabled || (accessMode == harnesses.AccessWorkspaceWrite && !snap.AllowWorkspaceWrite) || (policyEpoch > 0 && snap.Epoch != policyEpoch) {
+				return automation.Fail("forbidden", "Target harness authorization was revoked")
+			}
+			return nil
+		}); err != nil {
+			return Turn{}, err
+		}
+	}
+	if in.CheckCaller != nil {
+		if err := in.CheckCaller(); err != nil {
+			return Turn{}, err
+		}
 	}
 	steerer, ok := adapter.(SteerAdapter)
 	if !ok {
 		return Turn{}, automation.Fail("unsupported_steer", fmt.Sprintf("Harness %s does not support mid-turn steering; wait for this turn to finish (or cancel it) and call workers_send", t.HarnessID))
 	}
 
-	steerCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	steerCtx, cancel := context.WithTimeout(withSteerCallerCheck(ctx, in.CheckCaller), 10*time.Second)
 	defer cancel()
 	if err := steerer.SteerTurn(steerCtx, handle, nativeTurnID, text); err != nil {
+		var autoErr *automation.Error
+		if errors.As(err, &autoErr) {
+			return Turn{}, autoErr
+		}
 		return Turn{}, automation.Fail("steer_failed", fmt.Sprintf("Failed to steer running turn: %v", err))
 	}
 

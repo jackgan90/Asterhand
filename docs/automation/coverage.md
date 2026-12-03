@@ -114,3 +114,5 @@
 | 修改 Harness 权限开关（含 `allow_workspace_write`）、手工路径覆盖、执行外部 MCP 配置接管/重新接入 | 无（Web「设置 → 编程智能体」`/api/harnesses*` 人工专用入口，Milestone 1—2 已实现） | **人工例外**（`AUTO-19`）：修改本机外部工具全局配置与协作权限边界，禁止开放给模型自动写入；日常任意常规本地项目免逐项目登记直通，敏感系统与凭据目录由服务端内置拦截 |
 | 查看全部已发现的 Coding Harness、版本、能力矩阵（含 `supports_auto_approval`、`supports_steer`、`supports_memory_control`、`supports_model_catalog`、`supports_context_source`、`supports_context_receive`）、三开关、期望/观察 MCP 托管状态及实时原生可用模型目录 | `harnesses_list`、`harnesses_get`、`harnesses_models`（`harnesses_models` 随[原生模型列表查询计划](../development/features/harness-model-catalog/plan.md)交付） | 归属 `collab` 工具集，公共只读查询，不含凭据或内部 token |
 | 批准或拒绝被控 Harness B 的权限审批、开启/撤销 Worker「本会话免审」或作为人类接管回答待处理队列（含提前抢答主控核实中的提问） | 无（右下角单一交互浮窗与 Web「编程协作者」`/api/workers/interactions*`、`/api/workers/session-auto-approve` 人工专用入口） | **人工例外**（`AUTO-20`）：绝不开放给发起方 A 的模型代批或自行开启会话免审 |
+
+`antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)

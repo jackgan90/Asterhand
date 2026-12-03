@@ -38,7 +38,7 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
 
 | Harness | `supports_context_source`（Windows x64 / 其他平台） | `supports_context_receive` | 说明 |
 |---|---|---|---|
-| `antigravity` | `true` / `false` | `false` | 仅发起方 A；CLI 走官方环境变量，MCP 仅接受逐请求 `_meta.conversationId`（缺失即拒返回 `source_session_unverified`） |
+| `antigravity` | `true` / `false` | `true` | [官方 CLI Worker](../antigravity-worker/plan.md) 可接收首轮快照。作为发起方时 CLI 走官方环境变量，MCP 仅接受逐请求 `_meta.conversationId`（缺失即拒返回 `source_session_unverified`） |
 | `codex` | `true` / `false` | `true` | MCP 走逐请求官方 `params._meta`（`threadId` + `turn_id` + `callId`）；CLI 走官方环境变量；支持 `paginated`（含 `history_base`、revert 物理分段与切窗穿透） |
 | `claude-code` | `true` / `false` | `true` | MCP/CLI 均走官方注入的 `CLAUDE_CODE_SESSION_ID`；支持主祖先链与穿透 `compact_boundary`/`isCompactSummary` |
 | `deepseek-harness` | `false` / `false` | `true` | `caller_managed=false`，首版不作为宿主来源，可作为 B 接收其他 Harness 快照 |

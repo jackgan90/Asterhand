@@ -245,6 +245,7 @@ export function workerActionView({
       const qWrap = byID('action-questions');
       const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
       const hasSecret = questionHasSecret(qs);
+      const perQuestion = hasSecret || qs.length > 1;
       if (hasSecret && secretRenderedReqID === item.request_id) {
         for (const input of secretInputs.values()) {
           input.disabled = busy;
@@ -262,8 +263,9 @@ export function workerActionView({
           qText.className = 'action-q-text';
           qText.textContent = q.question || item.summary || '';
           qBox.appendChild(qText);
+          let optWrap = null;
           if (q.options && q.options.length) {
-            const optWrap = document.createElement('div');
+            optWrap = document.createElement('div');
             optWrap.className = 'action-q-opts';
             let sel;
             if (q.is_secret) {
@@ -288,7 +290,16 @@ export function workerActionView({
                 } else {
                   const had = sel.has(opt.label);
                   sel.clear();
-                  if (!had) sel.add(opt.label);
+                  if (!had) {
+                    sel.add(opt.label);
+                    if (!q.is_secret) {
+                      draft.answers[qID] = '';
+                      if (!perQuestion) {
+                        draft.text = '';
+                        answerInput.value = '';
+                      }
+                    }
+                  }
                 }
                 if (hasSecret) {
                   for (const child of optWrap.children) {
@@ -306,7 +317,7 @@ export function workerActionView({
             }
             qBox.appendChild(optWrap);
           }
-          if (hasSecret) {
+          if (perQuestion) {
             if (q.is_secret) {
               const secInput = document.createElement('input');
               secInput.type = 'password';
@@ -329,11 +340,28 @@ export function workerActionView({
               txtInput.type = 'text';
               txtInput.className = 'action-secret-input';
               txtInput.placeholder = t('common.worker_action.answer_placeholder');
+              txtInput.dataset.questionId = qID;
               txtInput.value = draft.answers[qID] || '';
               txtInput.disabled = busy;
-              txtInput.addEventListener('input', () => { draft.answers[qID] = txtInput.value; });
+              let composing = false;
+              const syncSingleChoice = () => {
+                draft.answers[qID] = txtInput.value;
+                if (!q.multi_select && txtInput.value.trim() && draft.selected[qID]?.size) {
+                  draft.selected[qID].clear();
+                  if (optWrap) {
+                    for (const child of optWrap.children) {
+                      if (child.dataset?.optionLabel !== undefined) {
+                        child.setAttribute('aria-pressed', 'false');
+                      }
+                    }
+                  }
+                }
+              };
+              txtInput.addEventListener('compositionstart', () => { composing = true; });
+              txtInput.addEventListener('compositionend', () => { composing = false; syncSingleChoice(); });
+              txtInput.addEventListener('input', syncSingleChoice);
               txtInput.addEventListener('keydown', event => {
-                if (event.key === 'Enter' && !event.isComposing) {
+                if (event.key === 'Enter' && !composing && !event.isComposing) {
                   event.preventDefault();
                   submitAnswer();
                 }
@@ -343,8 +371,8 @@ export function workerActionView({
           }
           qWrap.appendChild(qBox);
         }
-        if (hasSecret) {
-          secretRenderedReqID = item.request_id;
+        if (perQuestion) {
+          if (hasSecret) secretRenderedReqID = item.request_id;
           answerInput.hidden = true;
           answerInput.value = '';
         } else {
@@ -377,6 +405,7 @@ export function workerActionView({
     const draft = getDraft(item.request_id);
     const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
     const hasSecret = questionHasSecret(qs);
+    const perQuestion = hasSecret || qs.length > 1;
     const answers = {};
     let hasAnswer = false;
     for (const [qID, set] of Object.entries(draft.selected)) {
@@ -386,7 +415,7 @@ export function workerActionView({
       }
     }
     let text = '';
-    if (hasSecret) {
+    if (perQuestion) {
       for (const [qID, set] of secretSelected.entries()) {
         if (set && set.size > 0) {
           answers[qID] = Array.from(set);
@@ -409,11 +438,22 @@ export function workerActionView({
           hasAnswer = true;
         }
       }
+      const hasExplicitReq = Boolean(item.explicit_required) || qs.some(q => Boolean(q?.required));
+      if (hasExplicitReq || qs.length > 1) {
+        for (const q of qs) {
+          const qID = q.id || 'q1';
+          const isReq = hasExplicitReq ? Boolean(q?.required) : qs.length > 1;
+          if (isReq && (!answers[qID] || answers[qID].length === 0)) {
+            secretInputs.get(qID)?.focus?.();
+            return;
+          }
+        }
+      }
       if (!hasAnswer) {
         firstSecret?.focus?.();
         return;
       }
-      clearSecretInputs();
+      if (hasSecret) clearSecretInputs();
     } else {
       text = (draft.text || '').trim();
       if (!text && !hasAnswer) {
@@ -467,16 +507,26 @@ export function workerActionView({
   byID('btn-send-answer').addEventListener('click', submitAnswer);
   byID('btn-cancel-input').addEventListener('click', () => submitApproval('cancel_turn'));
 
+  const syncAnswerInput = () => {
+    const item = currentItem();
+    if (!item) return;
+    const draft = getDraft(item.request_id);
+    draft.text = answerInput.value;
+    const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
+    if (qs.length === 1 && !qs[0].multi_select && answerInput.value.trim()) {
+      const qID = qs[0].id || 'q1';
+      if (draft.selected[qID]?.size) {
+        draft.selected[qID].clear();
+        paint();
+      }
+    }
+  };
   answerInput.addEventListener('compositionstart', () => { composing = true; });
   answerInput.addEventListener('compositionend', () => {
     composing = false;
-    const item = currentItem();
-    if (item) getDraft(item.request_id).text = answerInput.value;
+    syncAnswerInput();
   });
-  answerInput.addEventListener('input', () => {
-    const item = currentItem();
-    if (item) getDraft(item.request_id).text = answerInput.value;
-  });
+  answerInput.addEventListener('input', syncAnswerInput);
   answerInput.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
       event.preventDefault();

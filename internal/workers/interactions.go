@@ -368,6 +368,7 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 		HardRedline:      risk.HardRedline,
 		OutsideWorkspace: risk.OutsideWorkspace,
 		AllowSessionOK:   req.Kind == InteractionApproval && !risk.HardRedline,
+		ExplicitRequired: req.ExplicitRequired,
 		Questions:        req.Questions,
 		VisibleToHuman:   visibleToHuman,
 		CreatedAt:        now,
@@ -603,9 +604,9 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 		switch dec.Decision {
 		case DecisionAnswer, "":
 			dec.Decision = DecisionAnswer
-			if strings.TrimSpace(dec.Text) == "" && len(dec.Answers) == 0 {
+			if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, dec.Text, dec.Answers); err != nil {
 				s.mu.Unlock()
-				return InteractionView{}, automation.Fail("invalid_parameters", "answer text or answers map is required")
+				return InteractionView{}, err
 			}
 		case DecisionCancelTurn:
 		default:
@@ -823,6 +824,9 @@ func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
 
 	if !hasAnswer {
 		return ReplyResult{}, automation.Fail("invalid_parameters", "Provide text/answers, defer_seconds, or set escalate_to_human=true")
+	}
+	if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, in.Text, in.Answers); err != nil {
+		return ReplyResult{}, err
 	}
 	dec := InteractionDecision{
 		Decision: DecisionAnswer,

@@ -42,6 +42,9 @@ func ErrorExit(code string) int {
 // RunCLI shares the same operation definitions and client as MCP. It never
 // opens a writable node, launches a shell, or implicitly starts the service.
 func RunCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, definitions []Definition) error {
+	if err := CheckWorkerCLI(stdout); err != nil {
+		return err
+	}
 	if len(args) == 0 {
 		return cliError(stdout, Fail("invalid_parameters", "Usage: asterhand automation <operation|help|schema|new-id> [--home DIR] [--caller ID] [--input FILE|- | --args JSON] [--operation-id ID]"))
 	}

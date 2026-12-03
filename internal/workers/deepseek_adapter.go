@@ -9,33 +9,28 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/jackgan90/Asterhand/internal/harnesses"
-	"github.com/jackgan90/Asterhand/internal/model"
 )
 
-type DeepSeekAdapter struct {
-	spawn spawnProcessFunc
-}
+type DeepSeekAdapter = acpWorkerAdapter
 
 func NewDeepSeekAdapter() *DeepSeekAdapter {
 	return &DeepSeekAdapter{spawn: defaultSpawnWorkerProcess}
 }
-
-func (a *DeepSeekAdapter) HarnessID() string { return harnesses.HarnessDeepSeek }
 
 type deepseekSession struct {
 	adapter  *DeepSeekAdapter
 	openSpec ThreadOpenSpec
 
 	writeMu sync.Mutex
+	startMu sync.Mutex
 	nextID  int64
 
-	mu            sync.Mutex
-	proc          workerProcess
-	stderr        *tailBuffer
-	sessionID     string
+	mu             sync.Mutex
+	proc           workerProcess
+	stderr         *tailBuffer
+	sessionID      string
 	modelOptions   map[string]string // normalized key -> exact ACP option value
 	effortOptions  map[string]string // normalized key -> exact ACP option value
 	nativeCaptured bool              // true once initial ACP defaults were captured (or seeded)
@@ -43,12 +38,18 @@ type deepseekSession struct {
 	nativeEffort   string            // ACP session initial default reasoning_effort
 	currentModel   string            // ACP session current active model
 	currentEffort  string            // ACP session current active reasoning_effort
-	roleHint      string
-	roleInjected  bool
-	pending       map[int64]chan rpcReply
-	active        *deepseekActiveTurn
-	closed        bool
-	closeErr      error
+	roleHint              string
+	roleInjected          bool
+	agyModels             map[string]string // legacy variant IDs advertised by the current session
+	agyModes              map[string]bool   // available ACP mode IDs advertised by the current session
+	agyModelDefaultEffort map[string]string // first-observed default thought_level per base model
+	agySystemPromptAppend bool
+	agyEffectiveApproval  string
+	agyApprovalEmitted    bool
+	pending               map[int64]chan rpcReply
+	active                *deepseekActiveTurn
+	closed                bool
+	closeErr              error
 }
 
 type deepseekActiveTurn struct {
@@ -56,6 +57,7 @@ type deepseekActiveTurn struct {
 	attemptTurnID      string
 	sessionID          string
 	acceptedSent       bool
+	dispatched         atomic.Bool
 	answerBuf          strings.Builder
 	commentaryItems    []NativeItem
 	commentarySeq      int
@@ -65,11 +67,17 @@ type deepseekActiveTurn struct {
 	toolRawInputs      map[string]json.RawMessage
 	onEvent            func(AdapterEvent)
 	onInteraction      InteractionHandler
+	beforeWriteFrame   func() error
+	currentPromptID    int64
+	promptReplies      chan rpcReply
 	turnCtx            context.Context
 	turnCancel         context.CancelFunc
+	steerReq           chan agySteerHandoff
+	steerClosed        chan struct{}
 	done               chan TurnOutcome
 	doneOnce           sync.Once
 	interrupted        bool
+	cancelSent         bool
 	blockedCode        string
 	blockedMsg         string
 }
@@ -86,7 +94,7 @@ func (t *deepseekActiveTurn) finish(out TurnOutcome) {
 
 func (a *DeepSeekAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (ThreadHandle, error) {
 	if strings.TrimSpace(spec.Executable) == "" {
-		return ThreadHandle{}, errors.New("deepseek-harness executable not found")
+		return ThreadHandle{}, fmt.Errorf("%s executable not found", a.HarnessID())
 	}
 	seededDefaults := spec.NativeDefaultsCaptured || strings.TrimSpace(spec.NativeDefaultModel) != "" || strings.TrimSpace(spec.NativeDefaultReasoningEffort) != ""
 	sess := &deepseekSession{
@@ -125,14 +133,7 @@ func (s *deepseekSession) spawnAndInit(ctx context.Context) error {
 	if spawnFn == nil {
 		spawnFn = defaultSpawnWorkerProcess
 	}
-	permMode := "read-only"
-	if s.openSpec.AccessMode == harnesses.AccessWorkspaceWrite {
-		permMode = "workspace-write"
-	}
-	env := sanitizedWorkerEnvWith(map[string]string{
-		"DSH_PERMISSION_MODE": permMode,
-	})
-	proc, err := spawnFn(s.openSpec.Executable, []string{"--profile", "acp"}, s.openSpec.WorkspaceRoot, env)
+	proc, err := s.launchACP(ctx, spawnFn)
 	if err != nil {
 		return err
 	}
@@ -145,45 +146,40 @@ func (s *deepseekSession) spawnAndInit(ctx context.Context) error {
 	s.closeErr = nil
 	s.mu.Unlock()
 
-	go func() {
-		_, _ = io.Copy(stderrBuf, proc.Stderr())
-	}()
-	go s.readLoop(proc)
+	s.startACPReaders(proc, stderrBuf)
 
-	initCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	timeout := 25 * time.Second
+	if s.adapter.agy != nil {
+		timeout = 90 * time.Second // includes per-session worker and MCP startup
+	}
+	initCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if _, err := s.request(initCtx, "initialize", map[string]any{
-		"protocolVersion": 1,
-		"clientCapabilities": map[string]any{
-			"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
-			"terminal": false,
-		},
-		"clientInfo": map[string]any{"name": "asterhand", "version": "1.0"},
-	}); err != nil {
+	initResult, err := s.request(initCtx, "initialize", s.acpInitParams())
+	if err == nil && s.adapter.agy != nil {
+		err = s.verifyAgyInit(initResult)
+	}
+	if err != nil {
 		_ = proc.Kill()
-		return fmt.Errorf("deepseek acp initialize failed: %w", err)
+		return fmt.Errorf("%s acp initialize failed: %w", s.adapter.HarnessID(), err)
 	}
 
 	var rawSession json.RawMessage
 	freshSession := s.sessionID == ""
+	sessionParams := s.acpSessionParams(!freshSession)
 	if !freshSession {
-		rawSession, err = s.request(initCtx, "session/resume", map[string]any{
-			"sessionId":  s.sessionID,
-			"cwd":        s.openSpec.WorkspaceRoot,
-			"mcpServers": []any{},
-		})
+		rawSession, err = s.request(initCtx, "session/resume", sessionParams)
 		if err != nil {
 			_ = proc.Kill()
+			if errors.Is(err, errAgyLoginRequired) {
+				return fmt.Errorf("%s acp session/resume failed: %w", s.adapter.HarnessID(), err)
+			}
 			return fmt.Errorf("native_session_unrecoverable: %w", err)
 		}
 	} else {
-		rawSession, err = s.request(initCtx, "session/new", map[string]any{
-			"cwd":        s.openSpec.WorkspaceRoot,
-			"mcpServers": []any{},
-		})
+		rawSession, err = s.request(initCtx, "session/new", sessionParams)
 		if err != nil {
 			_ = proc.Kill()
-			return fmt.Errorf("deepseek acp session/new failed: %w", err)
+			return fmt.Errorf("%s acp session/new failed: %w", s.adapter.HarnessID(), err)
 		}
 	}
 	var sessResp struct {
@@ -192,20 +188,28 @@ func (s *deepseekSession) spawnAndInit(ctx context.Context) error {
 	}
 	if err := json.Unmarshal(rawSession, &sessResp); err != nil {
 		_ = proc.Kill()
-		return fmt.Errorf("invalid deepseek session response: %w", err)
+		return fmt.Errorf("invalid ACP session response: %w", err)
 	}
 	if freshSession {
 		if strings.TrimSpace(sessResp.SessionID) == "" {
 			_ = proc.Kill()
-			return errors.New("deepseek acp session/new returned empty sessionId")
+			return errors.New("ACP session/new returned empty sessionId")
 		}
 		s.sessionID = strings.TrimSpace(sessResp.SessionID)
 	}
 	s.indexConfigOptions(sessResp.ConfigOptions, freshSession)
+	if s.adapter.agy != nil {
+		if err := s.configureAgySession(initCtx, rawSession); err != nil {
+			_ = proc.Kill()
+			return err
+		}
+	}
 
-	if err := s.applyConfigOverrides(initCtx, "", ""); err != nil {
-		_ = proc.Kill()
-		return err
+	if s.adapter == nil || s.adapter.agy == nil {
+		if err := s.applyConfigOverrides(initCtx, "", ""); err != nil {
+			_ = proc.Kill()
+			return err
+		}
 	}
 	return nil
 }
@@ -216,55 +220,76 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 	}
 	sess, ok := handle.ProcessRef.(*deepseekSession)
 	if !ok || sess == nil {
-		return "", nil, fmt.Errorf("%w: invalid deepseek handle", ErrPreStartFailed)
+		return "", nil, fmt.Errorf("%w: invalid ACP handle", ErrPreStartFailed)
 	}
+	sess.startMu.Lock()
+	defer sess.startMu.Unlock()
 	sess.mu.Lock()
-	needRespawn := sess.closed || sess.proc == nil
+	if sess.active != nil {
+		sess.mu.Unlock()
+		return "", nil, fmt.Errorf("%w: ACP session already has an active turn", ErrPreStartFailed)
+	}
+	oldProc := sess.proc
+	needRespawn := sess.closed || oldProc == nil
 	sess.mu.Unlock()
 	if needRespawn {
+		if oldProc != nil {
+			if err := oldProc.Kill(); err != nil {
+				return "", nil, fmt.Errorf("%w: process_stop_unconfirmed: %v", ErrPreStartFailed, err)
+			}
+		}
 		if err := sess.spawnAndInit(ctx); err != nil {
-			return "", nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+			return "", nil, fmt.Errorf("%w: %w", ErrPreStartFailed, err)
 		}
 	}
-	if err := sess.applyConfigOverrides(ctx, spec.Model, spec.ReasoningEffort); err != nil {
-		return "", nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+	if err := sess.configureTurn(ctx, spec); err != nil {
+		return "", nil, fmt.Errorf("%w: %w", ErrPreStartFailed, err)
 	}
 
 	turnID := strings.TrimSpace(spec.ClientCorrelationID)
 	if turnID == "" {
-		turnID = "dshturn_" + model.ID()[:12]
+		turnID = a.localTurnID()
 	}
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	active := &deepseekActiveTurn{
-		turnID:        turnID,
-		attemptTurnID: firstNonEmpty(spec.AttemptTurnID, turnID),
-		toolTitles:    map[string]string{},
-		toolKinds:     map[string]string{},
-		toolRawInputs: map[string]json.RawMessage{},
-		onEvent:       onEvent,
-		onInteraction: spec.OnInteraction,
-		turnCtx:       turnCtx,
-		turnCancel:    turnCancel,
-		done:          make(chan TurnOutcome, 1),
+		turnID:           turnID,
+		attemptTurnID:    firstNonEmpty(spec.AttemptTurnID, turnID),
+		toolTitles:       map[string]string{},
+		toolKinds:        map[string]string{},
+		toolRawInputs:    map[string]json.RawMessage{},
+		onEvent:          onEvent,
+		onInteraction:    spec.OnInteraction,
+		beforeWriteFrame: spec.BeforeWriteFrame,
+		promptReplies:    make(chan rpcReply, 8),
+		turnCtx:          turnCtx,
+		turnCancel:       turnCancel,
+		steerReq:         make(chan agySteerHandoff),
+		steerClosed:      make(chan struct{}),
+		done:             make(chan TurnOutcome, 1),
 	}
 	sess.mu.Lock()
 	if sess.closed || sess.proc == nil {
 		sess.mu.Unlock()
 		turnCancel()
-		return "", nil, fmt.Errorf("%w: deepseek session closed", ErrPreStartFailed)
+		return "", nil, fmt.Errorf("%w: ACP session closed", ErrPreStartFailed)
 	}
 	active.sessionID = sess.sessionID
 	sess.active = active
-	promptText := spec.Prompt
-	injectedRole := false
-	if sess.roleHint != "" && !sess.roleInjected {
-		promptText = "[Role Instructions]\n" + sess.roleHint + "\n\n" + promptText
-		injectedRole = true
-	}
+	rolePrefix := acpRolePrefix(a.HarnessID(), sess.roleHint, !sess.roleInjected)
+	promptText := rolePrefix + spec.Prompt
 	sid := sess.sessionID
+	emitApproval := ""
+	if sess.adapter != nil && sess.adapter.agy != nil && sess.agyEffectiveApproval != "" && !sess.agyApprovalEmitted {
+		emitApproval = sess.agyEffectiveApproval
+		sess.agyApprovalEmitted = true
+	}
 	sess.mu.Unlock()
 
-	replyCh, err := sess.dispatchPromptWithGuard(ctx, sid, promptText, spec.MaxWireFrameBytes, spec.BeforeWriteFrame)
+	if emitApproval != "" && onEvent != nil {
+		onEvent(AdapterEvent{Kind: "approval_mode", Summary: emitApproval})
+	}
+
+	promptID, replyCh, err := sess.dispatchPromptWithGuard(ctx, sid, promptText, spec.MaxWireFrameBytes, active.promptReplies, spec.BeforeWriteFrame)
 	if err != nil {
 		sess.mu.Lock()
 		if sess.active == active {
@@ -274,26 +299,23 @@ func (a *DeepSeekAdapter) StartTurn(ctx context.Context, handle ThreadHandle, sp
 		turnCancel()
 		return "", nil, err
 	}
-	if injectedRole {
-		sess.mu.Lock()
+	sess.mu.Lock()
+	active.currentPromptID = promptID
+	if rolePrefix != "" {
 		sess.roleInjected = true
-		sess.mu.Unlock()
 	}
+	sess.mu.Unlock()
 
 	go sess.awaitPromptResponse(replyCh, active)
 	return turnID, active.done, nil
 }
 
-func (s *deepseekSession) dispatchPrompt(ctx context.Context, sid, promptText string) (<-chan rpcReply, error) {
-	return s.dispatchPromptWithGuard(ctx, sid, promptText, 0, nil)
-}
-
-func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, promptText string, maxWireBytes int, beforeWrite func() error) (<-chan rpcReply, error) {
+func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, promptText string, maxWireBytes int, replyCh chan rpcReply, beforeWrite func() error) (int64, <-chan rpcReply, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
 	s.nextID++
@@ -311,31 +333,35 @@ func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, prom
 	}
 	b, err := json.Marshal(msg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+		return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 	}
 	b = append(b, '\n')
 	if maxWireBytes > 0 && len(b) > maxWireBytes {
-		return nil, fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(b), maxWireBytes)
+		return 0, nil, fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(b), maxWireBytes)
 	}
 
-	ch := make(chan rpcReply, 1)
+	ch := replyCh
+	if ch == nil {
+		ch = make(chan rpcReply, 1)
+	}
 	s.mu.Lock()
 	if s.closed || s.proc == nil {
 		err := s.closeErr
 		if err == nil {
-			err = errors.New("deepseek session closed")
+			err = errors.New("ACP session closed")
 		}
 		s.mu.Unlock()
-		return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+		return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 	}
 	// Check cancellation after acquiring session lock before registering pending.
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
 	proc := s.proc
+	active := s.active
 	s.pending[id] = ch
 	s.mu.Unlock()
 
@@ -345,7 +371,7 @@ func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, prom
 			s.mu.Lock()
 			delete(s.pending, id)
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
 		}
 	}
 	if beforeWrite != nil {
@@ -353,20 +379,26 @@ func (s *deepseekSession) dispatchPromptWithGuard(ctx context.Context, sid, prom
 			s.mu.Lock()
 			delete(s.pending, id)
 			s.mu.Unlock()
-			return nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+			return 0, nil, fmt.Errorf("%w: %w", ErrPreStartFailed, err)
 		}
+	}
+	if active != nil {
+		active.dispatched.Store(true)
 	}
 	if _, err := proc.Stdin().Write(b); err != nil {
 		s.mu.Lock()
 		delete(s.pending, id)
 		s.mu.Unlock()
-		return nil, err
+		return 0, nil, err
 	}
-	return ch, nil
+	return id, ch, nil
 }
 
 func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepseekActiveTurn) {
-	rep := <-ch
+	s.mu.Lock()
+	curID := active.currentPromptID
+	s.mu.Unlock()
+	rep := s.waitPromptWithSteer(curID, ch, active)
 	raw, err, localClose := rep.result, rep.err, rep.localClose
 
 	s.mu.Lock()
@@ -420,11 +452,15 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 			})
 			return
 		}
+		errCode := s.acpErrorPrefix() + "_turn_failed"
+		if errors.Is(err, errAgyLoginRequired) {
+			errCode = "login_required"
+		}
 		active.finish(TurnOutcome{
 			State:        TurnFailed,
 			NativeTurnID: active.turnID,
 			Items:        items,
-			ErrorCode:    "deepseek_turn_failed",
+			ErrorCode:    errCode,
 			ErrorMessage: err.Error(),
 			LocalClose:   localClose,
 		})
@@ -437,8 +473,8 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 			State:        TurnFailed,
 			NativeTurnID: active.turnID,
 			Items:        items,
-			ErrorCode:    "deepseek_invalid_response",
-			ErrorMessage: "DeepSeek ACP prompt response missing valid stopReason",
+			ErrorCode:    s.acpErrorPrefix() + "_invalid_response",
+			ErrorMessage: "ACP prompt response missing valid stopReason",
 		})
 		return
 	}
@@ -455,7 +491,11 @@ func (s *deepseekSession) awaitPromptResponse(ch <-chan rpcReply, active *deepse
 	}
 	if stopReason != "end_turn" {
 		items := buildDeepSeekItems(commentary, active.turnID, answerText, "partial_answer")
-		state, code, msg := classifyDeepSeekStopReason(stopReason)
+		harness := "DeepSeek"
+		if s.adapter != nil && s.adapter.agy != nil {
+			harness = "Antigravity"
+		}
+		state, code, msg := classifyACPStopReason(harness, stopReason)
 		active.finish(TurnOutcome{
 			State:        state,
 			NativeTurnID: active.turnID,
@@ -490,15 +530,19 @@ func (a *DeepSeekAdapter) InterruptTurn(ctx context.Context, handle ThreadHandle
 		return nil
 	}
 	sess.mu.Lock()
-	if sess.active != nil {
-		sess.active.interrupted = true
-	}
-	sid := sess.sessionID
-	sess.mu.Unlock()
-	if sid == "" {
+	active := sess.active
+	if active == nil || (nativeTurnID != "" && active.turnID != nativeTurnID) {
+		sess.mu.Unlock()
 		return nil
 	}
-	return sess.notify("session/cancel", map[string]any{"sessionId": sid})
+	active.interrupted = true
+	if active.turnCancel != nil {
+		active.turnCancel()
+	}
+	proc := sess.proc
+	sid := sess.sessionID
+	sess.mu.Unlock()
+	return sess.interruptTurnBounded(ctx, proc, active, sid)
 }
 
 func (a *DeepSeekAdapter) ForceKill(handle ThreadHandle) error {
@@ -545,10 +589,9 @@ func (a *DeepSeekAdapter) CloseThread(handle ThreadHandle) error {
 	_ = proc.Stdin().Close()
 	select {
 	case <-proc.Done():
-		return nil
 	case <-time.After(1500 * time.Millisecond):
-		return proc.Kill()
 	}
+	return proc.Kill()
 }
 
 func (s *deepseekSession) writeJSON(v any) error {
@@ -563,7 +606,7 @@ func (s *deepseekSession) writeJSON(v any) error {
 	proc := s.proc
 	s.mu.Unlock()
 	if proc == nil {
-		return errors.New("deepseek process is not running")
+		return errors.New(s.acpErrorPrefix() + " process is not running")
 	}
 	_, err = proc.Stdin().Write(b)
 	return err
@@ -588,7 +631,7 @@ func (s *deepseekSession) request(ctx context.Context, method string, params any
 	if s.closed {
 		err := s.closeErr
 		if err == nil {
-			err = errors.New("deepseek session closed")
+			err = errors.New(s.acpErrorPrefix() + " session closed")
 		}
 		s.mu.Unlock()
 		return nil, err
@@ -643,7 +686,10 @@ func (s *deepseekSession) readLoop(proc workerProcess) {
 		stderrText = s.stderr.String()
 	}
 	for id, ch := range s.pending {
-		ch <- rpcReply{err: fmt.Errorf("deepseek acp exited: %v (%s)", err, stderrText), localClose: true}
+		select {
+		case ch <- rpcReply{id: id, err: fmt.Errorf("%s acp exited: %v (%s)", s.adapter.HarnessID(), err, stderrText), localClose: true}:
+		default:
+		}
 		delete(s.pending, id)
 	}
 	s.mu.Unlock()
@@ -684,10 +730,13 @@ func (s *deepseekSession) handleMessage(proc workerProcess, line string) {
 		delete(s.pending, id)
 		s.mu.Unlock()
 		if ch != nil {
+			rep := rpcReply{id: id, result: msg.Result}
 			if msg.Error != nil {
-				ch <- rpcReply{err: fmt.Errorf("rpc error %d: %s", msg.Error.Code, msg.Error.Message)}
-			} else {
-				ch <- rpcReply{result: msg.Result}
+				rep = rpcReply{id: id, err: s.acpRPCError(msg.Error.Code, msg.Error.Message)}
+			}
+			select {
+			case ch <- rep:
+			default:
 			}
 		}
 		return
@@ -702,6 +751,10 @@ func (s *deepseekSession) handleMessage(proc workerProcess, line string) {
 }
 
 func (s *deepseekSession) handleServerRequest(proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
+	if s.adapter != nil && s.adapter.agy != nil {
+		s.handleAgyServerRequest(proc, rawID, method, params)
+		return
+	}
 	var idVal any
 	_ = json.Unmarshal(rawID, &idVal)
 	if method != "session/request_permission" {
@@ -748,10 +801,10 @@ func (s *deepseekSession) handleServerRequest(proc workerProcess, rawID json.Raw
 		if turnCtx == nil {
 			turnCtx = context.Background()
 		}
-		go resolveDeepSeekPermission(s, idVal, sid, active, handler, turnCtx, ireq, permOpts)
+		go resolveDeepSeekPermission(s, proc, idVal, sid, active, handler, turnCtx, ireq, permOpts)
 		return
 	}
-	rejectDeepSeekLegacyPermission(s, idVal, sid, active, detail)
+	rejectDeepSeekLegacyPermission(s, proc, idVal, sid, active, detail)
 }
 
 func (s *deepseekSession) emitAcceptedFor(active *deepseekActiveTurn) {
@@ -776,17 +829,8 @@ func (s *deepseekSession) emitAcceptedFor(active *deepseekActiveTurn) {
 
 func (s *deepseekSession) handleSessionUpdate(proc workerProcess, raw json.RawMessage) {
 	var env struct {
-		SessionID string `json:"sessionId"`
-		Update    struct {
-			SessionUpdate string          `json:"sessionUpdate"`
-			ToolCallID    string          `json:"toolCallId"`
-			Title         string          `json:"title"`
-			Kind          string          `json:"kind"`
-			Status        string          `json:"status"`
-			RawInput      json.RawMessage `json:"rawInput"`
-			RawOutput     json.RawMessage `json:"rawOutput"`
-			Content       json.RawMessage `json:"content"`
-		} `json:"update"`
+		SessionID string           `json:"sessionId"`
+		Update    acpSessionUpdate `json:"update"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return
@@ -807,6 +851,12 @@ func (s *deepseekSession) handleSessionUpdate(proc workerProcess, raw json.RawMe
 		return
 	}
 	sessionVerified := env.SessionID != "" && env.SessionID == s.sessionID
+	if s.adapter != nil && s.adapter.agy != nil {
+		if !sessionVerified || !active.dispatched.Load() || active.interrupted {
+			s.mu.Unlock()
+			return
+		}
+	}
 	var acceptEv *AdapterEvent
 	claimAcceptLocked := func() {
 		if sessionVerified && !active.acceptedSent && active.onEvent != nil {
@@ -872,8 +922,8 @@ func (s *deepseekSession) handleSessionUpdate(proc workerProcess, raw json.RawMe
 		active.answerBuf.Reset()
 		active.needParagraphBreak = false
 
-		baseTitle := firstNonEmpty(u.Title, u.Kind, "tool")
-		kind := classifyDeepSeekToolKind(baseTitle)
+		baseTitle := firstNonEmpty(u.Title, u.Name, u.Kind, "tool")
+		kind := classifyDeepSeekToolKind(firstNonEmpty(u.Kind, u.Name, u.Title, "tool"))
 		label := summarizeDeepSeekToolCall(baseTitle, u.RawInput)
 		if u.ToolCallID != "" {
 			active.toolTitles[u.ToolCallID] = label
@@ -903,9 +953,8 @@ func (s *deepseekSession) handleSessionUpdate(proc workerProcess, raw json.RawMe
 	case "tool_call_update":
 		prev := active.toolTitles[u.ToolCallID]
 		kind := active.toolKinds[u.ToolCallID]
-		baseTitle := firstNonEmpty(u.Title, u.Kind, "tool")
 		if kind == "" {
-			kind = classifyDeepSeekToolKind(baseTitle)
+			kind = classifyDeepSeekToolKind(firstNonEmpty(u.Kind, u.Name, u.Title, "tool"))
 			if u.ToolCallID != "" {
 				active.toolKinds[u.ToolCallID] = kind
 			}

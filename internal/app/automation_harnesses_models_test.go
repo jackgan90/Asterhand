@@ -49,7 +49,7 @@ func TestHarnessesCapabilitiesAndModelsErrorPriority(t *testing.T) {
 	}
 	lv := listResp.Data.(harnessesListView)
 	want := map[string]bool{
-		harnesses.HarnessAntigravity: false,
+		harnesses.HarnessAntigravity: true,
 		harnesses.HarnessCodex:       true,
 		harnesses.HarnessClaudeCode:  true,
 		harnesses.HarnessDeepSeek:    false,
@@ -70,10 +70,10 @@ func TestHarnessesCapabilitiesAndModelsErrorPriority(t *testing.T) {
 	if rUnknown.Error == nil || rUnknown.Error.Code != "not_found" {
 		t.Fatalf("expected not_found for unknown harness_id, got %+v", rUnknown.Error)
 	}
-	// 3. antigravity -> unsupported_worker
+	// 3. Antigravity supports worker execution and requires explicit opt-in.
 	rAg := testAutomationCall(a, tok, "harnesses_models", "", harnessesModelsInput{HarnessID: harnesses.HarnessAntigravity})
-	if rAg.Error == nil || rAg.Error.Code != "unsupported_worker" {
-		t.Fatalf("expected unsupported_worker for antigravity, got %+v", rAg.Error)
+	if rAg.Error == nil || rAg.Error.Code != "forbidden" {
+		t.Fatalf("expected forbidden for antigravity, got %+v", rAg.Error)
 	}
 	// 4. deepseek-harness -> unsupported_model_catalog (even if worker enabled/disabled, static check comes first!)
 	rDsh := testAutomationCall(a, tok, "harnesses_models", "", harnessesModelsInput{HarnessID: harnesses.HarnessDeepSeek})

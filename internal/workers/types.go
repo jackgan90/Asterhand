@@ -224,6 +224,7 @@ type InteractionQuestion struct {
 	Multi    bool                `json:"multi_select,omitempty"`
 	IsOther  bool                `json:"is_other,omitempty"`
 	IsSecret bool                `json:"is_secret,omitempty"`
+	Required bool                `json:"required,omitempty"`
 	Options  []InteractionOption `json:"options,omitempty"`
 }
 
@@ -245,6 +246,7 @@ type InteractionView struct {
 	HardRedline      bool                  `json:"hard_redline,omitempty"`
 	OutsideWorkspace bool                  `json:"outside_workspace,omitempty"`
 	AllowSessionOK   bool                  `json:"allow_session_ok,omitempty"`
+	ExplicitRequired bool                  `json:"explicit_required,omitempty"`
 	Questions        []InteractionQuestion `json:"questions,omitempty"`
 	VisibleToHuman   bool                  `json:"visible_to_human"`
 	ClaimedByCaller  bool                  `json:"claimed_by_caller,omitempty"`
@@ -369,6 +371,7 @@ type SteerInput struct {
 	TurnID      string
 	WorkspaceID string
 	Text        string
+	CheckCaller func() error
 }
 
 type WaitOptions struct {
@@ -397,14 +400,15 @@ type ServiceHooks struct {
 }
 
 type InteractionRequest struct {
-	Kind          string
-	ToolName      string
-	Summary       string
-	Command       string
-	Paths         []string
-	Reason        string
-	NativeOptions []string
-	Questions     []InteractionQuestion
+	Kind             string
+	ToolName         string
+	Summary          string
+	Command          string
+	Paths            []string
+	Reason           string
+	NativeOptions    []string
+	ExplicitRequired bool
+	Questions        []InteractionQuestion
 }
 
 type InteractionDecision struct {
@@ -561,6 +565,7 @@ type ThreadOpenSpec struct {
 	WorkerID                     string
 	Executable                   string
 	WorkspaceRoot                string
+	NodeHome                     string
 	AccessMode                   string
 	ApprovalMode                 string
 	MemoryMode                   string
@@ -572,6 +577,8 @@ type ThreadOpenSpec struct {
 	NativeDefaultReasoningEffort string
 	RoleHint                     string
 	NativeSessionID              string
+	AdmitResume                  func(ctx context.Context, proc workerProcess, resume func() error) error
+	CheckPolicy                  func() error
 }
 
 type TurnStartSpec struct {
@@ -588,6 +595,8 @@ type TurnStartSpec struct {
 	MaxWireFrameBytes   int
 	BeforeWriteFrame    func() error
 	OnInteraction       InteractionHandler
+	// OnConfigResolved persists the actual native selection before prompt dispatch.
+	OnConfigResolved    func(model, effort string) error
 }
 
 type ThreadHandle struct {
@@ -656,6 +665,12 @@ type Adapter interface {
 // supports injecting guidance into a currently running turn without cancelling it.
 type SteerAdapter interface {
 	SteerTurn(ctx context.Context, handle ThreadHandle, nativeTurnID, text string) error
+}
+
+// TurnHistoryInspector is optionally implemented by adapters to declare whether
+// InspectThreadTurns can correlate historical turns via client_correlation_id.
+type TurnHistoryInspector interface {
+	SupportsTurnHistoryInspect() bool
 }
 
 type spawnWithAdmitFunc func(

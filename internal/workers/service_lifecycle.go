@@ -374,13 +374,25 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 			_ = ad.CloseThread(oldestEvicted.handle)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return ThreadHandle{}, err
+	}
+
+	openApproval := w.EffectiveApprovalMode
+	if w.ApprovalMode == ApprovalModeAuto {
+		if caps, ok := harnesses.StaticCapabilities(w.HarnessID); ok && caps.SupportsAutoApproval {
+			openApproval = w.ApprovalMode
+		}
+	}
+	checkPolicy, admitResume := s.buildOpenPolicyGuards(w, policyEpoch, forReconcile)
 
 	h, err := adapter.OpenThread(ctx, ThreadOpenSpec{
 		WorkerID:                     w.ID,
 		Executable:                   exe,
 		WorkspaceRoot:                w.WorkspaceRoot,
+		NodeHome:                     s.home,
 		AccessMode:                   w.AccessMode,
-		ApprovalMode:                 w.EffectiveApprovalMode,
+		ApprovalMode:                 openApproval,
 		MemoryMode:                   w.MemoryMode,
 		SessionAutoApprove:           w.SessionAutoApprove,
 		Model:                        w.Model,
@@ -390,6 +402,8 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 		NativeDefaultReasoningEffort: w.NativeDefaultReasoningEffort,
 		RoleHint:                     w.RoleHint,
 		NativeSessionID:              w.NativeSessionID,
+		AdmitResume:                  admitResume,
+		CheckPolicy:                  checkPolicy,
 	})
 	if err != nil {
 		return ThreadHandle{}, err
@@ -404,6 +418,50 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 		return ThreadHandle{}, regErr
 	}
 	return chosen, nil
+}
+
+func (s *Service) buildOpenPolicyGuards(w Worker, policyEpoch uint64, forReconcile bool) (func() error, func(ctx context.Context, proc workerProcess, resume func() error) error) {
+	validate := func(snap harnesses.WorkerPolicySnapshot) error {
+		if !snap.Enabled {
+			return errors.New("forbidden: target harness worker authorization was revoked")
+		}
+		if w.AccessMode == harnesses.AccessWorkspaceWrite && !snap.AllowWorkspaceWrite {
+			return errors.New("forbidden: workspace_write authorization was revoked")
+		}
+		if policyEpoch > 0 && snap.Epoch != policyEpoch {
+			return errors.New("forbidden: target harness policy changed")
+		}
+		return nil
+	}
+	checkPolicy := func() error {
+		if s.harnesses == nil {
+			return nil
+		}
+		return s.harnesses.WithWorkerPolicySnapshot(w.HarnessID, validate)
+	}
+	if forReconcile || s.harnesses == nil {
+		return checkPolicy, nil
+	}
+	admitResume := func(curCtx context.Context, _ workerProcess, resume func() error) error {
+		s.mu.Lock()
+		stopping := s.stopping || s.closed
+		s.mu.Unlock()
+		if stopping {
+			return errors.New("service stopping")
+		}
+		if curCtx != nil {
+			if err := curCtx.Err(); err != nil {
+				return err
+			}
+		}
+		return s.harnesses.WithWorkerPolicySnapshot(w.HarnessID, func(snap harnesses.WorkerPolicySnapshot) error {
+			if err := validate(snap); err != nil {
+				return err
+			}
+			return resume()
+		})
+	}
+	return checkPolicy, admitResume
 }
 
 func (s *Service) registerResidentLocked(ctx context.Context, w Worker, h ThreadHandle, exe string, policyEpoch uint64, ownerTurnID string, forReconcile bool) (ThreadHandle, *ThreadHandle, error) {

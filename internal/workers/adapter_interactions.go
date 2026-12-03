@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -256,6 +257,7 @@ func parseClaudeInteractionRequest(toolName string, input json.RawMessage) Inter
 				Header:   q.Header,
 				Question: q.Question,
 				Multi:    q.MultiSelect,
+				IsOther:  true,
 				Options:  opts,
 			})
 		}
@@ -377,9 +379,14 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 	var p struct {
 		ToolCall struct {
 			ToolCallID string          `json:"toolCallId"`
+			Name       string          `json:"name"`
 			Title      string          `json:"title"`
 			Kind       string          `json:"kind"`
+			Args       json.RawMessage `json:"args"`
 			RawInput   json.RawMessage `json:"rawInput"`
+			Locations  []struct {
+				Path string `json:"path"`
+			} `json:"locations"`
 		} `json:"toolCall"`
 		Options []struct {
 			OptionID string `json:"optionId"`
@@ -403,10 +410,14 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 
 	rawInput := p.ToolCall.RawInput
 	if len(strings.TrimSpace(string(rawInput))) == 0 || string(bytesTrim(rawInput)) == "null" || string(bytesTrim(rawInput)) == "{}" {
+		rawInput = p.ToolCall.Args
+	}
+	if len(strings.TrimSpace(string(rawInput))) == 0 || string(bytesTrim(rawInput)) == "null" || string(bytesTrim(rawInput)) == "{}" {
 		rawInput = fallbackRaw
 	}
 	var inFields struct {
 		Command       string `json:"command"`
+		CommandLine   string `json:"commandLine"`
 		Cmd           string `json:"cmd"`
 		Script        string `json:"script"`
 		Path          string `json:"path"`
@@ -417,19 +428,25 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 		Reason        string `json:"reason"`
 		Justification string `json:"justification"`
 		Description   string `json:"description"`
+		ToolSummary   string `json:"toolSummary"`
 		Mode          string `json:"mode"`
 	}
 	if len(rawInput) > 0 {
 		_ = json.Unmarshal(rawInput, &inFields)
 	}
-	cmd := firstNonEmptyStr(inFields.Command, inFields.Cmd, inFields.Script)
+	cmd := firstNonEmptyStr(inFields.Command, inFields.CommandLine, inFields.Cmd, inFields.Script)
 	var paths []string
 	for _, cand := range []string{inFields.Path, inFields.FilePath, inFields.FilePathCamel, inFields.TargetFile, inFields.Destination} {
 		if cand != "" && !containsString(paths, cand) {
 			paths = append(paths, cand)
 		}
 	}
-	title := firstNonEmptyStr(p.ToolCall.Title, fallbackTitle, inFields.Mode, "permission request")
+	for _, loc := range p.ToolCall.Locations {
+		if loc.Path != "" && !containsString(paths, loc.Path) {
+			paths = append(paths, loc.Path)
+		}
+	}
+	title := firstNonEmptyStr(p.ToolCall.Title, fallbackTitle, p.ToolCall.Name, inFields.Mode, "permission request")
 	titleHasCmdPrefix := false
 	for _, pfx := range []string{"pwsh:", "powershell:", "bash:", "sh:", "cmd:"} {
 		if len(title) > len(pfx) && strings.EqualFold(title[:len(pfx)], pfx) {
@@ -446,11 +463,11 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 	}
 	return InteractionRequest{
 		Kind:          InteractionApproval,
-		ToolName:      firstNonEmptyStr(p.ToolCall.Kind, fallbackKind, "permission"),
+		ToolName:      firstNonEmptyStr(p.ToolCall.Kind, p.ToolCall.Name, fallbackKind, "permission"),
 		Summary:       truncateSummary(summary, 160),
 		Command:       cmd,
 		Paths:         paths,
-		Reason:        firstNonEmptyStr(inFields.Justification, inFields.Reason, inFields.Description, inFields.Mode),
+		Reason:        firstNonEmptyStr(inFields.Justification, inFields.Reason, inFields.Description, inFields.ToolSummary, inFields.Mode),
 		NativeOptions: nativeOpts,
 	}, opts
 }
@@ -535,6 +552,7 @@ func handleCodexAsyncQuestions(s *codexSession, at *codexActiveTurn, item codexT
 		qs = append(qs, InteractionQuestion{
 			ID:       fmt.Sprintf("q%d", i+1),
 			Question: firstNonEmptyStr(q.Title, item.Text),
+			IsOther:  true,
 			Options:  opts,
 		})
 	}
@@ -610,7 +628,7 @@ func buildDeepSeekPermissionReply(opts []deepSeekPermissionOption, dec Interacti
 	}
 }
 
-func resolveDeepSeekPermission(s *deepseekSession, idVal any, sid string, active *deepseekActiveTurn, handler InteractionHandler, turnCtx context.Context, ireq InteractionRequest, opts []deepSeekPermissionOption) {
+func resolveDeepSeekPermission(s *deepseekSession, proc workerProcess, idVal any, sid string, active *deepseekActiveTurn, handler InteractionHandler, turnCtx context.Context, ireq InteractionRequest, opts []deepSeekPermissionOption) {
 	dec, err := handler(turnCtx, ireq)
 	if err != nil {
 		dec = InteractionDecision{Decision: DecisionCancelTurn, Message: err.Error()}
@@ -627,13 +645,13 @@ func resolveDeepSeekPermission(s *deepseekSession, idVal any, sid string, active
 		}
 		s.mu.Unlock()
 	}
-	_ = s.writeJSON(map[string]any{"jsonrpc": "2.0", "id": idVal, "result": res})
+	_ = s.writeJSONForProc(proc, map[string]any{"jsonrpc": "2.0", "id": idVal, "result": res})
 	if shouldCancel && sid != "" {
-		_ = s.notify("session/cancel", map[string]any{"sessionId": sid})
+		_ = s.sendTurnCancelOnce(proc, active, sid)
 	}
 }
 
-func rejectDeepSeekLegacyPermission(s *deepseekSession, idVal any, sid string, active *deepseekActiveTurn, detail string) {
+func rejectDeepSeekLegacyPermission(s *deepseekSession, proc workerProcess, idVal any, sid string, active *deepseekActiveTurn, detail string) {
 	blockedMsg := "DeepSeek Harness requested interactive permission approval, which is not supported in this milestone"
 	if detail != "" {
 		blockedMsg = fmt.Sprintf("DeepSeek Harness requested interactive permission approval (%s), which is not supported in this milestone", truncateSummary(detail, 120))
@@ -646,8 +664,71 @@ func rejectDeepSeekLegacyPermission(s *deepseekSession, idVal any, sid string, a
 	if active != nil && active.onEvent != nil {
 		active.onEvent(AdapterEvent{Kind: "system", Summary: blockedMsg})
 	}
-	_ = s.writeJSON(map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+	_ = s.writeJSONForProc(proc, map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
 	if sid != "" {
-		go func() { _ = s.notify("session/cancel", map[string]any{"sessionId": sid}) }()
+		go func() { _ = s.sendTurnCancelOnce(proc, active, sid) }()
 	}
+}
+
+func validateInputReplyAnswers(qs []InteractionQuestion, explicitRequired bool, text string, answers map[string][]string) error {
+	trimmedText := strings.TrimSpace(text)
+	hasNonEmpty := func(vals []string) bool {
+		for _, v := range vals {
+			if strings.TrimSpace(v) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	anyValidAnswer := trimmedText != ""
+	for _, vals := range answers {
+		if hasNonEmpty(vals) {
+			anyValidAnswer = true
+			break
+		}
+	}
+	if !anyValidAnswer {
+		return automation.Fail("invalid_parameters", "Provide at least one non-empty answer in text or answers")
+	}
+	if len(qs) == 0 {
+		return nil
+	}
+	validKeys := map[string]bool{}
+	hasExplicitRequired := explicitRequired
+	for _, q := range qs {
+		if q.ID != "" {
+			validKeys[q.ID] = true
+		}
+		if q.Question != "" {
+			validKeys[q.Question] = true
+		}
+		if q.Required {
+			hasExplicitRequired = true
+		}
+	}
+	for k := range answers {
+		if !validKeys[k] {
+			return automation.Fail("invalid_parameters", fmt.Sprintf("Unknown question id %q in answers", k))
+		}
+	}
+	usedFallback := false
+	var missing []string
+	for _, q := range qs {
+		answered := hasNonEmpty(answers[q.ID]) || (q.Question != "" && hasNonEmpty(answers[q.Question]))
+		if !answered && !usedFallback && trimmedText != "" {
+			answered = true
+			usedFallback = true
+		}
+		required := q.Required
+		if !hasExplicitRequired && len(qs) > 1 {
+			required = true
+		}
+		if required && !answered {
+			missing = append(missing, firstNonEmptyStr(q.ID, q.Question))
+		}
+	}
+	if len(missing) > 0 {
+		return automation.Fail("invalid_parameters", fmt.Sprintf("Missing answer for required question(s): %s", strings.Join(missing, ", ")))
+	}
+	return nil
 }

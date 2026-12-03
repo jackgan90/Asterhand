@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/launch"
 )
 
@@ -23,6 +24,16 @@ func main() {
 }
 
 func runCLIForwarder(installPath string, userArgs []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(userArgs) > 0 && (userArgs[0] == "automation" || userArgs[0] == "wait") {
+		if err := automation.CheckWorkerCLI(stdout); err != nil {
+			var exit *automation.ExitError
+			if errors.As(err, &exit) {
+				return exit.Code
+			}
+			fmt.Fprintln(stderr, "asterhand-cli:", err)
+			return 1
+		}
+	}
 	if len(userArgs) == 0 {
 		fmt.Fprintln(stderr, "asterhand-cli: usage: asterhand-cli <wait|automation|status|version> [args...]")
 		return 2

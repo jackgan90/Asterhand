@@ -348,6 +348,9 @@ export function createWorkersInteractionsController({
       interactionsEl.append(node("p", t("common.worker_action.escalation_note", {note: item.escalation_note}), "worker-meta-line"));
     }
     const hasSecret = questionHasSecret(qs);
+    const perQuestion = hasSecret || qs.length > 1;
+    const questionInputs = new Map();
+    const questionChips = new Map();
     let focusTarget = null;
     let submitAns = () => {};
 
@@ -377,7 +380,15 @@ export function createWorkersInteractionsController({
             } else {
               const had = sel.has(opt.label);
               sel.clear();
-              if (!had) sel.add(opt.label);
+              if (!had) {
+                sel.add(opt.label);
+                if (!q.is_secret) {
+                  draft.answers[qID] = "";
+                  const qi = questionInputs.get(qID);
+                  if (qi) qi.value = "";
+                  if (!perQuestion) draft.text = "";
+                }
+              }
             }
             if (hasSecret) {
               for (const c of chips) {
@@ -391,9 +402,10 @@ export function createWorkersInteractionsController({
           if (hasSecret) secretControlInputs.push(chip);
           optRow.append(chip);
         }
+        questionChips.set(qID, chips);
         interactionsEl.append(optRow);
       }
-      if (hasSecret) {
+      if (perQuestion) {
         if (q.is_secret) {
           const input = node("input", null, "workers-int-secret");
           input.type = "password";
@@ -416,25 +428,41 @@ export function createWorkersInteractionsController({
           const input = node("input", null, "workers-int-input");
           input.type = "text";
           input.placeholder = t("common.worker_action.answer_placeholder");
+          input.dataset.questionId = qID;
           input.value = draft.answers[qID] || "";
           input.disabled = busyAction;
-          input.addEventListener("input", () => { draft.answers[qID] = input.value; });
+          let composing = false;
+          const syncSingleChoice = () => {
+            draft.answers[qID] = input.value;
+            if (!q.multi_select && input.value.trim() && draft.selected[qID]?.size) {
+              draft.selected[qID].clear();
+              for (const c of questionChips.get(qID) || []) {
+                c.setAttribute("aria-pressed", "false");
+              }
+            }
+          };
+          input.addEventListener("compositionstart", () => { composing = true; });
+          input.addEventListener("compositionend", () => { composing = false; syncSingleChoice(); });
+          input.addEventListener("input", syncSingleChoice);
           input.addEventListener("keydown", ev => {
-            if (ev.key === "Enter" && !ev.isComposing) {
+            if (ev.key === "Enter" && !composing && !ev.isComposing) {
               ev.preventDefault();
               submitAns();
             }
           });
-          secretControlInputs.push(input);
+          questionInputs.set(qID, input);
+          if (hasSecret) secretControlInputs.push(input);
           if (!focusTarget) focusTarget = input;
           interactionsEl.append(input);
         }
       }
     }
 
-    if (hasSecret) {
-      renderedSecretReqID = item.request_id;
-      secretHeadEl = headEl;
+    if (perQuestion) {
+      if (hasSecret) {
+        renderedSecretReqID = item.request_id;
+        secretHeadEl = headEl;
+      }
       submitAns = () => {
         const answers = {};
         let hasAny = false;
@@ -464,11 +492,22 @@ export function createWorkersInteractionsController({
             hasAny = true;
           }
         }
+        const hasExplicitReq = Boolean(item.explicit_required) || qs.some(q => Boolean(q?.required));
+        if (hasExplicitReq || qs.length > 1) {
+          for (const q of qs) {
+            const qID = q.id || "q1";
+            const isReq = hasExplicitReq ? Boolean(q?.required) : qs.length > 1;
+            if (isReq && (!answers[qID] || answers[qID].length === 0)) {
+              (secretInputs.get(qID) || questionInputs.get(qID) || focusTarget)?.focus?.();
+              return;
+            }
+          }
+        }
         if (!hasAny) {
           focusTarget?.focus?.();
           return;
         }
-        clearSecretState();
+        if (hasSecret) clearSecretState();
         void onDecide({request_id: item.request_id, decision: "answer", answers});
       };
     } else {
@@ -477,9 +516,22 @@ export function createWorkersInteractionsController({
       textarea.value = draft.text || "";
       textarea.disabled = busyAction;
       let composing = false;
+      const singleQ = qs.length === 1 ? qs[0] : null;
+      const syncSingleTextarea = () => {
+        draft.text = textarea.value;
+        if (singleQ && !singleQ.multi_select && textarea.value.trim()) {
+          const qID = singleQ.id || "q1";
+          if (draft.selected[qID]?.size) {
+            draft.selected[qID].clear();
+            for (const c of questionChips.get(qID) || []) {
+              c.setAttribute("aria-pressed", "false");
+            }
+          }
+        }
+      };
       textarea.addEventListener("compositionstart", () => { composing = true; });
-      textarea.addEventListener("compositionend", () => { composing = false; draft.text = textarea.value; });
-      textarea.addEventListener("input", () => { draft.text = textarea.value; });
+      textarea.addEventListener("compositionend", () => { composing = false; syncSingleTextarea(); });
+      textarea.addEventListener("input", syncSingleTextarea);
       submitAns = () => {
         const text = (draft.text || "").trim();
         const answers = {};

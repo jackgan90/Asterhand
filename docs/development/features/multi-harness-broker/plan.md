@@ -1,5 +1,7 @@
 # 多 Coding Harness 本地中介与统一接入管理计划
 
+本计划记录初始三种 Worker 适配器的里程碑。新增的第四种适配器、原生 ACP 能力对齐与验收条件见 [Antigravity 编程协作者](../antigravity-worker/plan.md)。
+
 ## 基本信息
 
 - **功能名称**：`multi-harness-broker`（多 Coding Harness 本地中介层、自动发现与统一 MCP 管控）

@@ -462,7 +462,7 @@ func TestCapabilitiesSupportsModelCatalogAndPolicyEpoch(t *testing.T) {
 		HarnessCodex:       true,
 		HarnessClaudeCode:  true,
 		HarnessDeepSeek:    false,
-		HarnessAntigravity: false,
+		HarnessAntigravity: true,
 	}
 	for id, exp := range want {
 		caps, ok := StaticCapabilities(id)

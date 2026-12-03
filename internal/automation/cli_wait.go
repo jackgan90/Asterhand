@@ -32,6 +32,9 @@ type waitCLIOptions struct {
 // so long worker turns can be monitored in a background shell without consuming
 // caller LLM context on 30-second polling loops.
 func RunWaitCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if err := CheckWorkerCLI(stdout); err != nil {
+		return err
+	}
 	opts, err := parseWaitArgs(args)
 	if err != nil {
 		return cliError(stdout, PublicError(err))

@@ -1,6 +1,8 @@
 # 文档导航
 
-[协作 Harness 原生实时模型列表查询计划](development/features/harness-model-catalog/plan.md)：`harnesses.Capabilities` 新增 `supports_model_catalog`（首版 `codex` / `claude-code` 为 `true`，`deepseek-harness` / `antigravity` 为 `false`），新增 `collab` 只读公共操作 `harnesses_models` 在隔离空目录执行零提示词探测（`AdmitResume` + `WithWorkerPolicyAdmit` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存与 44 KiB/48 KiB 响应裁剪），且不硬拦截 `workers_create`/`workers_send` 透传。
+[Antigravity 编程协作者](development/features/antigravity-worker/plan.md)支持通过本机官方 `agy` 原生 ACP 接收委派任务、共享首轮上下文、续聊、原生审批/提问/同轮插话并查询实时模型目录。架构决策与边界见[执行器 ADR-010](executors/adr/010-antigravity-worker.md)。
+
+[协作 Harness 原生实时模型列表查询计划](development/features/harness-model-catalog/plan.md)：`harnesses.Capabilities` 新增 `supports_model_catalog`（`codex` / `claude-code` / `antigravity` 为 `true`，`deepseek-harness` 为 `false`），新增 `collab` 只读公共操作 `harnesses_models` 在隔离空目录执行零提示词探测（`AdmitResume` + `WithWorkerPolicyAdmit` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存与 44 KiB/48 KiB 响应裁剪），且不硬拦截 `workers_create`/`workers_send` 透传。
 
 [跨 Harness Worker 记忆控制计划](development/features/worker-memory-control/plan.md)：`workers_create` 新增可选枚举参数 `memory_mode`（`default` / `disabled`），按 Worker 禁用 Codex / Claude Code 跨会话历史记忆并保留仓库静态规范与会话恢复，`harnesses_list/get` 声明 `supports_memory_control`，Web「编程协作者」展示「无记忆 / Memory off」徽标。
 

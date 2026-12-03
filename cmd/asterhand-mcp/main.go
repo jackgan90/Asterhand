@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,10 +10,18 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/launch"
 )
 
 func main() {
+	if handled, err := automation.ServeManagedWorkerMCP(context.Background()); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "asterhand-mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "asterhand-mcp:", err)

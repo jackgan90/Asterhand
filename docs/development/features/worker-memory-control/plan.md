@@ -24,7 +24,7 @@
    - `codex`：`true`
    - `claude-code`：`true`
    - `deepseek-harness`：`false`
-   - `antigravity`：`false`
+   - `antigravity`：`false`。在 [Antigravity Worker](../antigravity-worker/plan.md) 上显式请求 `disabled` 返回 `unsupported_memory_mode`。
 2. **创建期固定策略（`internal/workers` & `internal/automation`）**：
    - `Worker`、`CreateInput`（含 `MemoryModeSet`）与 `ThreadOpenSpec` 新增 `memory_mode`（枚举 `"default"` / `"disabled"`）；
    - `workerCreateInput.MemoryMode` 使用 `automation.OptionalString`（`omitempty,omitzero` + `enum:"default,disabled"`）在 CLI 与 MCP 共享解码层（`automation.Decode` 严格精确匹配 JSON 字段名并拒绝未知字段或大小写别名覆盖）区分“省略”（默认 `"default"`）与“显式传入”，`NormalizeMemoryMode` 对显式传值执行严格字面枚举校验（拒绝 `""`、空白、非规范大小写等，返回 `invalid_parameters`）；旧 SQLite 历史记录为空时继续按继承宿主配置处理，无需数据库迁移；

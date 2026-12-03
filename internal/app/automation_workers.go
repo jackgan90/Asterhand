@@ -13,12 +13,12 @@ import (
 )
 
 type workerCreateInput struct {
-	HarnessID       string `json:"harness_id" enum:"codex,claude-code,deepseek-harness" description:"Target worker harness identifier: \"codex\", \"claude-code\", or \"deepseek-harness\""`
+	HarnessID       string `json:"harness_id" enum:"antigravity,codex,claude-code,deepseek-harness" description:"Target worker harness identifier (antigravity, codex, claude-code, or deepseek-harness). Check harnesses_get for supported access modes and current readiness."`
 	WorkspaceRoot   string `json:"workspace_root" description:"Absolute path to the local project directory"`
 	Alias           string `json:"alias,omitempty" description:"Optional stable worker alias unique within the project (e.g. \"codex-reviewer\")"`
 	AccessMode      string `json:"access_mode,omitempty" enum:"read_only,workspace_write" description:"Worker access mode: \"read_only\" (default) or \"workspace_write\" (requires enabling workspace write for the target harness in Asterhand settings)"`
 	ApprovalMode    string                    `json:"approval_mode,omitempty" enum:"auto,ask_human,strict_deny" description:"Approval policy for writable workers: \"auto\" (default: uses harness native auto-approve when supported, falls back to ask_human otherwise), \"ask_human\" (routes escalations to Asterhand human popup/Web), or \"strict_deny\""`
-	MemoryMode      automation.OptionalString `json:"memory_mode,omitempty,omitzero" enum:"default,disabled" description:"Cross-session memory policy for this worker: \"default\" (inherit harness memory behavior) or \"disabled\" (disable harness cross-session auto-memory while preserving repository instruction files such as AGENTS.md/CLAUDE.md and multi-turn session resume; no-op for harnesses without native memory)"`
+	MemoryMode      automation.OptionalString `json:"memory_mode,omitempty,omitzero" enum:"default,disabled" description:"Cross-session memory policy. default inherits the harness behavior. disabled suppresses native auto-memory on supported harnesses, is a no-op on DeepSeek Harness, and is unavailable on Antigravity."`
 	RoleHint        string                    `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
 	Model           string                   `json:"model,omitempty" description:"Optional default model name for this worker"`
 	ReasoningEffort string                   `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
@@ -595,7 +595,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 
 	automation.Register(r, automation.Definition{
 		Name:        "workers_steer",
-		Description: "Inject mid-turn guidance or corrections into an actively running worker turn for harnesses with supports_steer=true (Codex turn/steer RPC; Claude Code stream-json stdin applied at the next tool boundary); never cancels or restarts turns on unsupported harnesses",
+		Description: "Send guidance to an actively running worker with supports_steer=true (Codex turn/steer RPC; Antigravity ACP concurrent session/prompt; Claude Code stream-json stdin at the next tool boundary); never cancels or restarts turns on unsupported harnesses",
 		Role:        "execute",
 		Toolset:     automation.ToolsetCollab,
 		Write:       true,
@@ -610,6 +610,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 				TurnID:      v.TurnID,
 				WorkspaceID: v.WorkspaceID,
 				Text:        v.Text,
+				CheckCaller: call.Check,
 			})
 			if err != nil {
 				return automation.Outcome{}, err
@@ -620,6 +621,10 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			if t.HarnessID == harnesses.HarnessClaudeCode {
 				deliveryMode = "tool_boundary"
 				nextStep = fmt.Sprintf("Steering message queued on Claude stream-json stdin (takes effect at the next tool boundary; if Claude has already entered final text generation with no remaining tool calls, check the final answer and follow up with workers_send if needed). Continue calling workers_wait(turn_id=%q).", t.ID)
+			}
+			if t.HarnessID == harnesses.HarnessAntigravity {
+				deliveryMode = "native_rpc"
+				nextStep = fmt.Sprintf("Antigravity accepted the mid-turn steer message on the active ACP turn. Continue calling workers_wait(turn_id=%q).", t.ID)
 			}
 			return automation.Outcome{
 				Accepted: true,

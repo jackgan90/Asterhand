@@ -3,7 +3,7 @@
 - 状态：accepted（Milestone 1—2 均已实现并完成本机用户验收）
 - 日期：2026-11-21
 - 所属领域与需求：自动化、CLI 与 MCP（[自动化需求](../requirements.md) `AUTO-HARNESS-01`—`05`、[安装需求](../../installation/requirements.md) `INST-33`）
-- 替代 / 被替代记录：扩展 [自动化 ADR-001](001-shared-operations.md) 与 [自动化 ADR-004](004-external-clients-without-ui-workflow.md)，不改变既有 Named Pipe + TLS 1.3 传输与公共业务 API 版本 1
+- 替代 / 被替代记录：扩展 [自动化 ADR-001](001-shared-operations.md) 与 [自动化 ADR-004](004-external-clients-without-ui-workflow.md)，不改变既有 Named Pipe + TLS 1.3 传输与公共业务 API 版本 1；其中第 1 条将 Antigravity `collab_worker_enabled` 静态锁定为 `false` 的限制已由 [执行器 ADR-010](../../executors/adr/010-antigravity-worker.md) 取代
 
 ## 背景
 

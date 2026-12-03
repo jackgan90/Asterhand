@@ -48,7 +48,9 @@ type WorkerQuestion struct {
 	Header   string         `json:"header,omitempty"`
 	Question string         `json:"question"`
 	Multi    bool           `json:"multi_select,omitempty"`
+	IsOther  bool           `json:"is_other,omitempty"`
 	IsSecret bool           `json:"is_secret,omitempty"`
+	Required bool           `json:"required,omitempty"`
 	Options  []WorkerOption `json:"options,omitempty"`
 }
 
@@ -70,6 +72,7 @@ type WorkerInteraction struct {
 	OutsideWorkspace bool             `json:"outside_workspace,omitempty"`
 	AllowSessionOK   bool             `json:"allow_session_ok,omitempty"`
 	EscalationNote   string           `json:"escalation_note,omitempty"`
+	ExplicitRequired bool             `json:"explicit_required,omitempty"`
 	Questions        []WorkerQuestion `json:"questions,omitempty"`
 }
 

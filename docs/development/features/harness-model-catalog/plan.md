@@ -60,7 +60,7 @@
      - `codex`：`true`
      - `claude-code`：`true`
      - `deepseek-harness`：`false`
-     - `antigravity`：`false`
+     - `antigravity`：`true`，通过[官方 CLI Worker](../antigravity-worker/plan.md)执行 `agy models`。
    - 在 `harnesses.Service` 维护受 `harnesses.Service.mu` 保护的 `workerEpochs map[string]uint64` 与回调式策略闸门：
      - `UpdatePolicy` 在持有 `harnesses.Service.mu` 写锁提交 `wasWorker && !p.CollabWorkerEnabled`（关闭 Worker 授权）的**同一临界区内**递增 `workerEpochs[harnessID]`；解锁后再调用 `OnRevokeWorker` 回调（`OnRevokeWorker` 仅按已失效旧代际精确取消并强杀旧探测，绝不误杀解锁后快速重开的新一代探测）；
      - 新增 `WithWorkerPolicyAdmit(harnessID string, fn func(enabled bool, epoch uint64) error) error`（零磁盘与子进程 I/O）：获取 `harnesses.Service.mu.RLock()`，将当前 `(p.CollabWorkerEnabled, workerEpochs[harnessID])` 传入 `fn` 并**在持读锁期间同步执行完 `fn` 再 `RUnlock()`**。严格维持 `workers.Service.mu` → `harnesses.Service.mu.RLock()` 单向无环锁序（`UpdatePolicy` 绝不在持 `harnesses.Service.mu` 锁时获取 `workers.Service.mu`）。
@@ -89,7 +89,7 @@
    - **确定性前置校验与错误优先级**（命中前六项时**绝不启动任何子进程**）：
      1. 空 `harness_id` → `invalid_parameters`；
      2. 未知 `harness_id`（不在 `KnownHarnessIDs()`）→ `not_found`；
-     3. 不支持 Worker 的 Harness（如 `antigravity`，`!caps.SupportsWorker` 或未注册适配器）→ `unsupported_worker`；
+     3. 不支持 Worker 的 Harness（`!caps.SupportsWorker` 或未注册适配器）→ `unsupported_worker`；
      4. 不支持实时模型目录探测的 Harness（如 `deepseek-harness`，`!caps.SupportsModelCatalog`）→ `unsupported_model_catalog`（提示直接省略 `model` 沿用原生默认）；
      5. 目标 Harness `collab_worker_enabled == false`（通过 `s.harnesses.IsWorkerEnabled(harnessID)` 校验并取得授权可执行路径，**不调用 `harnesses.Get` 以免触发 MCP 观察与未受管 `probeVersion`**）→ `forbidden`；
      6. 未检测到可执行文件（`exe == ""`）或节点正处于停机状态（`s.stopping || s.closed`）→ `unavailable`；
@@ -162,10 +162,10 @@
 ### 验收用例及预期可见结果
 
 1. **三家能力声明与两家实时只读探测**：
-   - `harnesses_list` / `harnesses_get` 返回 `supports_model_catalog`（`codex=true`、`claude-code=true`、`deepseek-harness=false`、`antigravity=false`）；
+   - `harnesses_list` / `harnesses_get` 返回 `supports_model_catalog`（`codex=true`、`claude-code=true`、`antigravity=true`、`deepseek-harness=false`）；
    - Codex 与 Claude Code 探测返回 `status="ready"` 与完整元数据、零对话落盘；Claude 夹具实测探测期间 user hook 不被触发。
 2. **DeepSeek 诚实拒绝与完整错误优先级**：
-   - 空 ID→`invalid_parameters`、未知 ID→`not_found`、`antigravity`→`unsupported_worker`、`deepseek-harness`→`unsupported_model_catalog`（不启动 `dsh`、不触碰 `$DSH_HOME`）、`collab_worker_enabled=false`→`forbidden`（零子进程启动）、缺可执行文件/停机→`unavailable`、非 Windows launcher 明确报错。
+   - 空 ID→`invalid_parameters`、未知 ID→`not_found`、未支持 Worker 的 Harness→`unsupported_worker`、`deepseek-harness`→`unsupported_model_catalog`（不启动 `dsh`、不触碰 `$DSH_HOME`）、`collab_worker_enabled=false`→`forbidden`（零子进程启动）、缺可执行文件/停机→`unavailable`、非 Windows launcher 明确报错。
 3. **基于真实 `UpdatePolicy` 的撤权、阻塞 I/O 停机与迟到窗口测试**：
    - **挂起撤权测试**：子进程停在 `AdmitResume` 挂起态时调用 `harnesses.Service.UpdatePolicy` 关闭 `collab_worker_enabled`，验证子进程从未恢复执行且句柄无泄漏；
    - **阻塞 stdin 停机测试**：模拟子进程停止读取 stdin 导致写端阻塞，触发 `BeginStop`/`Close` 后在停机预算内强杀进程树并排空返回；
@@ -213,7 +213,7 @@
   - `node --test tests/automation-coverage.test.mjs`
   - 本机真实 CLI 隔离验收：`ASTERHAND_LIVE_MODEL_CATALOG=1 go test -v -count=1 -run TestModelCatalogLive ./internal/workers`（覆验 `codex-cli 0.171.0`、`claude 2.1.330` 实时目录与受控项目/用户 Hook 阳性与抑制对照、`deepseek-harness` 返回 `unsupported_model_catalog` 且零启动、停用策略返回 `forbidden` 及零临时目录残留）
   - 其余自动化验收（`TestHarnessesModelsRealCLIAndMCPEndToEnd` 等）：覆盖 `harnesses_list/get` 的 `supports_model_catalog`、真实 `RunCLI` 与 MCP `structuredContent` 等价性（含 >44 KiB 超预算夹具）、MCP 48 KiB 文本投影（含 `[hidden]` 标记）、旧 MCP host 热同步、`probe_failed` CLI 退出码 `1` 与 `workers_create`/`workers_send` 不硬拦截透传。
-- **前置环境和未覆盖平台**：本机实测覆盖 Windows x64 + 上述锁定版本；非 Windows 受管进程启动当前明确不支持；`antigravity` 静态返回 `unsupported_worker`，`deepseek-harness` 首版声明 `supports_model_catalog: false`。
+- **前置环境和未覆盖平台**：本机实测覆盖 Windows x64 + 上述锁定版本；非 Windows 受管进程启动当前明确不支持；`antigravity` 已通过[官方 CLI Worker](../antigravity-worker/plan.md)接入并声明 `supports_model_catalog: true`，`deepseek-harness` 首版声明 `supports_model_catalog: false`。
 - **当前能力边界及后续工作**：
   - 待后续 DeepSeek Harness 上游提供“独立只读、无配置凭据输出、零会话文件落盘”的原生模型列表 RPC 后，再将其纳入 `ModelCatalogAdapter`；
   - `DeepSeekAdapter.OpenThread` 坏 `w.Model` 阻塞后续覆盖与 `CodexAdapter` 首次失败写 `NativeDefaultModel` 的既有缺陷留待独立评估修复。

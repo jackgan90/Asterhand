@@ -47,18 +47,19 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 	case HarnessAntigravity:
 		return Capabilities{
 			SupportsCaller:         true,
-			SupportsWorker:         false,
+			SupportsWorker:         true,
 			CallerManaged:          true,
-			WorkerManaged:          false,
-			ReadOnlyLevel:          ProtectionUnsupported,
-			WorkspaceWriteLevel:    ProtectionUnsupported,
-			SupportsAutoApproval:   false,
-			SupportsSteer:          false,
+			WorkerManaged:          true,
+			ReadOnlyLevel:          ProtectionHarnessRestrict,
+			WorkspaceWriteLevel:    ProtectionHarnessRestrict,
+			HasNativeFileTools:     true,
+			SupportsAutoApproval:   true,
+			SupportsSteer:          true,
 			SupportsMemoryControl:  false,
-			SupportsModelCatalog:   false,
+			SupportsModelCatalog:   true,
 			SupportsContextSource:  isWin,
-			SupportsContextReceive: false,
-			WorkerNoticeKey:        "harnesses.notice.antigravity_caller_only",
+			SupportsContextReceive: true,
+			ReasoningEfforts:       []string{"low", "medium", "high", "xhigh", "max"},
 		}, true
 	case HarnessCodex:
 		return Capabilities{

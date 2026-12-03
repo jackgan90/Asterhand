@@ -216,7 +216,9 @@ func (s *Service) handleContextStartError(rt *runningTurn, w *Worker, t *Turn, a
 			return
 		}
 		code := "adapter_start_failed"
-		if strings.Contains(startErr.Error(), "prompt_too_large") {
+		if errors.Is(startErr, errAgyLoginRequired) {
+			code = "login_required"
+		} else if strings.Contains(startErr.Error(), "prompt_too_large") {
 			code = "prompt_too_large"
 		} else if strings.Contains(startErr.Error(), "native_session_unrecoverable") {
 			code = "native_session_unrecoverable"

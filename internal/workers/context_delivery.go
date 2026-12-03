@@ -15,7 +15,7 @@ import (
 
 const (
 	MaxCombinedPromptTextBytes   = 192 << 10 // 192 KiB combined text cap when prepending snapshot
-	MaxWireFrameBytes            = 256 << 10 // 256 KiB hard wire frame cap across all 3 adapters
+	MaxWireFrameBytes            = 256 << 10 // Hard wire frame cap across all adapters
 	CreateMinPromptHeadroomBytes = 16 << 10  // 16 KiB minimum prompt headroom asserted at create
 	WireEnvelopeReserveBytes     = 4 << 10   // 4 KiB bounded runtime dynamic envelope reserve
 	maxGlobalContextExtracts     = 2
@@ -41,8 +41,10 @@ func prependContextSnapshot(snapshotXML, userPrompt string) string {
 	return strings.TrimSpace(snapshotXML) + "\n\n" + userPrompt
 }
 
-func deepSeekRolePrefix(harnessID, roleHint string, firstTurn bool) string {
-	if harnessID != harnesses.HarnessDeepSeek || !firstTurn {
+func acpRolePrefix(harnessID, roleHint string, firstTurn bool) string {
+	// Antigravity injects role_hint natively via ACP _meta.antigravity.systemPrompt.append;
+	// only DeepSeek Harness prepends role_hint to the first user prompt.
+	if !firstTurn || harnessID != harnesses.HarnessDeepSeek {
 		return ""
 	}
 	rh := strings.TrimSpace(roleHint)
@@ -54,7 +56,7 @@ func deepSeekRolePrefix(harnessID, roleHint string, firstTurn bool) string {
 
 // measureEncodedTurnPayloadBytes encodes all known turn fields using the exact
 // same Go json.Marshal structures (including \u0026/\u003c/\u003e escaping) as
-// the three runtime adapters. Bounded dynamic runtime fields (threadId/sessionId,
+// the runtime adapters. Bounded dynamic runtime fields (threadId/sessionId,
 // RPC id, clientUserMessageId) are covered separately by WireEnvelopeReserveBytes.
 func measureEncodedTurnPayloadBytes(in TurnWireEstimateInput) (int, error) {
 	var frame any
@@ -88,8 +90,8 @@ func measureEncodedTurnPayloadBytes(in TurnWireEstimateInput) (int, error) {
 				"content": in.Prompt,
 			},
 		}
-	case harnesses.HarnessDeepSeek:
-		promptText := deepSeekRolePrefix(in.HarnessID, in.RoleHint, in.FirstTurn) + in.Prompt
+	case harnesses.HarnessDeepSeek, harnesses.HarnessAntigravity:
+		promptText := acpRolePrefix(in.HarnessID, in.RoleHint, in.FirstTurn) + in.Prompt
 		frame = map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -112,7 +114,7 @@ func measureEncodedTurnPayloadBytes(in TurnWireEstimateInput) (int, error) {
 }
 
 func validateCreateSnapshotBudget(harnessID, accessMode, approvalMode, workspaceRoot, roleHint, modelName, effort, snapshotXML string) error {
-	prefix := deepSeekRolePrefix(harnessID, roleHint, true)
+	prefix := acpRolePrefix(harnessID, roleHint, true)
 	minTextLen := len(prefix) + len(strings.TrimSpace(snapshotXML)) + 2 + CreateMinPromptHeadroomBytes
 	if minTextLen > MaxCombinedPromptTextBytes {
 		return automation.Fail("prompt_too_large", fmt.Sprintf("Context snapshot plus target prefix leaves less than %d KiB prompt headroom within %d KiB limit", CreateMinPromptHeadroomBytes>>10, MaxCombinedPromptTextBytes>>10))
@@ -141,7 +143,7 @@ func validateCreateSnapshotBudget(harnessID, accessMode, approvalMode, workspace
 func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, snapshotXML, composedPrompt string) (string, error) {
 	firstTurn := w.NativeSessionID == ""
 	combined := prependContextSnapshot(snapshotXML, composedPrompt)
-	prefix := deepSeekRolePrefix(w.HarnessID, w.RoleHint, firstTurn)
+	prefix := acpRolePrefix(w.HarnessID, w.RoleHint, firstTurn)
 	if len(prefix)+len(combined) > MaxCombinedPromptTextBytes {
 		return "", automation.Fail("prompt_too_large", fmt.Sprintf("Combined context snapshot and prompt (%d bytes) exceeds %d KiB limit", len(prefix)+len(combined), MaxCombinedPromptTextBytes>>10))
 	}

@@ -2,6 +2,7 @@
 
 - 状态：accepted（Milestone 1 已实现并完成工程验证与本机真机 Antigravity → Codex 用户验收；Milestone 2—4 规划待实施）
 - 日期：2026-11-21
+- 本记录中的 Antigravity 仅发起方限制已由 [ADR-010 官方 Antigravity CLI 协作者](010-antigravity-worker.md) 取代。
 - 所属领域与需求：执行器与工具（[执行器需求](../requirements.md) `EXEC-HARNESS-01`—`10`、关联 `R10`、`R19`、`R20`）
 - 替代 / 被替代记录：延续并扩展 [执行器 ADR-001](001-harness-neutral.md) 与 [全局 ADR-002](../../overview/adr/002-mvp-scope.md)（不改变既有 OpenClaw 任务与持续聊天契约）
 

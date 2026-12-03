@@ -24,6 +24,9 @@ import (
 )
 
 func RunMCP(ctx context.Context, args []string, stderr io.Writer, definitions []Definition) error {
+	if handled, err := ServeManagedWorkerMCP(ctx); handled {
+		return err
+	}
 	f := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	home := f.String("home", config.DefaultHome(), "Existing node data directory")

@@ -146,6 +146,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		workers.NewCodexAdapter(),
 		workers.NewClaudeAdapter(),
 		workers.NewDeepSeekAdapter(),
+		workers.NewAntigravityAdapter(),
 	); err != nil {
 		s.Close()
 		return nil, err

@@ -945,3 +945,192 @@ test("displays localized memory-disabled badge for read_only workers and omits i
   setLocale("zh-CN");
   panel.stop();
 });
+
+test("multi-question input form binds per-question custom answers and blocks incomplete submit", async () => {
+  const byId = installFakeDOM();
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+
+  const w1 = {worker_id: "w1", alias: "agy-1", harness_id: "antigravity", access_mode: "read_only", state: "waiting_input", workspace_root: "F:\\proj"};
+  const card = {
+    request_id: "wir_multi",
+    kind: "input",
+    worker_id: "w1",
+    worker_alias: "agy-1",
+    harness_id: "antigravity",
+    workspace_root: "F:\\proj",
+    summary: "2 questions",
+    questions: [
+      {id: "q1", question: "Color", is_other: true, options: [{label: "Red"}, {label: "Blue"}]},
+      {id: "q2", question: "Mode", is_other: true, options: [{label: "Fast"}, {label: "Thorough"}]},
+    ],
+    visible_to_human: true,
+  };
+  let liveInteractions = [card];
+  const posted = [];
+  const panel = workersPanel({
+    api: async (url) => {
+      if (url.startsWith("/api/workers/list")) return {items: [w1], interactions: liveInteractions};
+      if (url.includes("worker_id=w1")) return {worker: w1, turns: []};
+      throw new Error("unexpected url " + url);
+    },
+    post: async (url, body) => {
+      posted.push({url, body});
+      liveInteractions = [];
+      return {interactions: []};
+    },
+    listen: (t, e, cb) => t.addEventListener(e, cb),
+    session: () => ({active: true}),
+    notice: () => {},
+  });
+
+  await panel.open();
+  try {
+    const intEl = byId.get("workers-interactions");
+    const chips = intEl.querySelectorAll(".workers-int-opt");
+    const inputs = intEl.querySelectorAll(".workers-int-input");
+    assert.equal(inputs.length, 2, "multi-question form should render one text input per is_other question");
+
+    // Select Red for q1, then override q1 with custom text "Purple" -> single-select must clear Red!
+    chips[0].click();
+    const inputsMid = intEl.querySelectorAll(".workers-int-input");
+    inputsMid[0].value = "Purple";
+    for (const fn of inputsMid[0].listeners.get("input") || []) fn({target: inputsMid[0]});
+    // Leave q2 empty -> submit must be blocked.
+    const sendBtn = intEl.querySelectorAll(".workers-int-actions")[0].querySelectorAll("button")[0];
+    sendBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(posted.length, 0, "incomplete multi-question submit must not post");
+
+    // Type custom answer for q2 -> submit must include q1=["Purple"] (not Red) and q2=["Custom mode"].
+    const inputsAfter = intEl.querySelectorAll(".workers-int-input");
+    inputsAfter[1].value = "Custom mode";
+    for (const fn of inputsAfter[1].listeners.get("input") || []) fn({target: inputsAfter[1]});
+    const sendBtn2 = intEl.querySelectorAll(".workers-int-actions")[0].querySelectorAll("button")[0];
+    sendBtn2.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body, {
+      request_id: "wir_multi",
+      decision: "answer",
+      answers: {q1: ["Purple"], q2: ["Custom mode"]},
+    });
+  } finally {
+    panel.stop();
+  }
+});
+
+test("single-question single-select clears chip when typing custom textarea answer", async () => {
+  const byId = installFakeDOM();
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+
+  const w1 = {worker_id: "w1", alias: "agy-single", harness_id: "antigravity", access_mode: "read_only", state: "waiting_input", workspace_root: "F:\\proj"};
+  const card = {
+    request_id: "wir_single",
+    kind: "input",
+    worker_id: "w1",
+    worker_alias: "agy-single",
+    harness_id: "antigravity",
+    workspace_root: "F:\\proj",
+    summary: "Pick color",
+    questions: [{id: "q1", question: "Color", is_other: true, options: [{label: "Red"}, {label: "Blue"}]}],
+    visible_to_human: true,
+  };
+  let liveInteractions = [card];
+  const posted = [];
+  const panel = workersPanel({
+    api: async (url) => {
+      if (url.startsWith("/api/workers/list")) return {items: [w1], interactions: liveInteractions};
+      if (url.includes("worker_id=w1")) return {worker: w1, turns: []};
+      throw new Error("unexpected url " + url);
+    },
+    post: async (url, body) => {
+      posted.push({url, body});
+      liveInteractions = [];
+      return {interactions: []};
+    },
+    listen: (t, e, cb) => t.addEventListener(e, cb),
+    session: () => ({active: true}),
+    notice: () => {},
+  });
+
+  await panel.open();
+  try {
+    const intEl = byId.get("workers-interactions");
+    const chips = intEl.querySelectorAll(".workers-int-opt");
+    chips[0].click(); // selects Red
+    const ta = intEl.querySelectorAll(".workers-int-input")[0];
+    ta.value = "Purple";
+    for (const fn of ta.listeners.get("input") || []) fn({target: ta});
+    const sendBtn = intEl.querySelectorAll(".workers-int-actions")[0].querySelectorAll("button")[0];
+    sendBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body, {
+      request_id: "wir_single",
+      decision: "answer",
+      text: "Purple",
+      answers: {},
+    });
+  } finally {
+    panel.stop();
+  }
+});
+
+test("explicit_required multi-question form with all optional questions submits partial answer", async () => {
+  const byId = installFakeDOM();
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+
+  const w1 = {worker_id: "w1", alias: "agy-opt", harness_id: "antigravity", access_mode: "read_only", state: "waiting_input", workspace_root: "F:\\proj"};
+  const card = {
+    request_id: "wir_opt",
+    kind: "input",
+    worker_id: "w1",
+    worker_alias: "agy-opt",
+    harness_id: "antigravity",
+    workspace_root: "F:\\proj",
+    summary: "Optional details",
+    explicit_required: true,
+    questions: [
+      {id: "q1", question: "Update README?", is_other: true, required: false},
+      {id: "q2", question: "Extra notes?", is_other: true, required: false},
+    ],
+    visible_to_human: true,
+  };
+  let liveInteractions = [card];
+  const posted = [];
+  const panel = workersPanel({
+    api: async (url) => {
+      if (url.startsWith("/api/workers/list")) return {items: [w1], interactions: liveInteractions};
+      if (url.includes("worker_id=w1")) return {worker: w1, turns: []};
+      throw new Error("unexpected url " + url);
+    },
+    post: async (url, body) => {
+      posted.push({url, body});
+      liveInteractions = [];
+      return {interactions: []};
+    },
+    listen: (t, e, cb) => t.addEventListener(e, cb),
+    session: () => ({active: true}),
+    notice: () => {},
+  });
+
+  await panel.open();
+  try {
+    const intEl = byId.get("workers-interactions");
+    const inputs = intEl.querySelectorAll(".workers-int-input");
+    assert.equal(inputs.length, 2);
+    inputs[0].value = "yes";
+    for (const fn of inputs[0].listeners.get("input") || []) fn({target: inputs[0]});
+    const sendBtn = intEl.querySelectorAll(".workers-int-actions")[0].querySelectorAll("button")[0];
+    sendBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body, {
+      request_id: "wir_opt",
+      decision: "answer",
+      answers: {q1: ["yes"]},
+    });
+  } finally {
+    panel.stop();
+  }
+});

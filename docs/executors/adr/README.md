@@ -13,4 +13,7 @@
 - [007-workspace-resource-scheduling — 按资源声明与公开插件委托实现工作区工具细粒度并发](007-workspace-resource-scheduling.md)
 - [008-multi-harness-broker-and-native-adapters — 多 Coding Harness 本地中介层与官方原生协议适配（proposed）](008-multi-harness-broker-and-native-adapters.md)
 
+- [009-cross-harness-context-sharing — 跨 Harness 点时上下文共享](009-cross-harness-context-sharing.md)
+- [010-antigravity-worker — 使用官方 Antigravity CLI 运行本机协作者](010-antigravity-worker.md)
+
 新增决策使用 [ADR 模板](../../development/templates/adr.md)。历史决定通过新 ADR 替代，不改写历史理由。

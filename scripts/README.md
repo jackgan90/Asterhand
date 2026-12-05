@@ -31,7 +31,7 @@ Windows 测试需要当前用户 DPAPI、私有目录和进程权限。受限执
 
 首次使用标准程序目录和数据目录，并询问是否创建桌面图标。覆盖安装未传 DataDir 时沿用 installation.json 的数据目录；DesktopShortcut 默认 Auto，已有本安装图标就保留，没有就保持没有。安装成功后通过标准启动器启动节点并打开 Web；停止失败或未知进程时中止安装，查看错误和节点日志后再重试。
 
-开发入口需要 PowerShell 7；Go 缺失或版本不符时按依赖清单下载并校验。Node 与运行依赖按锁准备，首次导入安装目录的 local-runtimes 后保留为不可变 generation；后续只核对收据、关键文件和运行检查。清单、锁或准备逻辑变化时隔离准备新 generation。安装版本绑定具体 generation，清理仓库 out 不影响已安装运行时。可显式提供已有准备记录及编译器，导入时仍验证版本/锁和目录边界：
+开发入口需要 PowerShell 7；Go 缺失或版本不符时按依赖清单下载并校验。开发构建缓存默认位于独立于 Git 工作树的操作系统用户缓存目录（Windows 为 `%LOCALAPPDATA%\Asterhand\Cache\local-build`，预留 macOS `~/Library/Caches/Asterhand/local-build` 与 Linux `${XDG_CACHE_HOME:-~/.cache}/asterhand/local-build`），按 `-CacheDir` > `ASTERHAND_LOCAL_CACHE_DIR` > 默认路径解析，并校验祖先与托管子路径无重解析点、且不与源码/`InstallDir`/`DataDir` 重叠；全局 `.run.lock` 阻止同缓存多 worktree 并行踩踏，`<InstallDir>\.local-install.lock` 串行化跨不同 `-CacheDir` 指向同一安装目录的激活与源码核对；带完整性收据的锁定 Go 工具链、Go 编译/模块缓存（优先尊重外部 `GOCACHE`/`GOMODCACHE`）、依赖准备缓存（显式 `-PreparedPath` 不写回共享记录）与按内容寻址的多条目应用缓存（确定性 LRU 保留最近 5 份）均跨 worktree 共享。使用默认共享缓存且目标尚不存在时，自动从当前仓库或主工作树旧 `out/local-install/go-*/go.zip`（校验固定摘要后离线解压，不执行未验信旧二进制）及 `out/cache/go-modules`、`out/cache/go-build` 复制导入，不删除旧 `out/` 目录。Node 与运行依赖按锁准备，首次导入安装目录的 local-runtimes 后保留为不可变 generation；后续只核对收据、关键文件和运行检查。参与 runtime key 计算的 6 个清单/脚本文件单次读字节同时检查不含 CR/CRLF 并求哈希，避免跨 worktree 分裂运行时缓存。清单、锁或准备逻辑变化时隔离准备新 generation。安装版本绑定具体 generation，清理缓存或仓库 out 不影响已安装运行时。可显式提供已有准备记录及编译器，导入时仍验证版本/锁和目录边界：
 
 ```powershell
 ./scripts/install-local.ps1 -PreparedPath ./out/prepared-upgrade/prepared.json -Go go
@@ -39,7 +39,7 @@ Windows 测试需要当前用户 DPAPI、私有目录和进程权限。受限执
 
 `-Mode Full` 复用正式 [build.ps1](build.ps1) 的完整 ZIP 构建、清单和安装路径，适用于包与安装验收；正式构建记录仍为 out/latest-build.json，Fast 产物不登记为 Release 包。`-RepairDependencies` 绕过旧 prepared 目录，重新按锁准备，适用于运行依赖损坏；与 PreparedPath 互斥。普通关键检查不遍历所有传递依赖，任意依赖损坏应使用修复选项。旧版本和 generation 不自动删除，人工清理应先核对 installation.json 与版本 runtime 链接，勿递归删除被引用目标。
 
-另有 InstallDir、DataDir、PreparedPath、Go、DesktopShortcut 和 SkipTailscale 参数；保留正式系统依赖检查。首次准备和修复可能联网。长步骤输出阶段、耗时和心跳，当次日志与耗时摘要位于 out/local-install/runs。入口不提交源码、不上传 Release，也不自动重跑中断任务。完整设计与验收见[快速本地安装](../docs/development/features/fast-local-install/plan.md)。
+另有 InstallDir、DataDir、CacheDir、PreparedPath、Go、DesktopShortcut、SkipTailscale 和 InstallTailscale 参数；保留正式系统依赖检查。首次准备和修复可能联网。长步骤输出阶段、耗时和心跳，当次日志与耗时摘要位于共享缓存目录的 `runs/` 下。入口不提交源码、不上传 Release，也不自动重跑中断任务。完整设计与验收见[快速本地安装](../docs/development/features/fast-local-install/plan.md)与[跨 Worktree 共享本地构建缓存](../docs/development/features/shared-local-build-cache/plan.md)。
 
 安装生命周期及开发入口验证：
 

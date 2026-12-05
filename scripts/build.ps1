@@ -69,6 +69,7 @@ Get-ChildItem -LiteralPath $OutputDir -File | Where-Object Name -ne 'SHA256SUMS'
 Write-Host "Packages built in $OutputDir"
 Write-Host "Staging retained for inspection: $stageRoot"
 if ((Get-SourceFingerprint $repo) -ne $sourceDigest) { throw 'Source changed during the build; rebuild before installing.' }
+[IO.Directory]::CreateDirectory((Join-Path $repo 'out')) | Out-Null
 $buildRecord = Join-Path $repo 'out\latest-build.json'
 $temporaryRecord = Join-Path $repo ('out\.latest-build-' + [guid]::NewGuid().ToString('N') + '.json')
 try {

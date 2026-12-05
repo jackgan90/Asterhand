@@ -1,8 +1,20 @@
 #requires -Version 7.0
+function Get-LocalLFFileHash([string]$Path, [string]$Relative) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        if ($bytes[$i] -eq 13) {
+            $kind = if (($i + 1) -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { 'CRLF' } else { 'CR' }
+            throw "Runtime key input '$Relative' contains $kind line endings. Convert it to LF in your editor (preserving edits) or re-checkout if unmodified so worktrees share the same runtime cache."
+        }
+    }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+}
+
 function Get-LocalRuntimeKey([string]$Repository) {
     $parts = @('windows-amd64-runtime-v1')
     foreach ($name in @('packaging/dependencies.json','packaging/runtime-lock.json','scripts/prepare-dependencies.ps1','scripts/dependency-tools.ps1','scripts/local-runtime-cache.ps1','scripts/build-progress.ps1')) {
-        $parts += (Get-FileHash -LiteralPath (Join-Path $Repository $name)).Hash
+        $filePath = Join-Path $Repository $name
+        $parts += (Get-LocalLFFileHash $filePath $name)
     }
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($parts -join ':')))).ToLowerInvariant()
 }
@@ -49,39 +61,74 @@ function Find-LocalRuntime([string]$Program, [string]$Key, $Catalog) {
     } catch { Write-Host "Runtime cache rejected; preparing clean dependencies: $($_.Exception.Message)"; return $null }
 }
 
+function Resolve-ManagedPreparedRecord([string]$Workspace, $Cached, [string]$ExpectedKey, [string]$Repository) {
+    if ($null -eq $Cached -or -not $Cached.PSObject.Properties['schema'] -or $Cached.schema -ne 2) { return $null }
+    if ($Cached.key -ne $ExpectedKey) { return $null }
+    if ([string]$Cached.id -notmatch '^dependencies-[a-f0-9]{32}$') { return $null }
+    $prepDir = Assert-LocalCacheSubpath $Workspace ('prepared/' + $Cached.id) 'Directory'
+    if (-not (Test-Path -LiteralPath $prepDir -PathType Container)) { return $null }
+    $nodeRel = [string]$Cached.node_relative
+    $runtimeRel = [string]$Cached.runtime_relative
+    if (-not $nodeRel -or -not $runtimeRel) { return $null }
+    $nodeDir = Assert-LocalCacheSubpath $prepDir $nodeRel 'Directory'
+    $runtimeDir = Assert-LocalCacheSubpath $prepDir $runtimeRel 'Directory'
+    $nodeExe = Assert-LocalPlainFile $nodeDir 'node.exe'
+    if ($nodeExe.Length -ne $Cached.node_exe_size) { return $null }
+    if ((Get-FileHash -LiteralPath $nodeExe.FullName).Hash.ToLowerInvariant() -ne ([string]$Cached.node_exe_sha256).ToLowerInvariant()) { return $null }
+    $lockFile = Assert-LocalPlainFile $runtimeDir 'package-lock.json'
+    $repoLockHash = (Get-FileHash -LiteralPath (Join-Path $Repository 'packaging/runtime-lock.json')).Hash.ToLowerInvariant()
+    if ((Get-FileHash -LiteralPath $lockFile.FullName).Hash.ToLowerInvariant() -ne $repoLockHash) { return $null }
+    return @{ node_distribution = $nodeDir; runtime_root = $runtimeDir }
+}
+
 function Get-LocalPreparedDependencies([string]$Repository, [string]$Workspace, [string]$BuilderGo, [string]$PreparedPath, [switch]$Fresh) {
     $key = Get-LocalRuntimeKey $Repository
-    $cache = Join-Path $Workspace 'prepared.json'
+    if ($PreparedPath) {
+        $explicit = Get-Content -LiteralPath $PreparedPath -Raw | ConvertFrom-Json
+        $null = Assert-PreparedDependencies $Repository $explicit.node_distribution $explicit.runtime_root $BuilderGo
+        # Explicit -PreparedPath is scoped to this invocation and never persisted into the shared cache record.
+        return $explicit
+    }
+    $preparedRoot = Assert-LocalCacheSubpath $Workspace 'prepared' 'Directory'
+    [IO.Directory]::CreateDirectory($preparedRoot) | Out-Null
+    $cache = Assert-LocalCacheSubpath $Workspace 'prepared/prepared.json' 'File'
     $prepared = $null
-    if (-not $Fresh) {
-        if ($PreparedPath) { $prepared = Get-Content -LiteralPath $PreparedPath -Raw | ConvertFrom-Json }
-        elseif (Test-Path -LiteralPath $cache) {
-            try {
-                $cached = Get-Content -LiteralPath $cache -Raw | ConvertFrom-Json
-                if ($cached.PSObject.Properties['key'] -and $cached.key -eq $key) { $prepared = $cached }
-                # Legacy cache is accepted only when its catalog/lock still match.
-                elseif ($cached.PSObject.Properties['inputs']) {
-                    $inputs = @('packaging/dependencies.json','packaging/runtime-lock.json') | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $Repository $_)).Hash }
-                    if ($cached.inputs -eq ($inputs -join ':')) { $prepared = $cached }
-                }
-            } catch { Write-Host 'Prepared record is invalid; preparing dependencies again.' }
-        }
+    if (-not $Fresh -and (Test-Path -LiteralPath $cache -PathType Leaf)) {
+        try {
+            $cached = Get-Content -LiteralPath $cache -Raw | ConvertFrom-Json
+            $prepared = Resolve-ManagedPreparedRecord $Workspace $cached $key $Repository
+        } catch { Write-Host 'Prepared record is invalid; preparing dependencies again.' }
     }
     if ($null -ne $prepared) {
         try { $null = Assert-PreparedDependencies $Repository $prepared.node_distribution $prepared.runtime_root $BuilderGo }
         catch {
-            if ($PreparedPath) { throw }
             Write-Host 'Prepared dependencies failed verification; preparing again.'
             $prepared = $null
         }
     }
     if ($null -eq $prepared) {
-        $directory = Join-Path $Workspace ('dependencies-'+[guid]::NewGuid().ToString('N'))
+        $id = 'dependencies-' + [guid]::NewGuid().ToString('N')
+        $directory = Assert-LocalCacheSubpath $Workspace ('prepared/' + $id) 'Directory'
         Invoke-BuildProcess 'Prepare pinned dependencies' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $Repository 'scripts/prepare-dependencies.ps1'),'-OutputDirectory',$directory)
         $prepared = Get-Content -LiteralPath (Join-Path $directory 'prepared.json') -Raw | ConvertFrom-Json
-        $null = Assert-PreparedDependencies $Repository $prepared.node_distribution $prepared.runtime_root $BuilderGo
+        $nodeFull = Trim-LocalPathEnd ([IO.Path]::GetFullPath([string]$prepared.node_distribution))
+        $runtimeFull = Trim-LocalPathEnd ([IO.Path]::GetFullPath([string]$prepared.runtime_root))
+        if (-not (Test-LocalPathInside $nodeFull $directory) -or -not (Test-LocalPathInside $runtimeFull $directory)) {
+            throw 'Prepared dependencies escaped their managed staging directory.'
+        }
+        $null = Assert-PreparedDependencies $Repository $nodeFull $runtimeFull $BuilderGo
+        $nodeExe = Assert-LocalPlainFile $nodeFull 'node.exe'
+        $record = @{
+            schema = 2
+            key = $key
+            id = $id
+            node_relative = [IO.Path]::GetRelativePath($directory, $nodeFull).Replace('\','/')
+            runtime_relative = [IO.Path]::GetRelativePath($directory, $runtimeFull).Replace('\','/')
+            node_exe_size = $nodeExe.Length
+            node_exe_sha256 = (Get-FileHash -LiteralPath $nodeExe.FullName).Hash.ToLowerInvariant()
+        }
+        Write-LocalRecord $record $cache
     }
-    Write-LocalRecord @{key=$key;node_distribution=$prepared.node_distribution;runtime_root=$prepared.runtime_root} $cache
     return $prepared
 }
 

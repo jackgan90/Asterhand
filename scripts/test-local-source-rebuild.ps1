@@ -25,9 +25,10 @@ foreach ($file in @('go.mod','go.sum','install.sh','install-local.cmd','LICENSE'
 Copy-Item -LiteralPath (Join-Path $LifecycleDirectory 'install.ps1') -Destination $snapshot
 [IO.Directory]::CreateDirectory((Join-Path $snapshot 'docs/installation')) | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'docs/installation/quickstart.md') -Destination (Join-Path $snapshot 'docs/installation')
+$cacheDir = Join-Path $OutputDirectory 'cache'
 $savedCache=$env:GOCACHE; $savedModules=$env:GOMODCACHE
-$env:GOCACHE=Join-Path $repo 'out/cache/go-build'
-$env:GOMODCACHE=Join-Path $repo 'out/cache/go-modules'
+$env:GOCACHE=Join-Path $cacheDir 'go-build'
+$env:GOMODCACHE=Join-Path $cacheDir 'go-modules'
 $runs = [Collections.Generic.List[object]]::new()
 $report = @{status='running';runs=$runs;boundaries='isolated-source-copy-and-basic-node; no-live-install-or-model'}
 function Start-Process($FilePath,$ArgumentList,$WindowStyle,[switch]$Wait,[switch]$PassThru) {
@@ -35,9 +36,12 @@ function Start-Process($FilePath,$ArgumentList,$WindowStyle,[switch]$Wait,[switc
     return Microsoft.PowerShell.Management\Start-Process -FilePath $FilePath -ArgumentList (@($ArgumentList)+'--no-browser') -WindowStyle Hidden -PassThru
 }
 function Run-Entry([string]$Name) {
-    & (Join-Path $snapshot 'scripts/install-local.ps1') -Go $Go -InstallDir $program -DataDir $data -DesktopShortcut Skip -SkipTailscale
-    $latest = Get-ChildItem -LiteralPath (Join-Path $snapshot 'out/local-install/runs') -Directory | Sort-Object Name | Select-Object -Last 1
-    $timing = Get-Content -LiteralPath (Join-Path $latest.FullName 'timings.json') -Raw | ConvertFrom-Json
+    $runsRoot = Join-Path $cacheDir 'runs'
+    $before = if (Test-Path -LiteralPath $runsRoot -PathType Container) { @(Get-ChildItem -LiteralPath $runsRoot -Directory | Select-Object -ExpandProperty Name) } else { @() }
+    & (Join-Path $snapshot 'scripts/install-local.ps1') -Go $Go -InstallDir $program -DataDir $data -CacheDir $cacheDir -DesktopShortcut Skip -SkipTailscale
+    $added = @(Get-ChildItem -LiteralPath $runsRoot -Directory | Where-Object { $_.Name -notin $before })
+    if ($added.Count -ne 1) { throw "Expected exactly one new run directory, found $($added.Count)." }
+    $timing = Get-Content -LiteralPath (Join-Path $added[0].FullName 'timings.json') -Raw | ConvertFrom-Json
     if ($timing.status -ne 'passed' -or -not $timing.runtime_reused) { throw 'Fast entry did not verify success with runtime reuse.' }
     $runs.Add(@{name=$Name;result=$timing})
     return $timing

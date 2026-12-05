@@ -216,6 +216,265 @@ try {
     Assert ($nestedLog.Contains($expectedStdout)) 'Nested Invoke-BuildProcess corrupted UTF-8 stdout under CP936.'
     Assert ($nestedLog.Contains($expectedStderr)) 'Nested Invoke-BuildProcess corrupted UTF-8 stderr under CP936.'
     $checks.Add('nested-build-progress-preserves-utf8-stdout-and-stderr-under-cp936')
+
+    # Shared build cache path resolution, ancestor/subpath reparse guards, separation checks
+    $savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
+    try {
+        Expect-Failure { Resolve-LocalBuildCacheDir '' -ExplicitSpecified } 'must not be empty'
+        $env:ASTERHAND_LOCAL_CACHE_DIR = '   '
+        Expect-Failure { Resolve-LocalBuildCacheDir '' } 'must not be empty'
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $null
+        $defaultResolved = Resolve-LocalBuildCacheDir ''
+        Assert ($defaultResolved.is_default -and $defaultResolved.path -eq (Join-Path $env:LOCALAPPDATA 'Asterhand\Cache\local-build')) 'Default Windows shared cache dir mismatch.'
+        $envCache = Join-Path $OutputDirectory 'env cache'
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $envCache
+        $envResolved = Resolve-LocalBuildCacheDir ''
+        Assert ((-not $envResolved.is_default) -and $envResolved.path -eq $envCache) 'ASTERHAND_LOCAL_CACHE_DIR override failed.'
+        $explicitCache = Join-Path $OutputDirectory 'explicit cache'
+        $explicitResolved = Resolve-LocalBuildCacheDir $explicitCache -ExplicitSpecified
+        Assert ((-not $explicitResolved.is_default) -and $explicitResolved.path -eq $explicitCache) 'Explicit -CacheDir did not take precedence over env var.'
+        Expect-Failure { Resolve-LocalBuildCacheDir $env:USERPROFILE -ExplicitSpecified } 'drive root or user home'
+        Expect-Failure { Resolve-LocalBuildCacheDir ([IO.Path]::GetPathRoot($OutputDirectory)) -ExplicitSpecified } 'drive root or user home'
+        $cacheLinkTarget = Join-Path $OutputDirectory 'cache link target'
+        [IO.Directory]::CreateDirectory($cacheLinkTarget) | Out-Null
+        $cacheLink = Join-Path $OutputDirectory 'cache junction'
+        New-Item -ItemType Junction -Path $cacheLink -Target $cacheLinkTarget | Out-Null
+        try {
+            Expect-Failure { Resolve-LocalBuildCacheDir $cacheLink -ExplicitSpecified } 'reparse point'
+            Expect-Failure { Resolve-LocalBuildCacheDir (Join-Path $cacheLink 'nested/child') -ExplicitSpecified } 'reparse point'
+            Expect-Failure { Remove-LocalCacheTree (Join-Path $cacheLink 'nested') } 'reparse point'
+            # Physical alias overlap: InstallDir is a junction pointing to the cache directory.
+            Expect-Failure { Assert-LocalBuildCacheSeparate $cacheLinkTarget $sourceRoot $cacheLink '' } 'must be separate'
+        } finally { [IO.Directory]::Delete($cacheLink) }
+        $subGuardRoot = Join-Path $OutputDirectory 'subpath-guard'
+        [IO.Directory]::CreateDirectory($subGuardRoot) | Out-Null
+        $subLink = Join-Path $subGuardRoot 'runs'
+        New-Item -ItemType Junction -Path $subLink -Target $cacheLinkTarget | Out-Null
+        try { Expect-Failure { Assert-LocalCacheSubpath $subGuardRoot 'runs/test-run' 'Directory' } 'reparse point' }
+        finally { [IO.Directory]::Delete($subLink) }
+        Expect-Failure { Assert-LocalBuildCacheSeparate (Join-Path $sourceRoot 'internal/cache') $sourceRoot $program $data } 'excluded output directory'
+        Expect-Failure { Assert-LocalBuildCacheSeparate $sourceRoot $sourceRoot $program $data } 'must not equal or contain'
+        Expect-Failure { Assert-LocalBuildCacheSeparate (Join-Path $program 'cache') $sourceRoot $program $data } 'must be separate'
+        Expect-Failure { Assert-LocalBuildCacheSeparate (Join-Path $data 'cache') $sourceRoot $program $data } 'must be separate'
+        # First-install default DataDir (%APPDATA%\Asterhand) overlap must also be rejected when no DataDir/installation.json exists.
+        $freshProg = Join-Path $OutputDirectory 'fresh-prog-no-record'
+        Expect-Failure { Assert-LocalBuildCacheSeparate (Join-Path $env:APPDATA 'Asterhand\nested-cache') $sourceRoot $freshProg '' } 'must be separate'
+        Assert-LocalBuildCacheSeparate (Join-Path $sourceRoot 'out/test-cache') $sourceRoot $program $data
+        # Unix literal trailing backslash path containment check.
+        Assert (Test-LocalPathInside '/tmp/dir\/sub' '/tmp/dir\' -UnixStyle) 'Unix path with literal trailing backslash should match child.'
+        Assert (-not (Test-LocalPathInside '/tmp/dir/sub' '/tmp/dir\' -UnixStyle)) 'Unix path comparison must not strip literal trailing backslash.'
+        # No-follow handle deletion resists mid-traversal child directory swap to junction without touching external sentinel.
+        $swapParent = Join-Path $OutputDirectory 'swap-parent'
+        $swapTarget = Join-Path $swapParent 'victim'
+        $swapChild = Join-Path $swapTarget 'sub'
+        $outsideSentinelDir = Join-Path $OutputDirectory 'outside-sentinel'
+        $outsideSentinelFile = Join-Path $outsideSentinelDir 'keep.txt'
+        Write-Text (Join-Path $swapChild 'a.txt') 'inside'
+        Write-Text $outsideSentinelFile 'must-survive'
+        $swapHook = [Action[string]]{
+            param($dirPath)
+            if ($dirPath -eq $swapTarget) {
+                Remove-Item -LiteralPath $swapChild -Recurse -Force
+                New-Item -ItemType Junction -Path $swapChild -Target $outsideSentinelDir | Out-Null
+            }
+        }
+        try {
+            Expect-Failure { Remove-LocalCacheTree $swapTarget $swapParent $swapHook } 'reparse point'
+            Assert (Test-Path -LiteralPath $outsideSentinelFile -PathType Leaf) 'Mid-traversal junction swap deleted external sentinel.'
+        } finally {
+            if (Test-Path -LiteralPath $swapChild) {
+                $ci = Get-Item -LiteralPath $swapChild -Force
+                if ($ci.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($swapChild) }
+            }
+        }
+    } finally { $env:ASTERHAND_LOCAL_CACHE_DIR = $savedCacheEnv }
+    $checks.Add('shared-cache-dir-default-env-explicit-empty-reparse-swap-and-separation')
+
+    # Multi-entry application cache, LRU eviction, corrupt index recovery, malicious directory guard, orphan adoption & delete retry
+    $lruWorkspace = Join-Path $OutputDirectory 'lru-cache'
+    [IO.Directory]::CreateDirectory((Join-Path $lruWorkspace 'applications')) | Out-Null
+    $depKey = 'c' * 64
+    $sources = 1..7 | ForEach-Object { ([string]$_) * 64 }
+    function New-LruApp([string]$Src) {
+        $dir = Join-Path $lruWorkspace ("applications/$Src-$depKey")
+        Write-Text (Join-Path $dir 'app.bin') $Src
+        Write-Text (Join-Path $dir 'input-host.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$Src+'"}')
+        New-LocalApplicationReceipt $dir $Src $depKey
+        Save-LocalApplication $lruWorkspace $dir 5
+        return $dir
+    }
+    $lruDirs = @()
+    foreach ($i in 0..4) { $lruDirs += (New-LruApp $sources[$i]) }
+    # Touch entry 0 so entry 1 becomes least recently used.
+    Assert ((Find-LocalApplication $lruWorkspace $sources[0] $depKey) -eq $lruDirs[0]) 'Entry 0 should hit before LRU eviction.'
+    # Poison index with a bad entry and point entry 1's indexed directory at entry 5's future directory to prove eviction only deletes key-derived directories.
+    $poisonIndex = Get-Content -LiteralPath (Join-Path $lruWorkspace 'applications-index.json') -Raw | ConvertFrom-Json
+    $poisonIndex.entries.("$($sources[1])-$depKey").directory = Join-Path $lruWorkspace ("applications/$($sources[5])-$depKey")
+    $poisonIndex.entries | Add-Member -NotePropertyName 'not-a-valid-key' -NotePropertyValue @{ directory = ''; sha256 = 'bad'; last_used_utc = ''; last_used_seq = 0 }
+    Write-LocalRecord $poisonIndex (Join-Path $lruWorkspace 'applications-index.json')
+    # Hold a file inside entry 1 to verify failed deletion keeps entry 1 tracked for retry rather than leaking it.
+    $heldEvict = [IO.File]::Open((Join-Path $lruDirs[1] 'app.bin'), 'Open', 'Read', 'Read')
+    try {
+        $lruDirs += (New-LruApp $sources[5])
+        Assert (Test-Path -LiteralPath $lruDirs[5]) 'Malicious index entry deleted the newly published application.'
+        Assert (Test-Path -LiteralPath $lruDirs[1]) 'Held directory unexpectedly disappeared.'
+        $afterHeld = Read-LocalApplicationIndex $lruWorkspace
+        Assert ($afterHeld.entries.ContainsKey("$($sources[1])-$depKey")) 'Failed eviction dropped entry from retry tracking.'
+    } finally { $heldEvict.Dispose() }
+    # Add an unmanaged orphan directory under applications/ and save entry 6; both held entry 1 and orphan should be reclaimed under limit 5.
+    $orphanKey = ('f' * 64) + '-' + $depKey
+    $orphanDir = Join-Path $lruWorkspace ("applications/$orphanKey")
+    Write-Text (Join-Path $orphanDir 'app.bin') 'orphan'
+    $lruDirs += (New-LruApp $sources[6])
+    Assert (-not (Test-Path -LiteralPath $lruDirs[1])) 'Previously held directory was not retried and evicted after handle release.'
+    Assert (-not (Test-Path -LiteralPath $orphanDir)) 'Orphan directory under applications/ was not adopted and evicted.'
+    # A stale entry (entry 3, now least recently used) replaced with a junction must not abort publishing a healthy new candidate or delete the junction target.
+    $juncEvictTarget = Join-Path $OutputDirectory 'lru-junc-target'
+    $juncEvictSentinel = Join-Path $juncEvictTarget 'keep.txt'
+    Write-Text $juncEvictSentinel 'untouched'
+    $juncVictimDir = $lruDirs[3]
+    Remove-Item -LiteralPath $juncVictimDir -Recurse -Force
+    New-Item -ItemType Junction -Path $juncVictimDir -Target $juncEvictTarget | Out-Null
+    try {
+        $srcExtra = ('e' * 64)
+        $extraDir = New-LruApp $srcExtra
+        Assert (Test-Path -LiteralPath $extraDir -PathType Container) 'Junction on stale eviction target aborted publishing a healthy candidate.'
+        Assert (Test-Path -LiteralPath $juncEvictSentinel -PathType Leaf) 'Eviction followed junction into external target.'
+    } finally { [IO.Directory]::Delete($juncVictimDir) }
+    foreach ($kept in @(0,4,5,6)) {
+        Assert ((Find-LocalApplication $lruWorkspace $sources[$kept] $depKey) -eq $lruDirs[$kept]) "Retained entry $kept missed after LRU eviction."
+    }
+    $checks.Add('multi-entry-application-cache-lru-poison-guard-retry-and-orphan-adoption')
+
+    # Legacy Go archive import (single-pass stream verify, corrupt go.json fallback, full bin+pkg/tool receipt, no overwrite of existing target)
+    $legacyRepo = Join-Path $OutputDirectory 'legacy-repo'
+    $archiveSrc = Join-Path $OutputDirectory 'archive-src/go'
+    Write-Text (Join-Path $archiveSrc 'bin/go.exe') 'verified-go-archive-stub'
+    Write-Text (Join-Path $archiveSrc 'pkg/tool/windows_amd64/compile.exe') 'verified-compile-tool'
+    Write-Text (Join-Path $archiveSrc 'VERSION') 'go1.27.3'
+    $trustedZip = Join-Path $legacyRepo 'out/local-install/go-trusted/go.zip'
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $trustedZip)) | Out-Null
+    Compress-Archive -Path $archiveSrc -DestinationPath $trustedZip
+    $trustedZipHash = (Get-FileHash -LiteralPath $trustedZip).Hash.ToLowerInvariant()
+    # Corrupt go.json in legacy repo must not block scanning go-*/go.zip.
+    Write-Text (Join-Path $legacyRepo 'out/local-install/go.json') '{not valid json'
+    $outsideGo = Join-Path $OutputDirectory 'outside/go/bin/go.exe'
+    Write-Text $outsideGo 'untrusted-outside-binary'
+    $legacyModFile = Join-Path $legacyRepo 'out/cache/go-modules/example.org/mod.txt'
+    Write-Text $legacyModFile 'module-bytes'
+    [IO.File]::SetAttributes($legacyModFile, [IO.FileAttributes]::ReadOnly)
+    $legacyBuildFile = Join-Path $legacyRepo 'out/cache/go-build/00/obj.a'
+    Write-Text $legacyBuildFile 'build-bytes'
+    $importWorkspace = Join-Path $OutputDirectory 'import-cache'
+    [IO.Directory]::CreateDirectory($importWorkspace) | Out-Null
+    $savedGoTc = $env:GOTOOLCHAIN
+    try {
+        $env:GOTOOLCHAIN = 'auto'
+        Assert (-not (Test-LocalGoVersion $outsideGo '1.27.3')) 'Unrunnable binary must return false without throwing.'
+        Assert ($env:GOTOOLCHAIN -eq 'auto') 'Test-LocalGoVersion did not restore GOTOOLCHAIN.'
+    } finally { $env:GOTOOLCHAIN = $savedGoTc }
+    $wrongCatalog = @{ go = @{ version = '1.27.3'; windows_amd64_sha256 = ('0' * 64) } }
+    Assert ($null -eq (Import-LegacyLocalGo $wrongCatalog $importWorkspace @($legacyRepo))) 'Archive with mismatched SHA-256 must be rejected.'
+    $origTestGoVersion = ${function:Test-LocalGoVersion}
+    try {
+        function Test-LocalGoVersion([string]$Executable, [string]$ExpectedVersion) {
+            return (Test-Path -LiteralPath $Executable -PathType Leaf) -and $ExpectedVersion -eq '1.27.3'
+        }
+        $trustedCatalog = @{ go = @{ version = '1.27.3'; windows_amd64_sha256 = $trustedZipHash } }
+        $importedGo = Import-LegacyLocalGo $trustedCatalog $importWorkspace @($legacyRepo)
+        Assert ($importedGo -eq (Join-Path $importWorkspace 'toolchains/go/1.27.3/toolchain/go/bin/go.exe')) 'Verified legacy go.zip was not imported despite corrupt go.json.'
+        Assert ((Test-LocalGoToolchain $importWorkspace $trustedCatalog) -eq $importedGo) 'Imported Go toolchain receipt did not verify.'
+        # Tampering with pkg/tool subtool (while go.exe stays intact) must invalidate toolchain receipt.
+        $subTool = Join-Path $importWorkspace 'toolchains/go/1.27.3/toolchain/go/pkg/tool/windows_amd64/compile.exe'
+        Write-Text $subTool 'tampered-compiler-subtool'
+        Assert ($null -eq (Test-LocalGoToolchain $importWorkspace $trustedCatalog)) 'Tampered pkg/tool subtool was accepted.'
+        # Existing damaged version directory must NOT be overwritten by legacy import (recovers via verified download instead).
+        Assert ($null -eq (Import-LegacyLocalGo $trustedCatalog $importWorkspace @($legacyRepo))) 'Legacy Go import overwrote an existing version directory.'
+        Assert (Test-Path -LiteralPath $trustedZip -PathType Leaf) 'Legacy go.zip must be preserved.'
+        $emptyTarget = Join-Path $importWorkspace 'go-build'
+        [IO.Directory]::CreateDirectory($emptyTarget) | Out-Null
+        Assert ((Import-LegacyGoCache $importWorkspace 'go-build' 'out/cache/go-build' @($legacyRepo) 'Go build cache') -eq $false) 'Existing empty destination must not be replaced by legacy import.'
+        $legacyRunLockPath = Join-Path $legacyRepo 'out/local-install/.run.lock'
+        $legacyLockHandle = [IO.File]::Open($legacyRunLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            Assert ((Import-LegacyGoCache $importWorkspace 'go-modules' 'out/cache/go-modules' @($legacyRepo) 'Go module cache') -eq $false) 'Active legacy .run.lock must skip Go cache import.'
+        } finally { $legacyLockHandle.Dispose() }
+        $importedMods = Import-LegacyGoCache $importWorkspace 'go-modules' 'out/cache/go-modules' @($legacyRepo) 'Go module cache'
+        Assert ($importedMods -and (Test-Path -LiteralPath $legacyModFile -PathType Leaf)) 'Legacy Go module cache import failed or deleted source.'
+        Remove-LocalCacheTree (Join-Path $importWorkspace 'go-modules') $importWorkspace
+        Assert (-not (Test-Path -LiteralPath (Join-Path $importWorkspace 'go-modules'))) 'Remove-LocalCacheTree failed to clean read-only module files.'
+    } finally {
+        Set-Item -Path Function:\Test-LocalGoVersion -Value $origTestGoVersion
+        [IO.File]::SetAttributes($legacyModFile, [IO.FileAttributes]::Normal)
+    }
+    # Resolve-LegacyRepositoryRoots returns only current worktree + main worktree (excludes sibling worktrees) and handles --separate-git-dir.
+    $stdMain = Join-Path $OutputDirectory 'git-std-main'
+    $stdWt1 = Join-Path $OutputDirectory 'git-std-wt1'
+    $stdWt2 = Join-Path $OutputDirectory 'git-std-wt2'
+    [IO.Directory]::CreateDirectory($stdMain) | Out-Null
+    & git -C $stdMain init -q
+    & git -C $stdMain config user.email 'test@example.com'
+    & git -C $stdMain config user.name 'Test User'
+    Write-Text (Join-Path $stdMain 'README.md') "hello`n"
+    & git -C $stdMain add README.md
+    & git -C $stdMain commit -q -m 'init'
+    & git -C $stdMain worktree add -q -b wt-std-1 $stdWt1
+    & git -C $stdMain worktree add -q -b wt-std-2 $stdWt2
+    $stdRoots = @(Resolve-LegacyRepositoryRoots $stdWt2)
+    Assert ($stdRoots.Count -eq 2 -and $stdRoots[0] -eq $stdWt2 -and $stdRoots[1] -eq $stdMain) "3-worktree resolution must include only current + main (not sibling wt1): $($stdRoots -join ', ')"
+    $gitMain = Join-Path $OutputDirectory 'git-sep-main'
+    $gitSeparate = Join-Path $OutputDirectory 'git-sep-dir'
+    $gitWt = Join-Path $OutputDirectory 'git-sep-wt'
+    [IO.Directory]::CreateDirectory($gitMain) | Out-Null
+    & git -C $gitMain init -q --separate-git-dir $gitSeparate
+    & git -C $gitMain config user.email 'test@example.com'
+    & git -C $gitMain config user.name 'Test User'
+    Write-Text (Join-Path $gitMain 'README.md') "hello`n"
+    & git -C $gitMain add README.md
+    & git -C $gitMain commit -q -m 'init'
+    & git -C $gitMain worktree add -q -b wt-sep $gitWt
+    $sepRootsNoCore = @(Resolve-LegacyRepositoryRoots $gitWt)
+    Assert ($sepRootsNoCore.Count -eq 1 -and $sepRootsNoCore[0] -eq $gitWt) "Separate-git-dir without core.worktree must not misclassify raw git dir as worktree: $($sepRootsNoCore -join ', ')"
+    & git -C $gitMain config core.worktree $gitMain
+    $sepRootsWithCore = @(Resolve-LegacyRepositoryRoots $gitWt)
+    Assert ($sepRootsWithCore.Count -eq 2 -and $sepRootsWithCore[0] -eq $gitWt -and $sepRootsWithCore[1] -eq $gitMain) "Separate-git-dir with core.worktree failed to resolve main worktree: $($sepRootsWithCore -join ', ')"
+    $checks.Add('legacy-verified-go-archive-full-receipt-3wt-main-only-and-separate-git-dir')
+
+    # Explicit -PreparedPath does not pollute shared cache, and auto-read prepared.json rejects external paths outside <CacheDir>/prepared/
+    $explicitPrepWorkspace = Join-Path $OutputDirectory 'explicit-prep-cache'
+    [IO.Directory]::CreateDirectory($explicitPrepWorkspace) | Out-Null
+    $explicitPrepFile = Join-Path $OutputDirectory 'explicit-prepared.json'
+    Write-LocalRecord @{ node_distribution = $preparedNode; runtime_root = $preparedRuntime } $explicitPrepFile
+    . (Join-Path $PSScriptRoot 'local-runtime-cache.ps1')
+    $explicitRes = Get-LocalPreparedDependencies $repo $explicitPrepWorkspace 'unused' $explicitPrepFile
+    Assert ($explicitRes.runtime_root -eq $preparedRuntime -and -not (Test-Path -LiteralPath (Join-Path $explicitPrepWorkspace 'prepared/prepared.json'))) 'Explicit -PreparedPath polluted shared prepared.json.'
+    $rkReal = Get-LocalRuntimeKey $repo
+    # External path written to prepared/prepared.json must be rejected by Resolve-ManagedPreparedRecord before any Node execution.
+    $badPrepId = 'dependencies-' + ('a' * 32)
+    [IO.Directory]::CreateDirectory((Join-Path $explicitPrepWorkspace ('prepared/' + $badPrepId))) | Out-Null
+    $badPrepRec = (@{ schema = 2; key = $rkReal; id = $badPrepId; node_relative = '../../outside'; runtime_relative = 'rt'; node_exe_size = 7; node_exe_sha256 = ('0' * 64) } | ConvertTo-Json | ConvertFrom-Json)
+    Expect-Failure { Resolve-ManagedPreparedRecord $explicitPrepWorkspace $badPrepRec $rkReal $repo } 'Invalid local cache subpath'
+    $legacySchema1Rec = (@{ key = $rkReal; node_distribution = $preparedNode; runtime_root = $preparedRuntime } | ConvertTo-Json | ConvertFrom-Json)
+    Assert ($null -eq (Resolve-ManagedPreparedRecord $explicitPrepWorkspace $legacySchema1Rec $rkReal $repo)) 'Managed prepared lookup accepted legacy schema-1 external paths.'
+    $checks.Add('explicit-prepared-path-and-managed-prepared-boundary')
+
+    # LF guardrail for runtime key inputs (rejects both CRLF and bare CR, single-read hash stability)
+    $lfRepo = Join-Path $OutputDirectory 'lf-repo'
+    $runtimeKeyFiles = @('packaging/dependencies.json','packaging/runtime-lock.json','scripts/prepare-dependencies.ps1','scripts/dependency-tools.ps1','scripts/local-runtime-cache.ps1','scripts/build-progress.ps1')
+    foreach ($rf in $runtimeKeyFiles) {
+        $dst = Join-Path $lfRepo $rf
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $dst)) | Out-Null
+        [IO.File]::WriteAllText($dst, "line1`nline2`n", [Text.UTF8Encoding]::new($false))
+    }
+    $lfKey = Get-LocalRuntimeKey $lfRepo
+    [IO.File]::WriteAllText((Join-Path $lfRepo 'packaging/dependencies.json'), "line1`r`nline2`r`n", [Text.UTF8Encoding]::new($false))
+    Expect-Failure { Get-LocalRuntimeKey $lfRepo } 'contains CRLF line endings'
+    [IO.File]::WriteAllText((Join-Path $lfRepo 'packaging/dependencies.json'), "line1`rline2`n", [Text.UTF8Encoding]::new($false))
+    Expect-Failure { Get-LocalRuntimeKey $lfRepo } 'contains CR line endings'
+    [IO.File]::WriteAllText((Join-Path $lfRepo 'packaging/dependencies.json'), "line1`nline2`n", [Text.UTF8Encoding]::new($false))
+    Assert ((Get-LocalRuntimeKey $lfRepo) -eq $lfKey) 'Restoring LF did not reproduce the identical runtime key.'
+    $checks.Add('runtime-key-lf-guardrail-rejects-crlf-and-cr-with-single-read-hash')
+
     $report.status = 'passed'
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
 finally { Write-LocalRecord $report (Join-Path $OutputDirectory 'fast-local-install.json') }

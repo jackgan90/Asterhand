@@ -74,19 +74,32 @@ Copy-Item -LiteralPath (Join-Path $root 'current-source.txt') -Destination $pack
 $source = Get-SourceFingerprint $root
 $manifestPath = Join-Path $OutputDir 'release-manifest.json'
 @{schema=1;repository='example/local-build';source_sha256=$source;packages=@(@{os='windows';arch='amd64';file=(Split-Path -Leaf $package);sha256=(Get-FileHash $package).Hash;size=(Get-Item $package).Length})} | ConvertTo-Json -Depth 5 | Set-Content $manifestPath
+[IO.Directory]::CreateDirectory((Join-Path $root 'out')) | Out-Null
 @{schema=1;source_sha256=$source;manifest=$manifestPath} | ConvertTo-Json | Set-Content (Join-Path $root 'out\latest-build.json')
 Add-Content (Join-Path $root 'build-calls.txt') 'built'
 '@
 Write-Fixture 'install.ps1' @'
 param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,[switch]$SkipTailscale,[switch]$InstallTailscale,
     [switch]$InitializeLocalCache,$LocalBuildPath,$LocalRuntimePath,[scriptblock]$BeforeLocalActivation,$ExpectedSourceDigest)
-if ($InitializeLocalCache) { return $InstallDir }
+if ($InitializeLocalCache) {
+    if (Test-Path (Join-Path $PSScriptRoot 'missing-init-dir')) { return (Join-Path $InstallDir 'nonexistent-child') }
+    [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
+    return $InstallDir
+}
+# Assert that install-local holds .local-install.lock across activation, startup, and post-start verification.
+$txLock = Join-Path $InstallDir '.local-install.lock'
+$lockBusy = $false
+try {
+    $probe = [IO.File]::Open($txLock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $probe.Dispose()
+} catch { $lockBusy = $true }
+if (-not $lockBusy) { throw 'Expected .local-install.lock to be held during install/start/verification.' }
 if ($LocalBuildPath) {
     if (Test-Path (Join-Path $PSScriptRoot 'change-before-activation')) { Set-Content (Join-Path $PSScriptRoot 'current-source.txt') 'changed inside installer' }
     & $BeforeLocalActivation
     $content=(Get-Content -LiteralPath (Join-Path $LocalBuildPath 'source.txt') -Raw).Trim()
 } else { $content=(Get-Content -LiteralPath $PackagePath -Raw).Trim() }
-@{repository=$Repository;package=$PackagePath;application=$LocalBuildPath;content=$content;install=$InstallDir;data=$DataDir;data_explicit=$PSBoundParameters.ContainsKey('DataDir');desktop=$DesktopShortcut;stop=[bool]$StopRunning;start=[bool]$StartAfterInstall;skip=[bool]$SkipTailscale;install_tailscale=[bool]$InstallTailscale} | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'invocation.json')
+@{repository=$Repository;package=$PackagePath;application=$LocalBuildPath;content=$content;install=$InstallDir;data=$DataDir;data_explicit=$PSBoundParameters.ContainsKey('DataDir');desktop=$DesktopShortcut;stop=[bool]$StopRunning;start=[bool]$StartAfterInstall;skip=[bool]$SkipTailscale;install_tailscale=[bool]$InstallTailscale;tx_lock_held=$lockBusy} | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'invocation.json')
 Add-Content (Join-Path $PSScriptRoot 'install-calls.txt') 'installed'
 '@
 Write-Fixture 'scripts\build-application.ps1' @'
@@ -98,7 +111,9 @@ Copy-Item (Join-Path $root 'current-source.txt') (Join-Path $OutputDirectory 'so
 Add-Content (Join-Path $root 'application-calls.txt') 'built'
 '@
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
-function Invoke-FixtureEntry { & $entry -Mode Full @args }
+$sharedCache = Join-Path $OutputDirectory 'shared local cache'
+$savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
+function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache @args }
 $compiler = Join-Path $fixture 'compiler.ps1'
 $target = Join-Path $OutputDirectory 'program space'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='fixture-builder-installer-and-network'}
@@ -137,29 +152,129 @@ try {
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq 5) 'Failed build invoked installation.'
     $checks.Add('build-failure-does-not-install-or-stop-node')
 
-    & $entry -Go $compiler -InstallDir $target -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -SkipTailscale
     $fast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($fast.application -and $fast.content -eq 'source requiring a failed rebuild') 'Default Fast entry did not activate the current directory candidate.'
-    & $entry -Go $compiler -InstallDir $target -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -SkipTailscale
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq 1) 'Fast repeat did not reuse the application.'
     $beforeCalls = @(Get-Content (Join-Path $fixture 'install-calls.txt')).Count
     Write-Fixture 'change-before-activation' 'change'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target } 'Source changed before activation'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache } 'Source changed before activation'
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq $beforeCalls) 'Source change inside the installer reached activation.'
+    Remove-Item -LiteralPath (Join-Path $fixture 'change-before-activation') -Force
     $checks.Add('default-fast-build-reuse-and-closed-source-guard-before-activation')
 
+    # Cross-worktree shared cache via environment variable, multi-entry switching, and global .run.lock
+    $worktree = Join-Path $OutputDirectory 'second worktree'
+    Copy-Item -LiteralPath $fixture -Destination $worktree -Recurse
+    if (Test-Path -LiteralPath (Join-Path $worktree 'out')) { Remove-Item -LiteralPath (Join-Path $worktree 'out') -Recurse -Force }
+    foreach ($log in @('prepare-calls.txt','build-calls.txt','install-calls.txt','application-calls.txt','invocation.json')) {
+        $p = Join-Path $worktree $log
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+    }
+    Set-Content -LiteralPath (Join-Path $worktree 'current-source.txt') -Value 'worktree branch source' -Encoding utf8
+    $env:ASTERHAND_LOCAL_CACHE_DIR = $sharedCache
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target
+    $wtInv = Get-Content (Join-Path $worktree 'invocation.json') -Raw | ConvertFrom-Json
+    Assert ($wtInv.content -eq 'worktree branch source') 'Second worktree did not build and install its own source.'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'prepare-calls.txt'))) 'Second worktree did not reuse shared prepared dependencies.'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'out'))) 'Fast install unexpectedly created a worktree-local out directory.'
+    # Switching back to the first fixture reuses its cached application without rebuilding.
+    $beforeAppCalls = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
     & $entry -Go $compiler -InstallDir $target
+    $backInv = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
+    Assert ($backInv.content -eq 'changed inside installer') 'Switching back to first worktree did not install its current source.'
+    $afterFirstBack = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target
+    Assert (@(Get-Content (Join-Path $worktree 'application-calls.txt')).Count -eq 1) 'Switching back to second worktree did not hit shared multi-entry application cache.'
+    & $entry -Go $compiler -InstallDir $target
+    Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq $afterFirstBack) 'Switching back to first worktree did not hit shared multi-entry application cache.'
+    # Explicit -CacheDir overrides ASTERHAND_LOCAL_CACHE_DIR.
+    $overrideCache = Join-Path $OutputDirectory 'explicit override cache'
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache
+    Assert (Test-Path -LiteralPath (Join-Path $overrideCache 'applications-index.json')) 'Explicit -CacheDir did not override ASTERHAND_LOCAL_CACHE_DIR.'
+    # Shared .run.lock rejects concurrent local install from another worktree immediately.
+    $lockHandle = [IO.File]::Open((Join-Path $sharedCache '.run.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target } 'Another local build/install is running'
+    } finally { $lockHandle.Dispose() }
+    # Different -CacheDir roots targeting the same -InstallDir are serialized by .local-install.lock during activation/start/verification.
+    [IO.Directory]::CreateDirectory($target) | Out-Null
+    $txLockHandle = [IO.File]::Open((Join-Path $target '.local-install.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache } 'Another local installation is activating or verifying'
+    } finally { $txLockHandle.Dispose() }
+    # Missing initialized directory must fail instead of skipping .local-install.lock.
+    Set-Content -LiteralPath (Join-Path $worktree 'missing-init-dir') -Value '1' -Encoding utf8
+    try {
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache } 'did not produce a valid target directory'
+    } finally { Remove-Item -LiteralPath (Join-Path $worktree 'missing-init-dir') -Force }
+    # Explicit empty -CacheDir must fail instead of falling back to default cache path.
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir '' } 'must not be empty'
+    # Overlapping -CacheDir inside InstallDir or non-excluded source tree is rejected before writing .run.lock.
+    $freshInstall = Join-Path $OutputDirectory 'fresh-install-overlap'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $freshInstall -CacheDir (Join-Path $freshInstall 'subcache') } 'must be separate'
+    Assert (-not (Test-Path -LiteralPath $freshInstall)) 'Overlapping -CacheDir wrote into target InstallDir before failing.'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir (Join-Path $worktree 'internal\bad-cache') } 'excluded output directory'
+    $checks.Add('cross-worktree-shared-cache-env-override-multi-entry-reuse-and-locks')
+
+    # End-to-end legacy Go cache import triggers only on default cache path and is skipped for both -CacheDir and ASTERHAND_LOCAL_CACHE_DIR.
+    $e2eLegacyRepo = Join-Path $OutputDirectory 'e2e-legacy-repo'
+    Copy-Item -LiteralPath $worktree -Destination $e2eLegacyRepo -Recurse
+    [IO.Directory]::CreateDirectory((Join-Path $e2eLegacyRepo 'out\local-install')) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $e2eLegacyRepo 'out\cache\go-modules\pkg')) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $e2eLegacyRepo 'out\cache\go-build\00')) | Out-Null
+    Set-Content -LiteralPath (Join-Path $e2eLegacyRepo 'out\cache\go-modules\pkg\seed.txt') -Value 'mod-seed' -Encoding utf8
+    Set-Content -LiteralPath (Join-Path $e2eLegacyRepo 'out\cache\go-build\00\seed.txt') -Value 'build-seed' -Encoding utf8
+    $savedLocalAppData = $env:LOCALAPPDATA
+    $savedGoCache = $env:GOCACHE
+    $savedGoModCache = $env:GOMODCACHE
+    try {
+        $fakeLocalAppData = Join-Path $OutputDirectory 'fake-localappdata'
+        [IO.Directory]::CreateDirectory($fakeLocalAppData) | Out-Null
+        $env:LOCALAPPDATA = $fakeLocalAppData
+        $env:GOCACHE = $null
+        $env:GOMODCACHE = $null
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $null
+        # 1. Explicit -CacheDir skips legacy import.
+        $skipByParam = Join-Path $OutputDirectory 'skip-legacy-param'
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -CacheDir $skipByParam
+        Assert (-not (Test-Path -LiteralPath (Join-Path $skipByParam 'go-modules\pkg\seed.txt'))) 'Explicit -CacheDir unexpectedly triggered legacy import.'
+        # 2. ASTERHAND_LOCAL_CACHE_DIR skips legacy import.
+        $skipByEnv = Join-Path $OutputDirectory 'skip-legacy-env'
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $skipByEnv
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target
+        Assert (-not (Test-Path -LiteralPath (Join-Path $skipByEnv 'go-modules\pkg\seed.txt'))) 'ASTERHAND_LOCAL_CACHE_DIR unexpectedly triggered legacy import.'
+        # 3. Default cache path performs legacy import and preserves old out/cache.
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $null
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target
+        $defaultShared = Join-Path $fakeLocalAppData 'Asterhand\Cache\local-build'
+        Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-modules\pkg\seed.txt')) 'Default cache path did not import legacy go-modules.'
+        Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-build\00\seed.txt')) 'Default cache path did not import legacy go-build.'
+        Assert (Test-Path -LiteralPath (Join-Path $e2eLegacyRepo 'out\cache\go-modules\pkg\seed.txt')) 'Default cache path deleted legacy out/cache.'
+    } finally {
+        $env:LOCALAPPDATA = $savedLocalAppData
+        $env:GOCACHE = $savedGoCache
+        $env:GOMODCACHE = $savedGoModCache
+        $env:ASTERHAND_LOCAL_CACHE_DIR = $sharedCache
+    }
+    $checks.Add('e2e-legacy-import-only-on-default-cache-path')
+
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache
     $defaultFast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert (-not $defaultFast.install_tailscale -and -not $defaultFast.skip) 'Default local install must omit InstallTailscale.'
-    & $entry -Go $compiler -InstallDir $target -InstallTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -InstallTailscale
     $withTailscale = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($withTailscale.install_tailscale) 'Explicit -InstallTailscale was not forwarded.'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
     $checks.Add('tailscale-optional-default-and-mutual-exclusion')
 
     & (Join-Path $PSScriptRoot 'test-installer-bootstrap.ps1') -OutputDirectory (Join-Path $OutputDirectory 'bootstrap')
     $checks.Add('readme-and-guide-one-line-bootstrap-and-parameters')
     $report.status = 'passed'
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
-finally { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'local-entry.json') -Encoding utf8 }
+finally {
+    $env:ASTERHAND_LOCAL_CACHE_DIR = $savedCacheEnv
+    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'local-entry.json') -Encoding utf8
+}
 Write-Host "Local entry regression passed: $($checks.Count) checks."

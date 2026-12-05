@@ -3,6 +3,7 @@
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Asterhand'),
     [string]$DataDir,
+    [string]$CacheDir,
     [string]$PreparedPath,
     [string]$Go,
     [ValidateSet('Fast','Full')][string]$Mode = 'Fast',
@@ -18,16 +19,30 @@ if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTai
 if ($RepairDependencies -and $PreparedPath) { throw 'RepairDependencies cannot be combined with PreparedPath.' }
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
-$workspace = Join-Path $repo 'out/local-install'
+$cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:($PSBoundParameters.ContainsKey('CacheDir'))
+$workspace = $cacheInfo.path
+$allowLegacyImport = [bool]$cacheInfo.is_default
+$resolveFs = {
+    param([string]$InputPath, [string]$Label)
+    $prov = $null; $drv = $null
+    $res = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InputPath, [ref]$prov, [ref]$drv)
+    if ($prov.Name -ne 'FileSystem') { throw "$Label must use the FileSystem provider." }
+    return $res
+}
+$resolvedInstall = & $resolveFs $InstallDir 'InstallDir'
+$resolvedData = if ($PSBoundParameters.ContainsKey('DataDir') -and $DataDir) { & $resolveFs $DataDir 'DataDir' } else { '' }
+Assert-LocalBuildCacheSeparate $workspace $repo $resolvedInstall $resolvedData
+$legacyRoots = if ($allowLegacyImport) { Resolve-LegacyRepositoryRoots $repo } else { @() }
 [IO.Directory]::CreateDirectory($workspace) | Out-Null
 $guard = $null
+$installTxGuard = $null
 $transcribing = $false
 $savedCache = $env:GOCACHE
 $savedModCache = $env:GOMODCACHE
 $savedOutputEncoding = [Console]::OutputEncoding
 $savedPipeEncoding = $OutputEncoding
 $stages = [Collections.Generic.List[object]]::new()
-$report = [ordered]@{status='running';mode=$Mode;stages=$stages;runtime_reused=$false;application_reused=$false}
+$report = [ordered]@{status='running';mode=$Mode;cache_dir=$workspace;stages=$stages;runtime_reused=$false;application_reused=$false}
 
 function Measure-LocalStage([string]$Name, [scriptblock]$Action) {
     Write-Host "[stage] $Name"
@@ -41,24 +56,38 @@ function Measure-LocalStage([string]$Name, [scriptblock]$Action) {
 }
 
 function Get-LocalGo($Catalog) {
-    if (-not $Go -and (Test-Path -LiteralPath (Join-Path $workspace 'go.json'))) {
-        try {
-            $cached = Get-Content -LiteralPath (Join-Path $workspace 'go.json') -Raw | ConvertFrom-Json
-            if ($cached.version -eq $Catalog.go.version -and (Test-Path -LiteralPath $cached.executable)) { $Go = $cached.executable }
-        } catch { Write-Host 'Cached Go record is unavailable; resolving the pinned compiler.' }
+    if ($Go) {
+        $available = Get-Command $Go -ErrorAction Stop
+        if (Test-LocalGoVersion $available.Source $Catalog.go.version) { return $available.Source }
+        throw 'Explicit Go compiler version mismatch.'
     }
-    $available = if ($Go) { Get-Command $Go -ErrorAction Stop } else { Get-Command go -ErrorAction SilentlyContinue }
-    if ($available) {
-        $version = & $available.Source version
-        if ($LASTEXITCODE -eq 0 -and $version -match ('go'+[regex]::Escape($Catalog.go.version)+'\s')) { return $available.Source }
-        if ($Go) { throw 'Explicit Go compiler version mismatch.' }
+    $sharedExe = Test-LocalGoToolchain $workspace $Catalog
+    if ($sharedExe) { return $sharedExe }
+    $available = Get-Command go -ErrorAction SilentlyContinue
+    if ($available -and (Test-LocalGoVersion $available.Source $Catalog.go.version)) { return $available.Source }
+    if ($allowLegacyImport) {
+        $imported = Import-LegacyLocalGo $Catalog $workspace $legacyRoots
+        if ($imported) { return $imported }
     }
-    $toolchain = Join-Path $workspace ('go-'+[guid]::NewGuid().ToString('N'))
-    [IO.Directory]::CreateDirectory($toolchain) | Out-Null
-    Invoke-BuildProcess 'Prepare pinned Go compiler' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $PSScriptRoot 'prepare-local-go.ps1'),'-Workspace',$toolchain)
-    $executable = Join-Path $toolchain 'toolchain/go/bin/go.exe'
-    Write-LocalRecord @{executable=$executable;version=$Catalog.go.version} (Join-Path $workspace 'go.json')
-    return $executable
+    $toolchainParent = Assert-LocalCacheSubpath $workspace 'toolchains/go' 'Directory'
+    $sharedDir = Assert-LocalCacheSubpath $workspace ('toolchains/go/' + $Catalog.go.version) 'Directory'
+    [IO.Directory]::CreateDirectory($toolchainParent) | Out-Null
+    $staging = Join-Path $toolchainParent ('.preparing-' + $Catalog.go.version + '-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($staging) | Out-Null
+    try {
+        Invoke-BuildProcess 'Prepare pinned Go compiler' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $PSScriptRoot 'prepare-local-go.ps1'),'-Workspace',$staging)
+        $stagedExe = Join-Path $staging 'toolchain/go/bin/go.exe'
+        if (-not (Test-LocalGoVersion $stagedExe $Catalog.go.version)) { throw 'Prepared Go compiler failed version check.' }
+        Write-LocalGoToolchainReceipt $staging $Catalog
+        if (Test-Path -LiteralPath $sharedDir) { Remove-LocalCacheTree $sharedDir $toolchainParent }
+        [IO.Directory]::Move($staging, $sharedDir)
+        $staging = $null
+        return (Join-Path $sharedDir 'toolchain/go/bin/go.exe')
+    } finally {
+        if ($staging -and (Test-Path -LiteralPath $staging)) {
+            try { Remove-LocalCacheTree $staging $toolchainParent } catch { }
+        }
+    }
 }
 
 function Find-LocalPackage([string]$Source) {
@@ -81,25 +110,37 @@ try {
     $utf8 = [Text.UTF8Encoding]::new($false)
     [Console]::OutputEncoding = $utf8
     $OutputEncoding = $utf8
-    try { $guard = [IO.File]::Open((Join-Path $workspace '.run.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    $runLockPath = Assert-LocalCacheSubpath $workspace '.run.lock' 'File'
+    try { $guard = [IO.File]::Open($runLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch { throw 'Another local build/install is running. Wait for it to finish.' }
-    if (-not $env:GOCACHE) { $env:GOCACHE = Join-Path $repo 'out/cache/go-build' }
-    if (-not $env:GOMODCACHE) { $env:GOMODCACHE = Join-Path $repo 'out/cache/go-modules' }
-    $run = Join-Path $workspace ('runs/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
+    $runsRoot = Assert-LocalCacheSubpath $workspace 'runs' 'Directory'
+    $run = Join-Path $runsRoot ((Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($run) | Out-Null
     Start-Transcript -LiteralPath (Join-Path $run 'install.log') | Out-Null
     $transcribing = $true
     $total = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host "Using shared local build cache: $workspace"
+    if (-not $env:GOCACHE) {
+        $sharedGoBuild = Assert-LocalCacheSubpath $workspace 'go-build' 'Directory'
+        if ($allowLegacyImport) { $null = Import-LegacyGoCache $workspace 'go-build' 'out/cache/go-build' $legacyRoots 'Go build cache' }
+        $env:GOCACHE = $sharedGoBuild
+    }
+    if (-not $env:GOMODCACHE) {
+        $sharedGoModules = Assert-LocalCacheSubpath $workspace 'go-modules' 'Directory'
+        if ($allowLegacyImport) { $null = Import-LegacyGoCache $workspace 'go-modules' 'out/cache/go-modules' $legacyRoots 'Go module cache' }
+        $env:GOMODCACHE = $sharedGoModules
+    }
     $source = Measure-LocalStage 'Check current source' { Get-SourceFingerprint $repo }
     $report.source_sha256 = $source
     $parameters = @{InstallDir=$InstallDir;DesktopShortcut=$DesktopShortcut;StopRunning=$true;StartAfterInstall=$true;SkipTailscale=[bool]$SkipTailscale;ExpectedSourceDigest=$source}
     if ($InstallTailscale) { $parameters.InstallTailscale = $true }
     if ($PSBoundParameters.ContainsKey('DataDir')) { $parameters.DataDir = $DataDir }
+    $initialize = @{InstallDir=$InstallDir;InitializeLocalCache=$true}
+    if ($PSBoundParameters.ContainsKey('DataDir')) { $initialize.DataDir = $DataDir }
+    $program = $null
     if ($Mode -eq 'Fast') {
         $catalog = Read-DependencyCatalog (Join-Path $repo 'packaging/dependencies.json')
         $builderGo = Measure-LocalStage 'Resolve pinned compiler' { Get-LocalGo $catalog }
-        $initialize = @{InstallDir=$InstallDir;InitializeLocalCache=$true}
-        if ($PSBoundParameters.ContainsKey('DataDir')) { $initialize.DataDir = $DataDir }
         $program = & (Join-Path $repo 'install.ps1') @initialize
         $runtime = Measure-LocalStage 'Resolve installed runtime' {
             Get-LocalInstalledRuntime $repo $workspace $program $builderGo $PreparedPath -Repair:$RepairDependencies
@@ -108,12 +149,25 @@ try {
         $application = Find-LocalApplication $workspace $source $runtime.key
         if ($application) { $report.application_reused=$true; Write-Host 'Application cache hit: skipping compilation.' }
         else {
-            $application = Join-Path $run 'application'
+            $appsRoot = Assert-LocalCacheSubpath $workspace 'applications' 'Directory'
+            [IO.Directory]::CreateDirectory($appsRoot) | Out-Null
+            $stagingApp = Join-Path $appsRoot ('.staging-' + [guid]::NewGuid().ToString('N'))
+            $targetApp = Get-ManagedLocalApplicationDir $workspace ($source + '-' + $runtime.key)
             Measure-LocalStage 'Build current application' {
-                Invoke-BuildProcess 'Application assembly' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $PSScriptRoot 'build-application.ps1'),'-Go',$builderGo,'-Node',(Join-Path $runtime.directory 'node/node.exe'),'-OutputDirectory',$application,'-SourceDigest',$source)
-                New-LocalApplicationReceipt $application $source $runtime.key
-                Save-LocalApplication $workspace $application
+                try {
+                    Invoke-BuildProcess 'Application assembly' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $PSScriptRoot 'build-application.ps1'),'-Go',$builderGo,'-Node',(Join-Path $runtime.directory 'node/node.exe'),'-OutputDirectory',$stagingApp,'-SourceDigest',$source)
+                    New-LocalApplicationReceipt $stagingApp $source $runtime.key
+                    if (Test-Path -LiteralPath $targetApp) { Remove-LocalCacheTree $targetApp $appsRoot }
+                    [IO.Directory]::Move($stagingApp, $targetApp)
+                    $stagingApp = $null
+                    Save-LocalApplication $workspace $targetApp
+                } finally {
+                    if ($stagingApp -and (Test-Path -LiteralPath $stagingApp)) {
+                        try { Remove-LocalCacheTree $stagingApp $appsRoot } catch { }
+                    }
+                }
             }
+            $application = $targetApp
         }
         $parameters.LocalBuildPath = $application
         $parameters.LocalRuntimePath = $runtime.directory
@@ -139,8 +193,16 @@ try {
         if ($package.Count -ne 1) { throw 'Expected exactly one Windows x64 package.' }
         $parameters.Repository = [string]$manifest.repository
         $parameters.PackagePath = Join-Path $packageDirectory $package[0].file
+        $program = & (Join-Path $repo 'install.ps1') @initialize
     }
     if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed before installation; retry with current source.' }
+    # Unconditionally require an initialized installation directory and hold .local-install.lock across activation, startup, and verification.
+    if (-not $program -or -not (Test-Path -LiteralPath $program -PathType Container)) {
+        throw 'Installation directory initialization did not produce a valid target directory.'
+    }
+    $txLockPath = Assert-LocalCacheSubpath $program '.local-install.lock' 'File'
+    try { $installTxGuard = New-Object IO.FileStream($txLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
+    catch { throw 'Another local installation is activating or verifying this directory. Wait for it to finish, then retry.' }
     Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
     if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
     $report.status = 'passed'
@@ -148,6 +210,7 @@ try {
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
 finally {
     try {
+        if ($null -ne $installTxGuard) { $installTxGuard.Dispose() }
         if ($transcribing) {
             $report.total_seconds = [math]::Round($total.Elapsed.TotalSeconds,3)
             try { Write-LocalRecord $report (Join-Path $run 'timings.json') }

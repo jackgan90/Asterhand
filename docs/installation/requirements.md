@@ -61,6 +61,8 @@ INST-32：正式安装的 Windows 节点支持在运行期查询、创建或移�
 
 INST-35：正式安装的 Windows 节点支持在运行期查询、开启或关闭当前用户登录后自动启动（启动 `AsterhandLauncher.exe --no-browser`，不自动打开浏览器），以当前用户 Startup 目录归属快捷方式与系统启用覆盖（`StartupApproved\StartupFolder`）实际状态为唯一事实源（不向 `desktop-settings.json` 缓存开关并在冲突或被系统禁用时明确反馈、支持一键恢复）；同名外部文件拒绝覆盖与删除，未安装运行态明确不可用。`install.ps1` 保持新装默认关闭且不增加交互询问，升级默认保留已有启动项及系统禁用覆盖，仅在显式传入 `-LoginAtStartup` 并写出归属快捷方式后清理禁用覆盖。跨平台采用 `AutoStartBackend` 平台抽象接口，非 Windows 节点当前返回不支持并预留 macOS / Linux 拓展实现；详见[运行期开机自动启动计划](../development/features/runtime-login-autostart/plan.md)与 [ADR-011](adr/011-runtime-login-autostart.md)。
 
+INST-36：本地源码安装入口（`install-local`）使用独立于 Git 工作树、遵循操作系统用户缓存约定的共享本地构建缓存目录（Windows 默认 `%LOCALAPPDATA%\Asterhand\Cache\local-build`，预留 macOS `~/Library/Caches/Asterhand/local-build` 与 Linux `${XDG_CACHE_HOME:-~/.cache}/asterhand/local-build`，支持 `-CacheDir` 参数与 `ASTERHAND_LOCAL_CACHE_DIR` 环境变量覆盖），使任意磁盘位置的多个 Git worktree 共享锁定 Go 工具链、Go 编译/模块缓存、依赖准备缓存及按内容寻址的多版本应用缓存（按 LRU 有限保留），并通过缓存级互斥锁阻止并行踩踏。旧仓库 `out/local-install` 与 `out/cache` 仅在使用默认共享缓存且缺少对应项时按需校验并复制导入，不移动或删除旧 `out/` 目录。参与运行时键计算的清单与脚本必须保持 LF 换行，检测到 CRLF 时明确拒绝并提示规范化，防止跨 worktree 分裂运行时缓存。详见[跨 Worktree 共享本地构建缓存计划](../development/features/shared-local-build-cache/plan.md)。
+
 必须通过 [V01 干净环境安装](../testing/acceptance.md)；在开发机直接运行不替代安装验收。
 
 提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、可选 Tailscale（`-InstallTailscale`）与 doctor/repair。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。

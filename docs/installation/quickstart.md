@@ -22,7 +22,7 @@ Version 也接受 v 前缀；同时提供 Version 与 ReleaseTag 时，清单必
 
 脚本还检查 Microsoft VC++ x64 运行库：符合清单要求时复用，缺失或较旧时自动下载固定版本的 Microsoft 官方安装器，核对摘要和签名后请求 Windows 管理员许可。随后实际加载包内原生模块，确认系统依赖完整。Tailscale 为可选跨设备组件，默认跳过；需要跨 NAT 协作时可显式传入 `-InstallTailscale` 安装。VC++ 与 Tailscale 的安装都不会自动重启 Windows；如提示需要重启，完成重启后再配置节点。
 
-开发者验收当前源码时，双击仓库根目录 [install-local.cmd](../../install-local.cmd)，默认快速构建应用并复用安装目录内的固定运行时，省去重复复制依赖和 ZIP 中转。应用产物有效且源码不变时复用构建；完整安装验收使用 `install-local.cmd -Mode Full`，运行依赖损坏使用 `-RepairDependencies` 重新按锁准备。候选与系统依赖检查成功后正常停止本安装节点，安装后启动、打开 Web 并核对实际源码摘要。首次安装询问桌面图标，覆盖保留实际图标状态；未传 DataDir 时沿用已有安装记录。需要 PowerShell 7，首次准备或修复可能联网，阶段进度与缓存边界见[脚本指南](../../scripts/README.md#本地一键安装)。正常退出会取消本机在途任务，重启后按既有规则人工对账。
+开发者验收当前源码时，双击仓库根目录 [install-local.cmd](../../install-local.cmd)，默认快速构建应用并复用安装目录内的固定运行时，省去重复复制依赖和 ZIP 中转。本地构建缓存默认存放在跨 Git worktree 共享的用户缓存目录（Windows 为 `%LOCALAPPDATA%\Asterhand\Cache\local-build`，可用 `-CacheDir` 或 `ASTERHAND_LOCAL_CACHE_DIR` 覆盖），在任意位置的 worktree 中执行都会覆盖当前活跃安装并共享锁定 Go 编译器、Go 编译/模块缓存与最近 5 份应用产物；旧仓库 `out/local-install` 与 `out/cache` 首次使用默认缓存时会自动按需复制导入且不删除旧目录。应用产物有效且源码不变时复用构建；完整安装验收使用 `install-local.cmd -Mode Full`，运行依赖损坏使用 `-RepairDependencies` 重新按锁准备。候选与系统依赖检查成功后正常停止本安装节点，安装后启动、打开 Web 并核对实际源码摘要。首次安装询问桌面图标，覆盖保留实际图标状态；未传 DataDir 时沿用已有安装记录。需要 PowerShell 7，首次准备或修复可能联网，阶段进度、LF 行尾校验与缓存边界见[脚本指南](../../scripts/README.md#本地一键安装)。正常退出会取消本机在途任务，重启后按既有规则人工对账。
 
 需要手动使用已有本地包时，先下载固定入口脚本，并从同一构建取得 `release-manifest.json` 和对应 ZIP，例如 `asterhand-0.1.0-alpha.1-windows-amd64.zip`。
 

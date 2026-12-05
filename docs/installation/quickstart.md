@@ -110,6 +110,25 @@ A 以同样步骤安装并按需配置独立助手。在 B 点击“配对另一
 
 在本机设置保存模型和 API key 后即可聊天，无需文件授权目录或任务工具检查。通过“历史”选择已有会话，“新对话”隔离上下文；向上分页读取旧消息，“回到最新”返回最新页。Markdown 和代码块只展示文本，复制按钮仅写入当前可见代码。聊天不执行文件、命令或 skill。
 
+### 快捷输入窗口出现在其他应用后面
+
+从 Asterhand 托盘打开日志目录，在 `error.log` 中搜索 `quick_input_activation`。也可以在该目录运行下列 PowerShell 命令。直接从终端启动节点时，诊断写到该进程的标准错误。
+
+```powershell
+Select-String -LiteralPath .\error.log -SimpleMatch 'quick_input_activation' | Select-Object -Last 35
+```
+
+用相同的 `session` 和 `request` 找到同一次呼出，`first_show=true` 标识该宿主首次显示聊天窗口。`at_us` 是 Unix 微秒时间，`input_tick` 是 Windows 会话的最近输入时钟，只用于比较输入是否在两次采样间发生变化。
+
+| 日志表现 | 含义 |
+| --- | --- |
+| `handoff` 的 `result=grant_failed` | 主进程未成功交接前台权，该次请求未发到宿主。 |
+| `activate_returned` 的 `result=false` 且 `visible=true` | 聊天窗口已显示，`SetForegroundWindow` 返回失败。`foreground` 显示当时的前台窗口。 |
+| `activated` 后出现 `deactivated`，或 `foreground` 先等于 `hwnd`、到 `settled` 时变为其他句柄 | 聊天窗口曾激活，随后其他窗口取得前台。 |
+| `hit` 非零、不同于 `hwnd`，且 `hit_topmost=true` | 聊天窗口中心命中了另一个置顶窗口。`hit_pid` 显示它所属的进程。 |
+
+`settled` 约在呼出后 1 秒采样。若短时间内又呼出或关闭宿主，旧请求会尽可能记录 `interrupted`。中心命中只描述采样点的可见情况。
+
 持久接收确认后只清空原发送草稿，继续编辑的新内容保留。确认丢失时先刷新核对；未接受草稿只存在于本次节点运行的内存，节点退出后清空。原生运行时保存已接受消息，重启后可恢复历史。完整产品支持边界和剩余验收见[本机聊天验证](../development/features/local-node-chat/validation.md)。
 
 在 Web「节点设置 → 快捷输入」录制或选择组合、启用/禁用、恢复默认，并选择星核/霜蓝主题；「保存并应用」立即生效，重启保留设置，只影响当前数据目录的节点。保存与启动均实际申请系统注册；占用时提示冲突，修改失败保留旧组合。「检查占用」只表示此刻可用，保存时再次申请。页面关闭后录制最多 30 秒自动到期。

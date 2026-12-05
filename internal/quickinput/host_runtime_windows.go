@@ -152,7 +152,7 @@ func serveHostCommand(ctx context.Context, surface *nativeSurface, relay *editor
 			_ = surface.postJSON(map[string]any{"kind": "chat_result", "id": m.ChatID, "reply": m.ChatReply})
 		})
 	case hostipc.Toggle:
-		surface.Toggle()
+		surface.traceHostToggle(m.Request, send)
 		return surface.dispatch(ctx, func() { _ = send(hostipc.Message{Kind: hostipc.State, Request: m.Request}) })
 	case hostipc.Theme:
 		if err := surface.Update(m.Theme); err != nil {

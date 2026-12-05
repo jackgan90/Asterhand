@@ -147,6 +147,9 @@ func (s *remoteSurface) receive(m hostipc.Message) error {
 		return hostFailure("host_protocol_invalid")
 	}
 	switch m.Kind {
+	case hostipc.ActivationProgress:
+		logActivationTrace(m.Session, m.Request, m.Activation)
+		return nil
 	case hostipc.CommandCall:
 		return s.commandCall(m)
 	case hostipc.Edit:
@@ -234,17 +237,27 @@ func (s *remoteSurface) failure() error {
 }
 
 func (s *remoteSurface) Toggle() {
-	if err := s.process.GrantForeground(); err != nil {
+	started := time.Now()
+	foreground, input := activationInputState()
+	grantStarted := time.Now()
+	err := s.process.GrantForeground()
+	grantMicros := time.Since(grantStarted).Microseconds()
+	s.mu.Lock()
+	s.request++
+	id := s.request
+	s.mu.Unlock()
+	if err != nil {
+		logActivationHandoff(s.session, id, started, grantMicros, foreground, input, "grant_failed")
 		if s.onFailure != nil {
 			s.onFailure(err)
 		}
 		return
 	}
-	s.mu.Lock()
-	s.request++
-	id := s.request
-	s.mu.Unlock()
-	_ = s.send(hostipc.Message{Kind: hostipc.Toggle, Request: id})
+	result := "queued"
+	if s.send(hostipc.Message{Kind: hostipc.Toggle, Request: id}) != nil {
+		result = "queue_failed"
+	}
+	logActivationHandoff(s.session, id, started, grantMicros, foreground, input, result)
 }
 
 func (s *remoteSurface) call(ctx context.Context, m hostipc.Message, expected hostipc.Kind) error {

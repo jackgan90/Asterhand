@@ -45,6 +45,8 @@ const (
 	LogProgress    Kind = "log_progress"
 	EditorCall     Kind = "editor_call"
 	EditorResult   Kind = "editor_result"
+
+	ActivationProgress Kind = "activation_progress"
 )
 
 // Message contains only input-surface capabilities. Request is a command ID;
@@ -80,6 +82,7 @@ type Message struct {
 	WindowID      string                  `json:"window_id,omitempty"`
 	Anchor        *WindowAnchor           `json:"window_anchor,omitempty"`
 	LogEvent      *LogWindowEvent         `json:"log_event,omitempty"`
+	Activation    *ActivationTrace        `json:"activation,omitempty"`
 	Editor        *EditorRequest          `json:"editor,omitempty"`
 	EditorReply   *editors.Reply          `json:"editor_reply,omitempty"`
 }
@@ -106,6 +109,9 @@ func (m Message) Validate(fromHost bool) error {
 			allowed = m.Request != 0
 		case State, Failure:
 			allowed = true
+		case ActivationProgress:
+			allowed = m.Request != 0 && m.Activation != nil && m.Activation.valid() &&
+				m == (Message{Version: m.Version, Session: m.Session, Kind: m.Kind, Request: m.Request, Activation: m.Activation})
 		case ChatCall:
 			allowed = wire.ValidID(m.ChatID) && m.Chat != nil && m.Chat.Validate() == nil && m.Epoch != 0
 		case CommandCall:
@@ -157,6 +163,9 @@ func (m Message) Validate(fromHost bool) error {
 		return ErrProtocol
 	}
 	if m.Kind != LogProgress && m.LogEvent != nil {
+		return ErrProtocol
+	}
+	if m.Kind != ActivationProgress && m.Activation != nil {
 		return ErrProtocol
 	}
 	if m.Kind != CommandCall && m.Command != nil || m.Kind != CommandResult && m.CommandReply != nil ||

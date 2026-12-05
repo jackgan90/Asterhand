@@ -22,9 +22,14 @@ func lastInputTick() uint32 {
 	return info.Time
 }
 
-func captureActivation() activationIntent {
+func activationInputState() (uintptr, uint32) {
 	window, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
-	return windowsActivation{window, lastInputTick(), time.Now()}
+	return window, lastInputTick()
+}
+
+func captureActivation() activationIntent {
+	window, input := activationInputState()
+	return windowsActivation{window, input, time.Now()}
 }
 
 func (a windowsActivation) valid() bool {

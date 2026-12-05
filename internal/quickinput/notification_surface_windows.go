@@ -248,7 +248,10 @@ func (s *nativeSurface) positionNotification() bool {
 	return true
 }
 
-func notificationTopmost(hwnd uintptr) bool {
+func windowTopmost(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
 	ex, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE
 	return ex&wsExTopmost != 0
 }
@@ -257,7 +260,7 @@ func showNotificationWindow(hwnd uintptr) error {
 	const keepBounds = 0x0001 | 0x0002 | swpNoActivate // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 	const showWindow = 0x0040
 	setPos := uiDLL.NewProc("SetWindowPos")
-	if !notificationTopmost(hwnd) {
+	if !windowTopmost(hwnd) {
 		// A direct HWND_TOPMOST request can succeed without promoting the HWND.
 		// Reset its Z position while hidden, before showing any content.
 		if ok, _, err := setPos.Call(hwnd, 1, 0, 0, 0, 0, keepBounds); ok == 0 { // HWND_BOTTOM
@@ -272,7 +275,7 @@ func showNotificationWindow(hwnd uintptr) error {
 
 func checkNotificationWindow(hwnd uintptr) error {
 	visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
-	if visible == 0 || !notificationTopmost(hwnd) {
+	if visible == 0 || !windowTopmost(hwnd) {
 		return errors.New("notification window did not become visible and topmost")
 	}
 	return nil

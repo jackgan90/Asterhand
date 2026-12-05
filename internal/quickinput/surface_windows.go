@@ -88,6 +88,8 @@ type nativeSurface struct {
 	placements                    map[string]windowPlacement
 	placing                       bool
 	contentVisible                bool
+	activationTrace               *quickInputActivationTrace
+	activationAttempted           bool
 	icons                         [2]uintptr
 	chatSend                      func(hostipc.Message) error
 	commandSend                   func(hostipc.Message) error
@@ -407,6 +409,7 @@ func (s *nativeSurface) beginClose() {
 		return
 	}
 	s.closing = true
+	s.finishActivationTrace(hostipc.ActivationInterrupted)
 	s.hide(true)
 	s.closeStarted = time.Now()
 	for i := len(s.subscriptions) - 1; i >= 0; i-- {

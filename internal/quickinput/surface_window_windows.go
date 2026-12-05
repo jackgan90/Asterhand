@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"golang.org/x/sys/windows"
 )
 
@@ -29,16 +30,25 @@ func checkInteractiveSession() error {
 }
 
 func (s *nativeSurface) Toggle() {
-	_ = s.dispatch(context.Background(), func() {
+	_ = s.toggle(nil)
+}
+
+func (s *nativeSurface) toggle(trace *quickInputActivationTrace) error {
+	return s.dispatch(context.Background(), func() {
+		s.finishActivationTrace(hostipc.ActivationInterrupted)
+		s.activationTrace = trace
+		s.sampleActivation(hostipc.ActivationUIStarted, 0, false)
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(s.hwnd.Load())
 		foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
 		// Covered and minimized windows are still visible to Windows. Only the
 		// foreground window treats the shortcut as an explicit hide request.
 		if visible != 0 && foreground == s.hwnd.Load() {
 			s.hide(true)
+			s.finishActivationTrace(hostipc.ActivationHidden)
 			return
 		}
 		if s.closing || !s.pageInitialized {
+			s.finishActivationTrace(hostipc.ActivationNotReady)
 			return
 		}
 		s.previous = foreground
@@ -46,7 +56,9 @@ func (s *nativeSurface) Toggle() {
 			uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) // Restore without activating before placement.
 		}
 		s.positionForShow()
+		s.sampleActivation(hostipc.ActivationPositioned, 0, false)
 		s.activate()
+		s.scheduleActivationSample()
 	})
 }
 
@@ -56,9 +68,16 @@ func (s *nativeSurface) activate() {
 	if s.closing || !s.pageInitialized {
 		return
 	}
+	if s.activationTrace != nil {
+		s.activationTrace.report.FirstShow = !s.activationAttempted
+	}
+	s.activationAttempted = true
 	s.showContent(true)
+	s.sampleActivation(hostipc.ActivationBeforeShow, 0, false)
 	uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 9) // SW_RESTORE also clears a hidden minimized state.
+	s.sampleActivation(hostipc.ActivationShown, 0, false)
 	ok, _, _ := uiDLL.NewProc("SetForegroundWindow").Call(s.hwnd.Load())
+	s.sampleActivation(hostipc.ActivationReturned, 0, ok != 0)
 	if ok == 0 {
 		if s.onFailure != nil {
 			s.onFailure(&RegistrationError{Code: "focus_denied", Detail: i18n.T(i18n.Effective(), "err.quickinput.focus_denied_taskbar"), Key: "err.quickinput.focus_denied_taskbar"})
@@ -134,6 +153,7 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 	case 0x0005: // WM_SIZE
 		s.windowSizeChanged(hwnd, wParam)
 	case 0x0006: // WM_ACTIVATE: losing focus no longer hides the window.
+		s.traceWindowActivation(wParam&0xffff != 0, lParam)
 		if wParam&0xffff != 0 && wParam>>16 == 0 {
 			s.stopAttention()
 			s.showContent(true)

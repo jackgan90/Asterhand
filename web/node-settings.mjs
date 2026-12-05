@@ -1,295 +1,477 @@
-import {editorOperation} from './live-editors.mjs';
-import {localizeMessage, t} from "./i18n.mjs";
-import {$, node, dialog} from "./ui.mjs";
+import {credentialSettings} from "./credential-settings.mjs";
+import {hasKey, t, localizeError} from "./i18n.mjs";
+import {legacyNetworkSettings} from "./legacy-network-settings.mjs";
+import {editorOperation, newOperationID} from "./live-editors.mjs";
+import {flashSaved, isRevisionConflict, setText, setTone} from "./settings-feedback.mjs";
+import {$, dialog, node} from "./ui.mjs";
 
-const probeKeys = {
-  not_run: "web.settings.probe.not_run",
-  running: "web.settings.probe.running",
-  passed: "web.settings.probe.passed",
-  failed: "web.settings.probe.failed",
-  stale: "web.settings.probe.stale",
-};
+function settingsErrorText(error) {
+  if (error?.messageKey && hasKey(error.messageKey)) {
+    return localizeError(error);
+  }
+  return t("web.settings.save_failed");
+}
 
-export function nodeSettings({api, post, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, refreshPeers, listen, editors}) {
-  let probeTimer, probeGeneration = 0, openGeneration = 0;
-  let loadedData = null, lastProbe = null, lastNetwork = null, statusState = null;
-  let nameDirty = false, renderedDefaultName = "";
-  const form = $("#settings-form");
-  // The form spans several panes; tell the user that saving submits all of them.
-  const markDirty = dirty => { $("#settings-dirty").hidden = !dirty; };
-  let otherDirty=false, humanSaves=0, ordinarySave=null;
-  const ordinary=()=>({name:loadedData?.config.name_default && !nameDirty && form.elements.name.value===renderedDefaultName?
-    loadedData.config.name:form.elements.name.value, model:form.elements.model.value});
-  const live=editors?.register({
-    ownsInput:el=>el===form||el===form.elements.name||el===form.elements.model,
-    target:()=>$("#settings").open && loadedData?.revision?{kind:'settings',settings:'node',node_id:loadedData.config.node_id,baseline_revision:loadedData.revision}:null,
-    busy:()=>humanSaves>0||Boolean(ordinarySave),
-    read:ordinary,
-    apply:v=>{form.elements.name.value=v.name;form.elements.model.value=v.model;nameDirty=v.name!==loadedData.config.name;markDirty(true);},
-    commit:(id,{content,target})=>{
-      const data=loadedData;
-      const args={settings:'node',expected_revision:target.baseline_revision};
-      if(content.name!==data.config.name)args.name=content.name;
-      if(content.model!==data.config.llm.model)args.model=content.model;
-      if(args.model===undefined && args.name===undefined)return 'saved';
-      ordinarySave=editorOperation(post,'settings_patch',id,args).then(result=>{
-        if(loadedData===data){data.revision=result.revision;if(args.name!==undefined){data.config.name=args.name;data.config.name_default=false;}
-          data.config.llm.model=content.model;const current=ordinary();markDirty(otherDirty||current.name!==content.name||current.model!==content.model);}
-        return 'saved';
-      }).finally(()=>{ordinarySave=null;});
-      return ordinarySave;
-    }
-  });
-  listen($("#settings"),"close",()=>live?.invalidate());
-  // Immediate preferences and tool permission have their own APIs; they sit
-  // inside this form's DOM but are not submitted with the node settings.
-  const edited = event => {
-    const id = event.target?.id;
-    const immediate = id === "settings-locale" || id === "desktop-shortcut" || id === "desktop-autostart" || id === "assistant-tools-enabled" || event.target?.name === "ui-theme" || event.target?.name === "assistant-execution-mode";
-    if (!immediate && !["model", "name"].includes(event.target?.name)) otherDirty = true;
-    if (!immediate) markDirty(true);
-  };
-  listen(form, "input", edited);
-  listen(form, "change", edited);
+export function nodeSettings({
+  api,
+  post,
+  session,
+  desktop,
+  shortcut,
+  autostart,
+  tools,
+  harnesses,
+  guarded,
+  refreshPeers,
+  listen,
+  confirm,
+}) {
+  const settingsDialog = $("#settings");
+  const closeBtn = $("#settings-close");
+  const nameInput = $("#settings-name");
+  const nameSavedEl = $("#settings-name-saved");
+  const nameStatusEl = $("#settings-name-status");
+  const providerEl = $("#settings-provider");
+  const modelOptionsEl = $("#model-options");
+  const modelStatusEl = $("#model-status");
+  const runtimeEl = $("#settings-runtime");
+  const runtimeStatusEl = $("#runtime-status");
 
-  if (form?.elements?.name?.addEventListener) {
-    listen(form.elements.name, "input", () => { nameDirty = true; });
+  let openGeneration = 0;
+  let loadedData = null;
+  let stateEpoch = 0;
+  let readSeq = 0;
+  let nameDirty = false;
+  let nameSaving = false;
+  let pendingName = null;
+  let nameEditSeq = 0;
+  let nameRevertedByEscape = false;
+  let modelSaving = false;
+  let renderedDefaultName = "";
+  let writeChain = Promise.resolve();
+  const modelRadios = new Map();
+
+  function enqueue(fn) {
+    const next = writeChain.then(fn, fn);
+    writeChain = next.catch(() => {});
+    return next;
   }
 
-  function paintKeyAndRuntime() {
+  function baselineNameDisplay() {
+    if (!loadedData) return "";
+    return loadedData.config.name_default ? renderedDefaultName : (loadedData.config.name || "");
+  }
+
+  function paintName({force = false} = {}) {
+    if (!loadedData || !nameInput) return;
+    if (loadedData.config.name_default) {
+      renderedDefaultName = t("common.default_node_name");
+    } else {
+      renderedDefaultName = "";
+    }
+    const editingName = globalThis.document?.activeElement === nameInput && nameDirty;
+    if (force || !editingName) {
+      nameInput.value = baselineNameDisplay();
+      nameDirty = false;
+    }
+  }
+
+  function paintProvider() {
+    if (!loadedData || !providerEl) return;
+    const provider = loadedData.providers?.find((p) => p.id === loadedData.config.llm.provider);
+    setText(providerEl, provider?.name || loadedData.config.llm.provider || "");
+  }
+
+  function paintAbout() {
     if (!loadedData) return;
-    $("#key-status").textContent = loadedData.has_key
-      ? t("web.settings.model.key_saved")
-      : t("web.settings.model.key_empty");
-    $("#runtime-status").textContent = t("web.settings.network.runtime_info", {
+    const rt = loadedData.runtimes?.find((r) => r.id === loadedData.config.agent_runtime);
+    setText(runtimeEl, rt?.name || loadedData.config.agent_runtime || "");
+    setText(runtimeStatusEl, t("web.settings.network.runtime_info", {
       node_id: loadedData.config.node_id,
       home: loadedData.home,
+    }));
+  }
+
+  function paintModelSelection() {
+    if (!loadedData) return;
+    const hasKey = Boolean(loadedData.has_key);
+    const currentModel = loadedData.config.llm.model;
+    for (const [id, entry] of modelRadios.entries()) {
+      entry.radio.checked = id === currentModel;
+      entry.radio.disabled = !hasKey;
+    }
+    if (!hasKey) {
+      setText(modelStatusEl, t("web.settings.model.model_needs_key"));
+      setTone(modelStatusEl, "");
+    } else if (modelStatusEl?.dataset?.tone !== "error") {
+      setText(modelStatusEl, "");
+      setTone(modelStatusEl, "");
+    }
+  }
+
+  function renderModels() {
+    if (!loadedData || !modelOptionsEl) return;
+    const provider = loadedData.providers?.find((p) => p.id === loadedData.config.llm.provider);
+    const models = provider?.models || [];
+    const activeIDs = new Set(models);
+    for (const [id, entry] of modelRadios.entries()) {
+      if (!activeIDs.has(id)) {
+        entry.label.remove();
+        modelRadios.delete(id);
+      }
+    }
+    for (const id of models) {
+      let entry = modelRadios.get(id);
+      if (!entry) {
+        const label = node("label", null, "tools-radio model-option");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "settings-model";
+        radio.value = id;
+        radio.addEventListener("change", () => {
+          if (radio.checked) void selectModel(id);
+        });
+        const span = document.createElement("span");
+        const title = node("strong", id.replace(/^[^/]+\//, ""));
+        span.append(title);
+        label.append(radio, span);
+        entry = {label, radio, title};
+        modelRadios.set(id, entry);
+        modelOptionsEl.append(label);
+      }
+    }
+    paintModelSelection();
+  }
+
+  async function reloadBaseline({preserveNameInput = false} = {}) {
+    const scope = session();
+    const generation = openGeneration;
+    const startEpoch = stateEpoch;
+    const nameSeqAtStart = nameEditSeq;
+    const seq = ++readSeq;
+    const data = await api("/api/settings");
+    if (!scope?.active || generation !== openGeneration || startEpoch !== stateEpoch || seq !== readSeq) return;
+    loadedData = data;
+    const editedDuringRead = nameEditSeq !== nameSeqAtStart && !nameRevertedByEscape;
+    if (!preserveNameInput && !editedDuringRead) {
+      paintName({force: false});
+    } else if (nameInput) {
+      nameDirty = nameInput.value !== baselineNameDisplay();
+    }
+    paintProvider();
+    renderModels();
+    paintAbout();
+    credential.sync();
+    legacy.sync({force: false});
+  }
+
+  const credential = credentialSettings({
+    api,
+    post,
+    listen,
+    session,
+    confirm,
+    getBaseline: () => loadedData,
+    setRevision: (rev) => { if (loadedData && rev) loadedData.revision = rev; },
+    markCommitted: () => { stateEpoch++; },
+    enqueue,
+    reloadBaseline,
+    isDialogOpen: () => Boolean(settingsDialog?.open),
+    onCredentialChange: () => {
+      if (modelStatusEl?.dataset?.tone === "error") {
+        setText(modelStatusEl, "");
+        setTone(modelStatusEl, "");
+      }
+      paintModelSelection();
+    },
+  });
+
+  const legacy = legacyNetworkSettings({
+    api,
+    post,
+    listen,
+    session,
+    confirm,
+    refreshPeers,
+    getBaseline: () => loadedData,
+    setRevision: (rev) => { if (loadedData && rev) loadedData.revision = rev; },
+    markCommitted: () => { stateEpoch++; },
+    enqueue,
+    reloadBaseline,
+    isDialogOpen: () => Boolean(settingsDialog?.open),
+  });
+
+  async function commitName(queued = null) {
+    if (!loadedData || !nameInput) return;
+    const raw = queued ? queued.raw : nameInput.value;
+    const seq = queued ? queued.seq : nameEditSeq;
+    if (nameSaving) {
+      pendingName = {raw, seq};
+      return;
+    }
+    const trimmed = raw.trim();
+    const baselineText = baselineNameDisplay();
+    if (!trimmed) {
+      if (nameEditSeq === seq) {
+        nameInput.value = baselineText;
+        nameDirty = false;
+      }
+      setText(nameStatusEl, t("web.settings.general.name_required"));
+      setTone(nameStatusEl, "error");
+      return;
+    }
+    if (trimmed === baselineText) {
+      if (nameEditSeq === seq) {
+        if (nameInput.value !== trimmed) nameInput.value = trimmed;
+        nameDirty = false;
+      }
+      return;
+    }
+    const scope = session();
+    const generation = openGeneration;
+    nameSaving = true;
+    pendingName = null;
+    setText(nameStatusEl, "");
+    setTone(nameStatusEl, "");
+    let succeeded = false;
+    let staleSuccess = false;
+    try {
+      await enqueue(async () => {
+        if (!loadedData || !scope?.active || generation !== openGeneration) return;
+        stateEpoch++;
+        const result = await editorOperation(post, "settings_patch", newOperationID(), {
+          settings: "node",
+          expected_revision: loadedData.revision,
+          name: trimmed,
+        });
+        if (!scope?.active) return;
+        stateEpoch++;
+        if (generation !== openGeneration) {
+          staleSuccess = true;
+          if (settingsDialog?.open) await reloadBaseline().catch(() => {});
+          return;
+        }
+        loadedData.revision = result.revision || loadedData.revision;
+        loadedData.config.name = result.name ?? trimmed;
+        loadedData.config.name_default = Boolean(result.name_default);
+        succeeded = true;
+        if (!pendingName && (nameEditSeq === seq || nameRevertedByEscape)) {
+          nameDirty = false;
+          nameRevertedByEscape = false;
+          paintName({force: true});
+          flashSaved(nameSavedEl);
+        } else {
+          nameDirty = nameInput.value !== baselineNameDisplay();
+        }
+      });
+      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && scope?.active && generation === openGeneration)) {
+        void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
+      }
+    } catch (error) {
+      if (!scope?.active || generation !== openGeneration) return;
+      const hasNewerInput = Boolean(pendingName) || (nameEditSeq !== seq && !nameRevertedByEscape);
+      if (isRevisionConflict(error)) {
+        await reloadBaseline({preserveNameInput: hasNewerInput});
+        const hasNewerAfterReload = Boolean(pendingName) || (nameEditSeq !== seq && !nameRevertedByEscape);
+        if (hasNewerAfterReload) {
+          nameDirty = nameInput.value !== baselineNameDisplay();
+        } else {
+          nameRevertedByEscape = false;
+        }
+        setText(nameStatusEl, t("web.settings.conflict_reloaded"));
+      } else {
+        if (!hasNewerInput) {
+          nameRevertedByEscape = false;
+          paintName({force: true});
+        }
+        setText(nameStatusEl, settingsErrorText(error));
+      }
+      setTone(nameStatusEl, "error");
+    } finally {
+      nameSaving = false;
+      if (pendingName && scope?.active && generation === openGeneration) {
+        const nextCommit = pendingName;
+        pendingName = null;
+        void commitName(nextCommit);
+      }
+    }
+  }
+
+  async function selectModel(modelId) {
+    if (!loadedData) return;
+    if (!loadedData.has_key || modelSaving) {
+      paintModelSelection();
+      return;
+    }
+    if (modelId === loadedData.config.llm.model) return;
+    const scope = session();
+    const generation = openGeneration;
+    modelSaving = true;
+    setText(modelStatusEl, "");
+    setTone(modelStatusEl, "");
+    let succeeded = false;
+    let staleSuccess = false;
+    try {
+      await enqueue(async () => {
+        if (!loadedData || !scope?.active || generation !== openGeneration) return;
+        stateEpoch++;
+        const result = await editorOperation(post, "settings_patch", newOperationID(), {
+          settings: "node",
+          expected_revision: loadedData.revision,
+          model: modelId,
+        });
+        if (!scope?.active) return;
+        stateEpoch++;
+        if (generation !== openGeneration) {
+          staleSuccess = true;
+          if (settingsDialog?.open) await reloadBaseline().catch(() => {});
+          return;
+        }
+        loadedData.revision = result.revision || loadedData.revision;
+        loadedData.config.llm.model = result.model ?? modelId;
+        succeeded = true;
+        paintModelSelection();
+      });
+      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && scope?.active && generation === openGeneration)) {
+        void credential.refreshProbe().catch(() => {});
+        void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
+      }
+    } catch (error) {
+      if (!scope?.active || generation !== openGeneration) return;
+      if (isRevisionConflict(error)) {
+        await reloadBaseline();
+        setText(modelStatusEl, t("web.settings.conflict_reloaded"));
+      } else {
+        paintModelSelection();
+        setText(modelStatusEl, settingsErrorText(error));
+      }
+      setTone(modelStatusEl, "error");
+    } finally {
+      modelSaving = false;
+    }
+  }
+
+  if (nameInput) {
+    listen(nameInput, "input", () => {
+      nameEditSeq++;
+      nameRevertedByEscape = false;
+      nameDirty = nameInput.value !== baselineNameDisplay();
+      if (nameStatusEl?.textContent) {
+        setText(nameStatusEl, "");
+        setTone(nameStatusEl, "");
+      }
+    });
+    listen(nameInput, "blur", () => { void commitName(); });
+    listen(nameInput, "keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void commitName();
+        return;
+      }
+      if (event.key === "Escape" && (nameInput.value !== baselineNameDisplay() || pendingName || nameSaving)) {
+        event.preventDefault();
+        event.stopPropagation();
+        nameEditSeq++;
+        nameRevertedByEscape = true;
+        pendingName = null;
+        nameInput.value = baselineNameDisplay();
+        nameDirty = false;
+        setText(nameStatusEl, "");
+        setTone(nameStatusEl, "");
+      }
     });
   }
 
-  function formatSavedMessage(state) {
-    const configuration = state.chatAvailable
-      ? t("web.settings.saved_chat_ready")
-      : t("web.settings.saved_chat_optional");
-    return [
-      t("web.settings.saved_prefix"),
-      configuration,
-      state.restartRequired ? t("web.settings.saved_restart_required") : "",
-    ].filter(Boolean).join(" ");
+  function canClose() {
+    return legacy.canClose();
   }
 
-  function paintStatusLine() {
-    if (!statusState) {
-      $("#settings-status").textContent = "";
-      return;
-    }
-    if (statusState.kind === "tailnet_filled") {
-      $("#settings-status").textContent = t("web.settings.network.tailnet_filled");
-      return;
-    }
-    if (statusState.kind === "saved") {
-      $("#settings-status").textContent = formatSavedMessage(statusState);
-    }
+  if (closeBtn) {
+    listen(closeBtn, "click", () => {
+      if (canClose()) settingsDialog.close();
+    });
   }
-
-  function paintProbe() {
-    if (!lastProbe) return;
-    const base = t(probeKeys[lastProbe.state] || probeKeys.not_run);
-    const errText = localizeMessage(lastProbe.message_key, lastProbe.message_args, lastProbe.error || "");
-    $("#probe-status").textContent = base + (errText ? ` ${errText}` : "");
-    $("#probe-status").dataset.tone = {passed:"ok", failed:"error", running:"warn"}[lastProbe.state] || "muted";
-    $("#probe").disabled = lastProbe.state === "running";
-  }
-
-  function paintNetwork() {
-    if (!lastNetwork) return;
-    const detail = localizeMessage(lastNetwork.message_key, lastNetwork.message_args, lastNetwork.detail || "");
-    $("#network-status").textContent = `${detail}${lastNetwork.ipv4 ? " · " + lastNetwork.ipv4 : ""}`;
-    $("#use-tailnet").hidden = !lastNetwork.endpoint;
+  if (settingsDialog) {
+    listen(settingsDialog, "cancel", (event) => {
+      if (!canClose()) event.preventDefault();
+    });
   }
 
   async function openSettings() {
-    clearTimeout(probeTimer);
-    probeGeneration++;
-    const scope = session(), generation = ++openGeneration;
+    const scope = session();
+    const generation = ++openGeneration;
+    const seq = ++readSeq;
     void desktop.open();
     void shortcut?.open?.();
     void autostart?.open?.();
     void tools?.open?.();
     void harnesses?.open?.();
-    const data = await api("/api/settings"),
-      c = data.config;
-    if (!scope?.active || generation !== openGeneration) return;
-    loadedData = data;
-    otherDirty=false;live?.invalidate();
-    lastNetwork = null;
-    statusState = null;
-    nameDirty = false;
-    if (c.name_default) {
-      renderedDefaultName = t("common.default_node_name");
-      form.elements.name.value = renderedDefaultName;
-    } else {
-      renderedDefaultName = "";
-      form.elements.name.value = c.name;
+    let data = null;
+    let needTrailingReload = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const epochAtStart = stateEpoch;
+      data = await api("/api/settings");
+      if (!scope?.active || generation !== openGeneration || seq !== readSeq) return;
+      if (epochAtStart === stateEpoch) {
+        needTrailingReload = false;
+        break;
+      }
+      needTrailingReload = true;
     }
-    form.elements.endpoint.value = c.endpoint || "";
-    form.elements.peer_listen.value = c.peer_listen || "";
-    paintStatusLine();
-    const populate = (select, items, selected) => {
-      select.replaceChildren();
-      for (const item of items) {
-        const option = node("option", item.name || item.id);
-        option.value = item.id;
-        select.append(option);
-      }
-      select.value = selected;
-    };
-    populate(form.elements.agent_runtime, data.runtimes, c.agent_runtime);
-    const updateModels = (selected) => {
-      const provider = data.providers.find(
-        (p) => p.id === form.elements.provider.value,
-      );
-      populate(
-        form.elements.model,
-        (provider?.models || []).map((id) => ({ id })),
-        selected || provider?.models[0],
-      );
-    };
-    const updateProviders = () => {
-      const runtime = data.runtimes.find(
-        (r) => r.id === form.elements.agent_runtime.value,
-      );
-      populate(
-        form.elements.provider,
-        data.providers.filter((p) => runtime?.providers.includes(p.id)),
-        c.llm.provider,
-      );
-      if (!form.elements.provider.value) form.elements.provider.selectedIndex = 0;
-      const sameProvider = form.elements.provider.value === c.llm.provider;
-      form.elements.credential_ref.value = sameProvider
-        ? c.llm.credential_ref
-        : form.elements.provider.value;
-      updateModels(sameProvider ? c.llm.model : undefined);
-    };
-    form.elements.agent_runtime.onchange = updateProviders;
-    form.elements.provider.onchange = () => {
-      form.elements.credential_ref.value = form.elements.provider.value;
-      updateModels();
-    };
-    updateProviders();
-    form.elements.credential_ref.value = c.llm.credential_ref;
-    form.elements.root.value = c.projects?.[0]?.root || "";
-    form.elements.key.value = "";
-    form.elements.delete_key.checked = false;
-    paintKeyAndRuntime();
-    markDirty(false);
+    loadedData = data;
+    stateEpoch++;
+    nameDirty = false;
+    nameSaving = false;
+    pendingName = null;
+    nameRevertedByEscape = false;
+    modelSaving = false;
+    setText(nameStatusEl, "");
+    setTone(nameStatusEl, "");
+    if (nameSavedEl) {
+      nameSavedEl.classList?.remove("show");
+      nameSavedEl.hidden = true;
+    }
+    setText(modelStatusEl, "");
+    setTone(modelStatusEl, "");
+    paintName({force: true});
+    paintProvider();
+    renderModels();
+    paintAbout();
+    const legacyNetworkPromise = legacy.open();
+    const probePromise = credential.open();
     dialog("#settings");
-    $("#settings").scrollTop = 0;
-    await updateProbe();
-    if (!scope.active || generation !== openGeneration) return;
-    const network = await api("/api/network");
-    if (!scope.active || generation !== openGeneration) return;
-    lastNetwork = network;
-    paintNetwork();
-    $("#use-tailnet").onclick = () => {
-      form.elements.endpoint.value = network.endpoint;
-      form.elements.peer_listen.value = network.listen;
-      markDirty(true);
-      statusState = {kind: "tailnet_filled"};
-      paintStatusLine();
-    };
+    settingsDialog.scrollTop = 0;
+    if (needTrailingReload) void reloadBaseline().catch(() => {});
+    await Promise.allSettled([probePromise, legacyNetworkPromise]);
   }
+
   listen($("#settings-open"), "click", () => guarded(openSettings));
-  listen(form, "submit", (event) => {
-    event.preventDefault();
-    guarded(async () => {
-      if(ordinarySave){await ordinarySave.catch(()=>{});if(!otherDirty && $("#settings-dirty").hidden)return;}
-      humanSaves++;
-      try {
-      const scope = session(), generation = openGeneration;
-      const f = new FormData(event.target);
-      const rawInputName = f.get("name");
-      const keepDefaultName = Boolean(loadedData?.config?.name_default) && !nameDirty && rawInputName === renderedDefaultName;
-      const submittedName = keepDefaultName ? loadedData.config.name : rawInputName;
-      const result = await post("/api/settings", {
-        name: submittedName,
-        name_edited: !keepDefaultName,
-        endpoint: f.get("endpoint").trim(),
-        peer_listen: f.get("peer_listen").trim(),
-        agent_runtime: f.get("agent_runtime"),
-        llm: {
-          provider: f.get("provider"),
-          model: f.get("model"),
-          credential_ref: f.get("credential_ref"),
-        },
-        root: f.get("root").trim(),
-        key: f.get("key"),
-        delete_key: f.get("delete_key") === "on",
-      });
-      if (!scope?.active || generation !== openGeneration) return;
-      if (loadedData && !keepDefaultName) {
-        loadedData.config.name = submittedName;
-        loadedData.config.name_default = false;
-      }
-      if (loadedData) {
-        loadedData.revision=result.revision||loadedData.revision;
-        loadedData.config.llm.model=f.get("model");
-        if (f.get("delete_key") === "on") loadedData.has_key = false;
-        else if (f.get("key")) loadedData.has_key = true;
-        paintKeyAndRuntime();
-      }
-      event.target.elements.key.value = "";
-      markDirty(false);
-      otherDirty=false;
-      statusState = {
-        kind: "saved",
-        chatAvailable: Boolean(result.capabilities?.chat?.available),
-        restartRequired: Boolean(result.restart_required),
-      };
-      const message = formatSavedMessage(statusState);
-      paintStatusLine();
-      notice(message);
-      await updateProbe();
-      if (scope.active) await refreshPeers();
-      }finally{humanSaves--;}
-    });
-  });
-  async function updateProbe() {
-    const scope = session(), generation = ++probeGeneration;
-    clearTimeout(probeTimer);
-    const result = await api("/api/probe");
-    if (!scope?.active || generation !== probeGeneration) return;
-    lastProbe = result;
-    paintProbe();
-    if (result.state === "running") probeTimer = setTimeout(() => guarded(updateProbe), 1500);
-  }
-  listen($("#probe"), "click", () =>
-    guarded(async () => {
-      const scope = session();
-      await post("/api/probe");
-      if (scope?.active) await updateProbe();
-    }),
-  );
 
   function relocalize() {
-    if (loadedData?.config?.name_default && !nameDirty && form.elements.name.value === renderedDefaultName) {
+    if (loadedData?.config?.name_default && !nameDirty && nameInput && nameInput.value === renderedDefaultName) {
       renderedDefaultName = t("common.default_node_name");
-      form.elements.name.value = renderedDefaultName;
+      nameInput.value = renderedDefaultName;
     }
-    paintKeyAndRuntime();
-    paintStatusLine();
-    paintProbe();
-    paintNetwork();
+    paintProvider();
+    renderModels();
+    paintAbout();
+    credential.relocalize();
+    legacy.relocalize();
   }
 
   function stop() {
     openGeneration++;
-    probeGeneration++;
-    clearTimeout(probeTimer);
-    const fields = form.elements;
-    fields.agent_runtime.onchange = fields.provider.onchange = null;
-    $("#use-tailnet").onclick = null;
+    readSeq++;
+    nameDirty = false;
+    nameSaving = false;
+    pendingName = null;
+    nameRevertedByEscape = false;
+    modelSaving = false;
+    credential.stop();
+    legacy.stop();
   }
-  listen($("#settings"), "close", stop);
-  return {open:openSettings, relocalize, stop, resume:() => $("#settings").open ? openSettings() : undefined};
+
+  listen(settingsDialog, "close", stop);
+  return {open: openSettings, relocalize, stop, resume: () => settingsDialog.open ? openSettings() : undefined};
 }

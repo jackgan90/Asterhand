@@ -67,8 +67,8 @@ test('failed initial read stays unknown and does not accept writes',async t=>{
 test('a save finishing after close and reopen refreshes permission and its revision',async t=>{
  const pending=deferred();let saved=false,reads=0;
  const ui=fixture(t,{read:async()=>{reads++;return {authorized:!saved,supported:true,ready:true,policy_revision:saved?'new':'old'};},write:async()=>{await pending.promise;saved=true;return {authorized:false,supported:true,ready:true,policy_revision:'new'};}});
- await ui.open();await ui.toggle(false);assert.equal(ui.input.disabled,true);
- ui.close();await ui.open();assert.equal(ui.input.disabled,true);
+ await ui.open();await ui.toggle(false);assert.equal(ui.input.disabled,false);
+ ui.close();await ui.open();assert.equal(ui.input.disabled,false);
  pending.resolve();await tick();await tick();
  assert.equal(reads,3);assert.equal(ui.input.checked,false);assert.equal(ui.input.disabled,false);
  await ui.toggle(true);assert.equal(ui.calls.at(-1).body.expected_revision,'new');
@@ -148,13 +148,13 @@ test('removing always-allowed rules one by one keeps trust panel visible and mas
  assert.equal(allowedList.children.length,2);
  const secondRowBefore=allowedList.children[1];
 
- // Remove first item: while POST is in flight, trustBox/allowedBox must NOT hide for 1-2 frames.
+ // Remove first item: while POST is in flight, trustBox/allowedBox must NOT hide and unrelated controls stay enabled.
  allowedList.children[0].children[1].fire('click');
  assert.equal(ui.input.checked,true);
  assert.equal(trust.hidden,false);
  assert.equal(allowedBox.hidden,false);
  assert.equal(allowedList.children[1],secondRowBefore);
- assert.equal(secondRowBefore.children[1].disabled,true);
+ assert.equal(Boolean(secondRowBefore.children[1].disabled),false);
 
  inFlight.shift().resolve();
  await tick();
@@ -162,7 +162,7 @@ test('removing always-allowed rules one by one keeps trust panel visible and mas
  assert.equal(allowedBox.hidden,false);
  assert.equal(allowedList.children.length,1);
  assert.equal(allowedList.children[0],secondRowBefore);
- assert.equal(secondRowBefore.children[1].disabled,false);
+ assert.equal(Boolean(secondRowBefore.children[1].disabled),false);
 
  // Remove remaining item: while POST is in flight, trustBox/allowedBox still stay visible.
  allowedList.children[0].children[1].fire('click');
@@ -175,4 +175,175 @@ test('removing always-allowed rules one by one keeps trust panel visible and mas
  assert.equal(ui.input.checked,true);
  assert.equal(trust.hidden,false);
  assert.equal(allowedBox.hidden,true);
+});
+
+test('switching execution mode and reopening settings keeps master switch enabled and status text stable without flicker',async t=>{
+ const pending=deferred();
+ const server={workspace_id:'workspace',authorized:true,supported:true,ready:true,policy_revision:'policy',execution_mode:'standard',allowed_items:[]};
+ const ui=fixture(t,{
+  read:async()=>structuredClone(server),
+  write:async(_path,body)=>{await pending.promise;server.execution_mode=body.execution_mode;return structuredClone(server);},
+ });
+ const modeTurbo=ui.select('#assistant-tools-mode-turbo');
+ const trust=ui.select('#assistant-tools-trust');
+ await ui.open();
+ const hintBefore=ui.status.textContent;
+ modeTurbo.checked=true;modeTurbo.fire('change');
+ assert.equal(ui.input.disabled,false);
+ assert.equal(ui.status.textContent,hintBefore);
+ assert.equal(trust.getAttribute('aria-busy'),'true');
+ pending.resolve();await tick();
+ assert.equal(ui.status.textContent,hintBefore);
+ assert.equal(trust.getAttribute('aria-busy'),'false');
+
+ const reopenRead=deferred();
+ const ui2=fixture(t,{read:()=>reopenRead.promise});
+ const firstOpen=ui2.open();
+ reopenRead.resolve(structuredClone(server));
+ await firstOpen;
+ const steadyStatus=ui2.status.textContent;
+ const secondOpen=ui2.open();
+ assert.equal(ui2.status.textContent,steadyStatus);
+ assert.equal(ui2.input.disabled,false);
+ reopenRead.resolve(structuredClone(server));
+ await secondOpen;
+ assert.equal(ui2.status.textContent,steadyStatus);
+});
+
+test('R3-6: master toggle clicked while execution mode save is in flight queues and uses latest policy_revision',async t=>{
+ let server={workspace_id:'workspace',authorized:true,supported:true,ready:true,policy_revision:'rev-1',execution_mode:'standard',allowed_items:[]};
+ const modeGate=deferred();
+ let writeNum=0;
+ const ui=fixture(t,{
+  read:async()=>structuredClone(server),
+  write:async(_path,body)=>{
+   writeNum+=1;
+   if(writeNum===1){
+    await modeGate.promise;
+    server={...server,execution_mode:body.execution_mode,policy_revision:'rev-2'};
+    return structuredClone(server);
+   }
+   server={...server,authorized:body.enabled,policy_revision:'rev-3'};
+   return structuredClone(server);
+  },
+ });
+ const trust=ui.select('#assistant-tools-trust');
+ const modeTurbo=ui.select('#assistant-tools-mode-turbo');
+ await ui.open();
+
+ modeTurbo.checked=true;modeTurbo.fire('change');
+ assert.equal(ui.input.disabled,false);
+ ui.input.checked=false;ui.input.fire('change');
+ assert.equal(ui.input.checked,false);
+ assert.equal(trust.hidden,true);
+ assert.equal(ui.calls.length,1);
+
+ modeGate.resolve();
+ for(let i=0;i<6;i++)await tick();
+ assert.equal(ui.calls.length,2);
+ assert.deepEqual(ui.calls[1],{path:'/api/workspace/permission',body:{enabled:false,expected_revision:'rev-2'}});
+ assert.equal(ui.input.checked,false);
+ assert.equal(trust.hidden,true);
+});
+
+test('R4-3: closing settings does not drop a queued tool permission revoke',async t=>{
+ let server={workspace_id:'workspace',authorized:true,supported:true,ready:true,policy_revision:'rev-1',execution_mode:'standard',allowed_items:[]};
+ const modeGate=deferred();
+ const ui=fixture(t,{
+  read:async()=>structuredClone(server),
+  write:async(_path,body)=>{
+   if(body.execution_mode){
+    await modeGate.promise;
+    server={...server,execution_mode:body.execution_mode,policy_revision:'rev-2'};
+    return structuredClone(server);
+   }
+   server={...server,authorized:body.enabled,policy_revision:'rev-3'};
+   return structuredClone(server);
+  },
+ });
+ await ui.open();
+ const modeTurbo=ui.select('#assistant-tools-mode-turbo');
+ modeTurbo.checked=true;modeTurbo.fire('change');
+ ui.input.checked=false;ui.input.fire('change');
+ ui.close();
+
+ modeGate.resolve();
+ for(let i=0;i<6;i++)await tick();
+ assert.equal(ui.calls.length,2);
+ assert.deepEqual(ui.calls[1],{path:'/api/workspace/permission',body:{enabled:false,expected_revision:'rev-2'}});
+ assert.equal(server.authorized,false);
+});
+
+test('R4-4: double-clicking rule remove while in flight does not duplicate removal or strand next rule',async t=>{
+ let server={
+  workspace_id:'workspace',authorized:true,supported:true,ready:true,policy_revision:'rev-1',execution_mode:'standard',
+  allowed_items:[
+   {id:'r1',kind:'folder',label:'D:\\One'},
+   {id:'r2',kind:'folder',label:'D:\\Two'},
+  ],
+ };
+ const firstGate=deferred();
+ const ui=fixture(t,{
+  read:async()=>structuredClone(server),
+  write:async(_path,body)=>{
+   if(body.remove_rule_id==='r1'&&ui.calls.length===1)await firstGate.promise;
+   server={...server,allowed_items:server.allowed_items.filter(item=>item.id!==body.remove_rule_id)};
+   return structuredClone(server);
+  },
+ });
+ await ui.open();
+ const list=ui.select('#assistant-tools-allowed-list');
+ const btn1=list.children[0].children[1];
+ const btn2=list.children[1].children[1];
+
+ btn1.fire('click');
+ btn1.fire('click');
+ btn2.fire('click');
+ assert.equal(ui.calls.length,1);
+
+ firstGate.resolve();
+ for(let i=0;i<6;i++)await tick();
+ assert.deepEqual(ui.calls.map(c=>c.body.remove_rule_id),['r1','r2']);
+ assert.equal(server.allowed_items.length,0);
+ assert.equal(ui.select('#assistant-tools-allowed').hidden,true);
+});
+
+test('R5-2: disabling master toggle after queued rule removal executes removal before revoke',async t=>{
+ let server={
+  workspace_id:'workspace',authorized:true,supported:true,ready:true,policy_revision:'rev-1',execution_mode:'standard',
+  allowed_items:[{id:'r1',kind:'folder',label:'D:\\One'}],
+ };
+ const modeGate=deferred();
+ const ui=fixture(t,{
+  read:async()=>structuredClone(server),
+  write:async(_path,body)=>{
+   if(body.execution_mode){
+    await modeGate.promise;
+    server={...server,execution_mode:body.execution_mode,policy_revision:'rev-2'};
+    return structuredClone(server);
+   }
+   if(body.remove_rule_id){
+    server={...server,allowed_items:server.allowed_items.filter(item=>item.id!==body.remove_rule_id),policy_revision:'rev-3'};
+    return structuredClone(server);
+   }
+   server={...server,authorized:body.enabled,policy_revision:'rev-4'};
+   return structuredClone(server);
+  },
+ });
+ await ui.open();
+ const modeTurbo=ui.select('#assistant-tools-mode-turbo');
+ const removeBtn=ui.select('#assistant-tools-allowed-list').children[0].children[1];
+
+ modeTurbo.checked=true;modeTurbo.fire('change');
+ removeBtn.fire('click');
+ ui.input.checked=false;ui.input.fire('change');
+ assert.equal(ui.calls.length,1);
+
+ modeGate.resolve();
+ for(let i=0;i<8;i++)await tick();
+ assert.equal(ui.calls.length,3);
+ assert.deepEqual(ui.calls[1].body,{remove_rule_id:'r1'});
+ assert.deepEqual(ui.calls[2].body,{enabled:false,expected_revision:'rev-3'});
+ assert.equal(server.allowed_items.length,0);
+ assert.equal(server.authorized,false);
 });

@@ -103,10 +103,12 @@ test("desktopAutoStart handles conflicts, OS recovery, baseline-preserving lost 
   await tick();
   ui.dom.select("#settings").fire("close");
   await ui.controller.open();
-  assert.equal(ui.input.disabled, true, "reopening dialog while write is in flight must keep switch disabled");
+  assert.equal(ui.input.disabled, false, "reopening dialog while write is in flight must not disable switch");
+  assert.equal(ui.field.getAttribute("aria-busy"), "true");
   inflightPost.resolve({supported: true, available: true, enabled: false, conflict: false, disabled_by_os: false, last_operation: posts.at(-1).operation_id});
   await tick();
   assert.equal(ui.input.disabled, false);
+  assert.equal(ui.field.getAttribute("aria-busy"), "false");
   assert.equal(ui.input.checked, false);
 
   // Stop + reopen + newer toggle drops any late pre-stop POST.
@@ -155,4 +157,118 @@ test("desktopAutoStart handles conflicts, OS recovery, baseline-preserving lost 
   await tick();
   assert.equal(ui.input.checked, false);
   assert.equal(ui.status.dataset.tone, "error");
+});
+
+test("desktopAutoStart queues latest toggle while a request is in flight without dropping clicks", async t => {
+  const posts = [];
+  let resolveFirst;
+  let call = 0;
+  const ui = mountAutoStart(
+    t,
+    async () => ({supported: true, available: true, enabled: false, conflict: false, disabled_by_os: false}),
+    async (_path, body) => {
+      posts.push(structuredClone(body));
+      call += 1;
+      if (call === 1) return new Promise(resolve => { resolveFirst = resolve; });
+      return {supported: true, available: true, enabled: body.enabled, conflict: false, disabled_by_os: false, last_operation: body.operation_id};
+    },
+  );
+  await ui.controller.open();
+
+  ui.input.checked = true;
+  ui.input.fire("change");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].enabled, true);
+
+  ui.input.checked = false;
+  ui.input.fire("change");
+  assert.equal(posts.length, 1);
+  assert.equal(ui.input.checked, false);
+
+  resolveFirst({supported: true, available: true, enabled: true, conflict: false, disabled_by_os: false, last_operation: posts[0].operation_id});
+  await tick(); await tick();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].enabled, false);
+  assert.equal(ui.input.checked, false);
+});
+
+test("desktopAutoStart avoids snap-back while draining queue and verifies GET on unknown network failure", async t => {
+  const posts = [];
+  let getCalls = 0;
+  let getReply = {supported: true, available: true, enabled: false, conflict: false, disabled_by_os: false};
+  let postHandler;
+  const ui = mountAutoStart(
+    t,
+    async () => {
+      getCalls += 1;
+      return structuredClone(getReply);
+    },
+    async (_path, body) => {
+      posts.push(structuredClone(body));
+      return postHandler(body);
+    },
+  );
+  await ui.controller.open();
+
+  let resolveFirst;
+  let resolveSecond;
+  let call = 0;
+  postHandler = () => (++call === 1
+    ? new Promise(resolve => { resolveFirst = resolve; })
+    : new Promise(resolve => { resolveSecond = resolve; }));
+
+  ui.input.checked = true;
+  ui.input.fire("change");
+  ui.input.checked = false;
+  ui.input.fire("change");
+  resolveFirst({supported: true, available: true, enabled: true, conflict: false, disabled_by_os: false, last_operation: posts[0].operation_id});
+  await tick();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].enabled, false);
+  assert.equal(ui.input.checked, false, "checkbox must stay at queued OFF while second POST is in flight");
+
+  resolveSecond({supported: true, available: true, enabled: false, conflict: false, disabled_by_os: false, last_operation: posts[1].operation_id});
+  await tick();
+  assert.equal(ui.input.checked, false);
+
+  let resolveCycle;
+  call = 0;
+  postHandler = () => (++call === 1
+    ? new Promise(resolve => { resolveCycle = resolve; })
+    : Promise.reject(new Error("unexpected extra post")));
+  ui.input.checked = true;
+  ui.input.fire("change");
+  ui.input.checked = false;
+  ui.input.fire("change");
+  ui.input.checked = true;
+  ui.input.fire("change");
+  resolveCycle({supported: true, available: true, enabled: true, conflict: false, disabled_by_os: false, last_operation: posts.at(-1).operation_id});
+  await tick(); await tick();
+  assert.equal(posts.length, 3);
+  assert.equal(ui.input.checked, true);
+
+  const postsBeforeErr = posts.length;
+  const getsBeforeErr = getCalls;
+  let rejectDropped;
+  let resolveFollowup;
+  let errCall = 0;
+  postHandler = () => (++errCall === 1
+    ? new Promise((_, reject) => { rejectDropped = reject; })
+    : new Promise(resolve => { resolveFollowup = resolve; }));
+
+  ui.input.checked = false;
+  ui.input.fire("change");
+  ui.input.checked = true;
+  ui.input.fire("change");
+  getReply = {supported: true, available: true, enabled: false, conflict: false, disabled_by_os: false, last_operation: posts[postsBeforeErr].operation_id};
+  rejectDropped(new Error("network dropped"));
+  for (let i = 0; i < 6; i++) await tick();
+
+  assert.equal(getCalls, getsBeforeErr + 1);
+  assert.equal(posts.length, postsBeforeErr + 2);
+  assert.equal(posts[postsBeforeErr + 1].enabled, true);
+  assert.notEqual(posts[postsBeforeErr + 1].operation_id, posts[postsBeforeErr].operation_id);
+  resolveFollowup({supported: true, available: true, enabled: true, conflict: false, disabled_by_os: false, last_operation: posts[postsBeforeErr + 1].operation_id});
+  await tick();
+  assert.equal(ui.input.checked, true);
 });

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {liveEditors} from '../web/live-editors.mjs';
 import {nodeController} from '../web/node-controller.mjs';
 import {taskController} from '../web/task-controller.mjs';
-import {nodeSettings} from '../web/node-settings.mjs';
 import {domFixture} from './web-fixture.mjs';
 import {connectLiveInput} from '../internal/quickinput/assets/live-input.mjs';
 
@@ -42,29 +41,6 @@ test('quick input reads unfinished text before chat is connected and commits wit
   assert.equal(text,'edited');assert.equal(sends,0);
   assert.equal((await ask('commit',{editor:row.draft_id,expected_revision:edit.revision,operation_id:'test-commit'})).state,'queued');
   assert.equal(sends,1);
-});
-
-test('ordinary settings cannot read or write the pending key when using the live editor',async t=>{
-  const dom=domFixture(),oldDocument=globalThis.document;globalThis.document=dom.document;
-  t.after(()=>{globalThis.document=oldDocument;});
-  const editors=liveEditors(),writes=[];
-  const config={node_id:'node',name:'old',agent_runtime:'openclaw',llm:{provider:'provider',model:'model',credential_ref:'private'},projects:[]};
-  const settings=nodeSettings({editors,session:()=>({active:true}),desktop:{open(){}},listen:(el,k,fn)=>el.addEventListener(k,fn),guarded:fn=>fn(),notice(){},refreshPeers(){},
-    api:async path=>path==='/api/settings'?{config,revision:'first',providers:[{id:'provider',models:['model']}],runtimes:[{id:'openclaw',providers:['provider']}]}:
-      path==='/api/probe'?{state:'not_run'}:{},
-    post:async(path,body)=>{writes.push({path,body});return {data:{revision:'next'}};}
-  });
-  await settings.open();
-  const fields=dom.select('#settings-form').elements;let secret='pending';
-  Object.defineProperty(fields.key,'value',{get(){throw Error('read pending key');},set(v){secret=v;},configurable:true});
-  const [row]=await editors.execute({action:'list'});
-  const before=await editors.execute({action:'get',editor:row.draft_id});
-  assert.deepEqual(before.content,{name:'old',model:'model'});
-  const change=await editors.execute({action:'update',editor:row.draft_id,expected_revision:before.revision,content:{...before.content,name:'new'}});
-  await editors.execute({action:'commit',editor:row.draft_id,expected_revision:change.revision,operation_id:'test'});
-  assert.deepEqual(writes[0].body.arguments,{settings:'node',expected_revision:'first',name:'new'});
-  assert.equal(secret,'pending');
-  settings.stop();
 });
 
 test('returning to a previous target invalidates its old ID and pending task completion', async t => {

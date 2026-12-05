@@ -1,5 +1,7 @@
 # 开发路线图
 
+[Web 设置即时生效与无闪烁重构](features/settings-apply-semantics/plan.md)（**已完成实现与工程验证，待用户验收**）：移除跨分页统一保存栏，设备名、模型、快捷输入录制及启用开关等改为即时生效，仅 API 密钥卡片、高级手动选键与独立的“跨设备任务（旧版）”分页保留显式确认；同步新增 `/api/settings/credential` 人工端点、收窄旧版任务锁对改名的阻断，并消除设置页异步操作与重开时的控件闪烁。
+
 [可选跨节点联网与非阻塞 Tailscale](features/optional-peer-networking/plan.md)（**已完成实现、工程验证、三轮独立 Codex 审查与用户验收**）：将 Tailscale 与跨节点 `PeerListen` 由安装/启动硬依赖调整为可选、非阻塞能力——新节点默认纯本地运行（`PeerListen == ""`），`install.ps1` 默认跳过 Tailscale（保留显式 `-InstallTailscale` 按需安装与 `-SkipTailscale` 兼容），已配置监听绑定失败时保持本地服务与功能就绪并按 `2s..30s` 指数退避后台重绑；架构决策见 [ADR-NODE-004](../node/adr/004-optional-tailscale-and-peer-networking.md)。
 
 [Antigravity 编程协作者](features/antigravity-worker/plan.md)（**已完成实现、工程验证、三轮独立代码审查收敛、本机 Windows 实机集成验证与用户验收**）：扩展第四种完整受控 Worker，直连已登录的官方 `agy acp --stdio` 与 `agy models`，按与 Claude Code 对齐的原生工具集、自动/人工审批模式、业务提问（`elicitation/create`）、原生同轮插话（`native_rpc`）与默认 `~/.gemini` 配置继承运行，详见[协议预检与实测记录](features/antigravity-worker/preflight.md)与[执行器 ADR-010](../executors/adr/010-antigravity-worker.md)。

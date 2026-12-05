@@ -74,19 +74,19 @@
     <dialog id="settings" class="settings-dialog" data-tab="general">
       <div class="dialog-head">
         <h2 data-i18n="web.settings.title">设置</h2>
-        <button type="button" data-close="settings" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
+        <button type="button" id="settings-close" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
       </div>
       <div class="settings-layout">
         <nav class="settings-tabs" aria-label="设置分类" data-i18n-aria-label="web.settings.tabs_aria">
           <button type="button" class="settings-tab" data-tab-target="general" data-i18n="web.settings.tab.general">通用</button>
           <button type="button" class="settings-tab" data-tab-target="model" data-i18n="web.settings.tab.model">助手</button>
           <button type="button" class="settings-tab" data-tab-target="hotkey" data-i18n="web.settings.tab.hotkey">快捷输入</button>
-          <button type="button" class="settings-tab" data-tab-target="network" data-i18n="web.settings.tab.network">设备协作</button>
           <button type="button" class="settings-tab" data-tab-target="harnesses" data-i18n="web.settings.tab.harnesses">编程智能体</button>
+          <button type="button" class="settings-tab" data-tab-target="legacy-network" data-i18n="web.settings.tab.legacy_network">跨设备任务（旧版）</button>
           <button type="button" class="settings-tab" data-tab-target="about" data-i18n="web.settings.tab.about">关于</button>
         </nav>
         <div class="settings-panes">
-          <section id="desktop-settings" class="desktop-settings" aria-labelledby="desktop-title">
+          <section id="desktop-settings" class="desktop-settings" data-pane="hotkey" aria-labelledby="desktop-title">
             <div class="pane-head">
               <h3 id="desktop-title" data-i18n="web.settings.tab.hotkey">快捷输入</h3>
               <p data-i18n="web.desktop.lead">随时按下快捷键，呼出星伴对话面板。</p>
@@ -112,20 +112,21 @@
                     <label class="checkbox"><input name="shift" type="checkbox" />Shift</label>
                     <label class="field compact"><span data-i18n="web.desktop.key_label">按键</span><select name="key" id="desktop-key"></select></label>
                   </div>
+                  <div class="actions">
+                    <button type="button" id="desktop-manual-apply" class="secondary" hidden data-i18n="web.desktop.manual_apply">应用</button>
+                  </div>
                 </details>
                 <input type="hidden" name="theme" />
                 <div class="actions">
-                  <button type="submit" id="desktop-save" data-i18n="web.desktop.save">保存并应用</button>
                   <button type="button" id="desktop-retry" class="secondary" hidden data-i18n="web.desktop.retry_effect">重试生效</button>
                   <span class="spacer"></span>
-                  <button type="button" id="desktop-check" class="quiet" data-i18n="web.desktop.check">检查占用</button>
                   <button type="button" id="desktop-reset" class="quiet" data-i18n="web.desktop.reset">恢复默认</button>
                 </div>
               </fieldset>
             </form>
           </section>
 
-          <section id="harnesses-settings" class="harnesses-settings" aria-labelledby="harnesses-title">
+          <section id="harnesses-settings" class="harnesses-settings" data-pane="harnesses" aria-labelledby="harnesses-title">
             <div class="pane-head">
               <div class="harness-head-row">
                 <h3 id="harnesses-title" data-i18n="web.settings.tab.harnesses">编程智能体</h3>
@@ -147,117 +148,136 @@
             </div>
           </section>
 
-          <form id="settings-form">
-            <div class="pane" data-pane="general">
-              <div class="pane-head">
-                <h3 data-i18n="web.settings.tab.general">通用</h3>
-                <p data-i18n="web.settings.general.lead">设备名称、界面语言和外观。</p>
-              </div>
-              <label class="field"><span data-i18n="web.settings.general.name_label">设备名称</span><input name="name" required maxlength="80" placeholder="例如 书房电脑" data-i18n-placeholder="web.settings.general.name_placeholder" /></label>
-              <label class="field"><span data-i18n="web.settings.general.language_label">界面语言</span><select id="settings-locale" aria-label="界面语言" data-i18n-aria-label="web.topbar.language_aria"></select>
-                <small data-i18n="web.settings.general.language_hint">可自动跟随系统语言，或固定为指定界面语言。</small></label>
-              <div class="field">
-                <span data-i18n="web.desktop.theme_label">外观主题</span>
-                <div class="theme-options" role="radiogroup" aria-label="外观主题" data-i18n-aria-label="web.desktop.theme_label">
-                  <label class="theme-card star"><input type="radio" name="ui-theme" value="star" form="theme-picker" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.star.name">星核</strong><small data-i18n="brand.theme.star.desc">深空霓光</small></label>
-                  <label class="theme-card frost"><input type="radio" name="ui-theme" value="frost" form="theme-picker" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.frost.name">霜蓝</strong><small data-i18n="brand.theme.frost.desc">明亮清透</small></label>
-                </div>
-                <small id="theme-status" role="status" data-i18n="web.desktop.theme_hint">同时应用于快捷面板和此页面。</small>
-              </div>
-              <div id="desktop-shortcut-field" class="field" hidden>
-                <label class="toggle-row"><span data-i18n="web.desktop.shortcut_label">显示桌面图标</span><input id="desktop-shortcut" type="checkbox" class="switch" form="desktop-shortcut-picker" /></label>
-                <small id="desktop-shortcut-status" role="status" data-i18n="web.desktop.shortcut_hint">在当前用户桌面创建或移除快捷方式。</small>
-              </div>
-              <div id="desktop-autostart-field" class="field" hidden>
-                <label class="toggle-row"><span data-i18n="web.desktop.autostart_label">开机自动启动</span><input id="desktop-autostart" type="checkbox" class="switch" form="desktop-autostart-picker" /></label>
-                <small id="desktop-autostart-status" role="status" data-i18n="web.desktop.autostart_hint">登录系统时在后台自动启动，不自动打开浏览器。</small>
-              </div>
+          <section class="pane" data-pane="general">
+            <div class="pane-head">
+              <h3 data-i18n="web.settings.tab.general">通用</h3>
+              <p data-i18n="web.settings.general.lead">设备名称、界面语言和外观。</p>
             </div>
+            <div class="field">
+              <div class="field-head">
+                <label for="settings-name" data-i18n="web.settings.general.name_label">设备名称</label>
+                <span id="settings-name-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark">✓ 已保存</span>
+              </div>
+              <input id="settings-name" name="name" maxlength="80" placeholder="例如 书房电脑" data-i18n-placeholder="web.settings.general.name_placeholder" />
+              <small id="settings-name-status" role="status"></small>
+            </div>
+            <label class="field"><span data-i18n="web.settings.general.language_label">界面语言</span><select id="settings-locale" aria-label="界面语言" data-i18n-aria-label="web.topbar.language_aria"></select>
+              <small data-i18n="web.settings.general.language_hint">可自动跟随系统语言，或固定为指定界面语言。</small></label>
+            <div class="field">
+              <span data-i18n="web.desktop.theme_label">外观主题</span>
+              <div class="theme-options" role="radiogroup" aria-label="外观主题" data-i18n-aria-label="web.desktop.theme_label">
+                <label class="theme-card star"><input type="radio" name="ui-theme" value="star" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.star.name">星核</strong><small data-i18n="brand.theme.star.desc">深空霓光</small></label>
+                <label class="theme-card frost"><input type="radio" name="ui-theme" value="frost" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.frost.name">霜蓝</strong><small data-i18n="brand.theme.frost.desc">明亮清透</small></label>
+              </div>
+              <small id="theme-status" role="status" data-i18n="web.desktop.theme_hint">同时应用于快捷面板和此页面。</small>
+            </div>
+            <div id="desktop-shortcut-field" class="field" hidden>
+              <label class="toggle-row"><span data-i18n="web.desktop.shortcut_label">显示桌面图标</span><input id="desktop-shortcut" type="checkbox" class="switch" /></label>
+              <small id="desktop-shortcut-status" role="status" data-i18n="web.desktop.shortcut_hint">在当前用户桌面创建或移除快捷方式。</small>
+            </div>
+            <div id="desktop-autostart-field" class="field" hidden>
+              <label class="toggle-row"><span data-i18n="web.desktop.autostart_label">开机自动启动</span><input id="desktop-autostart" type="checkbox" class="switch" /></label>
+              <small id="desktop-autostart-status" role="status" data-i18n="web.desktop.autostart_hint">登录系统时在后台自动启动，不自动打开浏览器。</small>
+            </div>
+          </section>
 
-            <div class="pane" data-pane="model">
-              <div class="pane-head">
-                <h3 data-i18n="web.settings.tab.model">助手</h3>
-                <p data-i18n="web.settings.model.lead">选择模型服务和助手工具。密钥加密保存在本机，不会上传。</p>
+          <section class="pane" data-pane="model">
+            <div class="pane-head">
+              <h3 data-i18n="web.settings.tab.model">助手</h3>
+              <p data-i18n="web.settings.model.lead">选择模型服务和助手工具。密钥加密保存在本机，不会上传。</p>
+            </div>
+            <div class="field">
+              <span data-i18n="web.settings.model.provider_label">模型服务</span>
+              <div class="readonly-value"><strong id="settings-provider"></strong></div>
+            </div>
+            <div class="field credential-card">
+              <span data-i18n="web.settings.model.key_label">API Key</span>
+              <div id="credential-view" class="credential-row" hidden>
+                <span id="credential-state" data-i18n="web.settings.model.key_saved">已保存（本机加密）</span>
+                <span class="spacer"></span>
+                <button type="button" id="credential-replace" class="secondary" data-i18n="web.settings.model.key_replace">更换</button>
+                <button type="button" id="credential-clear" class="quiet" data-i18n="web.settings.model.key_clear">清除</button>
               </div>
-              <div>
-                <label class="toggle-row"><span data-i18n="web.settings.tools.label">允许助手调用工具</span><input id="assistant-tools-enabled" type="checkbox" class="switch" form="assistant-tools-picker" aria-describedby="assistant-tools-status" disabled /></label>
-                <small id="assistant-tools-status" role="status" data-i18n="web.settings.tools.hint">让助手在自己的文件夹中处理文件、保存记忆。更改后从下一条消息生效。</small>
-                <div id="assistant-tools-trust" class="tools-trust" hidden>
-                  <div class="tools-mode-group" role="radiogroup" aria-labelledby="assistant-tools-mode-label">
-                    <span id="assistant-tools-mode-label" class="tools-sublabel" data-i18n="web.settings.tools.mode_label">访问工作区外文件夹或系统能力时</span>
-                    <label class="tools-radio">
-                      <input id="assistant-tools-mode-standard" type="radio" name="assistant-execution-mode" value="standard" form="assistant-tools-picker" checked />
-                      <span><strong data-i18n="web.settings.tools.mode_standard">按需询问（推荐）</strong><small data-i18n="web.settings.tools.mode_standard_hint">遇到需要确认的操作会在聊天中弹出确认卡片。</small></span>
-                    </label>
-                    <label class="tools-radio">
-                      <input id="assistant-tools-mode-turbo" type="radio" name="assistant-execution-mode" value="turbo" form="assistant-tools-picker" />
-                      <span><strong data-i18n="web.settings.tools.mode_turbo">自动允许（极速）</strong><small data-i18n="web.settings.tools.mode_turbo_hint">以当前 Windows 账户权限直接运行脚本，可能访问助手文件夹之外的文件（管理员提权与显式敏感路径仍会拦截）。</small></span>
-                    </label>
-                  </div>
-                  <div id="assistant-tools-allowed" class="tools-allowed" hidden>
-                    <div class="tools-sublabel" data-i18n="web.settings.tools.allowed_title">已始终允许的项目</div>
-                    <ul id="assistant-tools-allowed-list" class="tools-allowed-list"></ul>
-                  </div>
-                </div>
+              <div id="credential-edit" class="credential-row" hidden>
+                <input id="credential-input" type="password" autocomplete="new-password" placeholder="粘贴 API 密钥" data-i18n-placeholder="web.settings.model.key_input_placeholder" />
+                <button type="button" id="credential-save" disabled data-i18n="web.settings.model.key_save">保存</button>
+                <button type="button" id="credential-cancel" class="quiet" hidden data-i18n="web.settings.model.key_cancel">取消</button>
               </div>
-              <div class="field-grid">
-                <label class="field"><span data-i18n="web.settings.model.provider_label">模型服务</span><select name="provider"></select></label>
-                <label class="field"><span data-i18n="web.settings.model.model_label">模型</span><select name="model"></select></label>
-              </div>
-              <input type="hidden" name="credential_ref" />
-              <label class="field"><span data-i18n="web.settings.model.key_label">API Key</span><input name="key" type="password" autocomplete="new-password" placeholder="已保存时留空即可" data-i18n-placeholder="web.settings.model.key_placeholder" />
-                <small id="key-status"></small></label>
-              <label class="checkbox"><input type="checkbox" name="delete_key" /><span data-i18n="web.settings.model.delete_key">清除已保存的密钥</span></label>
+              <small id="credential-status" role="status"></small>
               <div class="probe-row">
                 <button type="button" id="probe" class="secondary" data-i18n="web.settings.model.probe_button">测试连接</button>
                 <div id="probe-status" class="status-line" data-i18n="web.settings.probe.not_run">尚未测试</div>
               </div>
               <small data-i18n="web.settings.model.probe_hint">测试会消耗少量 API 额度，不测试也可以直接使用。</small>
-              <label class="field"><span data-i18n="web.settings.general.root_label">文件任务目录</span><input name="root" placeholder="例如 D:\AsterhandWorkspace" data-i18n-placeholder="web.settings.general.root_placeholder" />
-                <small data-i18n="web.settings.general.root_hint">仅用于文件任务。聊天工具使用助手自己的文件夹，无需填写。</small></label>
-              <details class="advanced">
-                <summary data-i18n="web.settings.model.advanced">高级</summary>
-                <label class="field"><span data-i18n="web.settings.model.runtime_label">运行环境</span><select name="agent_runtime"></select></label>
-              </details>
             </div>
-
-            <div class="pane" data-pane="network">
-              <div class="pane-head">
-                <h3 data-i18n="web.settings.tab.network">设备协作</h3>
-                <p data-i18n="web.settings.network.lead">可选：让你的其他设备找到这台电脑。仅使用本机功能时可不配置或清空监听地址。</p>
+            <div class="field">
+              <span id="settings-model-label" data-i18n="web.settings.model.model_label">模型</span>
+              <div id="model-options" class="model-options" role="radiogroup" aria-labelledby="settings-model-label"></div>
+              <small id="model-status" role="status"></small>
+            </div>
+            <div id="assistant-tools-section">
+              <label class="toggle-row"><span data-i18n="web.settings.tools.label">允许助手调用工具</span><input id="assistant-tools-enabled" type="checkbox" class="switch" aria-describedby="assistant-tools-status" disabled /></label>
+              <small id="assistant-tools-status" role="status" data-i18n="web.settings.tools.hint">让助手在自己的文件夹中处理文件、保存记忆。更改后从下一条消息生效。</small>
+              <div id="assistant-tools-trust" class="tools-trust" hidden>
+                <div class="tools-mode-group" role="radiogroup" aria-labelledby="assistant-tools-mode-label">
+                  <span id="assistant-tools-mode-label" class="tools-sublabel" data-i18n="web.settings.tools.mode_label">访问工作区外文件夹或系统能力时</span>
+                  <label class="tools-radio">
+                    <input id="assistant-tools-mode-standard" type="radio" name="assistant-execution-mode" value="standard" checked />
+                    <span><strong data-i18n="web.settings.tools.mode_standard">按需询问（推荐）</strong><small data-i18n="web.settings.tools.mode_standard_hint">遇到需要确认的操作会在聊天中弹出确认卡片。</small></span>
+                  </label>
+                  <label class="tools-radio">
+                    <input id="assistant-tools-mode-turbo" type="radio" name="assistant-execution-mode" value="turbo" />
+                    <span><strong data-i18n="web.settings.tools.mode_turbo">自动允许（极速）</strong><small data-i18n="web.settings.tools.mode_turbo_hint">以当前 Windows 账户权限直接运行脚本，可能访问助手文件夹之外的文件（管理员提权与显式敏感路径仍会拦截）。</small></span>
+                  </label>
+                </div>
+                <div id="assistant-tools-allowed" class="tools-allowed" hidden>
+                  <div class="tools-sublabel" data-i18n="web.settings.tools.allowed_title">已始终允许的项目</div>
+                  <ul id="assistant-tools-allowed-list" class="tools-allowed-list"></ul>
+                </div>
               </div>
+            </div>
+          </section>
+
+          <section class="pane" data-pane="legacy-network">
+            <div class="pane-head">
+              <h3 data-i18n="web.settings.tab.legacy_network">跨设备任务（旧版）</h3>
+              <p data-i18n="web.settings.legacy.lead">旧版任务派发功能，后续版本将调整。仅在需要让其他设备向这台电脑派发任务时配置；只在本机使用时可全部留空。</p>
+            </div>
+            <form id="legacy-network-form">
               <div class="network-row">
                 <div id="network-status" class="status-line" data-i18n="web.settings.network.detecting">正在检测网络…</div>
                 <button type="button" id="use-tailnet" class="secondary" hidden data-i18n="web.settings.network.use_tailnet">使用 Tailscale 地址</button>
               </div>
-              <label class="field"><span data-i18n="web.settings.network.endpoint_label">访问地址</span><input name="endpoint" placeholder="https://100.x.x.x:17433" /></label>
+              <label class="field"><span data-i18n="web.settings.network.endpoint_label">访问地址</span><input id="legacy-endpoint" name="endpoint" placeholder="https://100.x.x.x:17433" /></label>
               <details class="advanced">
                 <summary data-i18n="web.settings.model.advanced">高级</summary>
-                <label class="field"><span data-i18n="web.settings.network.listen_label">监听地址</span><input name="peer_listen" placeholder="100.x.x.x:17433" />
+                <label class="field"><span data-i18n="web.settings.network.listen_label">监听地址</span><input id="legacy-peer-listen" name="peer_listen" placeholder="100.x.x.x:17433" />
                   <small data-i18n="web.settings.network.listen_hint">留空可关闭跨设备网络监听（仅本机运行）；两台设备协作需在同一 Tailscale 网络或局域网内，修改后需重启。</small></label>
               </details>
-            </div>
-
-            <div class="pane" data-pane="about">
-              <div class="pane-head">
-                <h3 data-i18n="web.settings.tab.about">关于</h3>
+              <label class="field"><span data-i18n="web.settings.general.root_label">文件任务目录</span><input id="legacy-root" name="root" placeholder="例如 D:\AsterhandWorkspace" data-i18n-placeholder="web.settings.general.root_placeholder" />
+                <small data-i18n="web.settings.general.root_hint">仅用于文件任务。聊天工具使用助手自己的文件夹，无需填写。</small></label>
+              <div class="actions legacy-actions">
+                <button type="submit" id="legacy-network-save" disabled data-i18n="web.settings.legacy.save">保存</button>
+                <span id="legacy-network-dirty" class="dirty-note" hidden data-i18n="web.settings.legacy.unsaved">有未保存的修改</span>
+                <div id="legacy-network-status" class="status-line" role="status"></div>
               </div>
-              <dl class="about-list">
-                <dt data-i18n="web.settings.about.version">版本</dt><dd id="version"></dd>
-              </dl>
-              <div id="runtime-status" class="metadata"></div>
-              <div class="danger-zone">
-                <div><strong data-i18n="web.settings.network.stop_title">停止本机服务</strong><small data-i18n="web.settings.network.stop_hint">停止后需从启动入口重新打开。</small></div>
-                <button type="button" id="stop-node" class="danger" data-i18n="web.settings.network.stop_button">停止</button>
-              </div>
-            </div>
+            </form>
+          </section>
 
-            <div class="settings-footer">
-              <div id="settings-status" class="status-line" role="status"></div>
-              <span id="settings-dirty" class="dirty-note" hidden data-i18n="web.settings.unsaved">有未保存的修改</span>
-              <button type="submit" data-i18n="web.settings.save_button">保存设置</button>
+          <section class="pane" data-pane="about">
+            <div class="pane-head">
+              <h3 data-i18n="web.settings.tab.about">关于</h3>
             </div>
-          </form>
+            <dl class="about-list">
+              <dt data-i18n="web.settings.about.version">版本</dt><dd id="version"></dd>
+              <dt data-i18n="web.settings.about.runtime">运行环境</dt><dd id="settings-runtime"></dd>
+            </dl>
+            <div id="runtime-status" class="metadata"></div>
+            <div class="danger-zone">
+              <div><strong data-i18n="web.settings.network.stop_title">停止本机服务</strong><small data-i18n="web.settings.network.stop_hint">停止后需从启动入口重新打开。</small></div>
+              <button type="button" id="stop-node" class="danger" data-i18n="web.settings.network.stop_button">停止</button>
+            </div>
+          </section>
         </div>
       </div>
     </dialog>

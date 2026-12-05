@@ -32,7 +32,6 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   function syncRefreshUI() {
     if (!refreshBtn) return;
     refreshBtn.setAttribute("aria-busy", String(refreshing));
-    refreshBtn.disabled = refreshing;
     refreshBtn.title = t(refreshing ? "web.harnesses.loading" : "web.harnesses.refresh");
   }
 
@@ -427,7 +426,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   }
 
   if (refreshBtn) {
-    listen(refreshBtn, "click", () => void open());
+    listen(refreshBtn, "click", () => { if (!refreshing) void open(); });
   }
 
   return {open, relocalize: () => paint(true)};

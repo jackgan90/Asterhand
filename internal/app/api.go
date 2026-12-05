@@ -126,6 +126,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, network.Inspect(r.Context(), port).Localize(reqLocale))
 	case "/api/settings":
 		a.settings(w, r)
+	case "/api/settings/credential":
+		a.settingsCredential(w, r)
 	case "/api/workspace/permission":
 		a.workspacePolicyAPI(w, r)
 	case "/api/probe":
@@ -280,12 +282,6 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	release, guardErr := a.settingsAdmissionLocked(before, c, input.Key != "" || input.DeleteKey)
-	if guardErr != nil {
-		reject(409, guardErr)
-		return
-	}
-	defer release()
 	if input.Endpoint != "" {
 		u, parseErr := url.Parse(input.Endpoint)
 		if parseErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
@@ -293,15 +289,21 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	c = applySettingsNames(before, c, input.Name, input.NameEdited, root)
+	c.Endpoint = input.Endpoint
+	c.Configured = true
+	release, guardErr := a.settingsAdmissionLocked(before, c, input.Key != "" || input.DeleteKey)
+	if guardErr != nil {
+		reject(409, guardErr)
+		return
+	}
+	defer release()
 	if root != "" {
 		if err = os.MkdirAll(root, 0700); err != nil {
 			reject(400, err)
 			return
 		}
 	}
-	c = applySettingsNames(before, c, input.Name, input.NameEdited, root)
-	c.Endpoint = input.Endpoint
-	c.Configured = true
 	if input.Key != "" || input.DeleteKey {
 		if input.DeleteKey {
 			input.Key = ""

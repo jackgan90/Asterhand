@@ -15,10 +15,7 @@ import (
 )
 
 func nodeSettingsRevision(c config.Config) string {
-	if c.Revision != "" {
-		return c.Revision
-	}
-	return operations.Hash([]any{c.Name, c.NameDefault, c.LLM, c.AgentRuntime})
+	return operations.Hash([]any{c.Name, c.NameDefault, c.LLM, c.AgentRuntime, c.Endpoint, c.PeerListen, c.Projects})
 }
 func nodeSettingsView(c config.Config) map[string]any {
 	return map[string]any{"revision": nodeSettingsRevision(c), "name": c.Name, "name_default": c.NameDefault, "provider": c.LLM.Provider, "model": c.LLM.Model}

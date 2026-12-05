@@ -12,7 +12,17 @@ export class Element extends EventTarget {
     this.hidden = false;
     this.elements = {};
     this.style = {};
-    this.classList = {add:(...names)=>{this.className=[this.className||'',...names].join(' ').trim();}};
+    this.classList = {
+      add:(...names)=>{
+        const set=new Set((this.className||'').split(/\s+/).filter(Boolean));
+        for(const n of names)set.add(n);
+        this.className=[...set].join(' ');
+      },
+      remove:(...names)=>{
+        const drop=new Set(names);
+        this.className=(this.className||'').split(/\s+/).filter(n=>n&&!drop.has(n)).join(' ');
+      },
+    };
   }
   get options() { return this.children; }
   get lastChild() { return this.children.at(-1); }
@@ -66,7 +76,7 @@ export function domFixture() {
   for (const id of ["#target", "#project", "#desktop-key", "#locale-select", "#settings-locale"]) select(id).tagName = "SELECT";
   for (const [id, names] of Object.entries({
     "#desktop-form":["ctrl","alt","shift","key","enabled","theme"],
-    "#settings-form":["name","endpoint","peer_listen","agent_runtime","provider","model","credential_ref","root","key","delete_key"],
+    "#legacy-network-form":["endpoint","peer_listen","root"],
     "#login-form":["token"], "#pair-form":["code"],
   })) {
     for (const name of names) select(id).elements[name] = name === "key" && id === "#desktop-form" ? select("#desktop-key") : document.createElement(["agent_runtime","provider","model"].includes(name) ? "select" : "input");

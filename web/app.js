@@ -34,7 +34,7 @@ export function mountApp() {
     try { await fn(); } catch (error) { if (scope.active) notice(localizeError(error)); }
   }
   const editors = liveEditors();
-  const desktop = desktopSettings(client.api, client.post, {listen, session, editors});
+  const desktop = desktopSettings(client.api, client.post, {listen, session});
   const shortcut = desktopShortcut(client.api, client.post, {listen, session});
   const autostart = desktopAutoStart(client.api, client.post, {listen, session});
   const commands = localCommands({...client, listen, session, guarded, actions, editors});
@@ -43,7 +43,7 @@ export function mountApp() {
   const workers = workersPanel({...client, listen, session, notice});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
   const nodes = nodeController({...client, session, guarded, notice, actions, listen, isSubmitting:() => tasks?.submitting() || false});
-  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, editors, refreshPeers:nodes.refresh});
+  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
   const view = taskView({guarded, editors, submissionChanged:nodes.updateSubmission, callbacks:{
     answer:(...args) => tasks.answer(...args), cancel:(...args) => tasks.cancel(...args),
     resolve:job => tasks.resolve(job), detail:(...args) => tasks.detail(...args), refresh:() => tasks.refresh(),

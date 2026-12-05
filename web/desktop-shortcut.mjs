@@ -1,4 +1,5 @@
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {setText, setTone} from "./settings-feedback.mjs";
 import {$} from "./ui.mjs";
 
 export function desktopShortcut(api, post, {
@@ -7,9 +8,11 @@ export function desktopShortcut(api, post, {
 } = {}) {
   let current = null;
   let inflight = false;
+  let queuedDesired = null;
   let pending = null;
   let errorState = null;
-  let generation = 0;
+  let viewGeneration = 0;
+  let postGeneration = 0;
 
   function paint() {
     const field = $("#desktop-shortcut-field");
@@ -25,42 +28,45 @@ export function desktopShortcut(api, post, {
     if (!current.available) {
       input.checked = false;
       input.disabled = true;
-      status.textContent = localizeMessage(
+      setText(status, localizeMessage(
         current.message_key,
         current.message_args,
         current.message || t("status.desktop.shortcut_not_installed"),
-      );
-      delete status.dataset.tone;
+      ));
+      setTone(status, "");
       return;
     }
-    input.disabled = inflight;
-    if (!inflight) {
+    input.disabled = false;
+    field.setAttribute?.("aria-busy", String(inflight));
+    if (queuedDesired !== null) {
+      input.checked = queuedDesired;
+    } else if (inflight && pending) {
+      input.checked = Boolean(pending.enabled);
+    } else {
       input.checked = Boolean(current.enabled);
     }
     if (errorState) {
-      status.textContent = localizeError(errorState);
-      status.dataset.tone = "error";
+      setText(status, localizeError(errorState));
+      setTone(status, "error");
       return;
     }
     if (current.conflict) {
-      status.textContent = localizeMessage(
+      setText(status, localizeMessage(
         current.message_key,
         current.message_args,
         current.message || t("err.launch.shortcut_conflict"),
-      );
-      status.dataset.tone = "error";
+      ));
+      setTone(status, "error");
       return;
     }
-    status.textContent = t("web.desktop.shortcut_hint");
-    delete status.dataset.tone;
+    setText(status, t("web.desktop.shortcut_hint"));
+    setTone(status, "");
   }
 
   function applySnapshot(snapshot) {
     current = snapshot;
-    if (pending && snapshot?.last_operation && snapshot.last_operation === pending.id) {
-      pending = null;
-      errorState = null;
-    } else if (pending && snapshot?.last_operation && snapshot.last_operation !== pending.id) {
+    const serverOp = snapshot?.last_operation || "";
+    if (pending && serverOp && (serverOp === pending.id || serverOp !== pending.baselineOp)) {
       pending = null;
       errorState = null;
     }
@@ -68,52 +74,114 @@ export function desktopShortcut(api, post, {
   }
 
   async function open() {
+    if (inflight) {
+      viewGeneration++;
+      paint();
+      return;
+    }
     const scope = session();
-    const gen = ++generation;
+    const gen = ++viewGeneration;
+    const postAtStart = postGeneration;
     try {
       const snapshot = await api("/api/desktop/shortcut");
-      if (!scope?.active || gen !== generation) return;
+      if (!scope?.active || gen !== viewGeneration || postAtStart !== postGeneration || inflight) return;
       errorState = null;
       applySnapshot(snapshot);
     } catch (error) {
-      if (!scope?.active || gen !== generation) return;
+      if (!scope?.active || gen !== viewGeneration || postAtStart !== postGeneration || inflight) return;
       errorState = error;
       paint();
     }
   }
 
-  const toggle = $("#desktop-shortcut");
-  if (toggle?.addEventListener) {
-    listen(toggle, "change", async () => {
-      if (inflight || !current?.supported || !current?.available) {
-        paint();
-        return;
-      }
-      const desired = Boolean(toggle.checked);
-      if (!pending || pending.enabled !== desired) {
-        pending = {id: crypto.randomUUID(), enabled: desired};
-      }
-      inflight = true;
-      errorState = null;
+  async function submitToggle(desired) {
+    if (!current?.supported || !current?.available) {
       paint();
-      const scope = session();
-      try {
-        const snapshot = await post("/api/desktop/shortcut", {
-          operation_id: pending.id,
-          enabled: desired,
-        });
-        pending = null;
-        inflight = false;
-        if (scope?.active) applySnapshot(snapshot);
-      } catch (error) {
+      return;
+    }
+    if (!pending || pending.enabled !== desired) {
+      pending = {
+        id: crypto.randomUUID(),
+        enabled: desired,
+        baselineOp: current?.last_operation || "",
+      };
+    }
+    inflight = true;
+    errorState = null;
+    paint();
+    const scope = session();
+    const pGen = ++postGeneration;
+    viewGeneration++;
+    let nextQueued = null;
+    try {
+      const snapshot = await post("/api/desktop/shortcut", {
+        operation_id: pending.id,
+        enabled: desired,
+      });
+      if (!scope?.active || pGen !== postGeneration) return;
+      pending = null;
+      inflight = false;
+      viewGeneration++;
+      applySnapshot(snapshot);
+      if (queuedDesired !== null) {
+        nextQueued = queuedDesired;
+        queuedDesired = null;
+      }
+    } catch (error) {
+      if (!scope?.active || pGen !== postGeneration) return;
+      if (!error?.status && queuedDesired !== null) {
+        try {
+          const verified = await api("/api/desktop/shortcut");
+          if (!scope?.active || pGen !== postGeneration) return;
+          nextQueued = queuedDesired;
+          const willFollowUp = nextQueued !== null && nextQueued !== Boolean(verified.enabled);
+          inflight = willFollowUp;
+          if (!willFollowUp) {
+            queuedDesired = null;
+            pending = null;
+          }
+          errorState = null;
+          applySnapshot(verified);
+          if (willFollowUp) {
+            queuedDesired = null;
+            if (pending && pending.enabled !== nextQueued) pending = null;
+          }
+        } catch (verifyError) {
+          if (!scope?.active || pGen !== postGeneration) return;
+          inflight = false;
+          errorState = verifyError;
+          queuedDesired = null;
+          paint();
+        }
+      } else {
         inflight = false;
         if (error?.status) {
           pending = null;
           if (error.details?.shortcut) current = error.details.shortcut;
         }
         errorState = error;
-        if (scope?.active) paint();
+        queuedDesired = null;
+        paint();
       }
+    }
+    if (nextQueued !== null && scope?.active && pGen === postGeneration && current && nextQueued !== Boolean(current.enabled)) {
+      void submitToggle(nextQueued);
+    }
+  }
+
+  const toggle = $("#desktop-shortcut");
+  if (toggle?.addEventListener) {
+    listen(toggle, "change", () => {
+      if (!current?.supported || !current?.available) {
+        paint();
+        return;
+      }
+      const desired = Boolean(toggle.checked);
+      if (inflight) {
+        queuedDesired = desired;
+        return;
+      }
+      void submitToggle(desired);
     });
   }
 
@@ -122,13 +190,17 @@ export function desktopShortcut(api, post, {
   }
 
   function stop() {
-    generation++;
+    viewGeneration++;
+    postGeneration++;
     inflight = false;
+    queuedDesired = null;
   }
 
   const settingsDialog = $("#settings");
   if (settingsDialog?.addEventListener) {
-    listen(settingsDialog, "close", stop);
+    listen(settingsDialog, "close", () => {
+      viewGeneration++;
+    });
   }
 
   return {open, relocalize, stop};

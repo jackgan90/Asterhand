@@ -258,6 +258,7 @@
     "/api/remote/": "tasks",
     "/api/session": "human",
     "/api/settings": "settings",
+    "/api/settings/credential": "human",
     "/api/stop": "node",
     "/api/stream": "tasks",
     "/api/automation/editor": "drafts",

@@ -146,6 +146,9 @@ test("desktopSettings preserves concurrent revision guard across locale switches
         }
         return structuredClone(server);
       }
+      if (path === "/api/desktop/check") {
+        return {};
+      }
       if (path === "/api/desktop/settings") {
         if (body.expected_revision !== server.desired.revision) {
           const err = new Error("settings revision conflict");
@@ -153,6 +156,8 @@ test("desktopSettings preserves concurrent revision guard across locale switches
           err.details = {desktop: structuredClone(server)};
           throw err;
         }
+        server.desired.enabled = body.enabled;
+        server.desired.binding = body.binding;
         server.desired.theme_id = body.theme_id;
         server.desired.revision = "rev-" + (posted.length + 1);
         return structuredClone(server);
@@ -165,17 +170,17 @@ test("desktopSettings preserves concurrent revision guard across locale switches
   await component.open();
   const cleanRes = await component.setLocale("en-US");
   assert.equal(cleanRes.ok, true);
-  dom.select("#desktop-form").elements.theme.value = "frost";
-  dom.select("#desktop-form").fire("submit");
+  dom.select("#desktop-form").elements.enabled.checked = false;
+  dom.select("#desktop-form").elements.enabled.fire("change");
   await tick();
   await tick();
-  assert.equal(server.desired.theme_id, "frost");
+  assert.equal(server.desired.enabled, false);
 
-  // Case 2: Page B concurrently modifies theme -> Page A switches locale -> Page A's formBaseline.revision MUST NOT advance!
+  // Case 2: Page B concurrently modifies enabled state -> Page A switches locale -> Page A's formBaseline.revision MUST NOT advance!
   await component.open();
   const baselineBefore = server.desired.revision;
   dom.select("#desktop-key").value = "KeyM";
-  server.desired.theme_id = "star";
+  server.desired.enabled = true;
   server.desired.revision = "rev-external-b";
 
   const conflictLocale = await component.setLocale("zh-CN");
@@ -183,7 +188,7 @@ test("desktopSettings preserves concurrent revision guard across locale switches
   const secondLocale = await component.setLocale("en-US");
   assert.equal(secondLocale.ok, true);
 
-  dom.select("#desktop-form").fire("submit");
+  dom.select("#desktop-manual-apply").fire("click");
   await tick();
   await tick();
   const lastSettingsPost = posted.filter(p => p.path === "/api/desktop/settings").at(-1);
@@ -258,24 +263,27 @@ test("taskView and nodeSettings relocalize losslessly without dropping drafts or
   assert.equal(detailBox.scrollTop, 148);
 
   // nodeSettings: opening a fresh node (name_default=true) in en-US displays "My Node"
-  // and saving without editing the name field sends name="我的节点" & name_edited=false.
+  // and saving legacy network settings without editing the name field sends name="我的节点" & name_edited=false.
   let savedPayload = null;
-  const settingsForm = dom.select("#settings-form");
+  const nameInput = dom.select("#settings-name");
+  const legacyForm = dom.select("#legacy-network-form");
+  const endpointInput = dom.select("#legacy-endpoint");
   const ns = nodeSettings({
     api: async path => {
       if (path === "/api/settings") {
         return {
           has_key: true,
+          revision: "rev-1",
           home: "C:/AsterhandData",
-          providers: [{id: "deepseek", label: "DeepSeek", models: ["deepseek-chat"]}],
-          runtimes: [{id: "openclaw", label: "OpenClaw", implemented: true, providers: ["deepseek"]}],
+          providers: [{id: "deepseek", name: "DeepSeek", models: ["deepseek/deepseek-flash"]}],
+          runtimes: [{id: "openclaw", name: "OpenClaw", implemented: true, providers: ["deepseek"]}],
           config: {
             node_id: "node-1",
             name: "我的节点",
             name_default: true,
             endpoint: "",
             peer_listen: "127.0.0.1:17433",
-            llm: {provider: "deepseek", model: "deepseek-chat", credential_ref: "default"},
+            llm: {provider: "deepseek", model: "deepseek/deepseek-flash", credential_ref: "default"},
             agent_runtime: "openclaw",
             projects: [{id: "workspace", name: "授权目录", name_custom: false, root: "C:/Work"}],
           },
@@ -287,26 +295,28 @@ test("taskView and nodeSettings relocalize losslessly without dropping drafts or
     },
     post: async (_path, body) => {
       savedPayload = body;
-      return {ready: true, chat_available: true, restart_required: false};
+      return {ready: true, revision: "rev-2", restart_required: false};
     },
     session: () => ({active: true}),
     desktop: {open: async () => {}},
     guarded: fn => fn(),
-    notice: () => {},
+    confirm: () => true,
     refreshPeers: async () => {},
     listen: (el, name, fn) => el.addEventListener(name, fn),
   });
 
   await ns.open();
-  assert.equal(settingsForm.elements.name.value, "My Node");
+  assert.equal(nameInput.value, "My Node");
   setLocale("zh-CN");
   ns.relocalize();
-  assert.equal(settingsForm.elements.name.value, "我的节点");
+  assert.equal(nameInput.value, "我的节点");
   setLocale("en-US");
   ns.relocalize();
-  assert.equal(settingsForm.elements.name.value, "My Node");
+  assert.equal(nameInput.value, "My Node");
 
-  settingsForm.fire("submit");
+  endpointInput.value = "https://100.64.0.1:17433";
+  legacyForm.fire("input");
+  legacyForm.fire("submit");
   await tick();
   await tick();
   assert.equal(savedPayload.name, "我的节点");

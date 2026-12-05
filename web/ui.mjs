@@ -23,7 +23,7 @@ export function restoreTheme() {
   try { applyTheme(localStorage.getItem(themeKey)); } catch { /* storage unavailable */ }
 }
 
-// Settings panes are CSS-switched; every field stays in its original form.
+// Settings panes are CSS-switched; each section manages its own apply semantics.
 export function settingsTabs(root, listen) {
   const tabs = [...document.querySelectorAll("[data-tab-target]")];
   const select = name => {
@@ -32,7 +32,7 @@ export function settingsTabs(root, listen) {
   };
   for (const tab of tabs) listen(tab, "click", () => select(tab.dataset.tabTarget));
   // A hidden invalid control cannot receive focus, so reveal its pane first.
-  listen($("#settings-form"), "invalid", event => {
+  listen(root, "invalid", event => {
     const pane = event.target.closest?.("[data-pane]");
     if (pane) select(pane.dataset.pane);
     const disclosure = event.target.closest?.("details");

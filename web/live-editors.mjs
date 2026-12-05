@@ -99,10 +99,19 @@ export function liveEditors() {
   };
 }
 
+export function newOperationID() {
+  return `${Date.now()}_${crypto.randomUUID().replaceAll("-", "")}`;
+}
+
 // Forward only the ordinary fields the editor would commit. The durable child
 // operation lets the node confirm a save even when the window closes mid-reply.
 export async function editorOperation(post, operation, id, args) {
   const response = await post('/api/automation/human-call', {operation,operation_id:id,arguments:args});
-  if (response.error) throw Object.assign(new Error(response.error.message), {code:response.error.code});
+  if (response.error) throw Object.assign(new Error(response.error.message), {
+    code: response.error.code,
+    messageKey: response.error.message_key || "",
+    messageArgs: response.error.args || null,
+    rawMessage: response.error.message || "",
+  });
   return response.data;
 }

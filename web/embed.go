@@ -12,4 +12,7 @@ import "embed"
 //go:embed workers-timeline.mjs
 //go:embed workers-interactions.mjs
 //go:embed workers.css
+//go:embed credential-settings.mjs
+//go:embed legacy-network-settings.mjs
+//go:embed settings-feedback.mjs
 var Files embed.FS

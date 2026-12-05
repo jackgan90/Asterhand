@@ -59,9 +59,21 @@ func canonicalPath(path string) (string, error) {
 }
 
 func launchMutexName(home string) (string, error) {
+	return namedPathMutexName(`Local\AsterhandLaunch-`, home)
+}
+
+func startupMutexName(startupDir string) (string, error) {
+	resolved := filepath.Clean(startupDir)
+	if canonical, err := canonicalPath(resolved); err == nil && canonical != "" {
+		resolved = canonical
+	}
+	return namedPathMutexName(`Local\AsterhandStartup-`, resolved)
+}
+
+func namedPathMutexName(prefix, path string) (string, error) {
 	// This byte protocol is shared with install.ps1. Language-runtime Unicode
 	// casing differs, so both sides use the same Windows filesystem mapping.
-	source, err := windows.UTF16FromString(filepath.Clean(home))
+	source, err := windows.UTF16FromString(filepath.Clean(path))
 	if err != nil {
 		return "", err
 	}
@@ -80,7 +92,7 @@ func launchMutexName(home string) (string, error) {
 		return "", i18n.Wrap("err.launch.normalize_lock_failed", nil, callErr)
 	}
 	key := windows.UTF16ToString(mapped[:count])
-	return fmt.Sprintf(`Local\AsterhandLaunch-%x`, sha256.Sum256([]byte(key))), nil
+	return fmt.Sprintf(`%s%x`, prefix, sha256.Sum256([]byte(key))), nil
 }
 
 func acquireLaunchLock(ctx context.Context, home string) (func(), error) {
@@ -88,6 +100,18 @@ func acquireLaunchLock(ctx context.Context, home string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	return acquireNamedMutex(ctx, name)
+}
+
+func acquireStartupLock(ctx context.Context, startupDir string) (func(), error) {
+	name, err := startupMutexName(startupDir)
+	if err != nil {
+		return nil, err
+	}
+	return acquireNamedMutex(ctx, name)
+}
+
+func acquireNamedMutex(ctx context.Context, name string) (func(), error) {
 	// Windows mutex ownership belongs to the OS thread, not the goroutine.
 	runtime.LockOSThread()
 	p, err := windows.UTF16PtrFromString(name)

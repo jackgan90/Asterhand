@@ -107,7 +107,7 @@ Web 批量删除是公共 `commands.delete` 的有界组合：同源适配 `POST
 
 `desktop.retry` 属于日常编辑能力，复用快捷输入控制器的显式 Retry，重置自动恢复次数限制并按已保存配置准备宿主、注册原热键，不写配置或恢复默认值。与设置修改、自动恢复和退出共用控制器串行规则；已有健康宿主和热键可直接复用，不强制重建。存在交互桌面但功能关闭时保持关闭，无交互桌面、配置损坏、旧资源清理失败、热键冲突或节点退出中则返回相应失败及实际状态，不另起第二个宿主。它是显式恢复操作，不由状态读取触发；沿用公共写操作身份和收据，重复查询原请求不额外恢复。
 
-`settings.get` 同时返回 `desktop_shortcut`（`ShortcutStatus`：包含 `supported`、`available`、`enabled`、`conflict` 与状态提示）；可批处理写操作 `settings.desktop_shortcut`（输入 `{enabled}`）复用 `internal/launch.ShortcutManager`，按当前用户桌面快捷方式实际归属创建、更新或移除 `Asterhand.lnk`，保留未安装态与外部冲突保护，不改写 `desktop-settings.json` 修订或 `installation.json`。执行前写入 `operations.State` 预期开关意图，进程在提交后、收据完成前中断时，由 `operations.get` 核对磁盘快捷方式实际归属是否与已记录意图一致再完成收据。
+`settings_get` 同时返回 `desktop_shortcut`（`ShortcutStatus`：包含 `supported`、`available`、`enabled`、`conflict` 与状态提示）及 `auto_start`（`AutoStartStatus`：包含 `supported`、`available`、`enabled`、`conflict`、`disabled_by_os`、`mechanism` 与状态提示）；可批处理写操作 `settings_desktop_shortcut`（输入 `{enabled}`）复用 `internal/launch.ShortcutManager`，`settings_auto_start`（输入 `{enabled}`）复用 `internal/launch.AutoStartManager`，分别按当前用户桌面快捷方式或登录启动项实际归属与系统启动项启用状态创建、更新、恢复或移除 `Asterhand.lnk`，保留未安装态与外部冲突保护，不改写 `desktop-settings.json` 修订或 `installation.json`。执行前写入 `operations.State` 预期开关意图，进程在提交后、收据完成前中断时，由 `operations.get` 核对磁盘快捷方式实际归属（`settings_auto_start` 还须核对 `!disabled_by_os`）是否与已记录意图一致再完成收据。
 
 ## 批处理、分页与公平性
 

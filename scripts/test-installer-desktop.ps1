@@ -12,8 +12,10 @@ $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install.ps1'), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw 'Installer syntax is invalid.' }
 $functionNames = @('Initialize-InstallNative','Get-InstallShortcut','Test-OwnedShortcut','Select-DesktopShortcut','Set-InstallShortcut',
-    'Update-InstallShortcuts','Get-LaunchMutexName','Assert-NoPendingLaunch','Enter-InstallActivation','Exit-InstallActivation',
-    'Publish-InstallFile','Write-InstallRecord','Assert-SeparateDirectories')
+    'Get-StartupApprovalSnapshot','Restore-StartupApprovalOverride','Open-StartupApprovalWriteKey','Test-StartupApprovalClearable',
+    'Clear-StartupApprovalOverride','Enter-InstallStartupLock','Exit-InstallStartupLock','Assert-InstallShortcutsReady',
+    'Update-InstallShortcuts','Get-LaunchMutexName','Get-StartupMutexName','Assert-NoPendingLaunch','Enter-InstallActivation',
+    'Exit-InstallActivation','Publish-InstallFile','Write-InstallRecord','Assert-SeparateDirectories')
 foreach ($name in $functionNames) {
     $definitions = @($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true))
     if ($definitions.Count -ne 1) { throw "Missing installer function: $name" }
@@ -33,9 +35,17 @@ $desktopLink = Join-Path $desktop 'Asterhand.lnk'
 $startupLink = Join-Path $startup 'Asterhand.lnk'
 $script:interactive = $false
 $script:answer = ''
+$script:clearedApproval = New-Object 'System.Collections.Generic.List[string]'
+$script:failApprovalPrecheck = $false
+$script:failApprovalClear = $false
 function Get-InstallFolder([string]$Kind) { if ($Kind -eq 'Desktop') { return $desktop }; return $startup }
 function Test-InstallerInteractive { return $script:interactive }
 function Read-Host($Prompt) { return $script:answer }
+function Test-StartupApprovalClearable([string]$Name) { if ($script:failApprovalPrecheck) { throw "Simulated registry write check failure for $Name" } }
+function Clear-StartupApprovalOverride([string]$Name) {
+    if ($script:failApprovalClear) { throw "Simulated registry clear failure for $Name" }
+    $script:clearedApproval.Add($Name)
+}
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
     try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
@@ -83,6 +93,9 @@ try {
     Update-InstallShortcuts $program $true $true $false
     $link = Get-InstallShortcut $startupLink
     Assert ($link.TargetPath -eq $launcher -and $link.Arguments -eq '--no-browser') 'Upgrade did not migrate owned login startup.'
+    Assert ($script:clearedApproval.Count -eq 0) 'Ordinary upgrade must not clear Windows StartupApproved overrides.'
+    Update-InstallShortcuts $program $false $true $true
+    Assert ($script:clearedApproval.Count -eq 1 -and $script:clearedApproval[0] -eq 'Asterhand.lnk') 'Explicit -LoginAtStartup must clear Asterhand.lnk startup approval override.'
     Update-InstallShortcuts $program $false $true $false
     Assert (-not (Test-Path -LiteralPath $desktopLink)) 'Skip did not remove owned desktop shortcut.'
     Assert (Test-Path -LiteralPath $startupLink) 'Desktop skip disabled independent login startup.'
@@ -98,6 +111,33 @@ try {
     Assert ((Get-FileHash -LiteralPath $desktopLink).Hash -eq $foreignDigest) 'Skip changed an unrelated shortcut.'
     Expect-Failure { Update-InstallShortcuts $program $true $true $false } 'another installation'
     Assert ((Get-FileHash -LiteralPath $desktopLink).Hash -eq $foreignDigest) 'Create overwrote an unrelated shortcut.'
+    $foreignStartup = Get-InstallShortcut $startupLink
+    $foreignStartup.TargetPath = Join-Path $foreignProgram 'AsterhandLauncher.exe'
+    $foreignStartup.Save()
+    $foreignStartupDigest = (Get-FileHash -LiteralPath $startupLink).Hash
+    $clearsBeforeConflict = $script:clearedApproval.Count
+    Expect-Failure { Update-InstallShortcuts $program $false $true $true } 'another installation'
+    Assert ((Get-FileHash -LiteralPath $startupLink).Hash -eq $foreignStartupDigest) 'Explicit -LoginAtStartup overwrote an unrelated startup shortcut.'
+    Assert ($script:clearedApproval.Count -eq $clearsBeforeConflict) 'Conflict must not clear StartupApproved override.'
+    Remove-Item -LiteralPath $startupLink,$desktopLink -Force
+
+    # Pre-activation check rejects unwritable registry cleanly; post-write failure rolls back newly created shortcuts.
+    $script:failApprovalPrecheck = $true
+    Expect-Failure { Assert-InstallShortcutsReady $program $false $true } 'Simulated registry write check failure'
+    Assert (-not (Test-Path -LiteralPath $startupLink)) 'Precheck created startup shortcut.'
+    $script:failApprovalPrecheck = $false
+    Assert-InstallShortcutsReady $program $false $true
+    $script:failApprovalClear = $true
+    Expect-Failure { Update-InstallShortcuts $program $true $true $true } 'Simulated registry clear failure'
+    Assert (-not (Test-Path -LiteralPath $startupLink)) 'Failed startup approval clear left orphan newly created shortcut.'
+    Assert (-not (Test-Path -LiteralPath $desktopLink)) 'Failed startup step left orphan newly created desktop shortcut.'
+    $script:failApprovalClear = $false
+
+    # Startup mutex handles case aliases, missing directories, and matches Local\AsterhandStartup- prefix.
+    $startupMissing = Join-Path $startup 'Nested\FutureStartup'
+    $sm1 = Get-StartupMutexName $startupMissing
+    $sm2 = Get-StartupMutexName ($startupMissing.ToUpperInvariant() + '\')
+    Assert ($sm1 -eq $sm2 -and $sm1.StartsWith('Local\AsterhandStartup-')) "Unexpected startup mutex names: $sm1 vs $sm2"
     $checks.Add('foreign-shortcuts-preserved-and-conflicts-rejected')
 
     $guard = Enter-InstallActivation @($data, ($data.ToUpperInvariant()+'\'))

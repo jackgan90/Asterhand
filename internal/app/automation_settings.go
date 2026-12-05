@@ -50,12 +50,13 @@ func desktopError(err error) error {
 
 func (a *App) registerAutomationSettings(r *automation.Registry) {
 	nodeAccess := func(p automation.Principal, v automation.Empty) error { return p.Require("node", r.Node) }
-	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read ordinary node, desktop input, and desktop icon settings; no credentials or trust settings", Role: "read"}, nil, nodeAccess,
+	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read ordinary node, desktop input, desktop icon, and login auto-start settings; no credentials or trust settings", Role: "read"}, nil, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			return automation.Outcome{Data: map[string]any{
 				"node":             nodeSettingsView(a.Config.Get()),
 				"desktop":          desktopView(a.Input.Status()),
 				"desktop_shortcut": a.shortcutStatus().Localize(i18n.Effective()),
+				"auto_start":       a.autoStartStatus().Localize(i18n.Effective()),
 				"notifications":    a.notificationStatus(),
 			}}, nil
 		})
@@ -63,6 +64,10 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 	automation.Register(r, automation.Definition{Name: "settings_desktop_shortcut", Description: "Create or remove this installed node's desktop shortcut icon on the current user's desktop", Role: "edit", Write: true, Batch: true}, func(v automation.DesktopShortcut) string { return r.Node }, func(p automation.Principal, v automation.DesktopShortcut) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.DesktopShortcut) (automation.Outcome, error) {
 			return a.automationDesktopShortcut(ctx, r, call, v)
+		})
+	automation.Register(r, automation.Definition{Name: "settings_auto_start", Description: "Enable or disable automatic startup at user sign-in for this installed node", Role: "edit", Write: true, Batch: true}, func(v automation.AutoStart) string { return r.Node }, func(p automation.Principal, v automation.AutoStart) error { return p.Require("node", r.Node) },
+		func(ctx context.Context, call automation.Call, v automation.AutoStart) (automation.Outcome, error) {
+			return a.automationAutoStart(ctx, r, call, v)
 		})
 	automation.Register(r, automation.Definition{Name: "settings_check_hotkey", Description: "Check a normalized hotkey using the existing registration controller", Role: "edit", Write: true}, func(v automation.HotkeyCheck) string { return r.Node }, func(p automation.Principal, v automation.HotkeyCheck) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.HotkeyCheck) (automation.Outcome, error) {
@@ -238,6 +243,89 @@ func shortcutAutomationError(err error) error {
 	var se *launch.ShortcutError
 	if errors.As(err, &se) && se.Code != "" {
 		e.Code = se.Code
+	}
+	return e
+}
+
+func (a *App) automationAutoStart(ctx context.Context, r *automation.Registry, call automation.Call, v automation.AutoStart) (automation.Outcome, error) {
+	if a.Stopping() || a.AutoStart == nil {
+		return automation.Outcome{}, autoStartAutomationError(launch.NewAutoStartError(503, "startup_unavailable", "err.app.node_stopping", nil))
+	}
+	if err := call.Check(); err != nil {
+		return automation.Outcome{}, err
+	}
+	data := map[string]any{"enabled": v.Enabled, "phase": "started"}
+	state := operations.State{
+		Identity: call.Identity,
+		Instance: r.Instance,
+		Updated:  r.Now().UnixMilli(),
+		Data:     compactResult(data),
+	}
+	if err := a.Store.SaveAutomationState(state); err != nil {
+		return automation.Outcome{}, err
+	}
+	authorize := func() error {
+		if err := call.Check(); err != nil {
+			return err
+		}
+		if a.Stopping() {
+			return launch.NewAutoStartError(503, "startup_unavailable", "err.app.node_stopping", nil)
+		}
+		return nil
+	}
+	st, err := a.AutoStart.Set(ctx, launch.AutoStartChange{Operation: call.Identity.NativeID(), Enabled: v.Enabled, Authorize: authorize})
+	unknown := false
+	switch {
+	case err == nil:
+		data["phase"] = "applied"
+		state.Complete = true
+	case isDefinitiveAutoStartRejection(err):
+		data["phase"] = "rejected"
+		if pub, ok := autoStartAutomationError(err).(*automation.Error); ok && pub != nil && pub.Code != "" {
+			data["code"] = pub.Code
+		}
+		state.Complete = true
+	default:
+		data["phase"] = "partial"
+		unknown = true
+	}
+	state.Updated = r.Now().UnixMilli()
+	state.Data = compactResult(data)
+	_ = a.Store.SaveAutomationState(state)
+	st = st.Localize(i18n.Effective())
+	return automation.Outcome{
+		Data:     st,
+		Summary:  map[string]bool{"enabled": st.Enabled, "conflict": st.Conflict, "disabled_by_os": st.DisabledByOS},
+		Accepted: err == nil,
+		Unknown:  unknown,
+	}, autoStartAutomationError(err)
+}
+
+func isDefinitiveAutoStartRejection(err error) bool {
+	var autoErr *automation.Error
+	if errors.As(err, &autoErr) {
+		return true
+	}
+	var ae *launch.AutoStartError
+	if !errors.As(err, &ae) || ae.Partial {
+		return false
+	}
+	switch ae.Code {
+	case "unsupported", "not_installed", "conflict", "invalid_parameters", "startup_unavailable", "busy", "io_error":
+		return true
+	default:
+		return false
+	}
+}
+
+func autoStartAutomationError(err error) error {
+	if err == nil {
+		return nil
+	}
+	e := automation.PublicError(err)
+	var ae *launch.AutoStartError
+	if errors.As(err, &ae) && ae.Code != "" {
+		e.Code = ae.Code
 	}
 	return e
 }

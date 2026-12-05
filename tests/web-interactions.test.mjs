@@ -208,14 +208,16 @@ test("immediate preferences and tool permission do not mark node settings unsave
   const theme = Object.assign(ui.document.createElement("input"), {name:"ui-theme", value:"frost"});
   const locale = Object.assign(ui.document.createElement("select"), {id:"settings-locale"});
   const shortcut = Object.assign(ui.document.createElement("input"), {id:"desktop-shortcut", type:"checkbox", checked:true});
+  const autostart = Object.assign(ui.document.createElement("input"), {id:"desktop-autostart", type:"checkbox", checked:true});
   const tools = Object.assign(ui.document.createElement("input"), {id:"assistant-tools-enabled", type:"checkbox", checked:true});
   dirty.hidden = true;
-  for (const type of ["input", "change"]) { for(const control of [theme,locale,shortcut,tools])bubble(type,control); }
-  assert.equal(dirty.hidden, true, "choosing a theme, language, or desktop shortcut alone is not an unsaved node setting");
+  for (const type of ["input", "change"]) { for(const control of [theme,locale,shortcut,autostart,tools])bubble(type,control); }
+  assert.equal(dirty.hidden, true, "choosing a theme, language, desktop shortcut, or auto-start alone is not an unsaved node setting");
   bubble("input", form.elements.name);
   assert.equal(dirty.hidden, false);
   bubble("change", theme);
   bubble("change", shortcut);
+  bubble("change", autostart);
   bubble("change", tools);
   assert.equal(dirty.hidden, false, "a later immediate toggle keeps the real unsaved edit visible");
 });

@@ -45,6 +45,7 @@ type App struct {
 	Engine          *tasks.Engine
 	Input           *quickinput.Controller
 	Shortcut        *launch.ShortcutManager
+	AutoStart       *launch.AutoStartManager
 	Chat            *conversation.Service
 	Commands        *localcommands.Registry
 	CommandLogs     quickinput.LogWindowHost
@@ -126,6 +127,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.loginToken = string(b)
 	a.Input = quickinput.New(c.Home)
 	a.Shortcut = launch.NewShortcutManager(c.Home)
+	a.AutoStart = launch.NewAutoStartManager(c.Home)
 	a.Commands = localcommands.Open(c.Home)
 	runs := localcommands.NewRunManager(c.Home, localcommands.NewPlatformBackend(), nil)
 	if err = a.Commands.ConfigureRuns(runs); err != nil {
@@ -266,6 +268,13 @@ func (a *App) shortcutStatus() launch.ShortcutStatus {
 		return launch.ShortcutStatus{}
 	}
 	return a.Shortcut.Status()
+}
+
+func (a *App) autoStartStatus() launch.AutoStartStatus {
+	if a == nil || a.AutoStart == nil {
+		return launch.AutoStartStatus{Mechanism: "unsupported"}
+	}
+	return a.AutoStart.Status()
 }
 
 func (a *App) notifyRefresh() {

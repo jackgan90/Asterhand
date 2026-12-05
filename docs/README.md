@@ -2,6 +2,8 @@
 
 [可选跨节点联网与非阻塞 Tailscale 计划](development/features/optional-peer-networking/plan.md)：将 Tailscale 与跨节点监听（`PeerListen`）改为可选、非阻塞能力，新节点默认纯本地运行且免装 Tailscale，已配置监听失败时降级提示并后台退避重绑，架构决策见 [ADR-NODE-004](node/adr/004-optional-tailscale-and-peer-networking.md)。
 
+[运行期开机自动启动与跨平台拓展接口计划](development/features/runtime-login-autostart/plan.md)：Windows 正式安装节点在 Web「设置 → 通用」与 CLI/MCP（`settings_get.auto_start` / `settings_auto_start`）提供开机自启动开关及 Windows `StartupApproved` 系统禁用识别/恢复，并在 `internal/launch` 预留跨平台 `AutoStartBackend` 接口；决策见 [ADR-011](installation/adr/011-runtime-login-autostart.md)。
+
 [Antigravity 编程协作者](development/features/antigravity-worker/plan.md)支持通过本机官方 `agy` 原生 ACP 接收委派任务、共享首轮上下文、续聊、原生审批/提问/同轮插话并查询实时模型目录。架构决策与边界见[执行器 ADR-010](executors/adr/010-antigravity-worker.md)。
 
 [协作 Harness 原生实时模型列表查询计划](development/features/harness-model-catalog/plan.md)：`harnesses.Capabilities` 新增 `supports_model_catalog`（`codex` / `claude-code` / `antigravity` 为 `true`，`deepseek-harness` 为 `false`），新增 `collab` 只读公共操作 `harnesses_models` 在隔离空目录执行零提示词探测（`AdmitResume` + `WithWorkerPolicyAdmit` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存与 44 KiB/48 KiB 响应裁剪），且不硬拦截 `workers_create`/`workers_send` 透传。

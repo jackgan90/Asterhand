@@ -149,12 +149,12 @@ func readShellLink(path string) (target, args string, err error) {
 	return target, args, err
 }
 
-func writeShellLink(path, installRoot, launcherPath string) error {
+func writeShellLink(path, installRoot, launcherPath, arguments string) error {
 	return withShellLinkCOM(func(link, persist *comObj) error {
 		if err := link.setWide(20, launcherPath); err != nil {
 			return err
 		}
-		if err := link.setWide(11, ""); err != nil {
+		if err := link.setWide(11, arguments); err != nil {
 			return err
 		}
 		if err := link.setWide(9, installRoot); err != nil {

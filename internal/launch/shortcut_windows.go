@@ -147,7 +147,7 @@ func (m *ShortcutManager) applyPlatformLocked(ctx context.Context, enabled bool)
 		if mkErr := os.MkdirAll(desktopDir, 0755); mkErr != nil {
 			return m.inspectLocked(), NewShortcutError(503, "io_error", "err.launch.shortcut_update_failed", map[string]string{"err": mkErr.Error()})
 		}
-		if writeErr := writeShellLink(shortcutPath, installRoot, launcherPath); writeErr != nil {
+		if writeErr := writeShellLink(shortcutPath, installRoot, launcherPath, ""); writeErr != nil {
 			return m.inspectLocked(), NewShortcutError(503, "io_error", "err.launch.shortcut_update_failed", map[string]string{"err": writeErr.Error()})
 		}
 		notifyShellPath(shcneCreate|shcneUpdateItem, shortcutPath)

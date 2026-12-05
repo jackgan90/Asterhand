@@ -59,6 +59,8 @@ INST-31：本地安装长步骤提供持续可见的阶段、耗时、缓存原�
 
 INST-32：正式安装的 Windows 节点支持在运行期查询、创建或移除当前用户桌面快捷方式，以实际快捷方式归属为唯一事实源；同名外部文件拒绝覆盖和删除，未安装运行态明确不可用，后续升级自动保留运行期变更结果。详见[运行期桌面图标计划](../development/features/runtime-desktop-shortcut/plan.md)。
 
+INST-35：正式安装的 Windows 节点支持在运行期查询、开启或关闭当前用户登录后自动启动（启动 `AsterhandLauncher.exe --no-browser`，不自动打开浏览器），以当前用户 Startup 目录归属快捷方式与系统启用覆盖（`StartupApproved\StartupFolder`）实际状态为唯一事实源（不向 `desktop-settings.json` 缓存开关并在冲突或被系统禁用时明确反馈、支持一键恢复）；同名外部文件拒绝覆盖与删除，未安装运行态明确不可用。`install.ps1` 保持新装默认关闭且不增加交互询问，升级默认保留已有启动项及系统禁用覆盖，仅在显式传入 `-LoginAtStartup` 并写出归属快捷方式后清理禁用覆盖。跨平台采用 `AutoStartBackend` 平台抽象接口，非 Windows 节点当前返回不支持并预留 macOS / Linux 拓展实现；详见[运行期开机自动启动计划](../development/features/runtime-login-autostart/plan.md)与 [ADR-011](adr/011-runtime-login-autostart.md)。
+
 必须通过 [V01 干净环境安装](../testing/acceptance.md)；在开发机直接运行不替代安装验收。
 
 提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、可选 Tailscale（`-InstallTailscale`）与 doctor/repair。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。

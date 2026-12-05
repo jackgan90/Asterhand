@@ -18,6 +18,7 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 		return receipt, nil
 	}
 	var summary any
+	var completedState *operations.State
 	switch receipt.Name {
 	case "drafts_commit":
 		return a.reconcileEditorCommit(receipt)
@@ -108,6 +109,44 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 		if st.Supported && st.Available && !st.Conflict && st.Enabled == desired.Enabled {
 			summary = map[string]bool{"enabled": st.Enabled, "conflict": false}
 		}
+	case "settings_auto_start":
+		state, err := a.Store.AutomationState(receipt.Identity)
+		if errors.Is(err, store.ErrNotFound) {
+			return receipt, nil
+		}
+		if err != nil {
+			return receipt, err
+		}
+		var desired struct {
+			Enabled bool   `json:"enabled"`
+			Phase   string `json:"phase"`
+			Code    string `json:"code"`
+		}
+		if err = json.Unmarshal(state.Data, &desired); err != nil {
+			return receipt, nil
+		}
+		if desired.Phase == "rejected" {
+			code := desired.Code
+			if code == "" {
+				code = "rejected"
+			}
+			receipt.State, receipt.Accepted, receipt.Code = "rejected", false, code
+			if fErr := a.Store.Finish(receipt, time.Now()); fErr != nil {
+				if errors.Is(fErr, operations.ErrConflict) {
+					return a.Store.Lookup(receipt.Actor, receipt.Node, receipt.ID)
+				}
+				return receipt, fErr
+			}
+			return receipt, nil
+		}
+		if receipt.State == "prepared" && desired.Phase != "applied" && desired.Phase != "partial" && state.Instance == a.Automation.Registry.Instance {
+			return receipt, nil
+		}
+		st := a.autoStartStatus()
+		if st.Supported && st.Available && !st.Conflict && !st.DisabledByOS && st.Enabled == desired.Enabled {
+			summary = map[string]bool{"enabled": st.Enabled, "conflict": false, "disabled_by_os": false}
+			completedState = &state
+		}
 	}
 	if summary == nil {
 		return receipt, nil
@@ -115,9 +154,20 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 	receipt.State, receipt.Accepted, receipt.Result = "completed", true, compactResult(summary)
 	if err := a.Store.Finish(receipt, time.Now()); err != nil {
 		if errors.Is(err, operations.ErrConflict) {
-			return a.Store.Lookup(receipt.Actor, receipt.Node, receipt.ID)
+			latest, lErr := a.Store.Lookup(receipt.Actor, receipt.Node, receipt.ID)
+			if lErr == nil && latest.Terminal() && completedState != nil {
+				completedState.Complete = true
+				completedState.Updated = time.Now().UnixMilli()
+				_ = a.Store.SaveAutomationState(*completedState)
+			}
+			return latest, lErr
 		}
 		return receipt, err
+	}
+	if completedState != nil {
+		completedState.Complete = true
+		completedState.Updated = time.Now().UnixMilli()
+		_ = a.Store.SaveAutomationState(*completedState)
 	}
 	return receipt, nil
 }

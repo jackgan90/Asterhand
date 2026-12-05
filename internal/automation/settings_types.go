@@ -24,3 +24,6 @@ type HotkeyCheck struct {
 type DesktopShortcut struct {
 	Enabled bool `json:"enabled" description:"Show (true) or remove (false) this node's desktop icon"`
 }
+type AutoStart struct {
+	Enabled bool `json:"enabled" description:"Enable (true) or disable (false) automatic startup when signing in to this user account"`
+}

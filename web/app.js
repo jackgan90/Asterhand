@@ -6,6 +6,7 @@ import {localeController} from "./locale-controller.mjs";
 import {$, localizeError, noticeView, applyTheme, restoreTheme, settingsTabs, trapDialogWheel} from "./ui.mjs";
 import {desktopSettings} from "./desktop-settings.mjs";
 import {desktopShortcut} from "./desktop-shortcut.mjs";
+import {desktopAutoStart} from "./desktop-autostart.mjs";
 import {displayNodeName, nodeController} from "./node-controller.mjs";
 import {nodeSettings} from "./node-settings.mjs";
 import {taskController} from "./task-controller.mjs";
@@ -35,13 +36,14 @@ export function mountApp() {
   const editors = liveEditors();
   const desktop = desktopSettings(client.api, client.post, {listen, session, editors});
   const shortcut = desktopShortcut(client.api, client.post, {listen, session});
+  const autostart = desktopAutoStart(client.api, client.post, {listen, session});
   const commands = localCommands({...client, listen, session, guarded, actions, editors});
   const tools = toolSettings({...client,listen,session});
   const harnesses = harnessesSettings({...client, listen, session, notice});
   const workers = workersPanel({...client, listen, session, notice});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
   const nodes = nodeController({...client, session, guarded, notice, actions, listen, isSubmitting:() => tasks?.submitting() || false});
-  const settings = nodeSettings({...client, session, desktop, shortcut, tools, harnesses, guarded, notice, listen, editors, refreshPeers:nodes.refresh});
+  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, editors, refreshPeers:nodes.refresh});
   const view = taskView({guarded, editors, submissionChanged:nodes.updateSubmission, callbacks:{
     answer:(...args) => tasks.answer(...args), cancel:(...args) => tasks.cancel(...args),
     resolve:job => tasks.resolve(job), detail:(...args) => tasks.detail(...args), refresh:() => tasks.refresh(),
@@ -82,6 +84,7 @@ export function mountApp() {
     view.relocalize();
     desktop.relocalize();
     shortcut.relocalize();
+    autostart.relocalize();
     settings.relocalize();
     commands.relocalize();
     tools.relocalize();
@@ -153,7 +156,7 @@ export function mountApp() {
     },
     refreshWorkers:async () => { await workers.refreshIfOpen(); },
     connection,
-    stopped:() => { editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); commands.stop(); tools.stop(); workers.stop(); notices.stop(); },
+    stopped:() => { editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); workers.stop(); notices.stop(); },
     failed:error => {
       if (error?.messageKey === "err.http.login_link_required") return;
       notice(localizeError(error));

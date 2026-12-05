@@ -10,7 +10,7 @@ const probeKeys = {
   stale: "web.settings.probe.stale",
 };
 
-export function nodeSettings({api, post, session, desktop, shortcut, tools, harnesses, guarded, notice, refreshPeers, listen, editors}) {
+export function nodeSettings({api, post, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, refreshPeers, listen, editors}) {
   let probeTimer, probeGeneration = 0, openGeneration = 0;
   let loadedData = null, lastProbe = null, lastNetwork = null, statusState = null;
   let nameDirty = false, renderedDefaultName = "";
@@ -45,7 +45,7 @@ export function nodeSettings({api, post, session, desktop, shortcut, tools, harn
   // inside this form's DOM but are not submitted with the node settings.
   const edited = event => {
     const id = event.target?.id;
-    const immediate = id === "settings-locale" || id === "desktop-shortcut" || id === "assistant-tools-enabled" || event.target?.name === "ui-theme" || event.target?.name === "assistant-execution-mode";
+    const immediate = id === "settings-locale" || id === "desktop-shortcut" || id === "desktop-autostart" || id === "assistant-tools-enabled" || event.target?.name === "ui-theme" || event.target?.name === "assistant-execution-mode";
     if (!immediate && !["model", "name"].includes(event.target?.name)) otherDirty = true;
     if (!immediate) markDirty(true);
   };
@@ -114,6 +114,7 @@ export function nodeSettings({api, post, session, desktop, shortcut, tools, harn
     const scope = session(), generation = ++openGeneration;
     void desktop.open();
     void shortcut?.open?.();
+    void autostart?.open?.();
     void tools?.open?.();
     void harnesses?.open?.();
     const data = await api("/api/settings"),

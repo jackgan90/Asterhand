@@ -92,11 +92,13 @@
     },
     {
       "id": "settings",
-      "ui": "普通设置、桌面图标开关、现有模型选择、热键检查和桌面恢复",
+      "ui": "普通设置、桌面图标与开机自动启动开关、现有模型选择、热键检查和桌面恢复",
       "tests": [
         "internal/app/desktop_shortcut_test.go",
+        "internal/app/desktop_autostart_test.go",
         "tests/desktop-settings.test.mjs",
         "tests/desktop-shortcut.test.mjs",
+        "tests/desktop-autostart.test.mjs",
         "tests/web-interactions.test.mjs"
       ],
       "operations": [
@@ -104,6 +106,7 @@
         "desktop_retry",
         "models_list",
         "models_select",
+        "settings_auto_start",
         "settings_check_hotkey",
         "settings_desktop_shortcut",
         "settings_get",
@@ -237,6 +240,7 @@
     "/api/desktop/retry": "settings",
     "/api/desktop/settings": "settings",
     "/api/desktop/shortcut": "settings",
+    "/api/desktop/autostart": "settings",
     "/api/info": "node",
     "/api/invite": "human",
     "/api/jobs": "tasks",

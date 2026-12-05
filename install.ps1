@@ -317,8 +317,20 @@ namespace Asterhand {
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
         static extern bool QueryFullProcessImageName(SafeFileHandle handle, uint flags, StringBuilder path, ref uint size);
         public static string CanonicalDirectory(string path) {
-            using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
-                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            string full = System.IO.Path.GetFullPath(path);
+            if (full.Length > 3) full = full.TrimEnd('\\');
+            using (var handle = CreateFile(full, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                if (handle.IsInvalid) {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == 2 || err == 3) {
+                        string parent = System.IO.Path.GetDirectoryName(full);
+                        string name = System.IO.Path.GetFileName(full);
+                        if (!String.IsNullOrEmpty(parent) && !String.IsNullOrEmpty(name)) {
+                            return System.IO.Path.Combine(CanonicalDirectory(parent), name);
+                        }
+                    }
+                    throw new Win32Exception(err);
+                }
                 var value = new StringBuilder(32768);
                 uint count = GetFinalPathNameByHandle(handle, value, (uint)value.Capacity, 0);
                 if (count == 0 || count >= value.Capacity) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -429,20 +441,81 @@ function Set-InstallShortcut([string]$Path, [string]$Program, [bool]$Startup, [b
     $shortcut.Save()
 }
 
+function Get-StartupApprovalSnapshot([string]$Name) {
+    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+    $ro = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $false)
+    if ($null -eq $ro) { return $null }
+    try { return $ro.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $ro.Dispose() }
+}
+function Restore-StartupApprovalOverride([string]$Name, $PreviousValue) {
+    if ($null -eq $PreviousValue) { return }
+    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+    $rw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $true)
+    if ($null -eq $rw) { return }
+    try { $rw.SetValue($Name, $PreviousValue, [Microsoft.Win32.RegistryValueKind]::Binary) } finally { $rw.Dispose() }
+}
+function Open-StartupApprovalWriteKey([string]$Name) {
+    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+    $ro = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $false)
+    if ($null -eq $ro) { return $null }
+    try { if ($null -eq $ro.GetValue($Name)) { return $null } } finally { $ro.Dispose() }
+    $rw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $true)
+    if ($null -eq $rw) { throw "Cannot write Windows startup approval registry key: HKCU:\$subkey" }
+    return $rw
+}
+function Test-StartupApprovalClearable([string]$Name) { $k = Open-StartupApprovalWriteKey $Name; if ($null -ne $k) { $k.Dispose() } }
+function Clear-StartupApprovalOverride([string]$Name) {
+    $k = Open-StartupApprovalWriteKey $Name; if ($null -eq $k) { return }
+    try { $k.DeleteValue($Name, $false) } finally { $k.Dispose() }
+}
+function Enter-InstallStartupLock([string]$StartupDir) {
+    $mutex = New-Object Threading.Mutex($false, (Get-StartupMutexName $StartupDir))
+    $acquired = $false
+    try {
+        try { $acquired = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) { throw 'Another Asterhand startup update is in progress. Retry shortly.' }
+        return $mutex
+    } finally { if (-not $acquired) { $mutex.Dispose() } }
+}
+function Exit-InstallStartupLock($Mutex) { if ($null -ne $Mutex) { try { $Mutex.ReleaseMutex() } finally { $Mutex.Dispose() } } }
+function Assert-InstallShortcutsReady([string]$Program, [bool]$DesktopEnabled, [bool]$EnableStartup) {
+    $desktopPath = Join-Path (Get-InstallFolder 'Desktop') 'Asterhand.lnk'
+    if ($DesktopEnabled -and (Test-Path -LiteralPath $desktopPath) -and -not (Test-OwnedShortcut $desktopPath $Program)) {
+        throw "Asterhand will not overwrite a shortcut from another installation: $desktopPath"
+    }
+    $startupPath = Join-Path (Get-InstallFolder 'Startup') 'Asterhand.lnk'
+    $mutex = Enter-InstallStartupLock (Get-InstallFolder 'Startup')
+    try {
+        $ownedStartup = Test-OwnedShortcut $startupPath $Program
+        if (($EnableStartup -or $ownedStartup) -and (Test-Path -LiteralPath $startupPath) -and -not $ownedStartup) {
+            throw "Asterhand will not overwrite a shortcut from another installation: $startupPath"
+        }
+        if ($EnableStartup) { Test-StartupApprovalClearable 'Asterhand.lnk' }
+    } finally { Exit-InstallStartupLock $mutex }
+}
 function Update-InstallShortcuts([string]$Program, [bool]$DesktopEnabled, [bool]$HasLauncher, [bool]$EnableStartup) {
     $desktopPath = Join-Path (Get-InstallFolder 'Desktop') 'Asterhand.lnk'
-    $startupPath = Join-Path (Get-InstallFolder 'Startup') 'Asterhand.lnk'
-    $ownedStartup = Test-OwnedShortcut $startupPath $Program
-    foreach ($entry in @(@{path=$desktopPath;enabled=$DesktopEnabled}, @{path=$startupPath;enabled=($EnableStartup -or $ownedStartup)})) {
-        if ($entry.enabled -and (Test-Path -LiteralPath $entry.path) -and -not (Test-OwnedShortcut $entry.path $Program)) {
-            throw "Asterhand will not overwrite a shortcut from another installation: $($entry.path)"
+    $startupDir = Get-InstallFolder 'Startup'; $startupPath = Join-Path $startupDir 'Asterhand.lnk'; $startupApplied = $false
+    $mutex = Enter-InstallStartupLock $startupDir
+    try {
+        Assert-InstallShortcutsReady $Program $DesktopEnabled $EnableStartup
+        $ownedDesktop = Test-OwnedShortcut $desktopPath $Program; $ownedStartup = Test-OwnedShortcut $startupPath $Program
+        $startupApplied = ($EnableStartup -or $ownedStartup)
+        try {
+            if ($DesktopEnabled) { Set-InstallShortcut $desktopPath $Program $false $HasLauncher }
+            elseif ($ownedDesktop) { Remove-Item -LiteralPath $desktopPath -Force }
+            if ($startupApplied) {
+                Set-InstallShortcut $startupPath $Program $true $HasLauncher
+                if ($EnableStartup) { Clear-StartupApprovalOverride 'Asterhand.lnk' }
+            }
+        } catch {
+            if ($startupApplied -and -not $ownedStartup -and (Test-OwnedShortcut $startupPath $Program)) { Remove-Item -LiteralPath $startupPath -Force -ErrorAction SilentlyContinue }
+            if ($DesktopEnabled -and -not $ownedDesktop -and (Test-OwnedShortcut $desktopPath $Program)) { Remove-Item -LiteralPath $desktopPath -Force -ErrorAction SilentlyContinue }
+            throw
         }
-    }
-    if ($DesktopEnabled) { Set-InstallShortcut $desktopPath $Program $false $HasLauncher }
-    elseif (Test-OwnedShortcut $desktopPath $Program) { Remove-Item -LiteralPath $desktopPath -Force }
-    if ($EnableStartup -or $ownedStartup) { Set-InstallShortcut $startupPath $Program $true $HasLauncher }
+    } finally { Exit-InstallStartupLock $mutex }
     Write-Host ('Desktop icon: ' + $(if ($DesktopEnabled) { 'created/preserved' } else { 'skipped' }))
-    if ($EnableStartup -or $ownedStartup) { Write-Host 'Startup after this Windows user logs in is enabled; the browser will remain closed.' }
+    if ($startupApplied) { Write-Host 'Startup after this Windows user logs in is enabled; the browser will remain closed.' }
 }
 
 function Get-LaunchMutexName([string]$Data) {
@@ -452,6 +525,15 @@ function Get-LaunchMutexName([string]$Data) {
     try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)) }
     finally { $sha.Dispose() }
     return 'Local\AsterhandLaunch-' + ([BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant())
+}
+
+function Get-StartupMutexName([string]$StartupDir) {
+    Initialize-InstallNative
+    $canonical = [Asterhand.InstallNative]::LaunchLockKey($StartupDir)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)) }
+    finally { $sha.Dispose() }
+    return 'Local\AsterhandStartup-' + ([BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant())
 }
 
 function Assert-NoPendingLaunch([string]$Data) {
@@ -848,19 +930,33 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
     $hasCLI = Test-Path -LiteralPath (Join-Path $versionDir 'asterhand-cli.exe') -PathType Leaf
     $desktopPath = Join-Path (Get-InstallFolder 'Desktop') 'Asterhand.lnk'
     $desktopEnabled = Select-DesktopShortcut $DesktopShortcut $hasLauncher ($null -ne $previous) (Test-OwnedShortcut $desktopPath $InstallDir)
-    if ($hasLauncher) { Publish-InstallFile (Join-Path $versionDir 'AsterhandLauncher.exe') (Join-Path $InstallDir 'AsterhandLauncher.exe') }
-    if ($hasMCP) { Publish-InstallFile (Join-Path $versionDir 'asterhand-mcp.exe') (Join-Path $InstallDir 'asterhand-mcp.exe') }
-    if ($hasCLI) { Publish-InstallFile (Join-Path $versionDir 'asterhand-cli.exe') (Join-Path $InstallDir 'asterhand-cli.exe') }
-    Publish-InstallFile (Join-Path $versionDir 'packaging\start.ps1') (Join-Path $InstallDir 'start.ps1')
-    Publish-InstallFile (Join-Path $versionDir 'packaging\configure-firewall.ps1') (Join-Path $InstallDir 'configure-firewall.ps1')
-    Update-InstallShortcuts $InstallDir $desktopEnabled $hasLauncher ([bool]$LoginAtStartup)
-    $launch = @{ schema = 1; version = $Version; executable = (Join-Path $versionDir 'asterhand.exe'); data = $DataDir; desktop_shortcut = $desktopEnabled }
-    if ($LocalBuildPath) {
-        $launch.local_build_sha256 = $local.application_sha256
-        $launch.runtime_generation = $local.generation
-        $launch.source_sha256 = $local.app.source_sha256
-    } else { $launch.package_sha256 = $package.sha256 }
-    Write-InstallRecord $launch $recordPath
+    $startupPath = Join-Path (Get-InstallFolder 'Startup') 'Asterhand.lnk'
+    $startupLock = Enter-InstallStartupLock (Get-InstallFolder 'Startup')
+    try {
+        Assert-InstallShortcutsReady $InstallDir $desktopEnabled ([bool]$LoginAtStartup)
+        $desktopOwnedBefore = Test-OwnedShortcut $desktopPath $InstallDir; $startupOwnedBefore = Test-OwnedShortcut $startupPath $InstallDir
+        $approvalBefore = if ($LoginAtStartup) { Get-StartupApprovalSnapshot 'Asterhand.lnk' } else { $null }
+        $pairs = @(@('packaging\start.ps1','start.ps1'), @('packaging\configure-firewall.ps1','configure-firewall.ps1'))
+        if ($hasLauncher) { $pairs += ,@('AsterhandLauncher.exe','AsterhandLauncher.exe') }
+        if ($hasMCP) { $pairs += ,@('asterhand-mcp.exe','asterhand-mcp.exe') }
+        if ($hasCLI) { $pairs += ,@('asterhand-cli.exe','asterhand-cli.exe') }
+        $publishedEntries = @()
+        foreach ($pair in $pairs) { $dst = Join-Path $InstallDir $pair[1]; Publish-InstallFile (Join-Path $versionDir $pair[0]) $dst; $publishedEntries += $dst }
+        try {
+            Update-InstallShortcuts $InstallDir $desktopEnabled $hasLauncher ([bool]$LoginAtStartup)
+            $launch = @{ schema = 1; version = $Version; executable = (Join-Path $versionDir 'asterhand.exe'); data = $DataDir; desktop_shortcut = $desktopEnabled }
+            if ($LocalBuildPath) {
+                $launch.local_build_sha256 = $local.application_sha256; $launch.runtime_generation = $local.generation; $launch.source_sha256 = $local.app.source_sha256
+            } else { $launch.package_sha256 = $package.sha256 }
+            Write-InstallRecord $launch $recordPath
+        } catch {
+            if (-not $desktopOwnedBefore -and (Test-OwnedShortcut $desktopPath $InstallDir)) { Remove-Item -LiteralPath $desktopPath -Force -ErrorAction SilentlyContinue }
+            if (-not $startupOwnedBefore -and (Test-OwnedShortcut $startupPath $InstallDir)) { Remove-Item -LiteralPath $startupPath -Force -ErrorAction SilentlyContinue }
+            if ($null -ne $approvalBefore) { Restore-StartupApprovalOverride 'Asterhand.lnk' $approvalBefore }
+            if ($null -eq $previous) { foreach ($entry in $publishedEntries) { Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue } }
+            throw
+        }
+    } finally { Exit-InstallStartupLock $startupLock }
     Write-Host "Installed Asterhand $Version. Data and credentials are preserved in $DataDir."
     Write-Host "Startup entry: $InstallDir\start.ps1"
     if ($InstallTailscale) {

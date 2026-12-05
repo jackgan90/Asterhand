@@ -110,9 +110,9 @@ Windows x64 complete assistant bundle. The repository-root **install.ps1** is th
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ReleaseTag $Tag
 ~~~
 
-It verifies the selected package, installs the required Microsoft VC++ x64 runtime when missing or too old, and installs missing Tailscale with Windows administrator approval.
+It verifies the selected package and installs the required Microsoft VC++ x64 runtime when missing or too old. Tailscale is optional and skipped by default; pass `-InstallTailscale` when cross-NAT networking is desired.
 
-Installation ends before configuration. Start the installed start.ps1 when ready to configure Tailscale sign-in, model credentials, authorized folders and node pairing. Go, Git and npm are not required on the destination machine.
+Installation ends before configuration. Start the installed start.ps1 when ready to configure model credentials, authorized folders, and optional cross-device networking or node pairing. Go, Git and npm are not required on the destination machine.
 
 Application version: $version. Source commit: $commit. Working tree modified: $($dirty.Count -gt 0). Package source and dependency digests are in release-manifest.json. Test builds can contain uncommitted changes; production releases require the exact clean source commit in the target repository. See validation.json for automated checks and explicit validation limits.
 

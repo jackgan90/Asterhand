@@ -35,7 +35,7 @@ INSTALL-NTF-01：Windows 安装使用同版本、同来源校验的 `AsterhandIn
 | INST-12 | 升级验证包含锁文件、契约、真实模型与安装/数据保留回归；缺少任一项不得把升级标为通过 |
 | INST-13 | 包描述明确组件、默认选择和全部运行时验证目标；公共准备/安装检查不写死模型或 agent 提供者，未知目标和未声明直接依赖拒绝 |
 | INST-14 | Windows 安装参数中的相对路径以 PowerShell 当前 FileSystem 位置为基准；不受 .NET 进程工作目录影响，自动清单位于指定本地包旁 |
-| INST-15 | 复制一行 PowerShell 命令即可下载并执行 install.ps1，支持默认稳定版及显式版本/标签，下载失败时停止；安装全部前置组件，包括所需 Microsoft VC++ x64 运行库和 Tailscale，激活前加载声明的原生模块检查系统依赖；默认安装结束后退出，登录、凭据与配对独立进行 |
+| INST-15 | 复制一行 PowerShell 命令即可下载并执行 install.ps1，支持默认稳定版及显式版本/标签，下载失败时停止；安装所需 Microsoft VC++ x64 运行库，激活前加载声明的原生模块检查系统依赖；Tailscale 为可选跨设备组件，默认跳过，仅在显式传入 `-InstallTailscale` 时校验并安装（`-SkipTailscale` 保留兼容并与 `-InstallTailscale` 互斥）；默认安装结束后退出，登录、凭据与配对独立进行 |
 | INST-16 | 统一发布命令自动准备锁定工具链、运行依赖、平台包、安装器、清单、许可证及校验文件，并上传至明确指定的 GitHub 仓库 |
 | INST-17 | 先上传草稿并校验附件，再显式发布；失败保持草稿，重试拒绝覆盖不同内容和已公开版本 |
 | INST-18 | 平台扩展通过声明式目标与独立 builder/installer 接口接入；未实现和未经原生验证的平台不得列为可安装发布目标 |
@@ -61,7 +61,7 @@ INST-32：正式安装的 Windows 节点支持在运行期查询、创建或移�
 
 必须通过 [V01 干净环境安装](../testing/acceptance.md)；在开发机直接运行不替代安装验收。
 
-提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、doctor/repair 和 Tailscale 引导。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。
+提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、可选 Tailscale（`-InstallTailscale`）与 doctor/repair。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。
 
 ## 本机工具升级
 

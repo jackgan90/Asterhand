@@ -8,11 +8,13 @@ param(
     [ValidateSet('Fast','Full')][string]$Mode = 'Fast',
     [switch]$RepairDependencies,
     [ValidateSet('Auto','Create','Skip','Keep')][string]$DesktopShortcut = 'Auto',
-    [switch]$SkipTailscale
+    [switch]$SkipTailscale,
+    [switch]$InstallTailscale
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (-not $IsWindows) { throw 'Local installation requires a Windows build host.' }
+if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 if ($RepairDependencies -and $PreparedPath) { throw 'RepairDependencies cannot be combined with PreparedPath.' }
 $repo = Split-Path -Parent $PSScriptRoot
 foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
@@ -91,6 +93,7 @@ try {
     $source = Measure-LocalStage 'Check current source' { Get-SourceFingerprint $repo }
     $report.source_sha256 = $source
     $parameters = @{InstallDir=$InstallDir;DesktopShortcut=$DesktopShortcut;StopRunning=$true;StartAfterInstall=$true;SkipTailscale=[bool]$SkipTailscale;ExpectedSourceDigest=$source}
+    if ($InstallTailscale) { $parameters.InstallTailscale = $true }
     if ($PSBoundParameters.ContainsKey('DataDir')) { $parameters.DataDir = $DataDir }
     if ($Mode -eq 'Fast') {
         $catalog = Read-DependencyCatalog (Join-Path $repo 'packaging/dependencies.json')

@@ -18,11 +18,36 @@ func ValidateListener(address string) error {
 	return nil
 }
 
+// ValidateOptionalListener accepts an empty address (local-only mode with peer
+// listening disabled) or a valid ip:port listener address.
+func ValidateOptionalListener(address string) error {
+	trimmed := strings.TrimSpace(address)
+	if trimmed == "" {
+		return nil
+	}
+	return ValidateListener(trimmed)
+}
+
+func parseListenerHost(host string) net.IP {
+	if host == "" {
+		return net.IPv6unspecified
+	}
+	return net.ParseIP(host)
+}
+
 func ListenerMatches(configured, actual string) bool {
 	ch, cp, ce := net.SplitHostPort(configured)
 	ah, ap, ae := net.SplitHostPort(actual)
-	c, a := net.ParseIP(ch), net.ParseIP(ah)
-	return ce == nil && ae == nil && c != nil && a != nil && (cp == ap || cp == "0") &&
+	c, a := parseListenerHost(ch), net.ParseIP(ah)
+	if ce != nil || ae != nil || c == nil || a == nil {
+		return false
+	}
+	cpNum, cpe := strconv.Atoi(cp)
+	apNum, ape := strconv.Atoi(ap)
+	if cpe != nil || ape != nil || cpNum < 0 || apNum < 0 {
+		return false
+	}
+	return (cpNum == apNum || cpNum == 0) &&
 		(c.Equal(a) || (c.IsUnspecified() && a.IsUnspecified()))
 }
 
@@ -37,8 +62,11 @@ func LoopbackEndpoint(endpoint string) bool {
 
 func LoopbackListener(address string) bool {
 	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
 	ip := net.ParseIP(host)
-	return err == nil && ip != nil && ip.IsLoopback()
+	return strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
 }
 
 func ConnectionWarningKey(endpoint, configured, actual string) string {

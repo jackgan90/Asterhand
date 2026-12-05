@@ -1,6 +1,6 @@
 # ADR-NODE-002：首版跨 NAT 连接采用 Tailscale
 
-状态：已接受。日期：2026-10-24。用户确认“采用 Tailscale，纳入安装引导”。取代首版仅假定用户已自行准备 Tailnet 的部署前提。
+状态：部分替代（参见 [ADR-NODE-004](004-optional-tailscale-and-peer-networking.md)：保留 Tailscale 作为推荐可选跨 NAT 方案，取消安装器默认强制安装与启动期监听硬阻塞）。原决策日期：2026-10-24。用户确认“采用 Tailscale，纳入安装引导”。取代首版仅假定用户已自行准备 Tailnet 的部署前提。
 
 ## 决策
 

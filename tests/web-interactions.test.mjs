@@ -219,3 +219,36 @@ test("immediate preferences and tool permission do not mark node settings unsave
   bubble("change", tools);
   assert.equal(dirty.hidden, false, "a later immediate toggle keeps the real unsaved edit visible");
 });
+
+test("local-only node hides network warning and allows clearing peer_listen", async t => {
+  const ui = await page(t, (path, body) => {
+    if (path === "/api/info") {
+      return {
+        node_id:"local", name:"Local node", ready:true, version:"test", projects:[],
+        network_warning:"", network_warning_key:"", peer_listen_state:"disabled",
+        capabilities:{chat:{available:true},model_tasks:{available:true}},
+      };
+    }
+    if (path === "/api/settings" && !body) {
+      return {
+        config:{node_id:"local", name:"Local node", endpoint:"", peer_listen:"", agent_runtime:"openclaw", llm:{provider:"deepseek", model:"deepseek-chat", credential_ref:"deepseek"}, projects:[]},
+        revision:"rev-1", has_key:true, home:"home",
+        runtimes:[{id:"openclaw", providers:["deepseek"]}],
+        providers:[{id:"deepseek", models:["deepseek-chat"]}],
+      };
+    }
+    if (path === "/api/settings" && body) return {ready:true, restart_required:false};
+    if (path === "/api/probe") return {state:"not_run"};
+    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
+  });
+  assert.equal(ui.select("#node-warning").hidden, true);
+  assert.equal(ui.select("#node-warning").textContent, "");
+  ui.select("#settings-open").fire("click");
+  await tick();
+  const form = ui.select("#settings-form");
+  assert.equal(form.elements.peer_listen.value, "");
+  form.fire("submit");
+  await tick();
+  const write = ui.requests.find(r => r.path === "/api/settings" && r.options.method === "POST");
+  assert.equal(write.body.peer_listen, "");
+});

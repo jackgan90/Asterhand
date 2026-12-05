@@ -129,7 +129,7 @@ func Open(home string) (*Manager, error) {
 		Name:        i18n.T(i18n.Effective(), "common.default_node_name"),
 		NameDefault: true,
 		WebListen:   "127.0.0.1:17432",
-		PeerListen:  "0.0.0.0:17433",
+		PeerListen:  "",
 	}
 	return m, m.Save(m.cfg)
 }

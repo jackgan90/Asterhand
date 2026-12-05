@@ -10,7 +10,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -ne 0) { throw 'Installer syntax is invalid.' }
-foreach ($name in @('Initialize-VCRuntime', 'Test-WindowsNativeModules')) {
+foreach ($name in @('Initialize-VCRuntime', 'Test-WindowsNativeModules', 'Initialize-Tailscale')) {
     $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
     if ($functions.Count -ne 1) { throw "Missing installer function: $name" }
     . ([scriptblock]::Create($functions[0].Extent.Text))
@@ -67,5 +67,30 @@ Expect-Failure { Initialize-VCRuntime $OutputDirectory $dependency } 'still miss
 $checks.Add('success-exit-without-runtime-rejected')
 Expect-Failure { Test-WindowsNativeModules $OutputDirectory ([pscustomobject]@{windows_native_modules=@('runtime/node_modules/../../escape.node')}) } 'Invalid native module check path'
 $checks.Add('native-module-path-escape-rejected')
+
+# Verify install.ps1 optional Tailscale parameters and mutual exclusion.
+$installCmd = Get-Command $installer
+if (-not $installCmd.Parameters.ContainsKey('InstallTailscale') -or -not $installCmd.Parameters.ContainsKey('SkipTailscale')) {
+    throw 'install.ps1 must expose both -InstallTailscale and -SkipTailscale.'
+}
+$tailscaleCondition = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text -match 'Initialize-Tailscale' }, $true))
+if ($tailscaleCondition.Count -eq 0 -or $tailscaleCondition[0].Extent.Text -notmatch '\$InstallTailscale') {
+    throw 'install.ps1 must gate Initialize-Tailscale behind explicit -InstallTailscale.'
+}
+$ps5 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$mutexOut = & $ps5 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer -InstallTailscale -SkipTailscale 2>&1
+if ($LASTEXITCODE -eq 0 -or ($mutexOut -join "`n") -notmatch 'InstallTailscale and SkipTailscale cannot be combined') {
+    throw 'install.ps1 did not reject conflicting -InstallTailscale and -SkipTailscale.'
+}
+$checks.Add('tailscale-optional-by-default-and-flag-mutual-exclusion')
+
+$tsDep = [pscustomobject]@{version='1.104.2';windows_amd64_url='https://example.invalid/ts.msi';windows_amd64_sha256=('1'*64)}
+$tsScriptPath = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+if (-not (Test-Path -LiteralPath $tsScriptPath)) {
+    $script:signatureValid = $false
+    Expect-Failure { Initialize-Tailscale $OutputDirectory $tsDep } 'signature is not valid'
+    $checks.Add('tailscale-invalid-signature-rejected')
+}
+
 @{status='passed';checks=@($checks);real_system_installer='not_executed_mocked_boundary'} |
     ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $OutputDirectory 'system-dependencies.json')

@@ -220,7 +220,7 @@
             <div class="pane" data-pane="network">
               <div class="pane-head">
                 <h3 data-i18n="web.settings.tab.network">设备协作</h3>
-                <p data-i18n="web.settings.network.lead">让你的其他设备找到这台电脑。</p>
+                <p data-i18n="web.settings.network.lead">可选：让你的其他设备找到这台电脑。仅使用本机功能时可不配置或清空监听地址。</p>
               </div>
               <div class="network-row">
                 <div id="network-status" class="status-line" data-i18n="web.settings.network.detecting">正在检测网络…</div>
@@ -229,8 +229,8 @@
               <label class="field"><span data-i18n="web.settings.network.endpoint_label">访问地址</span><input name="endpoint" placeholder="https://100.x.x.x:17433" /></label>
               <details class="advanced">
                 <summary data-i18n="web.settings.model.advanced">高级</summary>
-                <label class="field"><span data-i18n="web.settings.network.listen_label">监听地址</span><input name="peer_listen" required placeholder="100.x.x.x:17433" />
-                  <small data-i18n="web.settings.network.listen_hint">两台设备需在同一 Tailscale 网络或局域网内；修改监听地址后需重启。</small></label>
+                <label class="field"><span data-i18n="web.settings.network.listen_label">监听地址</span><input name="peer_listen" placeholder="100.x.x.x:17433" />
+                  <small data-i18n="web.settings.network.listen_hint">留空可关闭跨设备网络监听（仅本机运行）；两台设备协作需在同一 Tailscale 网络或局域网内，修改后需重启。</small></label>
               </details>
             </div>
 

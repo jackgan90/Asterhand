@@ -61,7 +61,13 @@ func (a *App) infoFor(projects []string, locale string) map[string]any {
 			visible = append(visible, p)
 		}
 	}
-	return map[string]any{
+	warningKey := a.peerNetworkWarningKey(c.Endpoint, c.PeerListen)
+	warning := ""
+	if warningKey != "" {
+		warning = i18n.T(locale, warningKey)
+	}
+	_, _, listenState, listenErr := a.peerListenSnapshot()
+	out := map[string]any{
 		"node_id":             c.NodeID,
 		"name":                c.Name,
 		"name_default":        c.NameDefault,
@@ -74,10 +80,15 @@ func (a *App) infoFor(projects []string, locale string) map[string]any {
 		"agent_runtime":       c.AgentRuntime,
 		"source_sha256":       config.SourceDigest,
 		"bundle_identity":     executor.BundleIdentity(),
-		"network_warning":     network.ConnectionWarningFor(locale, c.Endpoint, c.PeerListen, a.peerAddress),
-		"network_warning_key": network.ConnectionWarningKey(c.Endpoint, c.PeerListen, a.peerAddress),
-		"restart_required":    !network.ListenerMatches(c.PeerListen, a.peerAddress),
+		"network_warning":     warning,
+		"network_warning_key": warningKey,
+		"restart_required":    a.peerListenRestartRequired(c.PeerListen),
+		"peer_listen_state":   listenState,
 	}
+	if listenState == peerListenStateDegraded && listenErr != "" {
+		out["peer_listen_error"] = listenErr
+	}
+	return out
 }
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/local-commands") {
@@ -109,6 +120,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		time.AfterFunc(100*time.Millisecond, func() { a.RequestStop(true) })
 	case "/api/network":
 		_, port, _ := net.SplitHostPort(a.Config.Get().PeerListen)
+		if port == "" {
+			port = "17433"
+		}
 		send(w, 200, network.Inspect(r.Context(), port).Localize(reqLocale))
 	case "/api/settings":
 		a.settings(w, r)
@@ -123,6 +137,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
+		if status, err := a.checkPeerListenerReady(); err != nil {
+			a.fail(w, r, status, err)
+			return
+		}
 		code, err := a.Peers.Invite()
 		if err != nil {
 			a.fail(w, r, 400, err)
@@ -134,8 +152,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
-		if !network.ListenerMatches(a.Config.Get().PeerListen, a.peerAddress) {
-			a.fail(w, r, 409, i18n.Err("err.app.listen_pending_restart"))
+		if status, err := a.checkPeerListenerReady(); err != nil {
+			a.fail(w, r, status, err)
 			return
 		}
 		var input struct {
@@ -229,7 +247,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.PeerListen != nil {
 		c.PeerListen = strings.TrimSpace(*input.PeerListen)
-		if err := network.ValidateListener(c.PeerListen); err != nil {
+		if err := network.ValidateOptionalListener(c.PeerListen); err != nil {
 			reject(400, err)
 			return
 		}
@@ -316,7 +334,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 		a.probeStatus, a.probeError, a.probeErrorKey, a.probeErrorArgs = string(c.DiagnosticStatus()), "", "", nil
 	}
 	a.requestPeerSync()
-	send(w, 200, map[string]any{"saved": true, "revision": nodeSettingsRevision(a.Config.Get()), "ready": c.ModelVerified, "capabilities": executor.ConfiguredCapabilities(a.Config, c).Localize(a.requestLocale(r)), "restart_required": !network.ListenerMatches(c.PeerListen, a.peerAddress)})
+	send(w, 200, map[string]any{"saved": true, "revision": nodeSettingsRevision(a.Config.Get()), "ready": c.ModelVerified, "capabilities": executor.ConfiguredCapabilities(a.Config, c).Localize(a.requestLocale(r)), "restart_required": a.peerListenRestartRequired(c.PeerListen)})
 }
 func (a *App) probe(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {

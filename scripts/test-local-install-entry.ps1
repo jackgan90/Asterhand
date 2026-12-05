@@ -78,7 +78,7 @@ $manifestPath = Join-Path $OutputDir 'release-manifest.json'
 Add-Content (Join-Path $root 'build-calls.txt') 'built'
 '@
 Write-Fixture 'install.ps1' @'
-param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,[switch]$SkipTailscale,
+param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,[switch]$SkipTailscale,[switch]$InstallTailscale,
     [switch]$InitializeLocalCache,$LocalBuildPath,$LocalRuntimePath,[scriptblock]$BeforeLocalActivation,$ExpectedSourceDigest)
 if ($InitializeLocalCache) { return $InstallDir }
 if ($LocalBuildPath) {
@@ -86,7 +86,7 @@ if ($LocalBuildPath) {
     & $BeforeLocalActivation
     $content=(Get-Content -LiteralPath (Join-Path $LocalBuildPath 'source.txt') -Raw).Trim()
 } else { $content=(Get-Content -LiteralPath $PackagePath -Raw).Trim() }
-@{repository=$Repository;package=$PackagePath;application=$LocalBuildPath;content=$content;install=$InstallDir;data=$DataDir;data_explicit=$PSBoundParameters.ContainsKey('DataDir');desktop=$DesktopShortcut;stop=[bool]$StopRunning;start=[bool]$StartAfterInstall;skip=[bool]$SkipTailscale} | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'invocation.json')
+@{repository=$Repository;package=$PackagePath;application=$LocalBuildPath;content=$content;install=$InstallDir;data=$DataDir;data_explicit=$PSBoundParameters.ContainsKey('DataDir');desktop=$DesktopShortcut;stop=[bool]$StopRunning;start=[bool]$StartAfterInstall;skip=[bool]$SkipTailscale;install_tailscale=[bool]$InstallTailscale} | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'invocation.json')
 Add-Content (Join-Path $PSScriptRoot 'install-calls.txt') 'installed'
 '@
 Write-Fixture 'scripts\build-application.ps1' @'
@@ -147,6 +147,15 @@ try {
     Expect-Failure { & $entry -Go $compiler -InstallDir $target } 'Source changed before activation'
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq $beforeCalls) 'Source change inside the installer reached activation.'
     $checks.Add('default-fast-build-reuse-and-closed-source-guard-before-activation')
+
+    & $entry -Go $compiler -InstallDir $target
+    $defaultFast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
+    Assert (-not $defaultFast.install_tailscale -and -not $defaultFast.skip) 'Default local install must omit InstallTailscale.'
+    & $entry -Go $compiler -InstallDir $target -InstallTailscale
+    $withTailscale = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
+    Assert ($withTailscale.install_tailscale) 'Explicit -InstallTailscale was not forwarded.'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
+    $checks.Add('tailscale-optional-default-and-mutual-exclusion')
 
     & (Join-Path $PSScriptRoot 'test-installer-bootstrap.ps1') -OutputDirectory (Join-Path $OutputDirectory 'bootstrap')
     $checks.Add('readme-and-guide-one-line-bootstrap-and-parameters')

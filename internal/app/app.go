@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -65,9 +64,18 @@ type App struct {
 	probeError      string
 	probeErrorKey   string
 	probeErrorArgs  map[string]string
-	webAddress      string
-	peerAddress     string
-	wg              sync.WaitGroup
+	webAddress       string
+	peerListenMu     sync.Mutex
+	peerListenTarget string
+	peerAddress      string
+	peerListenState  string
+	peerListenErr    string
+	peerServer       *http.Server
+	peerClosed       bool
+	peerListenFunc   func(ctx context.Context, network, address string) (net.Listener, error)
+	peerRetryBase    time.Duration
+	peerRetryMax     time.Duration
+	wg               sync.WaitGroup
 	cancel          context.CancelFunc
 	done            <-chan struct{}
 	ctx             context.Context
@@ -178,32 +186,23 @@ func (a *App) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	remote, err := net.Listen("tcp", c.PeerListen)
-	if err != nil {
-		web.Close()
-		return "", err
-	}
 	a.webAddress = web.Addr().String()
-	a.peerAddress = remote.Addr().String()
 	a.Engine.Callback = "http://" + a.webAddress + "/internal/tool"
 	if err = a.Engine.Recover(); err != nil {
 		web.Close()
-		remote.Close()
 		return "", err
 	}
 	a.Chat.Start()
 	if err = a.startAutomation(ctx); err != nil {
 		web.Close()
-		remote.Close()
 		return "", err
 	}
 	if a.Harnesses != nil {
 		a.Harnesses.ReconcileManagedOnStartup()
 	}
+	a.startPeerListener(ctx, c.PeerListen)
 	localServer := &http.Server{Handler: a.requests.wrap(a.local), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024}
-	peerServer := &http.Server{Handler: a.requests.wrap(a.remote), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024}
-	tlsListener := tls.NewListener(remote, &tls.Config{Certificates: []tls.Certificate{a.Peers.TLS}, MinVersion: tls.VersionTLS13})
-	for _, run := range []func(){func() { localServer.Serve(web) }, func() { peerServer.Serve(tlsListener) }, func() {
+	for _, run := range []func(){func() { localServer.Serve(web) }, func() {
 		if err := a.Engine.Run(ctx); err != nil {
 			log.Printf("%s", i18n.T(i18n.Effective(), "err.app.persist_failed_log", map[string]string{"err": err.Error()}))
 			a.RequestStop(true)
@@ -218,7 +217,7 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		<-ctx.Done()
 		a.RequestStop(true)
 		localServer.Close()
-		peerServer.Close()
+		a.closePeerListener()
 		if a.Automation != nil {
 			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()
@@ -260,7 +259,6 @@ func (a *App) Close() error {
 	return a.closeErr
 }
 func (a *App) Address() string       { return a.webAddress }
-func (a *App) PeerAddress() string   { return a.peerAddress }
 func (a *App) Done() <-chan struct{} { return a.done }
 
 func (a *App) shortcutStatus() launch.ShortcutStatus {

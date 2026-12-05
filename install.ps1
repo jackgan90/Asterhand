@@ -17,6 +17,7 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Asterhand'),
     [string]$DataDir = (Join-Path $env:APPDATA 'Asterhand'),
     [switch]$SkipTailscale,
+    [switch]$InstallTailscale,
     [switch]$NoStart,
     [switch]$StopRunning,
     [switch]$StartAfterInstall,
@@ -29,6 +30,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 if ($NoStart -and $StartAfterInstall) { throw 'NoStart and StartAfterInstall cannot be combined.' }
+if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 if ($LocalBuildPath -or $InitializeLocalCache) {
     foreach ($name in @('Version','Repository','ReleaseTag','PackagePath','ManifestPath')) {
         if ($PSBoundParameters.ContainsKey($name)) { throw 'Local directory mode cannot select a release or ZIP.' }
@@ -832,7 +834,7 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
     Initialize-VCRuntime $cache $dependencies.vc_runtime
     if ($dependencies.PSObject.Properties['webview2']) { Initialize-WebView2 $cache $dependencies.webview2 }
     Test-WindowsNativeModules $versionDir $dependencies
-    if (-not $SkipTailscale) { Initialize-Tailscale $cache $dependencies.tailscale }
+    if ($InstallTailscale) { Initialize-Tailscale $cache $dependencies.tailscale }
     $recordPath = Join-Path $InstallDir 'installation.json'
     $previous = if (Test-Path -LiteralPath $recordPath) { Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json } else { $null }
     $directories = @($DataDir)
@@ -861,12 +863,14 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
     Write-InstallRecord $launch $recordPath
     Write-Host "Installed Asterhand $Version. Data and credentials are preserved in $DataDir."
     Write-Host "Startup entry: $InstallDir\start.ps1"
-    if (-not $SkipTailscale) {
+    if ($InstallTailscale) {
         Write-Host 'If peer connectivity is blocked, configure the narrow Tailscale-only firewall rule:'
         Write-Host "  & '$InstallDir\configure-firewall.ps1'"
+    } else {
+        Write-Host 'Tailscale is optional and was not installed. Pass -InstallTailscale if you later need cross-NAT networking.'
     }
     Write-Host 'Installation complete. Use the desktop icon or start.ps1 when you are ready to configure this node.'
-    Write-Host 'Tailscale sign-in, model credentials, workspace authorization and pairing are separate setup steps.'
+    Write-Host 'Model credentials, workspace authorization, and optional cross-device networking are separate setup steps.'
 } finally {
     Exit-InstallActivation $activation
     if ($null -ne $installationGuard) { $installationGuard.Dispose() }

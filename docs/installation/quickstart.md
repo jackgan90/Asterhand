@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/jackgan90/Asterhand/main/install.ps1 -Erro
 
 Version 也接受 v 前缀；同时提供 Version 与 ReleaseTag 时，清单必须匹配指定应用版本。普通用户不需要 Go、Git、npm、PowerShell 7 或预装 Node。私有仓库和未公开草稿不支持匿名安装。
 
-脚本还检查 Microsoft VC++ x64 运行库：符合清单要求时复用，缺失或较旧时自动下载固定版本的 Microsoft 官方安装器，核对摘要和签名后请求 Windows 管理员许可。随后实际加载包内原生模块，确认系统依赖完整。VC++ 与 Tailscale 的安装都不会自动重启 Windows；如提示需要重启，完成重启后再配置节点。
+脚本还检查 Microsoft VC++ x64 运行库：符合清单要求时复用，缺失或较旧时自动下载固定版本的 Microsoft 官方安装器，核对摘要和签名后请求 Windows 管理员许可。随后实际加载包内原生模块，确认系统依赖完整。Tailscale 为可选跨设备组件，默认跳过；需要跨 NAT 协作时可显式传入 `-InstallTailscale` 安装。VC++ 与 Tailscale 的安装都不会自动重启 Windows；如提示需要重启，完成重启后再配置节点。
 
 开发者验收当前源码时，双击仓库根目录 [install-local.cmd](../../install-local.cmd)，默认快速构建应用并复用安装目录内的固定运行时，省去重复复制依赖和 ZIP 中转。应用产物有效且源码不变时复用构建；完整安装验收使用 `install-local.cmd -Mode Full`，运行依赖损坏使用 `-RepairDependencies` 重新按锁准备。候选与系统依赖检查成功后正常停止本安装节点，安装后启动、打开 Web 并核对实际源码摘要。首次安装询问桌面图标，覆盖保留实际图标状态；未传 DataDir 时沿用已有安装记录。需要 PowerShell 7，首次准备或修复可能联网，阶段进度与缓存边界见[脚本指南](../../scripts/README.md#本地一键安装)。正常退出会取消本机在途任务，重启后按既有规则人工对账。
 
@@ -44,9 +44,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PackagePa
 
 `-DesktopShortcut Auto` 是默认值；升级时按实际存在的本安装图标保留，手动删除后不会重新创建。`Keep` 也保留实际状态；`Create` 可恢复图标，`Skip` 移除本安装的桌面图标。同名其他安装的快捷方式保留并在需要创建时提示冲突。旧包未包含启动器时继续使用 `start.ps1`，显式 `Create` 会提示改选新包。
 
-## 2. 网络与初次配置
+## 2. 网络与初次配置（跨设备协作为可选）
 
-安装器检测 Tailscale。缺失时展示系统网络服务安装范围，请求 Windows 管理员许可并安装锁定的官方 MSI；已有 Tailscale 会复用，不静默升级。安装过程不执行登录或修改防火墙。若 Windows 要求重启，先重启再开始配置。
+仅使用本机聊天、本地快捷命令或本地 Coding Harness 协作时，无需安装或登录 Tailscale；新节点默认处于纯本地模式（`peer_listen` 为空），不打开外部端口。如需跨 NAT 协作，可在安装时显式传入 `-InstallTailscale`（或自行安装 Tailscale）：缺失时展示系统网络服务安装范围，请求 Windows 管理员许可并安装锁定的官方 MSI；已有 Tailscale 会复用，不静默升级。安装过程不执行登录或修改防火墙。若 Windows 要求重启，先重启再开始配置。
 
 后续配置：从 Tailscale 自身入口登录，让 A、B 加入同一 Tailnet；双击 Asterhand 桌面图标或安装目录的 `AsterhandLauncher.exe` 打开本地主页面，再按需打开节点设置。也可运行 `start.ps1`。无模型凭据仍可启动、配对和查看记录。节点启动后在 Windows 系统托盘显示图标，可能位于隐藏图标区域。
 
@@ -99,7 +99,7 @@ A 以同样步骤安装并按需配置独立助手。在 B 点击“配对另一
 - 诊断：安装版本目录中运行 `asterhand.exe doctor --home <数据目录>`；不输出 key。
 - 启动失败：按提示查看数据目录的 `launcher.log`、`error.log` 和 `startup.log`，日志以追加方式保留。启动互斥量和健康检查各等待最多 20 秒；超时保留正在启动的进程，先检查日志与托盘，再重试同一入口。
 - 修复：`repair` 重新发现并检查同包运行时；缺少组件时重新运行安装器，不删除数据。
-- 仅 LAN 或隔离安装测试：`-SkipTailscale`；默认安装即不启动，`-NoStart` 保留兼容。跳过 Tailscale 的检查不覆盖系统网络组件安装。
+- 可选 Tailscale 安装：`install.ps1` 与 `install-local.ps1` 默认跳过 Tailscale；需要跨设备联网时显式传入 `-InstallTailscale`（`-SkipTailscale` 保留向后兼容，不可与 `-InstallTailscale` 同时使用）；默认安装即不启动，`-NoStart` 保留兼容。跳过 Tailscale 不影响本机所有核心功能。
 - 未知执行状态显示“需要核对”。检查文件、执行记录后在 B 本机填写证据并关闭；该操作记录人工处置，不伪造成功。
 
 其他验收：A 服务退出后 B 继续、问题回答去重、执行中重启的对账，按 [人工验收](../testing/acceptance.md) 的 V04—V06；桌面、托盘、升级和 Windows 会话行为按 [桌面验证说明](../development/features/windows-desktop-lifecycle/validation.md)。当前 Release 只包含 Windows x64；Linux/macOS 尚未接入发布。

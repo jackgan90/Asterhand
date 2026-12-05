@@ -15,7 +15,7 @@
 ## V01 新节点安装与配置
 
 1. 在全新 Windows 仅下载仓库固定入口 install.ps1 并执行，默认选择最新稳定 Release；另用 Version / ReleaseTag 验证指定版本，确认无需预装 Go、Git、Node 或 npm。没有稳定版时应明确失败，不能自动选择预发布版。未发布候选可使用兼容脚本与同一构建的清单、ZIP，但应另记匿名下载为未验证。
-2. 自动识别环境并补齐运行依赖与 Tailscale，选择创建或跳过桌面图标，完成后退出。确认没有登录 Tailscale、启动节点或生成模型配置。记录 UAC 与重启要求。随后手动完成 Tailscale 登录，双击桌面图标、固定 AsterhandLauncher.exe 或执行 start.ps1 打开 Web 向导，确认托盘出现且原生入口没有控制台窗口。
+2. 自动识别环境并补齐运行依赖（如需要跨设备 Tailscale 协作可显式传入 `-InstallTailscale`；默认跳过 Tailscale），选择创建或跳过桌面图标，完成后退出。确认没有登录 Tailscale、启动节点或生成模型配置。记录 UAC 与重启要求。如仅验收纯本地能力，可直接双击桌面图标、固定 AsterhandLauncher.exe 或执行 start.ps1 打开 Web 向导；如需跨机协作，先完成 Tailscale 登录并在设置中填入监听/访问地址，确认托盘出现且原生入口没有控制台窗口。
 3. 设置节点名、DeepSeek key / 模型、授权目录，运行模型与无副作用工具检查。
 4. 启动 B，在 A 的 Web 使用 B 地址与一次性码配对。
 5. 确认 B 在线且文件任务能力就绪。

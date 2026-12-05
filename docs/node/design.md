@@ -49,13 +49,13 @@ Windows 节点在当前用户交互会话内提供系统托盘，所有正常退
 
 保存最后成功通信时间与探测结果；UI 展示缓存新鲜度。探测失败不将远端 job 改为 failed，也不释放 B 的工作区占用。
 
-标准跨 NAT 路径采用 Tailscale，install.ps1 检测已有客户端或引导固定版本安装和登录；不自建 NAT 穿透。管理员安装和窄范围防火墙操作分别提示，见 ADR-NODE-002。
+标准跨 NAT 路径采用 Tailscale（可选），`install.ps1` 仅在显式传入 `-InstallTailscale` 时引导固定版本安装；本地模式可直接跳过。不自建 NAT 穿透，管理员安装和窄范围防火墙操作分别提示，见 [ADR-NODE-004](adr/004-optional-tailscale-and-peer-networking.md) 与 [ADR-NODE-002](adr/002-tailscale-connectivity.md)。
 
 ## 信任与访问契约
 
 Web 仅监听 127.0.0.1:17432；浏览器用启动链接中的随机 token 建立 12 小时 HttpOnly / SameSiteStrict 会话，写请求校验 Origin、CSRF 和 Host。远程设备不直接打开该 Web；B 上独立操作在 B 本机进行。手机远程访问入口尚未交付。
 
-节点 API 默认监听 TCP 17433、TLS 最低 1.3。邀请包含 node_id、endpoint、自签 ECDSA 证书、一次性随机码和 10 分钟期限；A 从 B 本机页面带外取得邀请，以邀请证书为唯一信任根并校验 node_id，不跳过证书验证。可信邀请来源是首次身份确认前提。
+节点 API 默认可选监听 TCP 17433、TLS 最低 1.3。全新初始化节点的 `peer_listen` 默认为空（`disabled` 纯本地模式），升级保留已有配置。邀请包含 node_id、endpoint、自签 ECDSA 证书、一次性随机码和 10 分钟期限；A 从 B 本机页面带外取得邀请，以邀请证书为唯一信任根并校验 node_id，不跳过证书验证。可信邀请来源是首次身份确认前提。
 
 握手重试绑定完整请求摘要；相同重试返回相同凭据，改变身份数据拒绝。已撤销 peer 不能用旧邀请恢复授权，新邀请才可重新配对。出站凭据和待握手凭据由 DPAPI 密封，入站仅存摘要。当前无配对速率限制或独立审计 UI；随机码不可枚举，仍应只向可信个人设备分享。
 
@@ -77,7 +77,7 @@ peer 授权针对本机 workspace 项目；只有任务 origin 能读取或回�
 
 旧 peer 未实现该通知端点时，既有提交/查询仍工作，升级后会重试同步。同步不主动重发任务。节点信息探测可通过仍可达的旧地址发现新地址，再验证后采用。
 
-节点 Web 始终仅 loopback。peer_listen 可在本机设置中修改；保存后显示是否需要重启，不静默热切换。Tailscale 配置选择具体本机 Tailscale IP，避免把旧单机测试的 loopback 监听带入双机验收。远端配对前拒绝显然只能本机访问的公布地址或监听；回环隔离测试仍受原身份校验保护。
+节点 Web 始终仅 loopback。`peer_listen` 可在本机设置中配置或清空（留空表示关闭跨节点监听）；保存后显示是否需要重启，不静默热切换。当 `peer_listen` 非空且启动绑定失败（例如开机早期 Tailscale 虚拟网卡尚未就绪或端口冲突）时，节点保持本地服务正常运行并将跨节点监听标记为 `degraded`，在后台按 `2s..30s` 指数退避自动重绑；`/api/info` 返回 `peer_listen_state` 与本地化告警键，`/api/invite` 和 `/api/pair` 在 `disabled`（`409`）或 `degraded`（`503`）状态拒绝跨节点操作但不影响本地能力。Tailscale 配置选择具体本机 Tailscale IP，避免把旧单机测试的 loopback 监听带入双机验收。远端配对前拒绝显然只能本机访问的公布地址或监听；回环隔离测试仍受原身份校验保护。
 
 ## 会话目标与可替换通信
 

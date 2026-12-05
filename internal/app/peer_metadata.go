@@ -45,7 +45,7 @@ func (a *App) peerSyncLoop(ctx context.Context) {
 
 func (a *App) syncPeers(ctx context.Context) {
 	c := a.Config.Get()
-	if c.Endpoint == "" || !network.ListenerMatches(c.PeerListen, a.peerAddress) {
+	if c.Endpoint == "" || !network.ListenerMatches(c.PeerListen, a.PeerAddress()) {
 		return
 	}
 	peers, err := a.Peers.List()

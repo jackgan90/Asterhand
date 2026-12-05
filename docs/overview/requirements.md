@@ -58,7 +58,7 @@
 | C08 | 文件 1000 行、函数 100 行软限制；安全拆分先确认 | [代码风格](../development/code-style.md) |
 | C09 | 单 Windows 快测、两 Windows 验收、低配 Linux、无 Mac | [测试平台](../testing/platforms.md) |
 | C10 | 先建立分层文档和工程规范，再按功能维护实现范围 | [项目结构与文档治理](../development/features/project-structure/plan.md) |
-| C11 | 跨 NAT 使用 Tailscale，安装和登录纳入引导 | [节点设计](../node/design.md) |
+| C11 | 跨 NAT 可选使用 Tailscale（按需安装，不阻塞纯本地使用与启动） | [节点设计](../node/design.md) |
 | C12 | 模型 provider、agent runtime 和依赖升级验证职责分离 | [模型、运行时与依赖边界](../development/features/provider-runtime-boundaries/plan.md) |
 | C13 | 公共配置、目录保护和包描述通过契约分派；首版只实现 DeepSeek + OpenClaw | [提供者无关的公共流程](../development/features/provider-neutral-flows/plan.md) |
 
@@ -79,7 +79,7 @@
 
 ## 实现范围与验收
 
-主验收为 B 安装、配置并启动，A 用自然语言让 B 创建 hello-world.txt。跨 NAT 使用 Tailscale，安装和登录纳入引导。
+主验收为 B 安装、配置并启动，A 用自然语言让 B 创建 hello-world.txt。跨 NAT 协作可选使用 Tailscale（需显式 `-InstallTailscale` 或手动准备）；纯本地能力（本机聊天、本地快捷命令、多 Harness 协作）不依赖 Tailscale 或外部网络监听。
 
 手机远程登录、运行时无缝恢复、远端审批和完整 Linux 助手尚未交付。支持边界见 [平台矩阵](../testing/platforms.md)，操作规程见 [人工验收](../testing/acceptance.md)。
 

@@ -132,7 +132,7 @@ export function nodeSettings({api, post, session, desktop, shortcut, tools, harn
       form.elements.name.value = c.name;
     }
     form.elements.endpoint.value = c.endpoint || "";
-    form.elements.peer_listen.value = c.peer_listen;
+    form.elements.peer_listen.value = c.peer_listen || "";
     paintStatusLine();
     const populate = (select, items, selected) => {
       select.replaceChildren();

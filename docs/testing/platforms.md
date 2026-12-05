@@ -18,8 +18,8 @@
 
 ## 依赖职责
 
-Go 只用于开发构建；SQLite 驱动编入程序。Windows 安装包包含 Node.js、OpenClaw、DeepSeek provider 与相应许可证。Microsoft VC++ x64 运行库缺失或版本不足时按固定清单补齐，并实际加载原生 Node 模块检查 DLL 依赖；Tailscale 缺失时按固定清单引导安装，已有安装复用。模型凭据在各节点设置页配置。
+Go 只用于开发构建；SQLite 驱动编入程序。Windows 安装包包含 Node.js、OpenClaw、DeepSeek provider 与相应许可证。Microsoft VC++ x64 运行库缺失或版本不足时按固定清单补齐，并实际加载原生 Node 模块检查 DLL 依赖；Tailscale 为可选跨设备组件（默认安装跳过，显式 `-InstallTailscale` 且缺失时按固定清单引导安装，已有安装复用）。模型凭据在各节点设置页配置。
 
-发布安装的自动化验证见 [公开下载工作流](../../.github/workflows/release-install-smoke.yml)。Windows 托管运行器从无 Asterhand/Tailscale 状态验证依赖新装，并隔离开发工具 PATH；其系统版本与检查结果写入工作流摘要。Windows 10/11 桌面全新安装、UAC 和重启按人工规程验收。
+发布安装的自动化验证见 [公开下载工作流](../../.github/workflows/release-install-smoke.yml)。Windows 托管运行器从无 Asterhand/Tailscale 状态验证默认应用与运行库安装路径（确认未隐式安装 Tailscale），并隔离开发工具 PATH；其系统版本与检查结果写入工作流摘要。Windows 10/11 桌面全新安装、UAC、可选 Tailscale 安装和重启按人工规程验收。
 
 其他模型选项、新 provider、其他 OS 或网络拓扑需要独立验证。交叉编译、单机多实例和用户接受分别记录；用户接受不会自动扩展支持矩阵。

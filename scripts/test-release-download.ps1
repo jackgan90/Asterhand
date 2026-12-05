@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$Tag,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$SkipTailscale,
+    [switch]$InstallTailscale,
     [switch]$RequireFreshDependencies,
     [switch]$RequireFreshVCRuntime,
     [string]$InstallerPath
@@ -12,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new installation test directory.' }
-if ($RequireFreshDependencies -and $SkipTailscale) { throw 'Fresh-system verification must install Tailscale.' }
+if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 $program = Join-Path $OutputDirectory 'program'
 $data = Join-Path $OutputDirectory 'data'
@@ -45,7 +46,8 @@ try {
     $ps5 = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$installer,'-Repository',$Repository,'-ReleaseTag',$Tag,'-InstallDir',$program,'-DataDir',$data)
     if ((Get-Command $installer).Parameters.ContainsKey('DesktopShortcut')) { $arguments += @('-DesktopShortcut', 'Skip') }
-    if ($SkipTailscale) { $arguments += '-SkipTailscale' }
+    if ($InstallTailscale) { $arguments += '-InstallTailscale' }
+    elseif ($SkipTailscale) { $arguments += '-SkipTailscale' }
     & $ps5 @arguments | Tee-Object -FilePath (Join-Path $OutputDirectory 'first-install.log') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Downloaded installer failed.' }
     $installation = Get-Content (Join-Path $program 'installation.json') -Raw | ConvertFrom-Json
@@ -57,8 +59,12 @@ try {
     if (-not (Test-Path -LiteralPath $vcLibrary)) { throw 'Microsoft VC++ runtime is missing after installation.' }
     $report.vc_runtime_after = (Get-Item -LiteralPath $vcLibrary).VersionInfo.FileVersion
     if ([version]$report.vc_runtime_after -lt [version]$catalog.vc_runtime.version) { throw 'Microsoft VC++ runtime is below the pinned requirement.' }
-    if ($SkipTailscale) { $report.tailscale = 'skipped' }
-    else {
+    if ($SkipTailscale -or -not $InstallTailscale) {
+        if ($RequireFreshDependencies -and (Test-Path (Join-Path $env:ProgramFiles 'Tailscale/tailscale.exe'))) {
+            throw 'Default installation unexpectedly installed Tailscale without -InstallTailscale.'
+        }
+        $report.tailscale = if ($SkipTailscale) { 'skipped' } else { 'optional_skipped' }
+    } else {
         $tailscale = Join-Path $env:ProgramFiles 'Tailscale/tailscale.exe'
         if (-not (Test-Path $tailscale)) { throw 'Tailscale is missing after installation.' }
         $report.tailscale = 'installed'

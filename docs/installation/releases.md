@@ -53,7 +53,7 @@ prepare 接收 Workspace、Go（可选），生成 prepared.json，返回 go、n
 
 ## 下载验收
 
-[公开安装工作流](../../.github/workflows/release-install-smoke.yml) 可手动指定公开仓库及标签。在新 Windows 托管运行器确认 Asterhand/Tailscale 不存在后，仅通过 install.ps1 安装全部组件；测试进程 PATH 中不提供 Go、Node、npm、Git 或 gh。工作流摘要保存系统版本、首次安装、Tailscale 待登录、配置未初始化与重复安装结果。
+[公开安装工作流](../../.github/workflows/release-install-smoke.yml) 可手动指定公开仓库及标签，在新 Windows 托管运行器确认 Asterhand/Tailscale 不存在后通过 `install.ps1` 执行默认安装（补齐应用与 Microsoft VC++ 运行库，确认默认不安装 Tailscale）；测试进程 PATH 中不提供 Go、Node、npm、Git 或 gh，工作流摘要保存系统版本、首次安装、Tailscale 跳过状态、配置未初始化与重复安装结果。如需验证显式安装 Tailscale 及待登录状态，单独运行 `scripts/test-release-download.ps1 -InstallTailscale -RequireFreshDependencies`。
 
 托管运行器自带开发工具，其 PATH 隔离验证的是安装没有这些工具的依赖；它不等同于 Windows 10/11 桌面全新镜像。桌面系统仍应按 [验收规程](../testing/acceptance.md) 验证 UAC、重启和系统策略。详细自动化入口见 [发布验证说明](../development/features/release-pipeline/validation.md)。
 

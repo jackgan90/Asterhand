@@ -352,7 +352,7 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySa
 	if err != nil {
 		return Worker{}, "", sendPolicySample{}, nil, err
 	}
-	if in.ExpectedWorkspaceID != "" && w.WorkspaceID != in.ExpectedWorkspaceID {
+	if in.ExpectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, in.ExpectedWorkspaceID) {
 		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	if w.State == WorkerClosed {
@@ -395,7 +395,7 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySa
 	if err != nil {
 		return Worker{}, "", sendPolicySample{}, nil, err
 	}
-	if ws.ID != w.WorkspaceID {
+	if !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, ws.ID) {
 		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("forbidden", "Worker workspace authorization changed")
 	}
 	resolvedArtifacts := make([]string, 0, len(in.ArtifactPaths))
@@ -759,7 +759,7 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 		s.mu.Unlock()
 		return Worker{}, err
 	}
-	if expectedWorkspaceID != "" && w.WorkspaceID != expectedWorkspaceID {
+	if expectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, expectedWorkspaceID) {
 		s.mu.Unlock()
 		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}

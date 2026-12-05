@@ -7,11 +7,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	_ "modernc.org/sqlite"
 )
@@ -70,6 +72,8 @@ type Store struct {
 	detailBytesLoaded bool
 	workersRev        uint64
 	wsRev             map[string]uint64
+	legacyWSLoaded    bool
+	wsCompatIDs       map[string][]string
 	onBeforeV3Commit  func(*sql.Tx) error
 }
 
@@ -237,6 +241,7 @@ func (s *Store) SaveWorker(w Worker) error {
 	)
 	if err == nil {
 		s.bumpWorkerRevLocked(w.WorkspaceID)
+		s.recordLegacyWorkspaceAliasLocked(w)
 	}
 	return err
 }
@@ -265,11 +270,13 @@ func (s *Store) FindActiveWorkerByAlias(workspaceID, alias string) (Worker, erro
 	if s.db == nil {
 		return Worker{}, ErrStoreClosed
 	}
+	wsIDs := s.expandCompatWorkspaceIDsLocked([]string{workspaceID})
+	query := "SELECT body FROM workers WHERE alias=? AND state<>?"
+	args := []any{alias, WorkerClosed}
+	query, args = appendWorkspaceIDFilter(query, args, wsIDs)
+	query += " ORDER BY updated_at DESC LIMIT 1"
 	var b []byte
-	err := s.db.QueryRow(
-		"SELECT body FROM workers WHERE workspace_id=? AND alias=? AND state<>? ORDER BY updated_at DESC LIMIT 1",
-		workspaceID, alias, WorkerClosed,
-	).Scan(&b)
+	err := s.db.QueryRow(query, args...).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Worker{}, ErrNotFound
 	}
@@ -330,13 +337,104 @@ func (s *Store) bumpWorkerRevLocked(workspaceID string) {
 	}
 }
 
-func (s *Store) workerListRevisionLocked(workspaceID string, includeClosed bool) (string, error) {
-	query := "SELECT COUNT(*), COALESCE(MAX(updated_at), 0), COALESCE(SUM(updated_at), 0) FROM workers WHERE 1=1"
-	args := []any{}
-	if workspaceID != "" {
-		query += " AND workspace_id=?"
-		args = append(args, workspaceID)
+func (s *Store) addCompatAliasPairLocked(a, b string) {
+	if a == "" || b == "" || a == b {
+		return
 	}
+	if s.wsCompatIDs == nil {
+		s.wsCompatIDs = map[string][]string{}
+	}
+	add := func(k, v string) {
+		for _, existing := range s.wsCompatIDs[k] {
+			if existing == v {
+				return
+			}
+		}
+		s.wsCompatIDs[k] = append(s.wsCompatIDs[k], v)
+	}
+	add(a, b)
+	add(b, a)
+}
+
+func (s *Store) recordLegacyWorkspaceAliasLocked(w Worker) {
+	if runtime.GOOS != "windows" || w.WorkspaceRoot == "" || w.WorkspaceID == "" {
+		return
+	}
+	canon, err := harnesses.CanonicalPath(w.WorkspaceRoot)
+	if err != nil {
+		return
+	}
+	canonID := harnesses.DeriveWorkspaceID(canon)
+	if canonID != "" && canonID != w.WorkspaceID && harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, canonID) {
+		s.addCompatAliasPairLocked(w.WorkspaceID, canonID)
+	}
+}
+
+func (s *Store) ensureLegacyWorkspaceAliasesLocked() {
+	if runtime.GOOS != "windows" || s.legacyWSLoaded || s.db == nil {
+		return
+	}
+	s.legacyWSLoaded = true
+	rows, err := s.db.Query("SELECT body FROM workers")
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b []byte
+		if rows.Scan(&b) != nil {
+			continue
+		}
+		var w Worker
+		if json.Unmarshal(b, &w) == nil {
+			s.recordLegacyWorkspaceAliasLocked(w)
+		}
+	}
+}
+
+func (s *Store) expandCompatWorkspaceIDsLocked(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	s.ensureLegacyWorkspaceAliasesLocked()
+	var out []string
+	seen := make(map[string]struct{}, len(ids)*2)
+	addID := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	for _, id := range ids {
+		addID(id)
+		for _, alt := range s.wsCompatIDs[id] {
+			addID(alt)
+		}
+	}
+	return out
+}
+
+func appendWorkspaceIDFilter(query string, args []any, workspaceIDs []string) (string, []any) {
+	if len(workspaceIDs) == 1 {
+		return query + " AND workspace_id=?", append(args, workspaceIDs[0])
+	}
+	if len(workspaceIDs) > 1 {
+		placeholders := strings.Repeat("?,", len(workspaceIDs))
+		query += " AND workspace_id IN (" + placeholders[:len(placeholders)-1] + ")"
+		for _, id := range workspaceIDs {
+			args = append(args, id)
+		}
+	}
+	return query, args
+}
+
+func (s *Store) workerListRevisionLocked(workspaceIDs []string, includeClosed bool) (string, error) {
+	query := "SELECT COUNT(*), COALESCE(MAX(updated_at), 0), COALESCE(SUM(updated_at), 0) FROM workers WHERE 1=1"
+	query, args := appendWorkspaceIDFilter(query, nil, workspaceIDs)
 	if !includeClosed {
 		query += " AND state<>?"
 		args = append(args, WorkerClosed)
@@ -346,8 +444,10 @@ func (s *Store) workerListRevisionLocked(workspaceID string, includeClosed bool)
 		return "", err
 	}
 	var memRev uint64
-	if workspaceID != "" {
-		memRev = s.wsRev[workspaceID]
+	if len(workspaceIDs) > 0 {
+		for _, id := range workspaceIDs {
+			memRev += s.wsRev[id]
+		}
 	} else {
 		memRev = s.workersRev
 	}
@@ -387,6 +487,14 @@ func (s *Store) ListWorkers(workspaceID string, includeClosed bool, limit int) (
 }
 
 func (s *Store) ListWorkersPage(workspaceID string, includeClosed bool, expectedRevision, after string, limit int) ([]Worker, bool, string, error) {
+	var ids []string
+	if workspaceID != "" {
+		ids = []string{workspaceID}
+	}
+	return s.ListWorkersPageForIDs(ids, includeClosed, expectedRevision, after, limit)
+}
+
+func (s *Store) ListWorkersPageForIDs(workspaceIDs []string, includeClosed bool, expectedRevision, after string, limit int) ([]Worker, bool, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -402,7 +510,8 @@ func (s *Store) ListWorkersPage(workspaceID string, includeClosed bool, expected
 	if s.db == nil {
 		return nil, false, "", ErrStoreClosed
 	}
-	rev, err := s.workerListRevisionLocked(workspaceID, includeClosed)
+	workspaceIDs = s.expandCompatWorkspaceIDsLocked(workspaceIDs)
+	rev, err := s.workerListRevisionLocked(workspaceIDs, includeClosed)
 	if err != nil {
 		return nil, false, "", err
 	}
@@ -410,11 +519,7 @@ func (s *Store) ListWorkersPage(workspaceID string, includeClosed bool, expected
 		return nil, false, "", ErrListCursorStale
 	}
 	query := "SELECT body FROM workers WHERE 1=1"
-	args := []any{}
-	if workspaceID != "" {
-		query += " AND workspace_id=?"
-		args = append(args, workspaceID)
-	}
+	query, args := appendWorkspaceIDFilter(query, nil, workspaceIDs)
 	if !includeClosed {
 		query += " AND state<>?"
 		args = append(args, WorkerClosed)

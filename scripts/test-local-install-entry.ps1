@@ -10,6 +10,7 @@ $fixture = Join-Path $OutputDirectory 'source fixture'
 New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'),(Join-Path $fixture 'packaging') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\install-local.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-build-cache.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-detached-launch.ps1') -Destination (Join-Path $fixture 'scripts')
 $checks = [Collections.Generic.List[string]]::new()
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
@@ -113,7 +114,7 @@ Add-Content (Join-Path $root 'application-calls.txt') 'built'
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
 $sharedCache = Join-Path $OutputDirectory 'shared local cache'
 $savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
-function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache @args }
+function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache -LaunchMode Direct @args }
 $compiler = Join-Path $fixture 'compiler.ps1'
 $target = Join-Path $OutputDirectory 'program space'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='fixture-builder-installer-and-network'}
@@ -152,14 +153,14 @@ try {
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq 5) 'Failed build invoked installation.'
     $checks.Add('build-failure-does-not-install-or-stop-node')
 
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -SkipTailscale
     $fast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($fast.application -and $fast.content -eq 'source requiring a failed rebuild') 'Default Fast entry did not activate the current directory candidate.'
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -SkipTailscale
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq 1) 'Fast repeat did not reuse the application.'
     $beforeCalls = @(Get-Content (Join-Path $fixture 'install-calls.txt')).Count
     Write-Fixture 'change-before-activation' 'change'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache } 'Source changed before activation'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct } 'Source changed before activation'
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq $beforeCalls) 'Source change inside the installer reached activation.'
     Remove-Item -LiteralPath (Join-Path $fixture 'change-before-activation') -Force
     $checks.Add('default-fast-build-reuse-and-closed-source-guard-before-activation')
@@ -174,48 +175,48 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $worktree 'current-source.txt') -Value 'worktree branch source' -Encoding utf8
     $env:ASTERHAND_LOCAL_CACHE_DIR = $sharedCache
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct
     $wtInv = Get-Content (Join-Path $worktree 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($wtInv.content -eq 'worktree branch source') 'Second worktree did not build and install its own source.'
     Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'prepare-calls.txt'))) 'Second worktree did not reuse shared prepared dependencies.'
     Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'out'))) 'Fast install unexpectedly created a worktree-local out directory.'
     # Switching back to the first fixture reuses its cached application without rebuilding.
     $beforeAppCalls = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
-    & $entry -Go $compiler -InstallDir $target
+    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct
     $backInv = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($backInv.content -eq 'changed inside installer') 'Switching back to first worktree did not install its current source.'
     $afterFirstBack = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct
     Assert (@(Get-Content (Join-Path $worktree 'application-calls.txt')).Count -eq 1) 'Switching back to second worktree did not hit shared multi-entry application cache.'
-    & $entry -Go $compiler -InstallDir $target
+    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq $afterFirstBack) 'Switching back to first worktree did not hit shared multi-entry application cache.'
     # Explicit -CacheDir overrides ASTERHAND_LOCAL_CACHE_DIR.
     $overrideCache = Join-Path $OutputDirectory 'explicit override cache'
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct
     Assert (Test-Path -LiteralPath (Join-Path $overrideCache 'applications-index.json')) 'Explicit -CacheDir did not override ASTERHAND_LOCAL_CACHE_DIR.'
     # Shared .run.lock rejects concurrent local install from another worktree immediately.
     $lockHandle = [IO.File]::Open((Join-Path $sharedCache '.run.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target } 'Another local build/install is running'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct } 'Another local build/install is running'
     } finally { $lockHandle.Dispose() }
     # Different -CacheDir roots targeting the same -InstallDir are serialized by .local-install.lock during activation/start/verification.
     [IO.Directory]::CreateDirectory($target) | Out-Null
     $txLockHandle = [IO.File]::Open((Join-Path $target '.local-install.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache } 'Another local installation is activating or verifying'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct } 'Another local installation is activating or verifying'
     } finally { $txLockHandle.Dispose() }
     # Missing initialized directory must fail instead of skipping .local-install.lock.
     Set-Content -LiteralPath (Join-Path $worktree 'missing-init-dir') -Value '1' -Encoding utf8
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache } 'did not produce a valid target directory'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct } 'did not produce a valid target directory'
     } finally { Remove-Item -LiteralPath (Join-Path $worktree 'missing-init-dir') -Force }
     # Explicit empty -CacheDir must fail instead of falling back to default cache path.
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir '' } 'must not be empty'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir '' -LaunchMode Direct } 'must not be empty'
     # Overlapping -CacheDir inside InstallDir or non-excluded source tree is rejected before writing .run.lock.
     $freshInstall = Join-Path $OutputDirectory 'fresh-install-overlap'
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $freshInstall -CacheDir (Join-Path $freshInstall 'subcache') } 'must be separate'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $freshInstall -CacheDir (Join-Path $freshInstall 'subcache') -LaunchMode Direct } 'must be separate'
     Assert (-not (Test-Path -LiteralPath $freshInstall)) 'Overlapping -CacheDir wrote into target InstallDir before failing.'
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir (Join-Path $worktree 'internal\bad-cache') } 'excluded output directory'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir (Join-Path $worktree 'internal\bad-cache') -LaunchMode Direct } 'excluded output directory'
     $checks.Add('cross-worktree-shared-cache-env-override-multi-entry-reuse-and-locks')
 
     # End-to-end legacy Go cache import triggers only on default cache path and is skipped for both -CacheDir and ASTERHAND_LOCAL_CACHE_DIR.
@@ -238,16 +239,16 @@ try {
         $env:ASTERHAND_LOCAL_CACHE_DIR = $null
         # 1. Explicit -CacheDir skips legacy import.
         $skipByParam = Join-Path $OutputDirectory 'skip-legacy-param'
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -CacheDir $skipByParam
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -CacheDir $skipByParam -LaunchMode Direct
         Assert (-not (Test-Path -LiteralPath (Join-Path $skipByParam 'go-modules\pkg\seed.txt'))) 'Explicit -CacheDir unexpectedly triggered legacy import.'
         # 2. ASTERHAND_LOCAL_CACHE_DIR skips legacy import.
         $skipByEnv = Join-Path $OutputDirectory 'skip-legacy-env'
         $env:ASTERHAND_LOCAL_CACHE_DIR = $skipByEnv
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct
         Assert (-not (Test-Path -LiteralPath (Join-Path $skipByEnv 'go-modules\pkg\seed.txt'))) 'ASTERHAND_LOCAL_CACHE_DIR unexpectedly triggered legacy import.'
         # 3. Default cache path performs legacy import and preserves old out/cache.
         $env:ASTERHAND_LOCAL_CACHE_DIR = $null
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct
         $defaultShared = Join-Path $fakeLocalAppData 'Asterhand\Cache\local-build'
         Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-modules\pkg\seed.txt')) 'Default cache path did not import legacy go-modules.'
         Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-build\00\seed.txt')) 'Default cache path did not import legacy go-build.'
@@ -260,14 +261,99 @@ try {
     }
     $checks.Add('e2e-legacy-import-only-on-default-cache-path')
 
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct
     $defaultFast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert (-not $defaultFast.install_tailscale -and -not $defaultFast.skip) 'Default local install must omit InstallTailscale.'
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -InstallTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -InstallTailscale
     $withTailscale = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($withTailscale.install_tailscale) 'Explicit -InstallTailscale was not forwarded.'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
     $checks.Add('tailscale-optional-default-and-mutual-exclusion')
+
+    # Detached launch unit & fixture boundary checks (never spawns a real process via Explorer COM in tests).
+    . (Join-Path $repo 'scripts\local-detached-launch.ps1')
+    $jobProbe = Get-LocalProcessJobInfo
+    Assert ($null -ne $jobProbe) 'Get-LocalProcessJobInfo returned null.'
+    Assert ([Asterhand.LocalDetachedLaunchNative]::CheckProcessInCurrentJob(0) -eq 'not_in_job') 'PID 0 must return not_in_job.'
+    Assert (-not [Asterhand.LocalDetachedLaunchNative]::IsProcessIdInCurrentJob(0)) 'PID 0 must never match current job.'
+    $null = Test-LocalDesktopShellAvailable
+    $pAutoDetached = Resolve-LocalLaunchMode 'Auto' $true $true
+    Assert ($pAutoDetached.mode -eq 'detached' -and $pAutoDetached.reason -eq 'managed_job_detected') 'Auto inside managed job with desktop shell must select detached.'
+    $pAutoFallback = Resolve-LocalLaunchMode 'Auto' $true $false
+    Assert ($pAutoFallback.mode -eq 'direct' -and $pAutoFallback.reason -eq 'desktop_shell_unavailable_fallback' -and $pAutoFallback.warning) 'Auto inside managed job without desktop shell must warn and fall back to direct.'
+    $pAutoNormal = Resolve-LocalLaunchMode 'Auto' $false $true
+    Assert ($pAutoNormal.mode -eq 'direct' -and $pAutoNormal.reason -eq 'not_in_managed_job' -and -not $pAutoNormal.warning) 'Auto outside job must stay direct without warning.'
+    $pExplicitDirect = Resolve-LocalLaunchMode 'Direct' $true $true
+    Assert ($pExplicitDirect.mode -eq 'direct' -and $pExplicitDirect.reason -eq 'explicit_direct') 'Explicit Direct must override job detection.'
+    Expect-Failure { Resolve-LocalLaunchMode 'Detached' $false $false } 'desktop shell is unavailable'
+    # Test Test-LocalProcessInKillOnCloseJob semantics: any InJob process (including single-layer 0x2800,
+    # nested innermost 0x0, and innermost SILENT_BREAKAWAY_OK 0x3000 which only escapes one layer)
+    # requires detached launch under Auto, while InJob=$false stays direct.
+    $savedJobProbeFn = ${function:Get-LocalProcessJobInfo}
+    try {
+        function Get-LocalProcessJobInfo { [pscustomobject]@{ InJob=$true; QueryOk=$true; LimitFlags=0x2800; KillOnClose=$true; BreakawayOk=$true; SilentBreakawayOk=$false } }
+        Assert (Test-LocalProcessInKillOnCloseJob) 'KILL_ON_JOB_CLOSE | BREAKAWAY_OK must trigger detached launch.'
+        function Get-LocalProcessJobInfo { [pscustomobject]@{ InJob=$true; QueryOk=$true; LimitFlags=0x0; KillOnClose=$false; BreakawayOk=$false; SilentBreakawayOk=$false } }
+        Assert (Test-LocalProcessInKillOnCloseJob) 'Nested Job with 0x0 innermost flags must still trigger detached launch when outer job may enforce kill-on-close.'
+        function Get-LocalProcessJobInfo { [pscustomobject]@{ InJob=$true; QueryOk=$true; LimitFlags=0x3000; KillOnClose=$true; BreakawayOk=$false; SilentBreakawayOk=$true } }
+        Assert (Test-LocalProcessInKillOnCloseJob) 'Innermost SILENT_BREAKAWAY_OK only breaks one Job layer and must still trigger detached launch against outer KILL_ON_JOB_CLOSE Jobs.'
+        function Get-LocalProcessJobInfo { [pscustomobject]@{ InJob=$false; QueryOk=$false; LimitFlags=0x0; KillOnClose=$false; BreakawayOk=$false; SilentBreakawayOk=$false } }
+        Assert (-not (Test-LocalProcessInKillOnCloseJob)) 'Process outside any Job must stay direct.'
+    } finally {
+        Set-Item -Path Function:\Get-LocalProcessJobInfo -Value $savedJobProbeFn
+    }
+
+    $guardInstall = Join-Path $OutputDirectory 'guard-install'
+    New-Item -ItemType Directory -Path $guardInstall -Force | Out-Null
+    $validLauncher = Join-Path $guardInstall 'AsterhandLauncher.exe'
+    $otherExe = Join-Path $guardInstall 'evil.exe'
+    $outsideLauncher = Join-Path $OutputDirectory 'AsterhandLauncher.exe'
+    Set-Content -LiteralPath $validLauncher -Value 'stub' -Encoding ascii
+    Set-Content -LiteralPath $otherExe -Value 'stub' -Encoding ascii
+    Set-Content -LiteralPath $outsideLauncher -Value 'stub' -Encoding ascii
+    $okQuiet = Assert-LocalDetachedLauncherTarget $guardInstall $validLauncher '--quiet'
+    Assert ($okQuiet.arguments -eq '--quiet') 'Expected --quiet accepted.'
+    $okNoBrowser = Assert-LocalDetachedLauncherTarget $guardInstall $validLauncher '--quiet --no-browser'
+    Assert ($okNoBrowser.arguments -eq '--quiet --no-browser') 'Expected --quiet --no-browser accepted.'
+    Expect-Failure { Assert-LocalDetachedLauncherTarget $guardInstall $otherExe '--quiet' } 'only permits'
+    Expect-Failure { Assert-LocalDetachedLauncherTarget $guardInstall $outsideLauncher '--quiet' } 'only permits'
+    Expect-Failure { Assert-LocalDetachedLauncherTarget $guardInstall $validLauncher '--quiet --arbitrary' } 'Unsupported detached launcher arguments'
+    $junctionInstall = Join-Path $OutputDirectory 'junction-install'
+    $null = New-Item -ItemType Junction -Path $junctionInstall -Target $guardInstall
+    Expect-Failure { Assert-LocalDetachedLauncherTarget $junctionInstall (Join-Path $junctionInstall 'AsterhandLauncher.exe') '--quiet' } 'reparse-point installation directory'
+
+    # End-to-end install-local detached launch contract with stubbed local-detached-launch.ps1 helper.
+    $detachedFixture = Join-Path $OutputDirectory 'detached-fixture'
+    Copy-Item -LiteralPath $fixture -Destination $detachedFixture -Recurse
+    $detachedTarget = Join-Path $OutputDirectory 'detached-program'
+    $detachedCache = Join-Path $OutputDirectory 'detached-cache'
+    Set-Content -LiteralPath (Join-Path $detachedFixture 'scripts\local-detached-launch.ps1') -Encoding utf8 -Value @'
+function Get-LocalProcessJobInfo { return [pscustomobject]@{ InJob=$true; QueryOk=$true; LimitFlags=0x2800; KillOnClose=$true; BreakawayOk=$true; SilentBreakawayOk=$false } }
+function Test-LocalProcessInKillOnCloseJob { return $true }
+function Test-LocalDesktopShellAvailable { return $true }
+function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob, [bool]$DesktopShellAvailable, [bool]$InAnyJob = $false) {
+    if ($RequestedMode -eq 'Direct') { return [pscustomobject]@{ mode='direct'; reason='explicit_direct'; warning='' } }
+    return [pscustomobject]@{ mode='detached'; reason='managed_job_detected'; warning='' }
+}
+function Start-LocalInstalledNode {
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='detached', [switch]$NoBrowser)
+    $txLock = Join-Path $InstallDir '.local-install.lock'
+    $lockBusy = $false
+    try { $p = [IO.File]::Open($txLock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $p.Dispose() } catch { $lockBusy = $true }
+    if (-not $lockBusy) { throw 'Expected .local-install.lock to remain held during Start-LocalInstalledNode.' }
+    @{ install=$InstallDir; digest=$ExpectedSourceDigest; launch_mode=$LaunchMode; no_browser=[bool]$NoBrowser; tx_lock_held=$lockBusy } | ConvertTo-Json | Set-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'detached-start.json')
+}
+'@
+    & (Join-Path $detachedFixture 'scripts\install-local.ps1') -Go (Join-Path $detachedFixture 'compiler.ps1') -InstallDir $detachedTarget -CacheDir $detachedCache -NoBrowser
+    $detInv = Get-Content (Join-Path $detachedFixture 'invocation.json') -Raw | ConvertFrom-Json
+    $detStart = Get-Content (Join-Path $detachedFixture 'detached-start.json') -Raw | ConvertFrom-Json
+    Assert (-not $detInv.start) 'install.ps1 must receive StartAfterInstall=$false when detached launch handles startup.'
+    Assert ($detStart.launch_mode -eq 'detached' -and $detStart.no_browser -and $detStart.tx_lock_held) 'Detached start did not preserve launch_mode, NoBrowser, or .local-install.lock.'
+    $detRuns = @(Get-ChildItem -LiteralPath (Join-Path $detachedCache 'runs') -Directory)
+    Assert ($detRuns.Count -eq 1) 'Expected single detached run record.'
+    $detTimings = Get-Content -LiteralPath (Join-Path $detRuns[0].FullName 'timings.json') -Raw | ConvertFrom-Json
+    Assert ($detTimings.launch_mode -eq 'detached' -and $detTimings.launch_reason -eq 'managed_job_detected') 'timings.json did not record detached launch metadata.'
+    $checks.Add('detached-launch-mode-matrix-target-guard-and-lock-contract')
 
     & (Join-Path $PSScriptRoot 'test-installer-bootstrap.ps1') -OutputDirectory (Join-Path $OutputDirectory 'bootstrap')
     $checks.Add('readme-and-guide-one-line-bootstrap-and-parameters')

@@ -53,6 +53,7 @@
 | 能力 | 设计与维护入口 |
 |---|---|
 | 跨 Git worktree 共享本地构建缓存与 LF 行尾守卫：解耦 `$repo/out/` 为 OS 标准用户缓存目录（支持 `-CacheDir` / `ASTERHAND_LOCAL_CACHE_DIR`）、全局 `.run.lock` 与跨缓存 `.local-install.lock`、多条目应用缓存确定性 LRU、旧 `out/` 按需安全导入及运行时键 CR/CRLF 单读拒绝（已完成实现、受控边界/入口回归验证及本机用户验收） | [跨 Worktree 共享本地构建缓存](features/shared-local-build-cache/plan.md) |
+| Harness Worktree 窄范围协作与 `install-local` 脱离启动：白名单放行五类 Harness `worktrees` 容器内真实 `.git` worktree 及工作区限定硬底线豁免；`install-local` 在 `KILL_ON_JOB_CLOSE` 容器内自动经 Explorer Shell COM 脱离启动并保留 `/api/info` 源码校验（已完成实现与工程验证，待本机用户验收） | [Harness Worktree 与脱离启动](features/harness-worktree-and-detached-local-install/plan.md) |
 | Windows 正式安装节点运行期开机自动启动开关（`Startup\Asterhand.lnk --no-browser` + `StartupApproved` 识别恢复）与跨平台 `AutoStartBackend` 拓展接口（已完成文档、实现、三轮独立 Codex 审查、全量工程验证与本机用户验收） | [运行期开机自动启动](features/runtime-login-autostart/plan.md) |
 | 命令模式下 Esc 一次隐藏整个快捷窗口，保留查询和输入法保护，连续呼出不先缩小再撑大（含中间帧的工程验证及本机用户验收通过） | [命令模式 Esc](features/command-mode-escape-hide/plan.md) |
 | 日志后台补读保留分页按钮文字、可用状态和焦点，主动翻页优先于在途自动读取（工程验证及本机用户验收通过） | [日志工具栏稳定性](features/log-toolbar-refresh-stability/plan.md) |

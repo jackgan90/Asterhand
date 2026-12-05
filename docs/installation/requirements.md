@@ -63,6 +63,8 @@ INST-35：正式安装的 Windows 节点支持在运行期查询、开启或关�
 
 INST-36：本地源码安装入口（`install-local`）使用独立于 Git 工作树、遵循操作系统用户缓存约定的共享本地构建缓存目录（Windows 默认 `%LOCALAPPDATA%\Asterhand\Cache\local-build`，预留 macOS `~/Library/Caches/Asterhand/local-build` 与 Linux `${XDG_CACHE_HOME:-~/.cache}/asterhand/local-build`，支持 `-CacheDir` 参数与 `ASTERHAND_LOCAL_CACHE_DIR` 环境变量覆盖），使任意磁盘位置的多个 Git worktree 共享锁定 Go 工具链、Go 编译/模块缓存、依赖准备缓存及按内容寻址的多版本应用缓存（按 LRU 有限保留），并通过缓存级互斥锁阻止并行踩踏。旧仓库 `out/local-install` 与 `out/cache` 仅在使用默认共享缓存且缺少对应项时按需校验并复制导入，不移动或删除旧 `out/` 目录。参与运行时键计算的清单与脚本必须保持 LF 换行，检测到 CRLF 时明确拒绝并提示规范化，防止跨 worktree 分裂运行时缓存。详见[跨 Worktree 共享本地构建缓存计划](../development/features/shared-local-build-cache/plan.md)。
 
+INST-37：`scripts/install-local.ps1` 支持 `-LaunchMode`（`Auto` 默认 / `Direct` / `Detached`）与 `-NoBrowser` 参数；当当前开发脚本自身运行于任意 Windows Job Object（含单层或嵌套 Job，因最内层标志无法保证脱离外层 `KILL_ON_JOB_CLOSE`）中且存在交互式 Explorer Desktop Shell 时，自动经由 `IShellWindows` → `SWC_DESKTOP` → `IShellDispatch2.ShellExecute` 仅启动目标安装目录内已校验的非重解析点 `AsterhandLauncher.exe`（仅允许 `--quiet` 或 `--quiet --no-browser`），使节点脱离外部短命 Job 并在安装脚本退出后持续存活，同时继续在 `.local-install.lock` 内完成 `/api/info` 源码摘要核对（并在校验通过后记录 `JobObjectBasicProcessIdList` 脱离最内层 Job 的核验或未核实告警）。正式 `install.ps1` 及非 Job 宿主下的默认直接启动路径保持不变；无可用桌面 Shell 时，`Auto` 明确告警回退 `Direct`，显式 `Detached` 明确报错拒绝。详见[Harness Worktree 与脱离启动计划](../development/features/harness-worktree-and-detached-local-install/plan.md)。
+
 必须通过 [V01 干净环境安装](../testing/acceptance.md)；在开发机直接运行不替代安装验收。
 
 提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、可选 Tailscale（`-InstallTailscale`）与 doctor/repair。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。

@@ -285,7 +285,13 @@ func (s *Service) extractFromWorker(ctx context.Context, sourceWorkerID, wsID, w
 	if err != nil {
 		return contexts.FrozenSnapshot{}, err
 	}
-	if srcW.WorkspaceID != wsID || !harnesses.SamePath(srcW.WorkspaceRoot, workspaceRoot) {
+	sameRoot := harnesses.SamePath(srcW.WorkspaceRoot, workspaceRoot)
+	if !sameRoot {
+		if canonSrc, cErr := harnesses.CanonicalPath(srcW.WorkspaceRoot); cErr == nil {
+			sameRoot = harnesses.SamePath(canonSrc, workspaceRoot)
+		}
+	}
+	if !harnesses.WorkspaceIDMatchesRoot(srcW.WorkspaceID, srcW.WorkspaceRoot, wsID) || !sameRoot {
 		return contexts.FrozenSnapshot{}, automation.Fail("workspace_mismatch", "Source worker belongs to a different workspace")
 	}
 	readRes, err := s.store.ReadCompletedTurnsForContext(ctx, srcW.ID, maxWorkerContextTurns)

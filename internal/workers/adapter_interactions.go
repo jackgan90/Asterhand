@@ -97,6 +97,7 @@ func parseCodexInteractionRequest(method string, params json.RawMessage) Interac
 			ToolName: "commandExecution",
 			Summary:  summary,
 			Command:  p.Command,
+			Workdir:  p.Cwd,
 			Paths:    p.Paths,
 			Reason:   p.Reason,
 		}
@@ -420,6 +421,8 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 		CommandLine   string `json:"commandLine"`
 		Cmd           string `json:"cmd"`
 		Script        string `json:"script"`
+		Cwd           string `json:"cwd"`
+		Workdir       string `json:"workdir"`
 		Path          string `json:"path"`
 		FilePath      string `json:"file_path"`
 		FilePathCamel string `json:"filePath"`
@@ -466,6 +469,7 @@ func parseDeepSeekPermissionRequest(params, fallbackRaw json.RawMessage, fallbac
 		ToolName:      firstNonEmptyStr(p.ToolCall.Kind, p.ToolCall.Name, fallbackKind, "permission"),
 		Summary:       truncateSummary(summary, 160),
 		Command:       cmd,
+		Workdir:       firstNonEmptyStr(inFields.Cwd, inFields.Workdir),
 		Paths:         paths,
 		Reason:        firstNonEmptyStr(inFields.Justification, inFields.Reason, inFields.Description, inFields.ToolSummary, inFields.Mode),
 		NativeOptions: nativeOpts,

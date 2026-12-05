@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 // promptPreviewMaxBytes bounds the single-line prompt preview kept in the
@@ -194,7 +195,7 @@ func (s *Service) GetWorker(workerID, expectedWorkspaceID string) (Worker, error
 	if err != nil {
 		return Worker{}, err
 	}
-	if expectedWorkspaceID != "" && w.WorkspaceID != expectedWorkspaceID {
+	if expectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, expectedWorkspaceID) {
 		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	s.hydrateWorkerSnapshot(&w)

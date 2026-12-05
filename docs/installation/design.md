@@ -157,6 +157,8 @@ Windows x64 包为完整自包含目录，PowerShell 5.1+ 校验 manifest schema
 
 StartAfterInstall 在整个激活和清理成功、所有锁释放后调用 start.ps1，沿用原生启动器的健康检查与 Web 打开行为；与兼容 NoStart 参数互斥。停止本机在途任务及重启后的人工对账沿用任务域契约。取舍见 [显式安装生命周期](adr/005-explicit-install-lifecycle.md)。
 
+面向开发验收的 `scripts/install-local.ps1` 在上述契约之外补充可选 `-LaunchMode`（`Auto` 默认 / `Direct` / `Detached`）与 `-NoBrowser` 参数（实现位于独立 helper [scripts/local-detached-launch.ps1](../../scripts/local-detached-launch.ps1)，不修改正式 `install.ps1`）：当检测到当前进程自身处于 Windows Job Object（无论单层或嵌套 Job 标志）且本机存在交互式 Windows Explorer Desktop Shell 时，将 `StartAfterInstall=$false` 交由 `install.ps1` 完成停机与激活后，在仍持有 `<InstallDir>\.local-install.lock` 期间通过 `IShellWindows` -> `SWC_DESKTOP` -> `IShellDispatch2.ShellExecute` 仅拉起规范化安装目录下非重解析点 `AsterhandLauncher.exe`（参数严格限定 `--quiet` 或 `--quiet --no-browser`），随后沿用同等的 `installation.json`、进程身份、`JobObjectBasicProcessIdList` 脱离最内层 Job 核对、loopback `/health`、`/api/login` 与 `/api/info` `source_sha256` 校验（`query_unavailable` 仅在摘要通过后输出未核实 Job 脱离的告警），确保脚本退出后节点在用户桌面持久运行；无桌面 Shell 时 `Auto` 明确告警回退 `Direct`，显式 `Detached` 明确拒绝。
+
 Tailscale 为可选跨网组件，默认安装跳过；显式传入 `-InstallTailscale` 且本机缺失时引导官方 1.104.2 MSI，检查固定摘要及有效供应商签名，再请求管理员安装。安装流程到组件安装完成即结束。之后由用户打开 Tailscale 完成登录。防火墙脚本仅 TCP 17433、当前程序、Tailnet 地址范围；默认不会自行新增规则。`-SkipTailscale` 保留兼容并与 `-InstallTailscale` 互斥；安装默认不启动，`-NoStart` 保留为兼容参数。
 
 Windows 原生 npm 模块需要 Microsoft VC++ v14 x64 运行库。清单固定其版本、不可变供应商 URL、SHA-256 和许可；安装器检查 x64 注册表版本，复用符合要求的版本，缺失或较旧时通过 Microsoft 签名的官方安装器补齐。版本检查后，按 windows_native_modules 中的包内相对路径使用捆绑 Node 实际加载原生模块，失败时不写入激活入口。VC++ 与 Tailscale 系统安装均请求 Windows 管理员许可并禁止自动重启；重启要求明确提示。两者从供应商下载，不重新分发。

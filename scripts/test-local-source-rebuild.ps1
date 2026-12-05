@@ -38,7 +38,7 @@ function Start-Process($FilePath,$ArgumentList,$WindowStyle,[switch]$Wait,[switc
 function Run-Entry([string]$Name) {
     $runsRoot = Join-Path $cacheDir 'runs'
     $before = if (Test-Path -LiteralPath $runsRoot -PathType Container) { @(Get-ChildItem -LiteralPath $runsRoot -Directory | Select-Object -ExpandProperty Name) } else { @() }
-    & (Join-Path $snapshot 'scripts/install-local.ps1') -Go $Go -InstallDir $program -DataDir $data -CacheDir $cacheDir -DesktopShortcut Skip -SkipTailscale
+    & (Join-Path $snapshot 'scripts/install-local.ps1') -Go $Go -InstallDir $program -DataDir $data -CacheDir $cacheDir -DesktopShortcut Skip -LaunchMode Direct -SkipTailscale
     $added = @(Get-ChildItem -LiteralPath $runsRoot -Directory | Where-Object { $_.Name -notin $before })
     if ($added.Count -ne 1) { throw "Expected exactly one new run directory, found $($added.Count)." }
     $timing = Get-Content -LiteralPath (Join-Path $added[0].FullName 'timings.json') -Raw | ConvertFrom-Json

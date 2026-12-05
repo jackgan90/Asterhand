@@ -39,7 +39,7 @@ Windows 测试需要当前用户 DPAPI、私有目录和进程权限。受限执
 
 `-Mode Full` 复用正式 [build.ps1](build.ps1) 的完整 ZIP 构建、清单和安装路径，适用于包与安装验收；正式构建记录仍为 out/latest-build.json，Fast 产物不登记为 Release 包。`-RepairDependencies` 绕过旧 prepared 目录，重新按锁准备，适用于运行依赖损坏；与 PreparedPath 互斥。普通关键检查不遍历所有传递依赖，任意依赖损坏应使用修复选项。旧版本和 generation 不自动删除，人工清理应先核对 installation.json 与版本 runtime 链接，勿递归删除被引用目标。
 
-另有 InstallDir、DataDir、CacheDir、PreparedPath、Go、DesktopShortcut、SkipTailscale 和 InstallTailscale 参数；保留正式系统依赖检查。首次准备和修复可能联网。长步骤输出阶段、耗时和心跳，当次日志与耗时摘要位于共享缓存目录的 `runs/` 下。入口不提交源码、不上传 Release，也不自动重跑中断任务。完整设计与验收见[快速本地安装](../docs/development/features/fast-local-install/plan.md)与[跨 Worktree 共享本地构建缓存](../docs/development/features/shared-local-build-cache/plan.md)。
+另有 InstallDir、DataDir、CacheDir、PreparedPath、Go、DesktopShortcut、SkipTailscale、InstallTailscale、LaunchMode（`Auto` 默认 / `Direct` / `Detached`）和 NoBrowser 参数；保留正式系统依赖检查。其中当外部编程 agent 在未设置 `SILENT_BREAKAWAY_OK` 的 Windows Job Object（含单层及嵌套 Job）中调用 `install-local.ps1` 时，默认 `Auto` 会在存在交互式 Windows Explorer 桌面时自动经 Shell COM（`scripts/local-detached-launch.ps1`）脱离启动 `AsterhandLauncher.exe`，并在 `.local-install.lock` 保护下完成 `/api/info` 源码摘要核对，使脚本退出后节点保持运行。首次准备和修复可能联网。长步骤输出阶段、耗时和心跳，当次日志与耗时摘要位于共享缓存目录的 `runs/` 下。入口不提交源码、不上传 Release，也不自动重跑中断任务。完整设计与验收见[快速本地安装](../docs/development/features/fast-local-install/plan.md)、[跨 Worktree 共享本地构建缓存](../docs/development/features/shared-local-build-cache/plan.md)与[Harness Worktree 与脱离启动](../docs/development/features/harness-worktree-and-detached-local-install/plan.md)。
 
 安装生命周期及开发入口验证：
 

@@ -92,7 +92,7 @@ func (s *deepseekSession) handleAgyPermissionRequest(proc workerProcess, idVal a
 			return
 		}
 		if toolName == "run_command" || toolKind == "execute" {
-			if isSafeReadOnlyAgyCommand(ireq.Command) && !commandTouchesHardRedline(ireq.Command, wsRoot, nodeHome) {
+			if isSafeReadOnlyAgyCommand(ireq.Command) && !commandTouchesHardRedlineInDir(ireq.Command, wsRoot, ireq.Workdir, nodeHome) {
 				replyDecision(DecisionAllowOnce)
 			} else {
 				replyDecision(DecisionDeny)
@@ -100,7 +100,7 @@ func (s *deepseekSession) handleAgyPermissionRequest(proc workerProcess, idVal a
 			return
 		}
 		if toolName == "read_file" || toolName == "search_web" || toolKind == "read" || toolKind == "search" {
-			if !pathsTouchHardRedline(ireq.Paths, wsRoot, nodeHome) {
+			if !pathsTouchHardRedlineInDir(ireq.Paths, wsRoot, ireq.Workdir, nodeHome) {
 				replyDecision(DecisionAllowOnce)
 				return
 			}
@@ -164,7 +164,18 @@ func isAgyAsterhandMCPCall(name string, args, rawInput json.RawMessage) bool {
 }
 
 func pathsTouchHardRedline(paths []string, workspaceRoot, nodeHome string) bool {
+	return pathsTouchHardRedlineInDir(paths, workspaceRoot, "", nodeHome)
+}
+
+func pathsTouchHardRedlineInDir(paths []string, workspaceRoot, workdir, nodeHome string) bool {
 	canonWS, _ := harnesses.CanonicalPath(workspaceRoot)
+	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir)
+	if wdErrPath != "" {
+		resolved, rawAbs := expandCandidatePathWithRaw(wdErrPath, canonWS)
+		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
+			return true
+		}
+	}
 	for _, p := range paths {
 		clean := strings.TrimSpace(strings.Trim(p, `"'`+"`"))
 		if clean == "" {
@@ -173,8 +184,8 @@ func pathsTouchHardRedline(paths []string, workspaceRoot, nodeHome string) bool 
 		if canonWS == "" && (clean == "." || clean == "./" || clean == `.\`) {
 			continue
 		}
-		resolved := expandCandidatePath(clean, canonWS)
-		if isHardRedlinePath(resolved, nodeHome) {
+		resolved, rawAbs := expandCandidatePathWithRaw(clean, relBase)
+		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
 			return true
 		}
 	}
@@ -182,19 +193,37 @@ func pathsTouchHardRedline(paths []string, workspaceRoot, nodeHome string) bool 
 }
 
 func commandTouchesHardRedline(cmd, workspaceRoot, nodeHome string) bool {
+	return commandTouchesHardRedlineInDir(cmd, workspaceRoot, "", nodeHome)
+}
+
+func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false
 	}
-	if hasSensitiveCredentialRef(cmd) {
+	canonWS, _ := harnesses.CanonicalPath(workspaceRoot)
+	if hasSensitiveCredentialRef(cmd, canonWS) {
 		return true
 	}
-	canonWS, _ := harnesses.CanonicalPath(workspaceRoot)
+	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir)
+	if wdErrPath != "" {
+		resolved, rawAbs := expandCandidatePathWithRaw(wdErrPath, canonWS)
+		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
+			return true
+		}
+	}
 	for _, raw := range extractCommandPaths(cmd) {
 		clean := strings.TrimSpace(strings.Trim(raw, `"'`+"`"))
 		if clean == "" {
 			continue
 		}
-		if isHardRedlinePath(expandCandidatePath(clean, canonWS), nodeHome) {
+		resolved, rawAbs := expandCandidatePathWithRaw(clean, canonWS)
+		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
+			return true
+		}
+	}
+	for _, item := range extractTrackedCommandPaths(cmd, relBase, canonWS, true) {
+		resolved, rawAbs := expandCandidatePathWithRaw(item.raw, item.base)
+		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
 			return true
 		}
 	}
@@ -207,15 +236,10 @@ func commandTouchesHardRedline(cmd, workspaceRoot, nodeHome string) bool {
 			if canonWS == "" {
 				continue
 			}
-			if isHardRedlinePath(canonWS, nodeHome) {
+			if isHardRedlineTarget(canonWS, "", nodeHome, canonWS) {
 				return true
 			}
 			continue
-		}
-		if clean == ".." || strings.HasPrefix(clean, "~") || strings.ContainsAny(clean, `/\:`) {
-			if isHardRedlinePath(expandCandidatePath(clean, canonWS), nodeHome) {
-				return true
-			}
 		}
 	}
 	return false

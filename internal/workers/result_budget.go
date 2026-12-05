@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
@@ -151,20 +152,36 @@ func fillResultPageFromRange(page *ResultPage, chunk string, offset, maxBytes, t
 	return nil
 }
 
+func (s *Service) resolveListWorkspaceIDs(workspaceRoot, workspaceID string) ([]string, error) {
+	if workspaceID != "" {
+		return []string{workspaceID}, nil
+	}
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return nil, nil
+	}
+	ws, _, err := s.harnesses.ResolveWorkspace(workspaceRoot, harnesses.AccessReadOnly)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{ws.ID}
+	if legacyCanon, lErr := harnesses.LegacyCanonicalPath(workspaceRoot); lErr == nil {
+		if legacyID := harnesses.DeriveWorkspaceID(legacyCanon); legacyID != "" && legacyID != ws.ID {
+			ids = append(ids, legacyID)
+		}
+	}
+	return ids, nil
+}
+
 // ListPage returns a keyset-paginated slice of workers ordered by
 // (updated_at DESC, worker_id DESC) alongside a query-scoped list revision.
 // Passing a stale revision returns conflict so callers never observe a silent
 // incomplete list when a worker's updated_at moves ahead of the cursor.
 func (s *Service) ListPage(workspaceRoot, workspaceID string, includeClosed bool, expectedRevision, after string, limit int) ([]Worker, bool, string, error) {
-	wsID := workspaceID
-	if wsID == "" && workspaceRoot != "" {
-		ws, _, err := s.harnesses.ResolveWorkspace(workspaceRoot, harnesses.AccessReadOnly)
-		if err != nil {
-			return nil, false, "", err
-		}
-		wsID = ws.ID
+	wsIDs, err := s.resolveListWorkspaceIDs(workspaceRoot, workspaceID)
+	if err != nil {
+		return nil, false, "", err
 	}
-	items, hasMore, rev, err := s.store.ListWorkersPage(wsID, includeClosed, expectedRevision, after, limit)
+	items, hasMore, rev, err := s.store.ListWorkersPageForIDs(wsIDs, includeClosed, expectedRevision, after, limit)
 	if errors.Is(err, ErrInvalidCursor) {
 		return nil, false, "", automation.Fail("invalid_cursor", "Invalid workers_list pagination cursor")
 	}

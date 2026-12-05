@@ -9,6 +9,8 @@ param(
     [ValidateSet('Fast','Full')][string]$Mode = 'Fast',
     [switch]$RepairDependencies,
     [ValidateSet('Auto','Create','Skip','Keep')][string]$DesktopShortcut = 'Auto',
+    [ValidateSet('Auto','Direct','Detached')][string]$LaunchMode = 'Auto',
+    [switch]$NoBrowser,
     [switch]$SkipTailscale,
     [switch]$InstallTailscale
 )
@@ -18,7 +20,7 @@ if (-not $IsWindows) { throw 'Local installation requires a Windows build host.'
 if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 if ($RepairDependencies -and $PreparedPath) { throw 'RepairDependencies cannot be combined with PreparedPath.' }
 $repo = Split-Path -Parent $PSScriptRoot
-foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
+foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1','local-detached-launch.ps1')) { . (Join-Path $PSScriptRoot $helper) }
 $cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:($PSBoundParameters.ContainsKey('CacheDir'))
 $workspace = $cacheInfo.path
 $allowLegacyImport = [bool]$cacheInfo.is_default
@@ -42,7 +44,7 @@ $savedModCache = $env:GOMODCACHE
 $savedOutputEncoding = [Console]::OutputEncoding
 $savedPipeEncoding = $OutputEncoding
 $stages = [Collections.Generic.List[object]]::new()
-$report = [ordered]@{status='running';mode=$Mode;cache_dir=$workspace;stages=$stages;runtime_reused=$false;application_reused=$false}
+$report = [ordered]@{status='running';mode=$Mode;cache_dir=$workspace;stages=$stages;runtime_reused=$false;application_reused=$false;launch_mode=$LaunchMode.ToLowerInvariant();launch_reason=''}
 
 function Measure-LocalStage([string]$Name, [scriptblock]$Action) {
     Write-Host "[stage] $Name"
@@ -132,7 +134,20 @@ try {
     }
     $source = Measure-LocalStage 'Check current source' { Get-SourceFingerprint $repo }
     $report.source_sha256 = $source
-    $parameters = @{InstallDir=$InstallDir;DesktopShortcut=$DesktopShortcut;StopRunning=$true;StartAfterInstall=$true;SkipTailscale=[bool]$SkipTailscale;ExpectedSourceDigest=$source}
+    $jobInfo = Get-LocalProcessJobInfo
+    $inKillOnCloseJob = Test-LocalProcessInKillOnCloseJob
+    $desktopShellAvailable = if ($LaunchMode -eq 'Detached' -or ($LaunchMode -eq 'Auto' -and $inKillOnCloseJob)) { Test-LocalDesktopShellAvailable } else { $false }
+    try {
+        $launchPlan = Resolve-LocalLaunchMode $LaunchMode $inKillOnCloseJob $desktopShellAvailable ([bool]$jobInfo.InJob)
+    } catch {
+        $report.launch_reason = 'desktop_shell_unavailable_error'
+        throw
+    }
+    $report.launch_mode = $launchPlan.mode
+    $report.launch_reason = $launchPlan.reason
+    if ($launchPlan.warning) { Write-Warning $launchPlan.warning }
+    $useExternalStart = ($launchPlan.mode -eq 'detached') -or [bool]$NoBrowser
+    $parameters = @{InstallDir=$InstallDir;DesktopShortcut=$DesktopShortcut;StopRunning=$true;StartAfterInstall=(-not $useExternalStart);SkipTailscale=[bool]$SkipTailscale;ExpectedSourceDigest=$source}
     if ($InstallTailscale) { $parameters.InstallTailscale = $true }
     if ($PSBoundParameters.ContainsKey('DataDir')) { $parameters.DataDir = $DataDir }
     $initialize = @{InstallDir=$InstallDir;InitializeLocalCache=$true}
@@ -203,7 +218,15 @@ try {
     $txLockPath = Assert-LocalCacheSubpath $program '.local-install.lock' 'File'
     try { $installTxGuard = New-Object IO.FileStream($txLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
     catch { throw 'Another local installation is activating or verifying this directory. Wait for it to finish, then retry.' }
-    Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
+    if ($useExternalStart) {
+        Measure-LocalStage 'Verify and activate' { & (Join-Path $repo 'install.ps1') @parameters }
+        if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
+        Measure-LocalStage 'Start and verify installed node' {
+            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode -NoBrowser:$NoBrowser
+        }
+    } else {
+        Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
+    }
     if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
     $report.status = 'passed'
     Write-Host ("Local installation complete, current source verified. Total: {0:n1}s. Log: {1}" -f $total.Elapsed.TotalSeconds,(Join-Path $run 'install.log'))

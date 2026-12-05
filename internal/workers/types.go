@@ -404,6 +404,7 @@ type InteractionRequest struct {
 	ToolName         string
 	Summary          string
 	Command          string
+	Workdir          string
 	Paths            []string
 	Reason           string
 	NativeOptions    []string

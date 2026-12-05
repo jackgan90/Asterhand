@@ -719,7 +719,9 @@ func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
 		return ReplyResult{}, automation.Fail("not_found", "Turn not found")
 	}
 	if in.WorkspaceID != "" && t.WorkspaceID != in.WorkspaceID {
-		return ReplyResult{}, automation.Fail("workspace_mismatch", "Turn belongs to a different workspace")
+		if w, wErr := s.store.GetWorker(t.WorkerID); wErr != nil || !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, in.WorkspaceID) {
+			return ReplyResult{}, automation.Fail("workspace_mismatch", "Turn belongs to a different workspace")
+		}
 	}
 	reqID := strings.TrimSpace(in.RequestID)
 	if reqID == "" {

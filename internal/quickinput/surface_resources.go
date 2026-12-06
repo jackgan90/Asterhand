@@ -60,13 +60,25 @@ func resourceTypes() map[string]string {
 	return allowed
 }
 
+var sharedWebAssets = map[string]string{
+	"command-run.mjs":     "application/javascript; charset=utf-8",
+	"live-editors.mjs":    "application/javascript; charset=utf-8",
+	"markdown-markup.mjs": "application/javascript; charset=utf-8",
+	"markdown-table.mjs":  "application/javascript; charset=utf-8",
+	"markdown-render.mjs": "application/javascript; charset=utf-8",
+	"markdown.css":        "text/css; charset=utf-8",
+}
+
 // inputResource is also used by the native resource callback. Query strings,
 // traversal, foreign origins and writes are rejected by exact-name lookup.
 func inputResource(method, uri string) ([]byte, string, int) {
-	if method == "GET" && (uri == surfaceOrigin+"/web/command-run.mjs" || uri == surfaceOrigin+"/web/live-editors.mjs") {
-		data, err := web.Files.ReadFile(path.Base(uri))
-		if err == nil {
-			return data, "application/javascript; charset=utf-8", 200
+	const webPrefix = surfaceOrigin + "/web/"
+	if method == "GET" && strings.HasPrefix(uri, webPrefix) {
+		file := strings.TrimPrefix(uri, webPrefix)
+		if mime, ok := sharedWebAssets[file]; ok {
+			if data, err := web.Files.ReadFile(file); err == nil {
+				return data, mime, 200
+			}
 		}
 	}
 	const prefix = surfaceOrigin + "/quick-input/"

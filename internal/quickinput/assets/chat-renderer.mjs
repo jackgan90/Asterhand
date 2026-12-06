@@ -1,19 +1,8 @@
 import {messageText} from './chat-model.mjs';
-import {markupTokens} from './chat-markup.mjs';
 import {mathRenderer, MAX_WINDOW_MATH_NODES} from './chat-math.mjs';
 import {formatDateTime, t} from './i18n.mjs';
 import {buildTimelineEntries, groupMessageBlocks, isPendingApproval, toolGroupView} from './chat-tool-group.mjs';
-import {
-  isTableLineBlank,
-  MAX_CELL_BREAKS,
-  MAX_MESSAGE_TABLE_CELLS,
-  parseTableAt,
-  renderTable,
-} from './chat-table.mjs';
-
-const MAX_RICH_TEXT_LENGTH = 32768;
-const MAX_RICH_TEXT_MARKERS = 1024;
-const CELL_BREAK = /<br[ \t]*\/?>/gi;
+import {renderMarkdown} from '../../../web/markdown-render.mjs';
 
 const bodyRoleKeys = {
   'code-copy': 'quickinput.render.copy_code',
@@ -45,187 +34,24 @@ function relocalizeBodyControls(root) {
   }
 }
 
-function appendText(parent, text, breakBudget) {
-  if (!text) return;
-  if (!breakBudget || breakBudget.remaining <= 0) {
-    parent.append(document.createTextNode(text));
-    return;
-  }
-  let start = 0;
-  for (const match of text.matchAll(CELL_BREAK)) {
-    if (breakBudget.remaining <= 0) break;
-    if (match.index > start) parent.append(document.createTextNode(text.slice(start, match.index)));
-    parent.append(document.createElement('br'));
-    breakBudget.remaining--;
-    start = match.index + match[0].length;
-  }
-  if (start < text.length) parent.append(document.createTextNode(text.slice(start)));
-}
-
-// Message HTML is never interpreted. Only the local math engine may create
-// mathematical DOM/style nodes; its input and output have independent budgets.
-// Inside table cells, bare <br>/<br/> literals are whitelisted to safe <br> elements.
-function inline(parent, text, breakBudget = null) {
-  const pattern = /(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
-  let start = 0;
-  for (const match of text.matchAll(pattern)) {
-    appendText(parent, text.slice(start, match.index), breakBudget);
-    const value = match[0];
-    const tag = value.startsWith('**') ? 'strong' : 'em';
-    const count = tag === 'strong' ? 2 : 1;
-    const node = element(tag);
-    appendText(node, value.slice(count, -count), breakBudget);
-    parent.append(node);
-    start = match.index + value.length;
-  }
-  appendText(parent, text.slice(start), breakBudget);
-}
-
-function codeBlock(token, copy) {
-  const wrapper = element('div', undefined, 'chat-code');
-  const bar = element('div', undefined, 'chat-code-bar');
-  const button = element('button', t('quickinput.render.copy_code'));
-  button.type = 'button';
-  button.setAttribute('data-i18n-role', 'code-copy');
-  button.addEventListener('click', () => copy(token.text));
-  const lang = element('span', token.language || t('quickinput.render.code_default'));
-  if (!token.language) lang.setAttribute('data-i18n-role', 'code-lang-default');
-  bar.append(lang, button);
-  const pre = element('pre');
-  pre.append(element('code', token.text));
-  wrapper.append(bar, pre);
-  return wrapper;
-}
-
-function tableBlock(table, copy, renderCell) {
-  const wrapper = element('div', undefined, 'chat-table-block');
-  const bar = element('div', undefined, 'chat-table-bar');
-  const label = element('span', t('quickinput.render.table_label'));
-  label.setAttribute('data-i18n-role', 'table-label');
-  const button = element('button', t('quickinput.render.copy_table'));
-  button.type = 'button';
-  button.setAttribute('data-i18n-role', 'table-copy');
-  button.addEventListener('click', () => copy(table.source));
-  bar.append(label, button);
-  wrapper.append(bar, renderTable(table, renderCell));
-  return wrapper;
-}
-
-function splitTokenSegments(tokens) {
-  const segments = [];
-  let lines = [], line = [];
-  const finishLine = () => { lines.push(line); line = []; };
-  const finishLines = () => {
-    if (line.length) finishLine();
-    if (lines.length) { segments.push({kind: 'lines', lines}); lines = []; }
-  };
-  for (const token of tokens) {
-    if (token.kind === 'code-block' || token.display) {
-      finishLines();
-      segments.push({kind: 'block', token});
-    } else if (token.kind === 'text') {
-      const parts = token.text.split('\n');
-      parts.forEach((text, index) => {
-        if (text) line.push({kind: 'text', text});
-        if (index < parts.length - 1) finishLine();
-      });
-    } else line.push(token);
-  }
-  finishLines();
-  return segments;
-}
-
-function formattedBlocks(tokens, fragment, copy, math) {
-  let paragraph = [];
-  let remainingTableCells = MAX_MESSAGE_TABLE_CELLS;
-  function append(parent, parts, breakBudget = null) {
-    for (const token of parts) {
-      if (token.kind === 'text') inline(parent, token.text, breakBudget);
-      else if (token.kind === 'math') parent.append(math.render(token));
-      else parent.append(element(token.kind === 'code' ? 'code' : 'span', token.text,
-        token.kind === 'source' ? 'chat-math-source' : undefined));
-    }
-  }
-  function flushParagraph() {
-    if (!paragraph.length) return;
-    const p = element('p');
-    append(p, paragraph); fragment.append(p); paragraph = [];
-  }
-  function flushLine(lineTokens) {
-    if (isTableLineBlank(lineTokens)) { flushParagraph(); return; }
-    const line = lineTokens.slice();
-    const first = line[0]?.kind === 'text' ? line[0].text : '';
-    const heading = /^(#{1,6})\s+/.exec(first);
-    const quote = /^>\s?/.exec(first);
-    const bullet = /^(?:[-*+]\s+|\d+\.\s+)/.exec(first);
-    const prefix = heading || quote || bullet;
-    if (prefix) {
-      flushParagraph();
-      const node = element(heading ? 'h' + Math.min(heading[1].length + 1, 6) : quote ? 'blockquote' : 'p',
-        undefined, bullet ? 'chat-bullet' : undefined);
-      line[0] = {kind: 'text', text: (bullet ? '• ' : '') + first.slice(prefix[0].length)};
-      append(node, line); fragment.append(node);
-    } else {
-      if (paragraph.length) paragraph.push({kind: 'text', text: '\n'});
-      paragraph.push(...line);
-    }
-  }
-  for (const segment of splitTokenSegments(tokens)) {
-    if (segment.kind === 'block') {
-      flushParagraph();
-      const token = segment.token;
-      fragment.append(token.kind === 'code-block' ? codeBlock(token, copy) : token.kind === 'math' ?
-        math.render(token) : element('div', token.text, 'chat-math-source'));
-      continue;
-    }
-    const {lines} = segment;
-    for (let i = 0; i < lines.length;) {
-      const parsed = parseTableAt(lines, i, remainingTableCells);
-      if (parsed) {
-        if (parsed.table) {
-          flushParagraph();
-          remainingTableCells -= parsed.table.cells;
-          fragment.append(tableBlock(parsed.table, copy, (cell, cellTokens) => {
-            append(cell, cellTokens, {remaining: MAX_CELL_BREAKS});
-          }));
-        } else {
-          for (let j = i; j < i + parsed.consumed; j++) flushLine(lines[j]);
-        }
-        i += parsed.consumed;
-        continue;
-      }
-      flushLine(lines[i]);
-      i++;
-    }
-    flushParagraph();
-  }
-}
-
 export function markdown(text, copy, math = mathRenderer().message()) {
-  const fragment = document.createDocumentFragment();
-  // Dense markup and very long bodies remain selectable/copyable text without
-  // turning a bounded byte payload into hundreds of thousands of DOM nodes.
-  let markers = 0;
-  for (const unused of text.matchAll(/[\n`*]/g)) { if (++markers > MAX_RICH_TEXT_MARKERS) break; }
-  if (text.length > MAX_RICH_TEXT_LENGTH || markers > MAX_RICH_TEXT_MARKERS) {
-    const pre = element('pre', text, 'chat-plain-text');
-    const button = element('button', t('quickinput.render.copy_text'));
-    button.type = 'button';
-    button.setAttribute('data-i18n-role', 'copy-text');
-    button.addEventListener('click', () => copy(text));
-    fragment.append(pre, button);
-    return fragment;
-  }
-  const tokens = markupTokens(text);
-  formattedBlocks(tokens, fragment, copy, math);
-  if (tokens.some(token => token.kind === 'math' || token.kind === 'source')) {
-    const button = element('button', t('quickinput.render.copy_source'), 'chat-copy-source');
-    button.type = 'button';
-    button.setAttribute('data-i18n-role', 'copy-source');
-    button.addEventListener('click', () => copy(text));
-    fragment.append(button);
-  }
-  return fragment;
+  return renderMarkdown(text, {
+    copy,
+    math,
+    parseMath: true,
+    classPrefix: 'chat',
+    roles: true,
+    includePlainCopyButton: true,
+    includeMathSourceCopyButton: true,
+    labels: {
+      copyCode: t('quickinput.render.copy_code'),
+      codeDefault: t('quickinput.render.code_default'),
+      tableLabel: t('quickinput.render.table_label'),
+      copyTable: t('quickinput.render.copy_table'),
+      copyText: t('quickinput.render.copy_text'),
+      copySource: t('quickinput.render.copy_source'),
+    },
+  });
 }
 
 function fragmentControls(parent, state, id, expand, transient) {
@@ -252,7 +78,7 @@ function fragmentControls(parent, state, id, expand, transient) {
 }
 
 function messageBody(message, copy, expand, math, getGroup) {
-  const body = element('div', undefined, 'chat-message-body');
+  const body = element('div', undefined, 'chat-message-body md-body');
   const groups = [], fragments = [];
   const structured = message.blocks?.some(block => block.type === 'tool' || block.id);
   if (!structured) body.append(markdown(messageText(message), copy, math));

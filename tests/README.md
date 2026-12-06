@@ -47,7 +47,7 @@ Remove-Item Env:\ASTERHAND_AUTOMATION_BINARY
 
 快速本地安装的指纹、缓存、目录候选与完整包互操作验证见[快速本地安装验证](../docs/development/features/fast-local-install/validation.md)；跨 Git worktree 共享本地构建缓存（OS 默认路径、`-CacheDir` / `ASTERHAND_LOCAL_CACHE_DIR`、多条目 LRU 淘汰、全局 `.run.lock`、旧 `out/` 按需导入与运行时键 LF 守卫）由 `test-fast-local-install.ps1` 与 `test-local-install-entry.ps1` 覆盖，详见[跨 Worktree 共享本地构建缓存计划](../docs/development/features/shared-local-build-cache/plan.md)。隔离基本节点测试不调用模型、不修改活跃安装或真实桌面。
 
-聊天公式、动态回复状态、拖动和任务栏窗口的自动化与实体桌面边界见[聊天桌面体验验证](../docs/development/features/chat-desktop-experience/validation.md)。包含本地 KaTeX 完整性、公式安全/预算、位置/DPI 逻辑与真实 WebView2 双主题检查。聊天 GFM 管道表格解析、安全白名单 `<br>`、流式稳定性、资源预算与真实 WebView2 布局/横滚检查覆盖于 `tests/chat-table.test.mjs` 与 `TestNativeChatMarkdownTables`，复现入口见[聊天 Markdown 表格计划](../docs/development/features/chat-markdown-tables/plan.md#验证与维护)。
+聊天公式、动态回复状态、拖动和任务栏窗口的自动化与实体桌面边界见[聊天桌面体验验证](../docs/development/features/chat-desktop-experience/validation.md)。包含本地 KaTeX 完整性、公式安全/预算、位置/DPI 逻辑与真实 WebView2 双主题检查。跨端共享的 GFM 管道表格解析、安全白名单 `<br>`、流式/分页稳定性、资源预算与真实 WebView2 布局/横滚检查覆盖于 `tests/chat-table.test.mjs`、`tests/workers-markdown.test.mjs` 与 `TestNativeChatMarkdownTables`，复现入口见[聊天 Markdown 表格计划](../docs/development/features/chat-markdown-tables/plan.md#验证与维护)与[编程协作者 Markdown 表格计划](../docs/development/features/worker-markdown-tables/plan.md#验证与维护)。
 
 持续聊天新增提示词、即时气泡、快捷键和正文完整性测试，原生 Gateway/真实模型/WebView2 命令与人工边界见[提示词与交互验证](../docs/development/features/chat-prompt-interaction/validation.md)。
 

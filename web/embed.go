@@ -7,6 +7,11 @@ import "embed"
 //go:embed command-selection.mjs
 //go:embed tool-settings.mjs
 //go:embed harnesses-settings.mjs
+//go:embed markdown.css
+//go:embed markdown-markup.mjs
+//go:embed markdown-table.mjs
+//go:embed markdown-render.mjs
+//go:embed workers-markdown.mjs
 //go:embed workers-panel.mjs
 //go:embed workers-selection.mjs
 //go:embed workers-context.mjs

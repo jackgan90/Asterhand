@@ -1237,5 +1237,12 @@
   "web.workers.archive_err_not_found": "Worker not found.",
   "web.workers.archive_err_expired": "The original request expired; refresh the list to check before retrying.",
   "web.workers.archive_err_result_unknown": "Archive result is still unknown. Retry checking the original request or refresh the list.",
-  "web.workers.archive_err_cancelled": "The original request was cancelled before execution; select again to archive."
+  "web.workers.archive_err_cancelled": "The original request was cancelled before execution; select again to archive.",
+  "web.workers.table_label": "Table",
+  "web.workers.copy_table": "Copy table",
+  "web.workers.code_default": "Code",
+  "web.workers.copy_code": "Copy code",
+  "web.workers.copied": "Copied",
+  "web.workers.copy_limit": "Content exceeds button copy limit; select text and press Ctrl+C",
+  "web.workers.copy_failed": "Copy failed; please try again"
 }

@@ -1,5 +1,6 @@
 import {node} from "./ui.mjs";
 import {t} from "./i18n.mjs";
+import {renderWorkerMarkdownBlock} from "./workers-markdown.mjs";
 
 export const TERMINAL_STATES = new Set([
   "completed",
@@ -325,7 +326,7 @@ function formatLogsHeading(d) {
 // Stateful per-worker timeline: owns the loaded turn list, which turns are
 // expanded, and cached per-turn details, and patches its DOM in place so live
 // polling never resets scroll positions or open sections.
-export function createTurnTimeline({api, workerID, onAction, isBusy = () => false, notice, now = () => Date.now()}) {
+export function createTurnTimeline({api, workerID, onAction, isBusy = () => false, notice, copy, onCopyError, now = () => Date.now()}) {
   const root = node("section", null, "worker-turns-section");
   const headEl = node("div", null, "worker-turns-head");
   const listEl = node("div", null, "worker-timeline");
@@ -707,6 +708,18 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
     ];
   }
 
+  function renderTextBlock(text, blockClass) {
+    return renderWorkerMarkdownBlock(text, blockClass, {
+      copy,
+      isDisposed: () => disposed,
+      onError: key => {
+        if (disposed) return;
+        if (onCopyError) onCopyError(key);
+        else notice?.(t(key));
+      },
+    });
+  }
+
   function textSection(heading, page, id, part, emptyKey) {
     const frag = [node("h4", heading)];
     if (!page) {
@@ -722,7 +735,7 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
           : ((page.isFallbackPreview || !page.text) && page.partial ? "web.workers.partial_expired" : "web.workers.result_expired"));
       frag.push(node("p", t(expKey), "harness-note"));
     }
-    if (page.text) frag.push(node("pre", page.text, `worker-code-block ${part === "prompt" ? "worker-prompt-block" : "worker-answer-block"}`));
+    if (page.text) frag.push(renderTextBlock(page.text, part === "prompt" ? "worker-prompt-block" : "worker-answer-block"));
     if (!page.complete && page.nextCursor) {
       const more = node("button", t("web.workers.load_rest"), "secondary worker-load-rest");
       more.type = "button";
@@ -787,7 +800,7 @@ export function createTurnTimeline({api, workerID, onAction, isBusy = () => fals
     } else if (d.result?.text || d.result?.expired) {
       out.push(...textSection(t("web.workers.answer_heading"), d.result, id, "answer"));
     } else if (trn.partial_output) {
-      out.push(node("h4", t("web.workers.partial_heading")), node("pre", trn.partial_output, "worker-code-block worker-answer-block"));
+      out.push(node("h4", t("web.workers.partial_heading")), renderTextBlock(trn.partial_output, "worker-answer-block"));
     }
 
     const logs = node("details", null, "worker-turn-logs");

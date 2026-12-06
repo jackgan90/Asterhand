@@ -1237,5 +1237,12 @@
   "web.workers.archive_err_not_found": "协作者不存在或已被移除。",
   "web.workers.archive_err_expired": "原请求记录已过期，请刷新列表核对后重新选择。",
   "web.workers.archive_err_result_unknown": "归档结果仍待确认，请核对原请求或刷新列表查看。",
-  "web.workers.archive_err_cancelled": "原请求在执行前已取消，该协作者未归档，可重新选择归档。"
+  "web.workers.archive_err_cancelled": "原请求在执行前已取消，该协作者未归档，可重新选择归档。",
+  "web.workers.table_label": "表格",
+  "web.workers.copy_table": "复制表格",
+  "web.workers.code_default": "代码",
+  "web.workers.copy_code": "复制代码",
+  "web.workers.copied": "已复制",
+  "web.workers.copy_limit": "内容超过按钮复制上限，请选中文字后按 Ctrl+C",
+  "web.workers.copy_failed": "复制失败，请重试"
 }

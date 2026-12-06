@@ -457,13 +457,13 @@ test("P2/P3: failed turn paginates partial output, prompt loadRest preserves scr
   assert.equal(answerAfter.scrollTop, 310, "partial output scrollTop must not reset to 0 on loadRest");
 
   const css = readFileSync(new URL("../web/workers.css", import.meta.url), "utf8");
-  const codeIdx = css.indexOf(".worker-code-block {");
-  const promptIdx = css.indexOf(".worker-code-block.worker-prompt-block { max-height: 160px; }");
-  const answerIdx = css.indexOf(".worker-code-block.worker-answer-block { max-height: 340px; }");
-  assert.ok(codeIdx >= 0 && promptIdx > codeIdx, "prompt max-height rule must have higher specificity and follow .worker-code-block");
-  assert.ok(answerIdx > codeIdx, "answer max-height rule must have higher specificity and follow .worker-code-block");
+  const richIdx = css.indexOf(".worker-rich-block {");
+  const promptIdx = css.indexOf(".worker-rich-block.worker-prompt-block { max-height: 160px; }");
+  const answerIdx = css.indexOf(".worker-rich-block.worker-answer-block { max-height: 340px; }");
+  assert.ok(richIdx >= 0 && promptIdx > richIdx, "prompt max-height rule must have higher specificity and follow .worker-rich-block");
+  assert.ok(answerIdx > richIdx, "answer max-height rule must have higher specificity and follow .worker-rich-block");
   const ruleOf = sel => { const i = css.indexOf(`${sel} {`); assert.ok(i >= 0, `missing ${sel}`); return css.slice(i, css.indexOf("}", i) + 1); };
-  assert.ok(!ruleOf(".worker-code-block").includes("overscroll-behavior") && !ruleOf(".worker-logs-box").includes("overscroll-behavior"), "inner blocks must chain scroll");
+  assert.ok(!ruleOf(".worker-code-block").includes("overscroll-behavior") && !ruleOf(".worker-rich-block").includes("overscroll-behavior") && !ruleOf(".worker-logs-box").includes("overscroll-behavior"), "inner blocks must chain scroll");
   for (const outer of [".workers-dialog", ".workers-list", ".workers-archive-results", ".workers-detail"]) assert.ok(ruleOf(outer).includes("overscroll-behavior: contain"));
   assert.ok(ruleOf(".worker-turns-head").includes("position: sticky; top: 0;") && ruleOf(".worker-turns-head").includes("var(--bg)"));
   assert.ok(ruleOf(".worker-turn-item").includes("scroll-margin-top:") && css.slice(css.indexOf("@media (max-width: 780px)")).includes("position: static;"));

@@ -32,7 +32,7 @@ func TestInputModuleClosureIsEmbeddedAndAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliases := map[string]string{}
-	for _, name := range []string{"command-run.mjs", "live-editors.mjs"} {
+	for _, name := range []string{"command-run.mjs", "live-editors.mjs", "markdown-markup.mjs", "markdown-table.mjs", "markdown-render.mjs"} {
 		shared, err := web.Files.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -51,6 +51,9 @@ func TestInputModuleClosureIsEmbeddedAndAllowed(t *testing.T) {
 				t.Fatalf("module %s status=%d type=%s", module, status, mime)
 			}
 		}
+	}
+	if body, mime, status := inputResource("GET", surfaceOrigin+"/web/markdown.css"); status != 200 || mime != "text/css; charset=utf-8" || len(body) == 0 {
+		t.Fatalf("shared markdown.css status=%d type=%s", status, mime)
 	}
 	for _, uri := range []string{
 		surfaceOrigin + "/quick-input/unknown.mjs", surfaceOrigin + "/quick-input/../app.js",

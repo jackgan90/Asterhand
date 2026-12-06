@@ -109,14 +109,18 @@
 .worker-turn-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .worker-turn-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .worker-turn-id { font-family: ui-monospace, Consolas, monospace; user-select: all; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worker-turn-detail h4 { margin: 4px 0 2px; font-size: 13px; color: var(--muted); }
+.worker-turn-detail > h4, .worker-vcs-box > h4 { margin: 4px 0 2px; font-size: 13px; color: var(--muted); }
 .worker-turn-logs > summary { margin: 4px 0 2px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .worker-turn-logs[open] > summary { margin-bottom: 6px; }
 .worker-error-line { margin: 0; font-size: 13px; color: var(--danger); }
 .worker-vcs-box { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--surface); }
 .worker-code-block { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--surface); font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; }
-.worker-code-block.worker-prompt-block { max-height: 160px; }
-.worker-code-block.worker-answer-block { max-height: 340px; }
+.worker-rich-block { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--surface); font-size: 13px; line-height: 1.55; max-height: 220px; overflow-y: auto; overflow-wrap: anywhere; }
+.worker-rich-block.worker-prompt-block { max-height: 160px; }
+.worker-rich-block.worker-answer-block { max-height: 340px; }
+.worker-rich-block > :first-child { margin-top: 0; }
+.worker-rich-block > :last-child { margin-bottom: 0; }
+.worker-rich-block .md-plain-text { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .worker-logs-box { display: flex; flex-direction: column; gap: 5px; max-height: 240px; overflow-y: auto; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--surface); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .worker-log-row { display: flex; gap: 8px; align-items: baseline; text-align: left; }
 .worker-log-time { color: var(--faint); flex-shrink: 0; font-size: 11px; }

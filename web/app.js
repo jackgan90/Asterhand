@@ -40,7 +40,7 @@ export function mountApp() {
   const commands = localCommands({...client, listen, session, guarded, actions, editors});
   const tools = toolSettings({...client,listen,session});
   const harnesses = harnessesSettings({...client, listen, session, notice});
-  const workers = workersPanel({...client, listen, session, notice, confirm:actions.confirm});
+  const workers = workersPanel({...client, listen, session, notice, confirm:actions.confirm, copy:actions.copy});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
   const nodes = nodeController({...client, session, guarded, notice, actions, listen, isSubmitting:() => tasks?.submitting() || false});
   const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});

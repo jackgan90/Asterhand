@@ -35,7 +35,7 @@ function accessLabel(mode) {
   return t(mode === "workspace_write" ? "web.workers.access_workspace_write" : "web.workers.access_read_only");
 }
 
-export function workersPanel({api, post, listen, session, notice, confirm = () => true, now = () => Date.now()}) {
+export function workersPanel({api, post, listen, session, notice, confirm = () => true, copy, now = () => Date.now()}) {
   const dialog = $("#coding-workers");
   const openBtn = $("#workers-open");
   const closeBtn = $("#workers-close");
@@ -367,9 +367,15 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
       api,
       workerID,
       now,
+      copy,
       isBusy: () => busyAction,
       onAction: payload => void runAction(payload),
-      notice: err => notice?.(localizeError(err)),
+      notice: err => { if (session()?.active) notice?.(localizeError(err)); },
+      onCopyError: key => {
+        if (!session()?.active) return;
+        setStatus(key, true);
+        notice?.(t(key));
+      },
     });
   }
 

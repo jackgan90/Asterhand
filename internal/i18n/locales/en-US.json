@@ -1168,5 +1168,21 @@
   "web.workers.context_warn_codex_encrypted_notes_omitted": "Codex remote encrypted history notes were omitted",
   "web.workers.context_warn_worker_source_turns_expired": "Some older turns or detail bodies from the source worker expired by retention",
   "web.workers.context_warn_worker_secret_turns_omitted": "Source turns containing secret inputs were omitted",
-  "web.workers.context_uncertain_hint": "Original context delivery was unconfirmed; subsequent turns continue in a fresh session without shared context (create a new worker for reliable sharing)."
+  "web.workers.context_uncertain_hint": "Original context delivery was unconfirmed; subsequent turns continue in a fresh session without shared context (create a new worker for reliable sharing).",
+  "web.workers.manage": "Manage",
+  "web.workers.manage_done": "Done",
+  "web.workers.select_all": "Select all idle workers",
+  "web.workers.select_worker": "Select {name} to archive",
+  "web.workers.selected_count": "{count} selected",
+  "web.workers.archive_selected": "Archive selected",
+  "web.workers.archive_selected_confirm": "Archive {count} selected workers? Resident processes will be released, and history remains visible under \"Show archived\".",
+  "web.workers.archive_not_sent": "Not submitted. Select again to archive.",
+  "web.workers.archive_unknown": "Archive result unknown. Click \"Retry check\" or refresh the list.",
+  "web.workers.archive_retry_check": "Retry check",
+  "web.workers.archive_err_busy": "Worker is running; cancel the active turn before archiving.",
+  "web.workers.archive_err_reconcile": "Resolve the pending reconciliation turn before archiving.",
+  "web.workers.archive_err_not_found": "Worker not found.",
+  "web.workers.archive_err_expired": "The original request expired; refresh the list to check before retrying.",
+  "web.workers.archive_err_result_unknown": "Archive result is still unknown. Retry checking the original request or refresh the list.",
+  "web.workers.archive_err_cancelled": "The original request was cancelled before execution; select again to archive."
 }

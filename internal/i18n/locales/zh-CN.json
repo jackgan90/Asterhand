@@ -1168,5 +1168,21 @@
   "web.workers.context_warn_codex_encrypted_notes_omitted": "未包含 Codex 远端加密笔记",
   "web.workers.context_warn_worker_source_turns_expired": "源协作者部分旧轮次或正文已按保留期淘汰",
   "web.workers.context_warn_worker_secret_turns_omitted": "已跳过包含敏感输入的源轮次",
-  "web.workers.context_uncertain_hint": "原上下文到达未确认，后续轮次将以无共享新会话继续（如需可靠共享请新建协作者）。"
+  "web.workers.context_uncertain_hint": "原上下文到达未确认，后续轮次将以无共享新会话继续（如需可靠共享请新建协作者）。",
+  "web.workers.manage": "管理",
+  "web.workers.manage_done": "完成",
+  "web.workers.select_all": "全选空闲协作者",
+  "web.workers.select_worker": "选择归档 {name}",
+  "web.workers.selected_count": "已选 {count} 项",
+  "web.workers.archive_selected": "归档所选",
+  "web.workers.archive_selected_confirm": "确认归档选中的 {count} 个协作者？归档后将释放对应常驻进程，历史记录仍可在“显示已归档”中查看。",
+  "web.workers.archive_not_sent": "尚未提交，可再次选择归档。",
+  "web.workers.archive_unknown": "归档结果待确认。可点击“核对原请求”或刷新列表查看。",
+  "web.workers.archive_retry_check": "核对原请求",
+  "web.workers.archive_err_busy": "协作者正在运行，请先停止当前轮次后再归档。",
+  "web.workers.archive_err_reconcile": "存在待核对轮次，请先完成核对后再归档。",
+  "web.workers.archive_err_not_found": "协作者不存在或已被移除。",
+  "web.workers.archive_err_expired": "原请求记录已过期，请刷新列表核对后重新选择。",
+  "web.workers.archive_err_result_unknown": "归档结果仍待确认，请核对原请求或刷新列表查看。",
+  "web.workers.archive_err_cancelled": "原请求在执行前已取消，该协作者未归档，可重新选择归档。"
 }

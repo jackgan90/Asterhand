@@ -1,5 +1,7 @@
 # 开发路线图
 
+[编程协作者批量归档](features/batch-archive-collaborators/plan.md)（**已完成实现、工程验证、两轮独立 Codex 审查与本机用户验收**）：在 Web「编程协作者」工具栏右侧新增「管理 / 完成」模式切换，提供仅限 `idle` 空闲协作者的多选/全选、32 项分块批量归档、响应丢失后原 `operation_id` 核对与逐项本地化错误反馈，并开放公共 `workers_close` 的 `batches_submit` 等价批处理。
+
 [Web 设置即时生效与无闪烁重构](features/settings-apply-semantics/plan.md)（**已完成实现与工程验证，待用户验收**）：移除跨分页统一保存栏，设备名、模型、快捷输入录制及启用开关等改为即时生效，仅 API 密钥卡片、高级手动选键与独立的“跨设备任务（旧版）”分页保留显式确认；同步新增 `/api/settings/credential` 人工端点、收窄旧版任务锁对改名的阻断，并消除设置页异步操作与重开时的控件闪烁。
 
 [可选跨节点联网与非阻塞 Tailscale](features/optional-peer-networking/plan.md)（**已完成实现、工程验证、三轮独立 Codex 审查与用户验收**）：将 Tailscale 与跨节点 `PeerListen` 由安装/启动硬依赖调整为可选、非阻塞能力——新节点默认纯本地运行（`PeerListen == ""`），`install.ps1` 默认跳过 Tailscale（保留显式 `-InstallTailscale` 按需安装与 `-SkipTailscale` 兼容），已配置监听绑定失败时保持本地服务与功能就绪并按 `2s..30s` 指数退避后台重绑；架构决策见 [ADR-NODE-004](../node/adr/004-optional-tailscale-and-peer-networking.md)。

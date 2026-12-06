@@ -229,6 +229,12 @@ func (a *App) workersAPI(w http.ResponseWriter, r *http.Request) {
 		default:
 			a.fail(w, r, 400, automation.Fail("invalid_parameters", "action must be cancel, reconcile, resolve, or close"))
 		}
+	case "/api/workers/close-batch":
+		if r.Method != http.MethodPost {
+			w.WriteHeader(405)
+			return
+		}
+		a.closeWorkerBatch(w, r)
 	case "/api/workers/interactions":
 		if r.Method != http.MethodGet {
 			w.WriteHeader(405)

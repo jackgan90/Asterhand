@@ -207,7 +207,10 @@
         "internal/app/automation_harnesses_models_test.go",
         "tests/workers-panel.test.mjs",
         "tests/workers-context.test.mjs",
-        "tests/workers-timeline.test.mjs"
+        "tests/workers-timeline.test.mjs",
+        "tests/workers-selection.test.mjs",
+        "tests/workers-batch-archive.test.mjs",
+        "internal/app/workers_batch_close_test.go"
       ],
       "operations": [
         "harnesses_list",
@@ -274,6 +277,7 @@
     "/api/workers/result": "workers",
     "/api/workers/logs": "workers",
     "/api/workers/action": "workers",
+    "/api/workers/close-batch": "workers",
     "/api/workers/interactions/decide": "human",
     "/api/workers/session-auto-approve": "human"
   },

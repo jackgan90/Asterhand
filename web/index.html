@@ -373,11 +373,12 @@
     <dialog id="coding-workers" class="workers-dialog">
       <div class="dialog-head">
         <h2 data-i18n="web.workers.title">编程协作者</h2>
-        <button type="button" data-close="coding-workers" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
+        <button id="workers-close" type="button" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
       </div>
       <div class="workers-toolbar">
         <p class="dialog-lead" data-i18n="web.workers.lead">查看各项目的协作者、任务轮次、工作树变更与实时执行日志。</p>
         <div class="workers-toolbar-right">
+          <button id="workers-manage" type="button" class="secondary" aria-expanded="false" aria-controls="workers-selection workers-list workers-archive-results" data-i18n="web.workers.manage">管理</button>
           <label class="workers-check"><input id="workers-include-closed" type="checkbox" /><span data-i18n="web.workers.include_closed">显示已归档</span></label>
           <button id="workers-refresh" type="button" class="secondary icon-btn" title="刷新" data-i18n-title="web.workers.refresh" aria-label="刷新" data-i18n-aria-label="web.workers.refresh">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" /></svg>
@@ -386,7 +387,15 @@
       </div>
       <section id="workers-interactions" class="workers-interactions" hidden></section>
       <div class="workers-layout">
-        <aside id="workers-list" class="workers-sidebar"></aside>
+        <aside class="workers-sidebar">
+          <div id="workers-selection" class="workers-selection" hidden>
+            <label><input id="workers-select-all" type="checkbox" /><span data-i18n="web.workers.select_all">全选空闲协作者</span></label>
+            <span id="workers-selection-count" role="status"></span>
+            <button id="workers-archive-selected" type="button" class="secondary" disabled data-i18n="web.workers.archive_selected">归档所选</button>
+          </div>
+          <div id="workers-list" class="workers-list"></div>
+          <div id="workers-archive-results" class="workers-archive-results" hidden role="status" aria-live="polite"></div>
+        </aside>
         <section id="workers-detail" class="workers-detail"></section>
       </div>
       <div id="workers-status" class="status-line" role="status"></div>

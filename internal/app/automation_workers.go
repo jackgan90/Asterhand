@@ -576,6 +576,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 		Role:        "execute",
 		Toolset:     automation.ToolsetCollab,
 		Write:       true,
+		Batch:       true,
 	}, func(v workerCloseInput) string { return v.WorkerID },
 		func(p automation.Principal, v workerCloseInput) error { return scopeWorkers(p, v.WorkerID) },
 		func(ctx context.Context, call automation.Call, v workerCloseInput) (automation.Outcome, error) {
@@ -586,6 +587,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 			if err != nil {
 				return automation.Outcome{}, err
 			}
+			a.notifyWorkers()
 			return automation.Outcome{
 				Accepted: true,
 				Data:     fitWorkerViewBudget(w),

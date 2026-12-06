@@ -15,7 +15,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-const Version = "0.1.0-alpha.1"
+const Version = "0.1.0-alpha.2"
 
 const legacyDefaultWorkspaceName = "授权目录"
 

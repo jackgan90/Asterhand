@@ -1,6 +1,6 @@
 # 本机工具能力与运行时适配
 
-当前实现：Windows 受限文件服务、受限工作区脚本执行沙箱（Tier 1 `WRITE_RESTRICTED`）、受控普通用户态提权执行（Tier 2 `OrdinaryToken` + 极速免审 `turbo` 模式）与正式 OpenClaw 桥已接入；未设置过工具权限时默认开启，已有明确选择保持。人工可在“设置 → 助手”关闭或开启，并在开启状态下切换“按需询问（推荐）/ 自动允许（极速）”与一键移除持久信任项目。原生宿主直写组合未通过 G3，现用实现及原因见[实施门槛](../development/features/local-runtime-tools/preflight.md)，第一阶段脚本执行与统一停止设计见[脚本执行计划](../development/features/workspace-script-execution/plan.md)，第二阶段受控提权、审批等待协议与极速模式设计见[受控提权执行计划](../development/features/workspace-script-escalation/plan.md)。适用 R03/R04/R23/R27 与 AST-TOOLS、EXEC-TOOLS；实际验证范围分别见对应验证方案。
+Windows 默认助手由 Go 受限文件服务、脚本沙箱和联网经纪层共同提供能力，经正式 OpenClaw 桥接入。未设置工具权限时默认开启，保留用户已保存的明确开启或关闭选择。适用 R03、R04、R23、R26、R27 与 AST-TOOLS、EXEC-TOOLS。实现取舍与验证见[助手 ADR 索引](adr/README.md)。
 
 ## 公共边界
 
@@ -26,7 +26,7 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 
 公共描述包含工作区 ID、语义能力 ID 列表、supported、authorized、ready、unavailable_reason、policy_revision、execution_mode（`standard` | `turbo`）、trust_revision、trust_rule_count、allowed_items（用户可读已始终允许列表）、busy、enforcement 和带单位的限制。当前 enforcement 为 `restricted_service`（含文件受限服务与内核写沙箱；当底层 `SandboxBackend.Supported()` 为真时额外宣告 `scripts.execute` 与 `scripts.escalate`，并导出 `exec_timeout_seconds`、`exec_output_bytes`、`exec_sessions_per_turn`、`sandbox_temp_bytes` 上限）；取消与恢复遵循下文规则。ready 是本机工作区服务可以接收工具调用，不预先发模型测试；模型就绪仍查询既有会话能力，有效工具策略由每次原生模型输入核对。
 
-当前语义能力包括文件读取/变更/发现、受限工作区脚本执行（`scripts.execute`）、受控普通用户态提权脚本执行（`scripts.escalate`）、记忆检索、进度、产物读取和版本恢复；复合工具必须满足它全部可能副作用的授权。apply_patch 的移动/删除不能被描述为仅写入。工具缺失、原生策略不可落实或版本不匹配时拒绝该能力，基础聊天保持可用。
+当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力，基础聊天仍可用。
 
 策略由受信任节点设置保存。新安装、缺失工具设置的旧配置，以及此前自动保存但没有权限修订的默认关闭配置，都按默认开启处理；已有非空权限修订的明确开启/关闭保持原值。默认策略带稳定修订，人工更改产生新修订；普通设置保存和重启不得覆盖明确选择。开关修订 `Revision` 变更需停闭并随下一代 Gateway 生效；而确认模式 `ExecutionMode` 与持久化 `TrustRules` 绑定独立的 `TrustRevision`，由 Go 服务即时热更新且保留原有已存信任状态。相关决策见[默认工具权限决策](adr/011-default-assistant-tools.md)、[ADR-AST-012](adr/012-workspace-script-execution-boundary.md)与[ADR-AST-013](adr/013-controlled-escalated-script-execution.md)。CLI/MCP 只能读取能力状态及允许列表，不能更改内置助手权限或批准待确认提权。普通恢复是已有授权范围的业务操作，不是权限变更。
 
@@ -35,18 +35,69 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 ## 首个 OpenClaw 映射
 
 - 持久 Gateway 与 chat.send 路径保持，agents.defaults.workspace 显式指定受管工作区。
-- 由可信插件 `asterhand-workspace` 注册十一项无冲突工具：`read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`、`memory_search`、`memory_get`、`progress_card`、`exec_command`、`process_control`；前九项继续委托公开 `openclaw/plugin-sdk/agent-harness` 与 `openclaw/plugin-sdk/memory-host-search`，无需修改 `node_modules/openclaw`；`exec_command` 与 `process_control` 经认证控制桥（`"exec/start"`、`"exec/poll"` 走 `waitSlots`，`"exec/kill"` 走 `controlSlots`，`"exec/control"` 走 `ioSlots`，令牌通过 `${ASTERHAND_WORKSPACE_TOKEN}` 注入环境，不写入 `openclaw.json`）委托 Go 服务在内核沙箱中执行，不在 Gateway Node 进程内直接 `spawn`。配置层显式开启 `tools.fs.workspaceOnly` 与 `tools.exec.applyPatch.workspaceOnly`，设 `tools.updatePlan: false`，并在 `tools.deny` 禁用内置 `"exec"`、`"process"`、`"code_execution"`、`"skills_read"` 与 `"memory-core"` 原始注册；会话权限覆盖无法解除工作区边界。
+- 工具开启时由 `asterhand-workspace` 注册 13 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`。文件、记忆和进度复用公开 SDK，脚本与联网经受认证的私有控制桥交给 Go。桥令牌通过环境注入，不写入 `openclaw.json`。
+- 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造。工具名保留在插件白名单中，`tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`。工作区路径限制与 `tools.updatePlan: false` 继续生效。总开关关闭时有效工具集为空。
+- 两个联网工具为只读调用，声明 `DomainWeb`、`outbound`、`exact`、`S`。其子限额 `MaxWebCalls=4` 计入全局 `MaxActiveCalls=8`，不占用修改或记忆索引名额。桥动作 `web/search` 与 `web/fetch` 使用 `waitSlots`，取消和 `end` 使用独立控制槽。
 - 文件工具采用不绑定特定根目录前缀的通用名称，默认相对路径作用于受管工作区根，服务端资源键按 `(rootID, relPath)` 建模，为后续扩展额外授权目录保留统一工具面。
 - 不直接启用 coding/full 全集或 group:plugins，不自动接入用户 MCP/个人配置。原生工具最终 schema 与插件归属由离线预检测试与每次 `llm_input` 钩子双重核对。
 - 原生文件实现通过每调用词法绑定的独立 `SandboxFsBridge` 配合服务端资源调度器处理并发、版本记录、原子预算和禁止的路径形式（每调用 `AbortSignal` 仅绑定只读/等待调用，不附加至 `'register'`/`'seal'`/`'cancel'`/`'end'`）；`files_windows.go` 在 `.new` 同卷发布后恢复父目录继承 ACL（失败时标记该操作待核对）；`search_files` 与 `memory_search` 传播每次调用 `AbortSignal`，配合服务端基于 `context.Context` 与 `schedEntry` 取消标志的协作中止检查。
 - 前台 `exec_command` 在等待切片窗（`<= min(timeoutMs, yieldMs)`）内声明 `DomainFS("", subtree, X)` + `DomainMemorySources("sources", exact, X)`（`Modifying: true`），与同批文件/记忆工具严格串行；一旦超出 `yieldMs` 转入后台先持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager` 托管，当前前台调用正常 `End()` 释放 `DomainFS` 锁，使同轮后续 `read_file`/`list_dir`/`search_files`/`process_control` 及多达 8 个并发脚本会话正常放行，同时 `scheduler` 通过 `exec_active` 屏障有序延迟后台脚本运行期内的受管文件修改（`write_file`/`edit_file`/`apply_file_patch`）直至脚本退出唤醒；`process_control` 仅声明 `DomainExec("control", exact, S)`（`Modifying: false`）。
-- promptplugin 将当前有效十一项工具注入补充规则并在 `llm_input` 核对集合与策略修订。可选人格补充失败仍可聊天；权限配置失败必须关闭工具，二者不可共用宽松降级。
+- 提示词插件注入当前有效工具的补充规则，并在 `llm_input` 核对集合和策略修订。人格补充失败时保留聊天，权限配置失败时关闭工具。
 - 只启用已审核的 `memory-core` 作为记忆槽位与提示词段落来源，关键词检索；文件枚举严格限制在 `MEMORY.md`、`USER.md` 与 `memory/`，不扫描整个工作区、会话或 home。显式关闭 dreaming、cron、heartbeat、后台学习和 compaction memory flush。
 - 显式 `memory_search` 持有 `memory_sources S` 与 `memory_index X`，等待前序记忆写入收尾后在受监督调用身份与排空计数保护下同步刷新本地索引（`manager.sync({force: true})`）再执行查询，禁用脱离工具上下文的后台监听唤醒；普通非记忆工作区文件读写可与其并行。
 - `progress_card` 持有当前轮次进度资源 `X`，只表达模型声明的进度，与文件及记忆工具并行，不替代工具结果或成功证据。
-- G1—G5 与 S0 公开 SDK 预检通过后锁定正式字段和接口；以上键名是 2026.10.7 实测映射，升级时由离线预检测试拦截漂移。
+- 配置键与 SDK 导出以锁定版本为准。升级时用生产配置离线预检查验工具名、别名与插件归属。
 
 Hermes 的 read_file/write_file/patch/search_files 可映射相同语义，但只写路径保护不足以满足首批读写双向限制。DeepSeek Harness 的 fs、sandbox、session、interaction 等接口可分别适配；自定义 harness 同样必须证明执行约束。第一批只用异名 fixture 验证边界，不宣称支持其他产品。
+
+## 联网工具契约
+
+### 参数与结果
+
+| 工具 | 参数 |
+|---|---|
+| `web_search` | `query` 去首尾空白后为 1–500 个字符，`count` 为 1–10 的整数，默认 5。`freshness` 接受 `day`、`week`、`month`、`year`。`language` 接受 2–3 个 ASCII 字母及可选的 2–4 个字母数字子标签，归一为小写。`country` 接受两个 ASCII 字母，归一为大写。`domains` 最多 10 个点分域名，不含协议、端口、路径或 IP，归一为小写并移除尾随点。兼容 `max_results` 和 `domain_filter` |
+| `web_fetch` | `url` 去首尾空白后最长 2048 个字符，仅接受 HTTP(S)。拒绝空主机、userinfo、控制字符、反斜杠和非法端口。`extractMode` 默认 `markdown`，也可为 `text`。`maxChars` 为 100–20000 的整数，默认 16000。兼容 `extract_mode` 和 `max_chars` |
+
+规范字段优先于兼容别名。插件移除别名后计算按 UTF-8 字节长度分隔字段的 SHA-256 摘要，批次封存以 `web_digest` 绑定工具和参数。Go 在读取缓存或联网前重新验证参数，并在单个临界区内校验会话、轮次、策略修订、运行阶段、准入状态、工具身份及摘要。封存时更换工具名返回 `identity_conflict`，摘要不匹配返回 `fingerprint_mismatch`，已消费的运行中调用再次执行返回 `duplicate_execution`。
+
+`web_search` 返回 `provider`、`query`、`count`、`took_ms`、`externalContent`、`results`，可附 `cached`、`warning` 与 `truncated`。合法空结果为 `count: 0`、`results: []`。结果链接去除控制字符、验证 HTTP(S) 语法，再以规范化 `URL.href` 输出。序列化后超过 2048 个字符的链接会连同该条结果省略。`site_name` 取自结果 URL 的归一主机名。若请求指定域名，按归一后的主机名及其子域复核结果。日期先去除控制字符并解析，最多接受 64 字节的上游日期值，输出 `YYYY-MM-DD` 或 RFC 3339，无法解析则省略。每条 `title`、`snippet`、`site_name` 在包装前分别限 300、1200、128 个字符。序列化上限为 32 KiB，优先移除尾部结果并更新 `count`，单条仍超限时缩短其摘要并重新包装。
+
+`web_fetch` 返回 `url`、`final_url`、`status`、`content_type`、`extract_mode`、`extractor`、`length`、`raw_length`、`truncated`、`took_ms`、`externalContent` 和 `text`，可附 `title`、`cached` 或 `warning`。`url` 与 `final_url` 同样使用规范化 `URL.href`，无效或序列化后超长时返回空字符串。插件优先提取非空 `article` 或 `main`，去除其中的 `nav`、`header`、`footer`、`aside`，找不到主区域时清洗整页。公开 SDK `web-content-extractor` 提供异步 `sanitizeHtml`、`htmlToMarkdown` 和 `stripInvisibleUnicode`。文本模式通过 `provider-web-fetch` 的 `markdownToText` 转换 Markdown。纯文本归一化空白，合法 JSON 在输入不超过 65,536 个 UTF-16 码元且深度不超过 32 时缩进，解析失败按文本返回并附 `invalid_json`。
+
+插件使用 `provider-web-fetch` 的 `wrapWebContent` 包装抓取正文、标题及搜索结果的自由文本。`externalContent` 标注 `untrusted: true`、工具来源与 `wrapped: true`，工具 `content` 和 `details` 从同一对象生成。抓取同时满足 `maxChars` 与 40 KiB UTF-8 序列化上限。标题包装前限 512 个字符，MIME 限 128 字符。预算不足时缩短信封内正文并重新包装，必要时裁剪或省略标题。`raw_length` 记录截断前的清洗正文字符数，`length` 记录最终信封内的正文字符数。联网结果不写入宿主机溢出文件。
+
+### 出站、代理与预算
+
+| 场景 | 出站规则 |
+|---|---|
+| `web_fetch` | Go 直连，`Proxy: nil`。拒绝 localhost 及其子域、`.local`、`.internal`、非公网字面 IP 和显式 IPv4-mapped IPv6 字面量。每次拨号先验证全部 DNS 结果，DNS 返回的映射地址先 `Unmap()` 再分类。拒绝回环、私网、链路本地与云元数据、CGNAT、`198.18.0.0/15`、未指定、多播、广播和保留地址。任一地址不合规就拒绝整次拨号，只连接已校验的精确 IP，并保留原主机名用于 HTTP Host、TLS SNI 与证书校验。最多 5 跳，每跳复核 URL 和地址，跨源时清除非基础请求头 |
+| 固定搜索源 | Go 固定 Tavily、Brave、Exa 与 Bing 端点，模型仅提交查询与过滤条件。进程 `HTTPS_PROXY` / `HTTP_PROXY` 优先，命中 `NO_PROXY` 直连。未设置环境代理时，Windows 按请求读取当前用户 WinINET 静态代理，仅使用 `ProxyEnable=1` 下的 `ProxyServer`，支持单一代理、分协议配置和 `ProxyOverride` 的通配符与 `<local>`。PAC、WPAD 与集成代理认证不在支持范围。商业端点拒绝重定向，内置搜索仅允许在 `https://www.bing.com` 与 `https://cn.bing.com` 间或同源内跳转，最多 3 跳 |
+| `searxng` | 用户保存基地址，禁止 userinfo、查询与片段，模型不能覆盖。独立直连客户端拒绝重定向。公网实例使用 HTTPS。HTTP 端点或显式本地名称、私有字面 IP 走本地类别，仅允许回环、RFC1918 和 ULA。每次拨号验证全部解析结果属于配置对应类别，禁止混合公网与本地地址，并拒绝链路本地及云元数据地址 |
+
+这些出站规则适用于两个联网工具。脚本网络权限仍由脚本沙箱契约管理。
+
+| 搜索源 | 请求与结果映射 |
+|---|---|
+| `builtin` | 默认免密钥。中文语言标签或包含汉字、假名、韩文的查询选 `cn.bing.com`，其余选 `www.bing.com`。先扫 HTML 的 `b_algo`，只解包两个固定 HTTPS origin 下的 `/ck/a` 链接。未取得条目时尝试 RSS，合法空 feed 可返回空命中，布局变化和风控保留错误。时间和国家条件用 `time_or_country_not_applied` 提示 |
+| `tavily` | `POST https://api.tavily.com/search`，Bearer 密钥。`count`、`freshness`、`domains` 分别映射到 `max_results`、`time_range`、`include_domains`，从 `results[].content` 取得摘要，并请求 `include_published_date: true`。两字母语言及可选两字母地区子标签走 `language` 和 `filter_by_language: true`。其他语言形态或国家条件用 `language_or_country_not_applied` 提示 |
+| `brave` | `GET https://api.search.brave.com/res/v1/web/search`，`X-Subscription-Token` 密钥。映射 `q`、`count`、`search_lang`、`country`，时间依次为 `pd/pw/pm/py`。追加 `site:` 条件后，查询最多 75 个空白分隔词、400 个 Unicode 字符，超限返回 `invalid_request` |
+| `exa` | `POST https://api.exa.ai/search`，`x-api-key` 密钥。映射 `numResults`、`includeDomains`，按 UTC 计算 `startPublishedDate`，请求 `contents.highlights.maxCharacters: 1200`，将返回的 `highlights` 合并为摘要。语言与国家条件用 `language_or_country_not_applied` 提示 |
+| `searxng` | `GET <base_url>/search?format=json`，无需密钥。映射 `q`、`language` 与 `day/month/year` 的 `time_range`。周过滤或国家条件用 `time_or_country_not_applied` 提示。HTTP 403 或无效 JSON 搜索结果返回 `invalid_response`，附提示实例需启用 `search.formats: [json]` |
+
+内置、Brave 与 SearXNG 将域过滤拼为 `site:` 条件，拼接后超过 500 字符返回 `invalid_request`。Go 侧对两个工具使用单次超时上下文，默认 20 秒、内部最大 30 秒，覆盖 DNS、连接、重定向、RSS 降级和读体。每次 DNS 与拨号合计最多 10 秒，TLS 握手最多 10 秒，两者均受单次调用取消和超时约束。插件等待 35 秒，私有桥写超时为 45 秒。
+
+Go 在 gzip 或 deflate 解压后限制响应体为 1 MiB。超限搜索响应以 `invalid_response` 失败，超限抓取保留有界正文并标记截断。抓取只接受 HTML、Markdown、JSON 和文本 MIME，媒体及二进制返回 `unsupported_content_type`。编码转换以 BOM、HTTP charset 和 HTML meta 提示确定编码，使用既有 `golang.org/x/text` 解码 UTF-8、UTF-16、GBK、GB18030 和 Big5 等编码。搜索与抓取分别缓存至多 64 条，TTL 15 分钟，键含配置修订、搜索源及规范化参数摘要。仅在 Go 完成 HTTP 响应、上下文未取消、调用与轮次仍开放且修订一致时写缓存。抓取在上游字节上限处截断时不缓存。SDK 包装期间后来发生的取消不撤销已完成的上游缓存项。
+
+缺密钥、未配置端点分别返回 `missing_api_key`、`endpoint_not_configured`。出站与上游错误使用 `ssrf_blocked`、`auth_failed`、`rate_limited`、`upstream_error`、`invalid_response`、`timeout` 或 `cancelled`。响应不透传上游错误正文和凭据。
+
+### 人工配置与只读状态
+
+「设置 → 助手 → 联网搜索」通过本机会话认证保护的 `/api/workspace/web-search` 管理搜索配置。GET 返回脱敏状态。POST 校验 Origin、CSRF 和 `expected_revision`，冲突返回 HTTP 409、`revision_conflict`。可提交 `provider`、SearXNG 的 `base_url`、商业源的 `api_key` 或 `clear_api_key`。配置独立于轮次门禁。保存 HTTP SearXNG 地址时，回环或私有字面 IP 和显式本地名称可离线通过校验。其他 HTTP 主机名须在 2 秒内解析，且全部地址属于回环、RFC1918 或 ULA，否则返回 `invalid_request` 和消息键 `err.web_search.invalid_endpoint`。保存 HTTPS 地址无需 DNS。出站拨号始终按对应地址类别复核。
+
+商用密钥用当前 Windows 用户 DPAPI 保存到新版本引用。配置原子提交后发布新快照并清空搜索与抓取缓存，等旧快照的解密读取结束后尽力回收旧文件。清除密钥先提交移除引用。提交失败时回收未提交的新密钥，活动引用保持原值。解密锁仅覆盖读取快照和密钥，出站 I/O 不持锁。搜索配置修订不参与 Gateway 指纹。
+
+支持的平台声明 `web.search`、`web.fetch` 和 `limits.web_calls=4`。`workspaces_get`、`conversations_capabilities` 与专用人工端点均返回脱敏配置状态 `provider`、`revision`、`configured`、`has_key`、`endpoint_configured`。前两项将状态作为 `web_search` 子对象投影，工具总开关关闭后仍可读。内置搜索始终为已配置，商业源依赖活动密钥引用，SearXNG 依赖已保存地址。状态只表示已保存配置，在线可用性由真实请求确定。公开输出省略密钥、凭据引用及实例地址。
 
 ## 文件边界、预算与版本
 
@@ -109,12 +160,14 @@ Windows 服务对修改调用从读取前像到发布结果持续持有目标及
 停止针对明确 turn；已经修改的文件保持，停止不等于撤销。所有工具统一遵循四级中断契约：
 1. **排队与等待项**：`CancelTurn` / `CancelCall` 立即关闭准入并以 `cancelled` 退出等待队列；
 2. **原子单文件修改（`write_file`/`edit_file`/`apply_file_patch`）**：保持当前文件临时写与重命名原子边界，关闭同批剩余目标继续进入；
-3. **长目录搜索与记忆索引检索（`search_files`/`memory_search`）**：将 per-call `AbortSignal` 传至 `files.mjs` 与 `memory.mjs`（覆盖 `search_files` 及 `memory_search` 发起的全部 `stat`/`search`/`read` 桥接调用与 `assertCurrent()` 检查；OpenClaw 原生 `manager.sync` 内核 SQLite 同步步间以取消检查尽快退出），Go `searchInternal` 监听 `ctx.Err()` 与 `schedEntry` 取消标志实现毫秒级中止；
+3. **长目录搜索、记忆检索与联网 HTTP**。调用级取消信号传入本地扫描、记忆桥 I/O 和 Web 桥等待。轮次停止先关闭新调用准入，再发出所有在途 Web HTTP 取消信号，等待 DNS、拨号、代理连接和 TLS 握手结束，响应体关闭且在途调用计数归零。控制动作继续完成收尾。
 4. **脚本进程与 Turn 内后台会话（`exec_command`/`process_control`）**：所有脚本会话均归属 `execManager` 与当前 `turn`，并在转后台时以 `<journal>/es_*.json` 持久跟踪直至异步终态落盘；单独工具取消（`CancelCall`）、用户停止（`CancelTurn`）、模型结束轮次（`ReleaseTurn(turn, true)`，`stopped=false` 时直接返回 `cleanup_pending` 且不误杀在途脚本）或节点退出（`RuntimeStopped`）时，严格在 `s.mu` 锁外并行终止全部活跃进程树（`TerminateJobObject` / `-pgid`）、执行有界管道排空（`<= 1500ms`）、清除只读属性后清理 `sandbox-temp` 并完成工作区对账；全部进程确已退出且排空后即使对账/落盘出错亦置 `s.blocked = true` 并释放 `s.turn` 返回 `nil`，避免状态观察永久阻塞在 `"running"`。
 
-超时、Gateway 重启、节点崩溃后用原 call/run 身份核对；证据不足保留 unknown，用户可在确认原执行已停止后显式处置，不自动重放原工具或整个轮次。该处置仅解除阻塞并记录证据，不制造成功或隐式执行恢复。
+超时、Gateway 重启或节点崩溃后按原 call/run 身份核对，有副作用且无法确认结果的操作保留 `unknown` 和工作区对账要求。用户确认原执行停止后可显式处置，不自动重放调用或轮次。
 
-确认原进程树已停止后，即使终态日志落盘失败，也释放该轮的运行租约；操作保持 unknown 并阻止后续修改。存储恢复后允许用户核对，不以残留 busy 阻止恢复，也不把落盘失败报告为成功。
+`ReleaseTurn(turn, true)` 在确认原生轮次停止后关闭 Web 准入并排空 HTTP，将未收到 `end` 的只读 Web 调用收尾为 `cancelled`、`turn_released`。`RuntimeStopped` 排空后按 `cancelled`、`runtime_stopped` 结束同类调用。`Open` 将崩溃遗留的只读 Web 记录恢复为该取消终态。只读 Web `End` 的日志写入失败会返回错误。只读联网记录自身不触发工作区锁定。
+
+有副作用的操作在确认原进程树停止后释放运行租约。终态落盘失败时保留 `unknown` 及人工对账要求，避免以残留 busy 阻止恢复。
 
 ## 产物与 UI/CLI/MCP
 
@@ -124,10 +177,10 @@ Windows 服务对修改调用从读取前像到发布结果持续持有目标及
 
 统一 Web 的“设置 → 助手”通过专用人工 API (`/api/workspace/permission`) 承载以上三类管理：总开关保存修订并在停止忙状态后从下一代 Gateway 生效；确认模式开关与规则移除通过 `TrustRevision` 毫秒级热生效且清理被覆盖的会话缓存，不中断或重启正在连接的 Gateway。活动状态（含 `awaiting_approval` 与审批元视图）变化推进单调序号，客户端按调用 ID 原位更新。文件公共读取与目录搜索上限维持 32 KiB 响应与 2 MiB 单文件读写上限。
 
-CLI/MCP 与 UI 复用同一工作区服务；只读能力与配置状态可通过 `workspaces.get` / `turn_activities` / `workspace_operations` 获取，但切换确认模式、批准提权票据与移除信任项目保留为人工安全边界。
+CLI/MCP 与 UI 复用同一工作区服务。`workspaces_get` 和 `conversations_capabilities` 返回能力与脱敏搜索配置，`turn_activities_list` 等入口读取活动。`web_search` 摘要脱敏查询中的 token 与 key 模式，`web_fetch` 摘要只保留主机与脱敏路径，剔除查询、片段和 userinfo。快捷聊天将两者分别归类为搜索和查看。修改搜索设置、切换确认模式、批准提权票据和移除信任项目均由人工入口处理。
 
 ## 验证与演进
 
-文件工具实现门槛见[本机工具验证方案](../development/features/local-runtime-tools/validation.md)，第一阶段脚本沙箱验证见[第一阶段验证方案](../development/features/workspace-script-execution/validation.md)，第二阶段受控提权、审批协议与极速免审验证见[第二阶段验证方案](../development/features/workspace-script-escalation/validation.md)。后续 macOS/Linux 沙箱实机适配、媒体、委派与后台任务按独立计划演进。
+验证按文件、脚本和联网能力分层，分别见[文件工具](../development/features/local-runtime-tools/validation.md)、[受限脚本](../development/features/workspace-script-execution/validation.md)、[受控提权](../development/features/workspace-script-escalation/validation.md)和[联网工具](../development/features/chat-web-tools/plan.md)。macOS/Linux 沙箱实机适配、媒体、委派和后台任务按独立计划演进。
 
 [工作区工具细粒度并发计划](../development/features/workspace-tool-concurrency/plan.md)已在保留同工作区工具轮次串行的前提下实现轮内不冲突资源并发；在此底座上，[第一阶段计划](../development/features/workspace-script-execution/plan.md)与[第二阶段计划](../development/features/workspace-script-escalation/plan.md)分别交付受限工作区沙箱及受控 Tier 2 提权调度（含票据等待期间阻塞同轮受管文件写入的 `approval_pending` 屏障与 `reconcileAfterExec` 修订保护）。详细并发设计与验证见[资源调度设计](../development/features/workspace-tool-concurrency/design.md)与[并发验证方案](../development/features/workspace-tool-concurrency/validation.md)。

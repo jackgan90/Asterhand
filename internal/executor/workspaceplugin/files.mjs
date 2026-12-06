@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {normalizeWebSearchArgs, normalizeWebFetchArgs} from './web-normalize.mjs';
 
 export const allowedTools = Object.freeze([
   'read_file',
@@ -12,6 +13,8 @@ export const allowedTools = Object.freeze([
   'progress_card',
   'exec_command',
   'process_control',
+  'web_search',
+  'web_fetch',
 ]);
 
 export function coded(code, message) {
@@ -71,7 +74,11 @@ export function fileClient(config) {
     if (!response.ok) throw coded('service_unavailable', 'Workspace service unavailable');
     const result = await response.json();
     if (result.error) {
-      throw Object.assign(new Error(`Workspace: ${result.error}`), {
+      const hint = result.hint === 'searxng_json_required'
+        ? ' Enable search.formats: [json] in the SearXNG instance.'
+        : ['missing_api_key', 'endpoint_not_configured'].includes(result.error)
+          ? ' Configure the web search provider in Settings → Assistant.' : '';
+      throw Object.assign(new Error(`Workspace: ${result.error}${hint}`), {
         code: result.error === 'not_found' ? 'ENOENT' : result.error,
       });
     }
@@ -150,6 +157,10 @@ export function fileClient(config) {
 
 export function callScope(tool, params, relative) {
   const raw = params && typeof params === 'object' ? params : {};
+  if (tool === 'web_search' || tool === 'web_fetch') {
+    (tool === 'web_search' ? normalizeWebSearchArgs : normalizeWebFetchArgs)(raw);
+    return {path: '', targets: [], new_bytes: 0, progress: []};
+  }
   if (tool === 'read_file') {
     const file = relative(raw.path ?? raw.file_path);
     if (!file) throw coded('invalid_path', 'Missing file path');

@@ -14,7 +14,9 @@
       "memory_get",
       "progress_card",
       "exec_command",
-      "process_control"
+      "process_control",
+      "web_search",
+      "web_fetch"
     ]
   },
   "configSchema": {

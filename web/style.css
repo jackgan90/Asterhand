@@ -639,7 +639,7 @@ details.advanced > summary:hover { color: var(--fg); }
 .about-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 16px 0 0; font-size: 13px; }
 .about-list dt { color: var(--muted); }
 .about-list dd { margin: 0; }
-#theme-status[data-tone="error"], #desktop-shortcut-status[data-tone="error"], #desktop-autostart-status[data-tone="error"], #assistant-tools-status[data-tone="error"],
+#theme-status[data-tone="error"], #desktop-shortcut-status[data-tone="error"], #desktop-autostart-status[data-tone="error"], #assistant-tools-status[data-tone="error"], #web-search-status[data-tone="error"],
 #settings-name-status[data-tone="error"], #credential-status[data-tone="error"], #model-status[data-tone="error"], #legacy-network-status[data-tone="error"] { color: var(--danger); }
 #desktop-autostart-status[data-tone="warn"] { color: var(--warn); }
 .field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

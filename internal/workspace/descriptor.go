@@ -20,6 +20,7 @@ const (
 	DomainMemoryIndex   Domain = "memory_index"
 	DomainProgress      Domain = "progress"
 	DomainExec          Domain = "exec"
+	DomainWeb           Domain = "web"
 )
 
 type Coverage string
@@ -67,6 +68,8 @@ const (
 	SemanticTurnProgress   = "turn.progress"
 	SemanticExec           = "exec.run"
 	SemanticControl        = "exec.control"
+	SemanticWebSearch      = "web.search"
+	SemanticWebFetch       = "web.fetch"
 )
 
 type ResourceClaim struct {
@@ -290,6 +293,8 @@ func AssistantToolNames() []string {
 		"progress_card",
 		"exec_command",
 		"process_control",
+		webSearchTool,
+		webFetchTool,
 	}
 }
 
@@ -300,7 +305,7 @@ func IsMemorySourcePath(rel string) bool {
 
 func ValidClaim(c ResourceClaim) bool {
 	switch c.Domain {
-	case DomainFS, DomainMemorySources, DomainMemoryIndex, DomainProgress, DomainExec:
+	case DomainFS, DomainMemorySources, DomainMemoryIndex, DomainProgress, DomainExec, DomainWeb:
 	default:
 		return false
 	}

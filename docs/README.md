@@ -1,5 +1,7 @@
 # 文档导航
 
+[持续会话联网工具](development/features/chat-web-tools/plan.md)已完成实现与工程验证，待审查及本机用户验收。默认助手可搜索网页、抓取公网正文，并在「设置 → 助手」热切换搜索源。契约见[工具能力设计](assistant/runtime-capabilities.md)，架构取舍见 [ADR-AST-015](assistant/adr/015-brokered-chat-web-tools.md)。
+
 [编程协作者 Markdown 表格与轻量富文本渲染](development/features/worker-markdown-tables/plan.md)：抽离跨端共享的零依赖 Markdown/GFM 表格内核（`web/markdown-*.mjs` 与 `web/markdown.css`），接入 Web「编程协作者」任务说明、结果正文与中断前部分输出，维持原有框高与工作树快照不变，提供顶栏表格/代码复制、分页续读友好预算及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。
 
 [聊天 Markdown 表格渲染](development/features/chat-markdown-tables/plan.md)：快捷输入持续聊天正文新增零依赖 GFM 管道表格解析与受控 DOM 渲染，支持列对齐、转义竖线、单元格内粗斜体/行内代码/KaTeX 公式与无属性 `<br>` 白名单换行、流式半截行稳定呈现、与代码块一致的顶栏及「复制表格」按钮、680 DIP 窄窗口可读列宽与局部横向滚动（不限高）、有界预算无损回退及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。

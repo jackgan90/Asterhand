@@ -257,6 +257,9 @@ func (s *Service) CancelCall(id, reason string) error {
 	}
 	e.admissionClosed = true
 	e.cancelReason = reason
+	if e.webCancel != nil {
+		e.webCancel()
+	}
 	if !e.granted {
 		s.sched.releaseEntryLocked(e)
 		s.sched.mu.Unlock()
@@ -267,14 +270,16 @@ func (s *Service) CancelCall(id, reason string) error {
 	e.phase = PhaseDraining
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
-	if c != nil && c.op.Phase != PhaseDraining {
+	if c != nil && e.webEnding == nil && c.op.Phase != PhaseDraining {
 		s.sequence++
 		c.op.Sequence = s.sequence
 		c.op.Phase = PhaseDraining
 		s.records[id] = publicOperation(c.op)
 	}
 	s.mu.Unlock()
-	if s.exec != nil {
+	if isWebTool(e.tool) {
+		s.sched.waitDrained(id)
+	} else if s.exec != nil {
 		s.exec.CancelForegroundCall(id, reason)
 	}
 	return nil
@@ -284,17 +289,16 @@ func (s *Service) CancelTurn(turn string) {
 	if turn == "" {
 		return
 	}
+	s.mu.Lock()
+	if s.turn != turn {
+		s.mu.Unlock()
+		return
+	}
+	ids := s.closeTurnAdmissionLocked(turn, "cancelled", false)
+	s.mu.Unlock()
 	if s.exec != nil {
 		s.exec.InitiateTurnStop(turn, "cancelled")
 	}
-	s.sched.mu.Lock()
-	var ids []string
-	for id, e := range s.sched.entries {
-		if e.scope.Turn == turn && !e.system {
-			ids = append(ids, id)
-		}
-	}
-	s.sched.mu.Unlock()
 	for _, id := range ids {
 		_ = s.CancelCall(id, "cancelled")
 	}
@@ -312,6 +316,18 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		return op, err
 	}
 	e := c.entry
+	if isWebTool(e.tool) {
+		if ending := e.webEnding; ending != nil {
+			s.mu.Unlock()
+			<-ending
+			s.mu.Lock()
+			op := publicOperation(s.records[id])
+			s.mu.Unlock()
+			return op, nil
+		}
+		e.webEnding = make(chan struct{})
+		defer close(e.webEnding)
+	}
 	s.sched.mu.Lock()
 	e.admissionClosed = true
 	e.phase = PhaseDraining
@@ -334,8 +350,21 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		s.exec.PurgeResolvedCallApproval(id)
 	}
 	s.fireEndHook(id, "after_drain")
-
-	observeAndFinalizeCall(c, violation, state, detail)
+	if isWebTool(e.tool) {
+		s.mu.Lock()
+		s.sched.mu.Lock()
+		reason := e.cancelReason
+		s.sched.mu.Unlock()
+		if reason != "" {
+			state, detail = "cancelled", reason
+		} else if state == "unknown" {
+			state = "failed"
+		}
+		observeAndFinalizeCall(c, violation, state, detail)
+		s.mu.Unlock()
+	} else {
+		observeAndFinalizeCall(c, violation, state, detail)
+	}
 	if e.plan.Modifying && e.tool != "exec_command" {
 		s.refreshOverQuotaIfNeeded()
 	}
@@ -349,7 +378,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 	var rawBytes []byte
 	if !c.ephemeral {
 		rawBytes, persistErr = s.persist(c.op)
-		if persistErr != nil {
+		if persistErr != nil && !isWebTool(e.tool) {
 			c.op.State = "unknown"
 		}
 	}
@@ -454,7 +483,7 @@ func (s *Service) commitEndedCall(id string, c *call, e *schedEntry, rawBytes []
 		}
 		s.records[id] = publicOperation(c.op)
 	}
-	if c.op.State == "unknown" {
+	if c.op.State == "unknown" && !isWebTool(e.tool) {
 		s.blocked = true
 		s.closeOtherModifyingAdmissionsLocked(id)
 	}
@@ -496,6 +525,10 @@ func (s *Service) closeOtherModifyingAdmissionsLocked(exceptID string) {
 
 // RuntimeStopped is called only after the owned process tree has exited.
 func (s *Service) RuntimeStopped() error {
+	s.mu.Lock()
+	webIDs := s.closeTurnAdmissionLocked(s.turn, "runtime_stopped", true)
+	s.mu.Unlock()
+	webErr := s.finishStoppedWebCalls(webIDs, "runtime_stopped")
 	var execStopErr error
 	if s.exec != nil {
 		execStopErr = s.exec.StopAll(3 * time.Second)
@@ -538,7 +571,7 @@ func (s *Service) RuntimeStopped() error {
 	}
 	s.mu.Unlock()
 
-	var firstErr error
+	firstErr := webErr
 	if execStopErr != nil {
 		firstErr = execStopErr
 	}
@@ -552,7 +585,7 @@ func (s *Service) RuntimeStopped() error {
 	s.sched.mu.Lock()
 	s.sched.entries = map[string]*schedEntry{}
 	s.sched.batches = map[string]*schedBatch{}
-	s.sched.activeCalls, s.sched.modifyCalls, s.sched.indexCalls = 0, 0, 0
+	s.sched.activeCalls, s.sched.modifyCalls, s.sched.indexCalls, s.sched.webCalls = 0, 0, 0, 0
 	s.sched.activeExec.Store(0)
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()

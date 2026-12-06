@@ -1,9 +1,11 @@
 import {$} from './ui.mjs';
+import {webSearchSettings} from './web-search-settings.mjs';
 import {t} from './i18n.mjs';
 import {setText, setTone} from './settings-feedback.mjs';
 
 // Permission has its own revision and applies immediately.
 export function toolSettings({api,post,listen,session}) {
+  const webSearch=webSearchSettings({api,post,listen,session});
   const input=$('#assistant-tools-enabled'),status=$('#assistant-tools-status'),dialog=$('#settings');
   const trustBox=$('#assistant-tools-trust'),modeStandard=$('#assistant-tools-mode-standard'),modeTurbo=$('#assistant-tools-mode-turbo');
   const allowedBox=$('#assistant-tools-allowed'),allowedList=$('#assistant-tools-allowed-list');
@@ -68,6 +70,7 @@ export function toolSettings({api,post,listen,session}) {
       modeTurbo.disabled=!state?.supported||!authorized;
     }
     renderAllowed(authorized);
+    webSearch.show(state?.supported===true&&authorized);
     const key=(!state&&loading)?'web.settings.tools.loading':message;
     setText(status,t(key));
     setTone(status,(!loading&&!saving&&key!=='web.settings.tools.hint')?'error':'');
@@ -217,10 +220,10 @@ export function toolSettings({api,post,listen,session}) {
     const vGen=++viewGen;
     await runSerialized(scope,vGen,queueGen,()=>performTrust(payload,nextMode,scope,vGen,queueGen));
   }
-  function stop(){viewGen++;queueGen++;loading=false;toggling=false;savingMode='';removingRuleId='';clearQueue();}
+  function stop(){webSearch.stop();viewGen++;queueGen++;loading=false;toggling=false;savingMode='';removingRuleId='';clearQueue();}
   listen(input,'change',()=>void toggle());
   if(modeStandard)listen(modeStandard,'change',()=>{if(modeStandard.checked)void setTrust({execution_mode:'standard'},'standard');});
   if(modeTurbo)listen(modeTurbo,'change',()=>{if(modeTurbo.checked)void setTrust({execution_mode:'turbo'},'turbo');});
   listen(dialog,'close',()=>{viewGen++;loading=false;});
-  return {open,stop,relocalize:paint};
+  return {open(){void webSearch.open();return open();},stop,relocalize:paint};
 }

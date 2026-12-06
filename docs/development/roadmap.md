@@ -16,6 +16,8 @@
 
 ## 本机助手工具能力优先
 
+[持续会话联网工具](features/chat-web-tools/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。默认助手可使用 Go 经纪的 `web_search` 与 `web_fetch`。搜索源及版本化 DPAPI 凭据在「设置 → 助手」保存后即时生效。出站、清洗和取消边界见[能力设计](../assistant/runtime-capabilities.md)与 [ADR-AST-015](../assistant/adr/015-brokered-chat-web-tools.md)。
+
 [跨 Harness 点时上下文共享](features/worker-context-sharing/plan.md)（**已完成实现、工程验证、独立代码审查收敛、本机 Windows 跨厂商实测与用户验收**）：`harnesses_list/get` 按平台声明 `supports_context_source` / `supports_context_receive`；`workers_create` 新增可选 `context_source`（`none` / `caller_session` / `worker`）在创建时刻以 OS 只读防逃逸与 Win32 SQLite DB/SHM 共享字节锁镜像确定性冻结发起方活动分支（穿透 Codex `experimental_mode` 切窗、`thread/revert` 物理分段与 Claude `/compact` 祖先链，零 LLM 清洗、脱敏与编码后三层预算裁剪），在首轮 `workers_send` 合并单条原生用户消息一次性投递给 B（B 零工具调用依赖），配套 SQLite Schema v3、认证绑定 `CollabCallerEpoch` 写前同步裁决、候选 SID 延迟晋升、七断点正交恢复与 Web 五态徽标；详见[前置验证](features/worker-context-sharing/preflight.md)与 [ADR-009](../executors/adr/009-cross-harness-context-sharing.md)。
 
 [协作 Harness 原生实时模型列表查询](features/harness-model-catalog/plan.md)（**已完成实现、工程测试、本机真实 CLI 验证、独立代码审查收敛与用户验收**）：`harnesses_list/get` 声明 `supports_model_catalog`（支持 `codex`、`claude-code` 与 `antigravity`，`deepseek-harness` 为 `false`）；新增 `collab` 只读公共操作 `harnesses_models` 在空临时隔离目录执行零凭据、零提示词原生协议探测，具备 `AdmitResume` + `WithWorkerPolicySnapshot` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存及 44 KiB 领域预算裁剪。
@@ -36,7 +38,7 @@
 
 [聊天工具调用目标摘要展示](features/chat-tool-call-summaries/plan.md)已完成实现、工程验证与本机用户验收：由工具定义白名单声明可展示目标参数并生成有界单行 `summary`（兼容历史旧工具名，排除写入正文、编辑前后文本和补丁差异正文），聊天界面按紧凑同行最多两行显示目标与状态并同步至 CLI/MCP。
 
-[本机工具计划](features/local-runtime-tools/plan.md)首批已交付，工程回归、独立审查和用户验收完成；采用[正式文件 I/O 桥接](features/local-runtime-tools/preflight.md)，专项验证边界见[验证说明](features/local-runtime-tools/validation.md)。首批包含文件读写/发现、本地记忆、工具活动/产物及文件恢复，暂不执行脚本。之后分批完善本机网络、媒体、隔离执行、委派与后台工作；本机常用原生能力基本完善后再评估远程聊天。其他 harness 保留能力适配边界，本批仅实现 OpenClaw。旧 route/execute 兼容入口暂保留。
+[本机工具计划](features/local-runtime-tools/plan.md)首批交付文件读写与发现、记忆、产物和版本恢复，已完成工程回归、审查与验收。脚本和网页联网能力见本节对应条目，媒体、委派与后台工作按独立计划演进。底层文件 I/O 方案见[正式文件桥接](features/local-runtime-tools/preflight.md)，验证范围见[工具验证说明](features/local-runtime-tools/validation.md)。
 
 本地命令统一脚本图与多实例执行已实现并通过用户验收；范围和验证见[统一命令计划](features/unified-command-runs/plan.md)。
 

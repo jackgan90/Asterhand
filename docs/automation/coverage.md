@@ -79,7 +79,7 @@
 
 | 人类操作 | 公共操作 / CLI 与 MCP 等价 | 规则 |
 |---|---|---|
-| 查看工作区与有效能力 | workspaces.get、conversations.capabilities | 只读，区分支持/授权/就绪/约束，不暴露凭据或管理路径 |
+| 查看工作区与有效能力 | `workspaces_get`、`conversations_capabilities` | 只读，区分支持、授权、就绪和约束，附脱敏 `web_search` 配置状态 |
 | 浏览目录、搜索文件/内容、读取文件 | workspace_files.list/search/read | 同一工作区根、分页/预算、真实身份与权限检查 |
 | 聊天中创建/修改/移动/删除文件 | conversations.send + 工具结果读取；直接批操作通过 workspace_files.mutate | 复用修改租约、前像、逐项结果、操作身份/修订；不接受任意宿主路径或命令字符串 |
 | 查看工具活动与进度 | 聊天顺序用 messages.list；完整活动用 turn_activities.list/get（及 workspace_operations.get），加 turns.get/wait/stop | 聊天与活动记录包含由工具定义生成的有界目标摘要 `summary`、工具名、状态和声明进度；完整活动仍检查工作区与会话授权；单调游标、真实终态、未知结果核对，不暴露完整正文入参或隐藏推理 |
@@ -96,13 +96,21 @@
 
 ### 本机工作区受限脚本与命令执行（第一阶段）
 
-[工作区脚本与命令执行计划（第一阶段）](../development/features/workspace-script-execution/plan.md)由内置助手在既有“允许助手调用工具”权限控制下调用 `exec_command` 与 `process_control`，不引入新的人类独立对话框或设置开关，也不开放通过 CLI/MCP 绕过会话权限任意执行外部模型沙箱脚本的入口（人类本机预注册脚本继续由 `commands.*` 管理）。第一阶段新增的 `scripts.execute` 能力声明、`exec_timeout_seconds`/`exec_output_bytes`/`exec_sessions_per_turn`/`sandbox_temp_bytes` 限制以及 `exec_command`/`process_control` 工具活动摘要和收据均直接通过既有公共操作（`workspaces.get`、`conversations.capabilities`、`turn_activities.list/get`、`workspace_operations.get`、`messages.list`）保持 UI/CLI/MCP 一致读取；开启/撤销权限继续按人工例外规则保留在“设置 → 助手”。
+[工作区脚本与命令执行计划（第一阶段）](../development/features/workspace-script-execution/plan.md)由内置助手在既有“允许助手调用工具”权限控制下调用 `exec_command` 与 `process_control`，不引入新的人类独立对话框或设置开关，也不开放通过 CLI/MCP 绕过会话权限任意执行外部模型沙箱脚本的入口（人类本机预注册脚本继续由 `commands.*` 管理）。第一阶段新增的 `scripts.execute` 能力声明、`exec_timeout_seconds`/`exec_output_bytes`/`exec_sessions_per_turn`/`sandbox_temp_bytes` 限制以及 `exec_command`/`process_control` 工具活动摘要和收据均直接通过既有公共操作（`workspaces_get`、`conversations_capabilities`、`turn_activities.list/get`、`workspace_operations.get`、`messages.list`）保持 UI/CLI/MCP 一致读取；开启/撤销权限继续按人工例外规则保留在“设置 → 助手”。
 
 ### 受控提权确认、极速免审与信任清单管理（第二阶段）
 
 [受控提权脚本与外部目录执行计划（第二阶段）](../development/features/workspace-script-escalation/plan.md)扩展人工例外边界如下：
-- **只读与状态一致性（UI/CLI/MCP 等价读取）**：`workspaces.get` / `conversations.capabilities` 返回只读 `execution_mode`（`standard` | `turbo`）、`trust_revision`、`trust_rule_count` 及用户可读的 `allowed_items`（`{id, kind, label}`），`turn_activities.list/get`、`workspace_operations.get` 与 `messages.list` 暴露 `awaiting_approval` 状态、`approval` 脱敏元视图与 `approval_mode` 审计结果；
+- **只读与状态一致性（UI/CLI/MCP 等价读取）**：`workspaces_get` / `conversations_capabilities` 返回只读 `execution_mode`（`standard` | `turbo`）、`trust_revision`、`trust_rule_count` 及用户可读的 `allowed_items`（`{id, kind, label}`），`turn_activities.list/get`、`workspace_operations.get` 与 `messages.list` 暴露 `awaiting_approval` 状态、`approval` 脱敏元视图与 `approval_mode` 审计结果；
 - **人工例外（不开放模型或普通 CLI/MCP 写入，按 `AUTO-19`/`AUTO-20` 保留）**：原生对话动作 `approve_tool`（在聊天内联卡片批准或拒绝待确认票据）与 `/api/workspace/permission` 的 `execution_mode` / `remove_rule_id` 修改均登记为 `"human"` 人工例外，防止模型或未受人类直接确认的脚本扩大执行边界或自行切入无审批模式。
+
+### 持续会话联网工具
+
+| 人类入口 | 公共读取 | 人工管理 |
+|---|---|---|
+| 「设置 → 助手 → 联网搜索」 | `workspaces_get` 与 `conversations_capabilities` 返回只读 `web_search`，字段为 `provider`、`revision`、`configured`、`has_key`、`endpoint_configured`。关闭工具总开关时仍可读取已保存的摘要 | `/api/workspace/web-search` 在[机器覆盖清单](../../contracts/automation-coverage.json)中登记为 `human`。仅本机登录会话可管理搜索源、SearXNG 地址和密钥，写入校验 Origin、CSRF 和搜索配置修订 |
+
+设置端点的读取同样只返回脱敏状态。CLI/MCP 只读视图省略密钥、凭据引用和端点地址，聊天活动仅投影脱敏目标摘要。联网执行归属当前助手轮次，公共注册表不提供代替该轮次的搜索、抓取或设置写入操作。验证见[人工 API 与 CLI/MCP 测试](../../internal/app/workspace_web_search_windows_test.go)及[联网工具计划](../development/features/chat-web-tools/plan.md)。
 
 ## 多 Coding Harness 发现、托管接入与协作
 

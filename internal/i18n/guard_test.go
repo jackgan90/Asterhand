@@ -447,6 +447,15 @@ func checkGoFileAST(rel string, src []byte, exemptSymbols map[string]bool, valid
 	}
 	protocolNames := map[token.Pos]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
+		if rel == "internal/workspace/descriptor.go" {
+			// These are workspace capability IDs on the wire.
+			if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Names) == 1 && len(spec.Values) == 1 {
+				switch spec.Names[0].Name {
+				case "SemanticWebSearch", "SemanticWebFetch":
+					protocolNames[spec.Values[0].Pos()] = true
+				}
+			}
+		}
 		if rel == "internal/app/automation_schemas.go" {
 			if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 {
 				if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "set" {

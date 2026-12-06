@@ -124,6 +124,17 @@ Go 用真实 HTTP/TLS 双实例验证改名不撤销模型就绪、单向地址�
 
 ## 本机工具测试层
 
-[工作区工具并发验证](../development/features/workspace-tool-concurrency/validation.md)在现有测试之上增加独立资源预期、实际低层 I/O 轨迹、全部 `9×9` 有序工具配对、确定性多调用交错、固定 seed 随机重放与 10 类故意错误变异检测（漏写锁、误判兼容、漏缺失父目录声明、忽略调用身份、提前释放、非原子配额、GC 未固定前像、新读插队饿死写者、退化为全局串行、未封存准入与封存后参数漂移）。同时包含离线公开 SDK 零冲突/别名/归属预检、锁定 OpenClaw Gateway 多批次并发与取消实测及 Windows `FILE_SHARE_READ` 外部竞争测试。
+当前并发矩阵在 [`TestOrderedToolPairMatrix`](../../internal/workspace/concurrency_matrix_windows_test.go) 对 13 项工具的全部 `13×13` 有序配对分别检查同范围与互不相交范围，覆盖两个共享 Web 声明与文件、记忆、进度、脚本的组合。实际 I/O 轨迹、确定性交错、固定种子重放与故意错误变异见[工作区并发验证](../development/features/workspace-tool-concurrency/validation.md)。
 
-[功能验证](../development/features/local-runtime-tools/validation.md)将 Windows 真实文件服务、原生 Gateway 本地模型、公共注册和 UI 分层。外部写入由独立测试子进程制造，前像与实际字节直接比较；junction/硬链接使用真实文件系统。原生测试检查模型收到的 schema、工具实际结果、跨会话记忆和停止后文件状态；公共回执测试模拟领域已完成而通用回执未发布，查询只补记结果。前端测试覆盖工具开关单独保存、未知保存结果、关闭重开后的迟到响应、模型草稿保持、双语和聊天活动更新；文件恢复的重复身份由公共服务测试验证。默认策略测试覆盖新节点、旧配置迁移、明确关闭保持及运行时配置生成。原始报告保留在隔离构建输出，不进入产品目录或长期文档。
+[文件工具验证](../development/features/local-runtime-tools/validation.md)按真实 Windows 文件系统、锁定 Gateway、本地模型夹具、公共注册与 UI 分层。独立测试子进程制造外部写入竞争，文件前像与实际字节直接核对，junction 和硬链接使用真实文件系统。
+
+| 联网验证层 | 覆盖范围 |
+|---|---|
+| [Go 网络与代理](../../internal/workspace/web_http_test.go) | 全量 DNS 答案、混合地址、映射 IPv6、精确 IP 拨号与 Host/SNI、逐跳重定向、Fake-IP、静态代理与绕过规则、SearXNG 直连、MIME、转码及解压上限 |
+| [Go 搜索源](../../internal/workspace/web_search_test.go) | 五个 provider 离线夹具、Bing HTML/RSS、域名复核、参数与日期映射、空结果和脱敏错误 |
+| [Windows 调度与恢复](../../internal/workspace/web_service_windows_test.go) | 封存身份、单次准入、Web 子限额、传输池、取消排空、孤儿终态、日志故障、缓存隔离与搜索热切换 |
+| [生产配置 SDK 预检](../../internal/executor/workspace_sdk_preflight_test.go) | 由实际配置生成代码导出启用和关闭配置。验证核心同名工具缺失、插件归属、13 项与空集合，以及 SDK 信封与 UTF-8 字节预算。必须提供锁定运行时，否则用例跳过 |
+| [锁定 Gateway 集成](../../internal/executor/conversation_workspace_web_integration_test.go) | `ASTERHAND_CHAT_RUNTIME=1` 下使用本机模型和 SearXNG 夹具。模型实际收到恰好 13 项工具，搜索到达 Go 客户端，抓取由 Go 拦截回环地址 |
+| [人工 API 与 CLI/MCP](../../internal/app/workspace_web_search_windows_test.go)、[前端](../../tests/chat-web-tools.test.mjs) | 认证、Origin、CSRF、修订冲突、DPAPI 替换失败回滚、只读状态投影、参数别名、批次摘要、设置交互、摘要脱敏与双语折叠文案 |
+
+复现命令与运行时准备见[联网工具计划](../development/features/chat-web-tools/plan.md#工程验证)。离线夹具覆盖契约，用户验收另检查真实 DeepSeek、公网服务与本机界面。

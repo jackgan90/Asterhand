@@ -1,6 +1,7 @@
 import {createOpenClawCodingTools} from 'openclaw/plugin-sdk/agent-harness';
 import {getActiveMemorySearchManager} from 'openclaw/plugin-sdk/memory-host-search';
 import {createExecTools} from './exec.mjs';
+import {createWebTools} from './web.mjs';
 import {toolDisplaySpecs} from './tool-display.mjs';
 
 const codingToolConfig = Object.freeze({
@@ -247,5 +248,6 @@ export function createWorkspaceTools({api, client, memory, coordinator}) {
   tools.push(...createMemoryTools(api, memory, coordinator));
   tools.push(createProgressCardTool(progressProto, coordinator));
   tools.push(...createExecTools(client, coordinator));
+  tools.push(...createWebTools(client, coordinator));
   return tools;
 }

@@ -128,6 +128,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.settings(w, r)
 	case "/api/settings/credential":
 		a.settingsCredential(w, r)
+	case "/api/workspace/web-search":
+		a.workspaceWebSearchAPI(w, r)
 	case "/api/workspace/permission":
 		a.workspacePolicyAPI(w, r)
 	case "/api/probe":
@@ -202,6 +204,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	c := a.Config.Get()
 	if r.Method == "GET" {
 		_, err := a.Config.Key()
+		c.LocalTools.WebSearch = config.WebSearchPolicy{}
 		send(w, 200, map[string]any{"config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil, "home": a.Config.Home, "providers": llm.Available(), "runtimes": executor.Available()})
 		return
 	}

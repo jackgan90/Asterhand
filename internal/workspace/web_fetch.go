@@ -1,0 +1,243 @@
+package workspace
+
+import (
+	"bufio"
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/htmlindex"
+	unicodeenc "golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
+)
+
+const maxWebBody = 1 << 20
+
+type webFetchArgs struct {
+	URL         string `json:"url"`
+	ExtractMode string `json:"extractMode"`
+	MaxChars    int    `json:"maxChars"`
+}
+
+type webFetchResult struct {
+	URL         string `json:"url"`
+	FinalURL    string `json:"final_url"`
+	Status      int    `json:"status"`
+	ContentType string `json:"content_type"`
+	Category    string `json:"category"`
+	Body        string `json:"body"`
+	Truncated   bool   `json:"truncated"`
+	TookMS      int64  `json:"took_ms"`
+	Cached      bool   `json:"cached,omitempty"`
+}
+
+func readWebBody(resp *http.Response) ([]byte, bool, error) {
+	var reader io.Reader = resp.Body
+	var compressed io.ReadCloser
+	var err error
+	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip", "x-gzip":
+		compressed, err = gzip.NewReader(reader)
+	case "deflate":
+		buffered := bufio.NewReader(reader)
+		prefix, _ := buffered.Peek(2)
+		if len(prefix) == 2 && prefix[0]&15 == 8 && (int(prefix[0])*256+int(prefix[1]))%31 == 0 {
+			compressed, err = zlib.NewReader(buffered)
+		} else {
+			compressed = flate.NewReader(buffered)
+		}
+	default:
+		return nil, false, fail("invalid_response")
+	}
+	if err != nil {
+		return nil, false, fail("invalid_response")
+	}
+	if compressed != nil {
+		defer compressed.Close()
+		reader = compressed
+	}
+	body, err := io.ReadAll(io.LimitReader(reader, maxWebBody+1))
+	if err != nil {
+		return nil, false, fail("invalid_response")
+	}
+	return body[:min(len(body), maxWebBody)], len(body) > maxWebBody, nil
+}
+
+var htmlMetaCharset = regexp.MustCompile(`(?i)<meta\b[^>]{0,512}\bcharset\s*=\s*["']?\s*([a-z0-9_-]+)`)
+
+func decodeWebText(body []byte, category, charset string) (string, error) {
+	var enc encoding.Encoding
+	switch {
+	case bytes.HasPrefix(body, []byte{0xef, 0xbb, 0xbf}):
+		body, charset = body[3:], "utf-8"
+	case bytes.HasPrefix(body, []byte{0xff, 0xfe}):
+		enc = unicodeenc.UTF16(unicodeenc.LittleEndian, unicodeenc.UseBOM)
+	case bytes.HasPrefix(body, []byte{0xfe, 0xff}):
+		enc = unicodeenc.UTF16(unicodeenc.BigEndian, unicodeenc.UseBOM)
+	}
+	if enc == nil && charset == "" && category == "html" {
+		if match := htmlMetaCharset.FindSubmatch(body[:min(len(body), 8192)]); len(match) > 1 {
+			charset = string(match[1])
+		}
+	}
+	if enc == nil && charset != "" && !strings.EqualFold(charset, "utf-8") {
+		var err error
+		enc, err = htmlindex.Get(charset)
+		if err != nil {
+			return "", fail("invalid_response")
+		}
+	}
+	if enc != nil {
+		decoded, _, err := transform.Bytes(enc.NewDecoder(), body)
+		if err != nil {
+			return "", fail("invalid_response")
+		}
+		body = decoded
+	}
+	if !utf8.Valid(body) {
+		return strings.ToValidUTF8(string(body), "\uFFFD"), nil
+	}
+	return string(body), nil
+}
+
+func webContentType(header string, body []byte) (media, category, charset string, err error) {
+	if header == "" {
+		header = http.DetectContentType(body)
+	}
+	media, params, parseErr := mime.ParseMediaType(header)
+	if parseErr != nil || len(media) > 128 {
+		return "", "", "", fail("unsupported_content_type")
+	}
+	switch {
+	case media == "text/html" || media == "application/xhtml+xml":
+		category = "html"
+	case media == "text/markdown" || media == "text/x-markdown":
+		category = "markdown"
+	case media == "application/json" || strings.HasSuffix(media, "+json"):
+		category = "json"
+	case strings.HasPrefix(media, "text/"):
+		category = "text"
+	default:
+		return "", "", "", fail("unsupported_content_type")
+	}
+	return media, category, params["charset"], nil
+}
+
+func stripWebControls(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+func normalizeWebDate(value string) string {
+	if len(value) > 64 {
+		return ""
+	}
+	value = strings.TrimSpace(stripWebControls(value))
+	for _, layout := range []string{time.RFC3339, time.DateOnly, time.RFC1123Z, time.RFC822Z, time.RFC1123, time.RFC822} {
+		if date, err := time.Parse(layout, value); err == nil {
+			if layout == time.RFC3339 || layout == time.RFC1123Z || layout == time.RFC822Z {
+				return date.Format(time.RFC3339)
+			}
+			return date.Format(time.DateOnly)
+		}
+	}
+	return ""
+}
+
+func setWebHeaders(req *http.Request, accept string) {
+	req.Header.Set("Accept", accept)
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
+	req.Header.Set("User-Agent", "Asterhand")
+}
+
+func fetchWeb(ctx context.Context, client *http.Client, args webFetchArgs) (webFetchResult, error) {
+	u, err := parseWebURL(args.URL)
+	if err != nil {
+		return webFetchResult{}, err
+	}
+	if err := validateWebTarget(u, webPublic); err != nil {
+		return webFetchResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return webFetchResult{}, fail("invalid_request")
+	}
+	setWebHeaders(req, "text/html, text/markdown, application/json, text/plain, text/*;q=0.8")
+	resp, err := client.Do(req)
+	if err != nil {
+		return webFetchResult{}, webHTTPError(ctx, err)
+	}
+	defer resp.Body.Close()
+	if err := webHTTPStatus(resp.StatusCode); err != nil {
+		return webFetchResult{}, err
+	}
+	header := resp.Header.Get("Content-Type")
+	if header != "" {
+		if _, _, _, err := webContentType(header, nil); err != nil {
+			return webFetchResult{}, err
+		}
+	}
+	body, truncated, err := readWebBody(resp)
+	if err != nil {
+		return webFetchResult{}, webHTTPError(ctx, err)
+	}
+	media, category, charset, err := webContentType(header, body)
+	if err != nil {
+		return webFetchResult{}, err
+	}
+	decoded, err := decodeWebText(body, category, charset)
+	if err != nil {
+		return webFetchResult{}, err
+	}
+	return webFetchResult{URL: args.URL, FinalURL: resp.Request.URL.String(), Status: resp.StatusCode,
+		ContentType: media, Category: category, Body: decoded, Truncated: truncated}, nil
+}
+
+func webHTTPError(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return fail("timeout")
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return fail("cancelled")
+	}
+	var code *Error
+	if errors.As(err, &code) {
+		return code
+	}
+	var network net.Error
+	if errors.As(err, &network) && network.Timeout() {
+		return fail("timeout")
+	}
+	return fail("upstream_error")
+}
+
+func webHTTPStatus(status int) error {
+	switch {
+	case status >= 200 && status < 300:
+		return nil
+	case status == 401 || status == 403:
+		return fail("auth_failed")
+	case status == 429:
+		return fail("rate_limited")
+	default:
+		return fail("upstream_error")
+	}
+}

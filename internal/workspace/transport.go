@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ type Transport struct {
 }
 
 type bridgeRequest struct {
+	WebArgs          json.RawMessage   `json:"web_args"`
 	Action           string            `json:"action"`
 	ID               string            `json:"id"`
 	Batch            string            `json:"batch"`
@@ -101,7 +103,7 @@ func (t *Transport) acquirePool(action string) (func(), bool) {
 	switch {
 	case isControlAction(action):
 		pool = t.controlSlots
-	case action == "acquire" || action == "exec/start" || action == "exec/approval_wait" || action == "exec/poll":
+	case action == "acquire" || action == "exec/start" || action == "exec/approval_wait" || action == "exec/poll" || action == "web/search" || action == "web/fetch":
 		pool = t.waitSlots
 	default:
 		pool = t.ioSlots
@@ -152,6 +154,10 @@ func (t *Transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			code = "not_found"
 		}
 		response = map[string]any{"error": code}
+		var known *Error
+		if errors.As(err, &known) && known.Hint != "" {
+			response["hint"] = known.Hint
+		}
 	}
 	_ = json.NewEncoder(w).Encode(response)
 }
@@ -246,6 +252,8 @@ func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 		return nil, s.Remove(req.ID, req.Path)
 	case "mkdir":
 		return nil, s.Mkdir(req.ID, req.Path)
+	case "web/search", "web/fetch":
+		return s.callWeb(ctx, req)
 	case "exec/start", "exec/approval_wait", "exec/poll", "exec/control", "exec/kill":
 		return callExecBridge(ctx, s, req)
 	default:

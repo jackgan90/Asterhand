@@ -167,11 +167,13 @@
     },
     {
       "id": "workspace",
-      "ui": "设置中的助手工具开关与聊天活动；文件发现/读写、产物、版本恢复及未知操作核对保留公共接口，不提供常用界面",
+      "ui": "设置中的助手工具开关、联网搜索配置摘要与聊天活动；文件发现/读写、产物、版本恢复及未知操作核对保留公共接口，不提供常用界面",
       "tests": [
         "internal/workspace/service_windows_test.go",
         "internal/app/automation_workspace_windows_test.go",
-        "tests/workspace.test.mjs"
+        "tests/workspace.test.mjs",
+        "tests/chat-web-tools.test.mjs",
+        "internal/app/workspace_web_search_windows_test.go"
       ],
       "operations": [
         "workspaces_get",
@@ -270,6 +272,7 @@
     "/api/local-commands/delete": "commands",
     "/api/local-commands/delete-batch": "commands",
     "/api/workspace/permission": "human",
+    "/api/workspace/web-search": "human",
     "/api/harnesses/status": "human",
     "/api/harnesses/policy": "human",
     "/api/harnesses/turn-action": "human",

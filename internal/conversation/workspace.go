@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 
+	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
@@ -49,6 +50,15 @@ func (s *Service) SetWorkspaceTrustPolicy(ctx context.Context, executionMode, re
 		return workspace.Status{}, FailKey("unsupported", "err.workspace.unsupported")
 	}
 	return provider.SetWorkspaceTrustPolicy(ctx, executionMode, removeRuleID)
+}
+
+// ApplyWorkspaceWebSearch publishes settings to a live tool service, if present.
+func (s *Service) ApplyWorkspaceWebSearch(policy config.WebSearchPolicy, drainSecrets bool) {
+	if runtime, ok := s.runtime.(interface {
+		ApplyWorkspaceWebSearch(config.WebSearchPolicy, bool)
+	}); ok {
+		runtime.ApplyWorkspaceWebSearch(policy, drainSecrets)
+	}
 }
 
 func (s *Service) SetApprovalHandler(handler func()) {

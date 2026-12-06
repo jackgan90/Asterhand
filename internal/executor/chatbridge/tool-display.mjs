@@ -4,7 +4,7 @@ export const MAX_SUMMARY_UNITS = 96;
 export const MAX_SUMMARY_BYTES = 240;
 
 const encoder = new TextEncoder();
-const validKinds = new Set(['path', 'patch', 'query', 'command', 'process', 'none']);
+const validKinds = new Set(['path', 'patch', 'query', 'url', 'command', 'process', 'none']);
 
 export const toolDisplaySpecs = Object.freeze({
   read_file: Object.freeze({
@@ -50,6 +50,8 @@ export const toolDisplaySpecs = Object.freeze({
     pathParams: Object.freeze(['path']),
     rangeParams: Object.freeze(['from', 'lines']),
   }),
+  web_search: Object.freeze({kind: 'query', queryParam: 'query'}),
+  web_fetch: Object.freeze({kind: 'url', urlParam: 'url'}),
   progress_card: Object.freeze({kind: 'none'}),
   exec_command: Object.freeze({
     kind: 'command',
@@ -106,6 +108,7 @@ export function validateToolDisplaySpec(tool) {
     ...(Array.isArray(display.rangeParams) ? display.rangeParams : []),
     display.patchParam,
     display.queryParam,
+    display.urlParam,
     display.pathParam,
     display.scopeParam,
     display.commandParam,
@@ -337,13 +340,40 @@ function summarizeProcessSpec(spec, args) {
   return truncateText(session ? `${action} ${session}` : action, MAX_SUMMARY_UNITS, MAX_SUMMARY_BYTES);
 }
 
+function summarizeURL(raw) {
+  if (typeof raw !== 'string') return '';
+  try {
+    const url = new URL(raw);
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    const decodedParts = url.pathname.split('/').map(part => {
+      try { return decodeURIComponent(part); } catch { return part; }
+    });
+    const path = decodedParts.map((decoded, index) => {
+      if (/^(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|auth)$/i.test(decodedParts[index - 1] ?? '')) {
+        return '[REDACTED]';
+      }
+      return redactCommandSummary(decoded).replace(/[?#/]/g, ch => encodeURIComponent(ch));
+    }).join('/');
+    return truncateText(url.host + path);
+  } catch {
+    return '';
+  }
+}
+
 export function summarizeToolCall(toolName, rawArgs, workspaceRoot = '') {
   const spec = resolveToolDisplaySpec(toolName);
   if (!spec || spec.kind === 'none') return '';
   const args = parseArgs(rawArgs);
   if (spec.kind === 'path') return summarizePathSpec(spec, args, workspaceRoot);
   if (spec.kind === 'patch') return summarizePatchSpec(spec, args, workspaceRoot);
-  if (spec.kind === 'query') return summarizeQuerySpec(spec, args, workspaceRoot);
+  if (spec.kind === 'query') {
+    if (toolName === 'web_search') {
+      const query = redactCommandSummary(args[spec.queryParam]);
+      return query ? '"' + truncateText(query, 56, 128) + '"' : '';
+    }
+    return summarizeQuerySpec(spec, args, workspaceRoot);
+  }
+  if (spec.kind === 'url') return summarizeURL(args[spec.urlParam]);
   if (spec.kind === 'command') return summarizeCommandSpec(spec, args);
   if (spec.kind === 'process') return summarizeProcessSpec(spec, args);
   return '';

@@ -76,11 +76,12 @@ type TrustRule struct {
 // LocalToolPolicy defaults on until configured. Later changes are made only
 // through the dedicated human permission control and receive a new revision.
 type LocalToolPolicy struct {
-	Enabled       bool        `json:"enabled"`
-	Revision      string      `json:"revision,omitempty"`
-	ExecutionMode string      `json:"execution_mode,omitempty"`
-	TrustRevision string      `json:"trust_revision,omitempty"`
-	TrustRules    []TrustRule `json:"trust_rules,omitempty"`
+	Enabled       bool            `json:"enabled"`
+	Revision      string          `json:"revision,omitempty"`
+	ExecutionMode string          `json:"execution_mode,omitempty"`
+	TrustRevision string          `json:"trust_revision,omitempty"`
+	TrustRules    []TrustRule     `json:"trust_rules,omitempty"`
+	WebSearch     WebSearchPolicy `json:"web_search,omitzero"`
 }
 type Manager struct {
 	writeMu sync.Mutex
@@ -162,6 +163,7 @@ func (m *Manager) Get() Config {
 	c.RuntimeOptions = cloneOptions(c.RuntimeOptions)
 	c.RuntimeOptionsExplicit = maps.Clone(c.RuntimeOptionsExplicit)
 	c.LocalTools.TrustRules = cloneTrustRules(c.LocalTools.TrustRules)
+	c.LocalTools.WebSearch.CredentialRefs = maps.Clone(c.LocalTools.WebSearch.CredentialRefs)
 	return c
 }
 func (m *Manager) Save(c Config) error {
@@ -198,6 +200,7 @@ func (m *Manager) saveLocked(c Config, identity *operations.Identity) error {
 	c.RuntimeOptions = cloneOptions(c.RuntimeOptions)
 	c.RuntimeOptionsExplicit = maps.Clone(c.RuntimeOptionsExplicit)
 	c.LocalTools.TrustRules = cloneTrustRules(c.LocalTools.TrustRules)
+	c.LocalTools.WebSearch.CredentialRefs = maps.Clone(c.LocalTools.WebSearch.CredentialRefs)
 	if m.journal != nil {
 		if err := m.completePublication(); err != nil {
 			return err

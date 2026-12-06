@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -8,6 +9,9 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
 func resolvePinnedRuntimeForPreflight(t *testing.T) (string, string) {
@@ -40,11 +44,14 @@ func resolvePinnedRuntimeForPreflight(t *testing.T) (string, string) {
 }
 
 const sdkPreflightScript = `
+import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
+import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 
-const [runtimeDir, pluginDir, workDir] = process.argv.slice(2);
+const [runtimeDir, pluginDir, workDir, configPath] = process.argv.slice(2);
+const production = JSON.parse(readFileSync(configPath, 'utf8'));
 const runtimeParentURL = pathToFileURL(path.join(runtimeDir, 'package.json')).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -63,27 +70,12 @@ const displayMod = await import(pathToFileURL(path.join(pluginDir, 'tool-display
 
 const registered = [];
 const hooks = [];
-const allowed = [...filesMod.allowedTools];
-const denyList = ['exec', 'process', 'code_execution', 'skills_read', 'memory-core'];
+const allowed = production.tools.allow ?? [];
+const denyList = production.tools.deny;
+const entry = production.plugins.entries[pluginMod.default.id];
 const api = {
-  config: {
-    tools: {
-      allow: allowed,
-      deny: denyList,
-      updatePlan: false,
-      fs: {workspaceOnly: true},
-      exec: {applyPatch: {enabled: true, workspaceOnly: true}},
-      codeMode: {enabled: false},
-      toolSearch: false,
-      sandbox: {tools: {allow: allowed}},
-    },
-  },
-  pluginConfig: {
-    workspace: workDir,
-    endpoint: 'http://127.0.0.1:65530',
-    token: 'preflight-token',
-    policy: 'preflight-policy',
-  },
+  config: production,
+  pluginConfig: entry?.config,
   registerTool(tool) {
     registered.push(tool);
   },
@@ -92,24 +84,18 @@ const api = {
   },
 };
 
-pluginMod.default.register(api);
+if (entry?.enabled && production.plugins.allow.includes(pluginMod.default.id)) pluginMod.default.register(api);
 
 const dummyBridge = {
   pathMappings: [{hostRoot: workDir, containerRoot: workDir}],
   resolvePath: ({filePath}) => ({hostPath: filePath, containerPath: filePath, relativePath: filePath}),
   readDirectory: async () => [],
 };
-const coreSurface = createOpenClawCodingTools({
+const coreOptions = {
   workspaceDir: workDir,
   modelProvider: 'openai',
   wrapBeforeToolCallHook: false,
-  config: {
-    tools: {
-      updatePlan: false,
-      fs: {workspaceOnly: true},
-      exec: {applyPatch: {enabled: true, workspaceOnly: true}},
-    },
-  },
+  config: production,
   sandbox: {
     enabled: true,
     workspaceDir: workDir,
@@ -126,9 +112,13 @@ const coreSurface = createOpenClawCodingTools({
     includeOpenClawTools: true,
     includePluginTools: false,
   },
-});
-
-const coreNames = [...new Set(coreSurface.map(t => t.name.toLowerCase()))];
+};
+const coreSurface = createOpenClawCodingTools(coreOptions);
+// The production allowlist hides core tools. Inspect construction independently
+// while retaining the production feature switches (including tools.web).
+const {allow: _allow, deny: _deny, sandbox: _toolSandbox, ...constructionTools} = production.tools;
+const unfiltered = createOpenClawCodingTools({...coreOptions, config: {...production, tools: constructionTools}});
+const coreNames = [...new Set(unfiltered.map(t => t.name.toLowerCase()))];
 const nonCoreMatcher = toolPolicy.createToolPolicyMatcher({deny: coreNames}, false);
 const checkCollisions = names => names.filter(name => coreNames.includes(name.toLowerCase()) || !nonCoreMatcher(name));
 
@@ -145,8 +135,73 @@ const negativeDisplayCaught =
   !displayMod.validateToolDisplaySpec({name: 'no_spec', parameters: {properties: {path: {}}}}).ok &&
   !displayMod.validateToolDisplaySpec({name: 'read_file', display: {kind: 'path', pathParams: ['missing_field']}, parameters: {properties: {path: {}}}}).ok;
 
+
+if (entry?.enabled) {
+  const {formatWebFetch, formatWebSearch} = await import(pathToFileURL(path.join(pluginDir, 'web.mjs')).href);
+  const url = 'https://example.com/';
+  const raw = {url, final_url: url, status: 200, content_type: 'text/html', category: 'html', took_ms: 1};
+  const checkEnvelope = value => {
+    const marker = value.match(/<<<EXTERNAL_UNTRUSTED_CONTENT id="([0-9a-f]+)">>>/);
+    assert.ok(marker, 'opening envelope');
+    assert.ok(value.endsWith('<<<END_EXTERNAL_UNTRUSTED_CONTENT id="' + marker[1] + '">>>'), 'closing envelope');
+  };
+  const checkResult = (item, limit) => {
+    assert.deepEqual(JSON.parse(item.content[0].text), item.details);
+    assert.ok(Buffer.byteLength(item.content[0].text, 'utf8') <= limit);
+    return item.details;
+  };
+  const args = {extractMode: 'markdown', maxChars: 20000};
+  const html = '<html><head><title>Fixture title</title></head><body><div>outside</div><article>' +
+    '<nav>noise</nav><h1>Main</h1><p>内容 <strong>fixture</strong></p><script>hiddenScript()</script></article></body></html>';
+  const article = checkResult(await formatWebFetch({...raw, body: html}, args), 40 * 1024);
+  const rawURL = 'https://EXAMPLE.com:443/?q=free text "<中文>"';
+  const encodedURL = 'https://example.com/?q=free%20text%20%22%3C%E4%B8%AD%E6%96%87%3E%22';
+  const oversizedURL = url + '?q=' + '界'.repeat(230);
+  const urlCheck = checkResult(formatWebSearch({
+    provider: 'exa', took_ms: 1, results: [{url: rawURL, title: 'Fixture'}, {url: oversizedURL, title: 'Oversized'}],
+  }, {query: 'fixture', count: 2}), 32 * 1024);
+  assert.equal(urlCheck.count, 1);
+  assert.equal(urlCheck.results[0].url, encodedURL);
+  const redirected = checkResult(await formatWebFetch({...raw, final_url: rawURL, body: html}, args), 40 * 1024);
+  assert.equal(redirected.final_url, encodedURL);
+  const oversized = checkResult(await formatWebFetch({...raw, final_url: oversizedURL, body: html}, args), 40 * 1024);
+  assert.equal(oversized.final_url, '');
+  assert.equal(article.extractor, 'html-markdown');
+  assert.match(article.text, /内容/);
+  assert.doesNotMatch(article.text, /outside|noise|hiddenScript/);
+  checkEnvelope(article.text);
+  if (article.title) checkEnvelope(article.title);
+  const text = checkResult(await formatWebFetch({...raw, body: html}, {...args, extractMode: 'text'}), 40 * 1024);
+  assert.equal(text.extractor, 'html-text');
+  assert.doesNotMatch(text.text, /\*\*fixture\*\*/);
+  const huge = checkResult(await formatWebFetch({...raw, category: 'text', body: '中文🐈"\\\u0001'.repeat(10000)}, args), 40 * 1024);
+  assert.ok(huge.truncated && huge.length > 0 && huge.length < 20000);
+  checkEnvelope(huge.text);
+  const emptyTitle = checkResult(await formatWebFetch({
+    ...raw, body: '<html><head><title>' + '🐈"\\'.repeat(25000) + '</title></head><body></body></html>',
+  }, args), 40 * 1024);
+  assert.equal(emptyTitle.length, 0);
+  if (emptyTitle.title) checkEnvelope(emptyTitle.title);
+  const incomplete = checkResult(await formatWebFetch({...raw, category: 'json', body: '{"fixture":', truncated: true}, args), 40 * 1024);
+  assert.equal(incomplete.extractor, 'text');
+  assert.equal(incomplete.warning, 'invalid_json');
+  const pretty = checkResult(await formatWebFetch({...raw, category: 'json', body: '{"fixture":1}'}, args), 40 * 1024);
+  assert.equal(pretty.extractor, 'json');
+  assert.match(pretty.text, /"fixture": 1/);
+  const hit = {url, published: '1 malicious instructions', title: '标题🐈"\\'.repeat(500), snippet: '正文🐈"\\\u0001'.repeat(3000), site_name: '站点'.repeat(200)};
+  const search = checkResult(formatWebSearch({provider: 'exa', took_ms: 1, results: Array(10).fill(hit)}, {query: '中文 🐈', count: 10}), 32 * 1024);
+  assert.ok(search.truncated && search.count > 0 && search.count < 10);
+  assert.equal(search.results.length, search.count);
+  for (const result of search.results) {
+    assert.equal(result.published, undefined);
+    for (const field of ['title', 'snippet', 'site_name']) checkEnvelope(result[field]);
+  }
+}
+
 console.log(JSON.stringify({
   allowedTools: allowed,
+  coreWebTools: coreNames.filter(name => name === 'web_search' || name === 'web_fetch'),
+  pluginAllowlist: filesMod.allowedTools,
   registeredNames: registered.map(t => t.name),
   hasDescriptions: registered.every(t => typeof t.description === 'string' && t.description.length > 0 && t.parameters?.type === 'object'),
   displayErrors,
@@ -174,6 +229,9 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := nativeWorkspaceTools()
+	if len(wantTools) != 13 {
+		t.Fatalf("expected exactly 13 workspace tools, got %v", wantTools)
+	}
 	if manifest.ID != workspacePlugin {
 		t.Fatalf("manifest id = %q, want %q", manifest.ID, workspacePlugin)
 	}
@@ -197,26 +255,77 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 	if err := os.WriteFile(scriptPath, []byte(sdkPreflightScript), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, scriptPath, runtimeDir, pluginDir, workDir)
-	cmd.Dir = runtimeDir
-	out, err := cmd.CombinedOutput()
+	for _, enabled := range []bool{true, false} {
+		name := "disabled"
+		if enabled {
+			name = "enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			runSDKPreflight(t, node, scriptPath, runtimeDir, pluginDir, workDir, enabled, wantTools)
+		})
+	}
+}
+
+func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, workDir string, enabled bool, wantTools []string) {
+	t.Helper()
+	root := filepath.Dir(workDir)
+	c := config.Config{LocalTools: config.LocalToolPolicy{Enabled: enabled, Revision: "preflight-policy"}}
+	c.LLM.Model = "openai/gpt-fixture"
+
+	conf, err := conversationConfig(c, openClawOptions{}, providerBridge{PluginID: "openai"}, root, 65531, true,
+		&workspace.Transport{URL: "http://127.0.0.1:65530"})
 	if err != nil {
-		t.Fatalf("SDK preflight failed: %v\n%s", err, out)
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "openclaw.json")
+	if err := os.WriteFile(configPath, conf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, scriptPath, runtimeDir, pluginDir, workDir, configPath)
+	cmd.Dir = runtimeDir
+	envRoot := t.TempDir()
+	for _, dir := range []string{"state", "userprofile", "appdata", "localappdata", "temp"} {
+		if err := os.MkdirAll(filepath.Join(envRoot, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd.Env = conversationEnvironment(envRoot, node, "", "", "preflight-gateway-token", "preflight-token")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("SDK preflight failed: %v\n%s\n%s", err, out, stderr.Bytes())
 	}
 	var report struct {
-		AllowedTools        []string `json:"allowedTools"`
+		CoreWebTools          []string
+		PluginAllowlist       []string
+		AllowedTools          []string `json:"allowedTools"`
 		RegisteredNames       []string `json:"registeredNames"`
 		HasDescriptions       bool     `json:"hasDescriptions"`
 		DisplayErrors         []string `json:"displayErrors"`
 		NegativeDisplayCaught bool     `json:"negativeDisplayCaught"`
 		Hooks                 []string `json:"hooks"`
-		Collisions          []string `json:"collisions"`
-		SimulatedCollisions []string `json:"simulatedCollisions"`
-		EffectiveNames      []string `json:"effectiveNames"`
-		AllOwnedByPlugin    bool     `json:"allOwnedByPlugin"`
+		Collisions            []string `json:"collisions"`
+		SimulatedCollisions   []string `json:"simulatedCollisions"`
+		EffectiveNames        []string `json:"effectiveNames"`
+		AllOwnedByPlugin      bool     `json:"allOwnedByPlugin"`
 	}
-	if err := json.Unmarshal(out, &report); err != nil {
+	// OpenClaw may print diagnostics before the fixture's final JSON line.
+	lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
+	if err := json.Unmarshal(lines[len(lines)-1], &report); err != nil {
 		t.Fatalf("invalid preflight report: %v\n%s", err, out)
+	}
+	if len(report.CoreWebTools) != 0 {
+		t.Fatalf("production config constructed core web tools: %v", report.CoreWebTools)
+	}
+	if !slices.Equal(report.PluginAllowlist, wantTools) {
+		t.Fatalf("plugin allowlist = %v, want %v", report.PluginAllowlist, wantTools)
+	}
+	if !enabled {
+		if len(report.AllowedTools)+len(report.RegisteredNames)+len(report.EffectiveNames) != 0 {
+			t.Fatalf("disabled tool surface is not empty: %+v", report)
+		}
+		return
 	}
 	if !reflect.DeepEqual(report.AllowedTools, wantTools) {
 		t.Fatalf("allowedTools = %v, want %v", report.AllowedTools, wantTools)

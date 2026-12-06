@@ -38,6 +38,7 @@ func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
 			return nil, err
 		}
 		r.workspace.SetHomeRoot(r.config.Home)
+		r.workspace.ConfigureWebSearch(c.LocalTools.WebSearch, r.config.Credential)
 		r.workspace.SetTrustCallbacks(r.persistTrustRules, r.fireApprovalAttention)
 		r.workspace.ConfigureTrust(c.LocalTools.ExecutionMode, c.LocalTools.TrustRevision, c.LocalTools.TrustRules)
 	}
@@ -53,6 +54,18 @@ func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
 
 	r.syncWorkspaceTrust(files)
 	return files, nil
+}
+
+func (r *ConversationRuntime) ApplyWorkspaceWebSearch(policy config.WebSearchPolicy, drainSecrets bool) {
+	r.workspaceMu.Lock()
+	files := r.workspace
+	if files != nil {
+		files.ConfigureWebSearch(policy, r.config.Credential)
+	}
+	r.workspaceMu.Unlock()
+	if files != nil && drainSecrets {
+		files.WaitForWebSecretReaders()
+	}
 }
 
 func (r *ConversationRuntime) syncWorkspaceTrust(files *workspace.Service) {
@@ -251,7 +264,9 @@ func nativeWorkspaceTools() []string {
 }
 
 func configureWorkspace(value map[string]any, c config.Config, root string, access *workspace.Transport) error {
+	web := map[string]any{"search": map[string]any{"enabled": false}, "fetch": map[string]any{"enabled": false}}
 	if !c.LocalTools.Enabled {
+		value["tools"].(map[string]any)["web"] = web
 		return nil
 	}
 	if access == nil || c.LocalTools.Revision == "" {
@@ -264,7 +279,7 @@ func configureWorkspace(value map[string]any, c config.Config, root string, acce
 	defaults["sandbox"] = map[string]any{"mode": "all", "backend": "asterhand-files", "scope": "agent", "workspaceAccess": "rw",
 		"workspaceRoot": filepath.Join(root, "sandboxes"), "docker": map[string]any{"workdir": workspaceRoot},
 		"browser": map[string]any{"enabled": false}, "prune": map[string]any{"idleHours": 0, "maxAgeDays": 0}}
-	value["tools"] = map[string]any{"allow": tools, "deny": []string{"exec", "process", "code_execution", "skills_read", "memory-core"},
+	value["tools"] = map[string]any{"web": web, "allow": tools, "deny": []string{"exec", "process", "code_execution", "skills_read", "memory-core"},
 		"updatePlan": false, "fs": map[string]any{"workspaceOnly": true}, "exec": map[string]any{"applyPatch": map[string]any{"enabled": true, "workspaceOnly": true}},
 		"codeMode": map[string]any{"enabled": false}, "toolSearch": false, "sandbox": map[string]any{"tools": map[string]any{"allow": tools}}}
 	plugins := value["plugins"].(map[string]any)

@@ -88,6 +88,8 @@ type App struct {
 	stopping        bool
 	closeOnce       sync.Once
 	closeErr        error
+
+	webSearchMu sync.Mutex
 }
 
 func New(c *config.Manager, x executor.Executor) (*App, error) {

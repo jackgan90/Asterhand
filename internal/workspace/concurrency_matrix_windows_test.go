@@ -34,7 +34,7 @@ func testTurnService(t *testing.T, seed ...Mutation) (*Service, Scope) {
 func TestDescriptorRegistryAndValidation(t *testing.T) {
 	want := []string{
 		"read_file", "write_file", "edit_file", "apply_file_patch", "list_dir",
-		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control",
+		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch",
 	}
 	got := AssistantToolNames()
 	if !reflect.DeepEqual(got, want) {
@@ -173,7 +173,7 @@ func makePairInput(root, tool, variant string) DescriptorInput {
 		return DescriptorInput{WorkspaceRoot: root}
 	case "memory_get":
 		return DescriptorInput{WorkspaceRoot: root, Path: "memory/notes.md"}
-	case "progress_card":
+	case "progress_card", "web_search", "web_fetch":
 		return DescriptorInput{WorkspaceRoot: root}
 	case "exec_command":
 		return DescriptorInput{WorkspaceRoot: root, Path: "echo hi"}
@@ -203,6 +203,9 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 		}
 	}
 	tools := AssistantToolNames()
+	if len(tools) != 13 {
+		t.Fatalf("expected 13 tools in the ordered pair matrix, got %d", len(tools))
+	}
 	isWriter := func(name string) bool {
 		return name == "write_file" || name == "edit_file" || name == "apply_file_patch"
 	}
@@ -210,7 +213,11 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 	// 1. Disjoint scopes: every pair should be non-conflicting EXCEPT memory_search vs memory_search (index X),
 	// progress_card vs progress_card, and foreground exec_command (FS subtree X + memory_sources X vs FS/memory tools).
 	fsOrMem := func(name string) bool {
-		return name != "progress_card" && name != "process_control"
+		switch name {
+		case "read_file", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "memory_search", "memory_get", "exec_command":
+			return true
+		}
+		return false
 	}
 	for _, tA := range tools {
 		for _, tB := range tools {
@@ -237,7 +244,11 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 
 	// 2. Same scope ("dir/a.txt" / "dir"): writers on dir/a.txt conflict with read_file(dir/a.txt), writers(dir/a.txt), list_dir(dir), search_files(dir).
 	fsScoped := func(name string) bool {
-		return name != "memory_search" && name != "memory_get" && name != "progress_card" && name != "process_control"
+		switch name {
+		case "read_file", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "exec_command":
+			return true
+		}
+		return false
 	}
 	for _, tA := range tools {
 		for _, tB := range tools {

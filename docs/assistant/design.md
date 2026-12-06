@@ -22,7 +22,7 @@ UI 经受限 IPC 访问会话服务，不接触 Gateway 凭据或厂商协议。
 
 ## 工具与权限
 
-插件只允许 `asterhand_create_text`、`asterhand_read_text`、`asterhand_ask_user`；route 仅允许 submit/ask，probe 仅允许无副作用检查。配置使用显式工具白名单及内置工具组拒绝；受认证回调再次按 attempt/mode 校验。文件权限、节点身份均由 Go 绑定，模型不能传入另一个身份。
+旧任务回调插件只允许 `asterhand_create_text`、`asterhand_read_text`、`asterhand_ask_user`。route 仅允许 submit/ask，probe 仅允许无副作用检查。配置采用显式白名单，受认证回调按 attempt 和 mode 再验证。Go 绑定文件权限和节点身份。持续会话使用下文的工作区契约。
 
 OpenClaw 内置 shell、任意文件访问、代码模式和自动再次委派关闭。角色指令不替代服务端边界，任务内容不能改写开发规范或扩大授权。
 
@@ -58,6 +58,8 @@ executor 层统一提供 `capabilities.chat` 与 `capabilities.model_tasks`，�
 
 ## 本机工具能力
 
-[能力设计](runtime-capabilities.md)定义当前工作区授权、原生工具适配、受限工作区脚本沙箱、文件版本、执行观察与恢复。会话正文仍由原生 Gateway 保存；节点只新增有界活动和文件修改日志。工具授权保存在节点配置，独立于模型提示词、旧任务授权目录和外部自动化凭据。
+[能力设计](runtime-capabilities.md)定义持续会话的工作区授权、原生工具适配、出站、文件版本与恢复。工具默认开启，当前白名单为 13 项，涵盖文件、记忆、进度、脚本及 `web_search`、`web_fetch`。总开关关闭时仅提供纯文本聊天。会话正文与原生工具结果由 Gateway 保存，节点侧只保存有界活动和文件修改日志。工具授权由节点配置裁决，模型提示词、旧任务目录和外部自动化凭据均不能扩大这一授权。
+
+联网调用由 Go 工作区服务执行。网页抓取强制直连公网，搜索只连接固定服务或用户保存的 SearXNG 实例。OpenClaw 插件使用公开 SDK 清洗并包装外部内容，模型只将其作为参考数据。搜索服务、地址与版本化 DPAPI 密钥经独立人工入口提交，发布后由下一次调用读取，Gateway 保持复用。见 [ADR-AST-015](adr/015-brokered-chat-web-tools.md)。
 
 共享服务位于 internal/workspace，跨平台脚本沙箱后端位于 internal/platform/sandbox，会话通过可选 WorkspaceRuntime（含即时模式/信任规则更新与待确认提醒回调 `WorkspaceTrustRuntime`）取得能力；UI、CLI、MCP 和原生文件桥使用同一修改、修订、执行调度及恢复规则。Windows 文件 I/O 拒绝不安全路径和链接，同卷重命名发布后恢复工作区继承 ACL，未知修改阻止后续写入直到显式核对。常规脚本由 Go 服务经独立 `execManager` 在清理环境与内核写隔离下经纪启动并受 Turn 级 Job Object 约束；对受控提权调用与 `turbo` 极速免审路径，Go 服务端按严格五层规则与 `TOCTOU` 校验后以非提权普通用户 `OrdinaryToken()` 配合具名 JobObject 执行，任何工具轮次在原生终态、脚本子进程树并行排空、`sandbox-temp` 配额清理与工作区对账完成前保持占用，停止保留已经产生的文件。

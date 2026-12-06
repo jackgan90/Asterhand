@@ -133,6 +133,15 @@ func PrepareTool(name string, in DescriptorInput) (PreparedPlan, error) {
 func buildDescriptorTable() map[string]ToolDescriptor {
 	table := map[string]ToolDescriptor{}
 	register := func(d ToolDescriptor) { table[d.Name] = d }
+	for name, semantic := range map[string]string{webSearchTool: SemanticWebSearch, webFetchTool: SemanticWebFetch} {
+		register(ToolDescriptor{Name: name, Semantic: semantic, Assistant: true, Prepare: func(in DescriptorInput) (PreparedPlan, error) {
+			if in.Path != "" || len(in.Targets) != 0 || in.NewBytes != 0 {
+				return PreparedPlan{}, fail("invalid_request")
+			}
+			claim := ResourceClaim{Domain: DomainWeb, Root: defaultRootID(in.RootID), Key: "outbound", Coverage: CoverageExact, Access: AccessShared}
+			return PreparedPlan{Tool: name, Semantic: semantic, Claims: []ResourceClaim{claim}}, nil
+		}})
+	}
 
 	for _, item := range []struct {
 		name, semantic string

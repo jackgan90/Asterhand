@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {allowedTools, callScope, coded, createTracker, errorCode} from './files.mjs';
 import {summarizeToolCall} from './tool-display.mjs';
+import {normalizeWebSearchArgs, normalizeWebFetchArgs, webDigestInput} from './web-normalize.mjs';
 
 function abortError(signal) {
   const reason = signal?.reason;
@@ -13,14 +14,17 @@ function prepareRecordSealItem(client, record, toolName, params) {
   if (summary) record.summary = summary;
   try {
     const scope = callScope(toolName, params, client.relative);
-    const execFp = createHash('sha256')
-      .update(JSON.stringify([toolName, params, scope.path, scope.targets, scope.new_bytes, scope.progress]))
-      .digest('hex');
+    const normalize = toolName === 'web_search' ? normalizeWebSearchArgs : toolName === 'web_fetch' ? normalizeWebFetchArgs : null;
+    const digestInput = normalize
+      ? webDigestInput(toolName, normalize(params))
+      : JSON.stringify([toolName, params, scope.path, scope.targets, scope.new_bytes, scope.progress]);
+    const execFp = createHash('sha256').update(digestInput).digest('hex');
     record.executionFingerprint = execFp;
     record.sealItem = {
       id: record.id,
       tool: toolName,
       fingerprint: execFp,
+      ...(normalize ? {web_digest: execFp} : {}),
       path: scope.path,
       targets: scope.targets,
       new_bytes: scope.new_bytes,

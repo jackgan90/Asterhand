@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +30,8 @@ func normalize(c Config) Config {
 		c.LocalTools.TrustRevision = "default-trust-v1"
 	}
 	c.LocalTools.TrustRules = normalizeTrustRules(c.LocalTools.TrustRules)
+	c.LocalTools.WebSearch.CredentialRefs = maps.Clone(c.LocalTools.WebSearch.CredentialRefs)
+	c.LocalTools.WebSearch = normalizeWebSearch(c.LocalTools.WebSearch)
 	if c.AgentRuntime == "" {
 		c.AgentRuntime = packaging.Dependencies().DefaultTarget().Runtime
 	}

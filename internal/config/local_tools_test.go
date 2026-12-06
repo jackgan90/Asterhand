@@ -37,6 +37,7 @@ func TestLocalToolsDefaultAndSavedChoice(t *testing.T) {
 				Revision:      tc.revision,
 				ExecutionMode: ExecutionModeStandard,
 				TrustRevision: "default-trust-v1",
+				WebSearch:     WebSearchPolicy{Provider: "builtin", Revision: DefaultWebSearchRevision},
 			}
 			if got := manager.Get().LocalTools; !reflect.DeepEqual(got, want) {
 				t.Fatalf("loaded policy: %+v; want %+v", got, want)

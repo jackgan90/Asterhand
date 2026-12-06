@@ -15,21 +15,22 @@ import (
 )
 
 type call struct {
-	mu             sync.Mutex
-	op             Operation
-	entry          *schedEntry
-	held           map[string]*heldFile
-	newBytes       int64
-	written        int64
-	remove         map[string]bool
-	oldBytes       int64
-	newFiles       int
-	unsettledBytes int64
-	unsettledFiles int
-	resVersion     int64
-	resActivity    int64
-	pinned         bool
-	ephemeral      bool
+	mu               sync.Mutex
+	op               Operation
+	entry            *schedEntry
+	held             map[string]*heldFile
+	newBytes         int64
+	written          int64
+	remove           map[string]bool
+	oldBytes         int64
+	newFiles         int
+	unsettledBytes   int64
+	unsettledFiles   int
+	resVersion       int64
+	resActivity      int64
+	pinned           bool
+	ephemeral        bool
+	webRequestDigest string
 }
 
 type Service struct {
@@ -40,6 +41,8 @@ type Service struct {
 	policy                string
 	enabled               bool
 	turn                  string
+	turnCancelled         bool
+	web                   *webService
 	scope                 Scope
 	calls                 int
 	publicMutating        bool
@@ -99,6 +102,7 @@ func Open(root, journal, id string) (*Service, error) {
 		records:        map[string]Operation{},
 		journalSizes:   map[string]int64{},
 		pinnedJournals: map[string]int{},
+		web:            newWebService(),
 	}
 	s.exec = newExecManager(s, sandbox.NewBackend(), filepath.Join(journal, "sandbox-temp"))
 	if err := s.exec.PrepareAndClean(); err != nil {
@@ -121,10 +125,17 @@ func Open(root, journal, id string) (*Service, error) {
 		if err != nil || json.Unmarshal(data, &op) != nil || !validID(op.ID) {
 			return nil, fail("journal_corrupt")
 		}
-		if op.State == "started" {
+		if op.State == "started" || op.State == "unknown" && isWebTool(op.Tool) {
 			op.State = "unknown"
 			op.Phase = PhaseTerminal
 			op.WaitReason = ""
+			if isWebTool(op.Tool) {
+				op.State, op.Detail = "cancelled", "runtime_stopped"
+				op.Finished = time.Now().UTC()
+				if updated, err := s.persist(op); err == nil {
+					data = updated
+				}
+			}
 		}
 		if op.State == "unknown" {
 			s.blocked = true
@@ -179,6 +190,11 @@ func (s *Service) Status() Status {
 		"workspace_bytes": MaxWorkspaceBytes, "workspace_files": MaxWorkspaceFiles, "turn_calls": MaxCalls,
 		"page_bytes": PageBytes, "active_calls": MaxActiveCalls, "modifying_calls": MaxModifyingCalls, "queued_calls": MaxQueuedCalls,
 	}
+	if platformSupported() {
+		caps = append(caps, SemanticWebSearch, SemanticWebFetch)
+		limits["web_calls"] = MaxWebCalls
+	}
+	webStatus := s.web.status()
 	if s.exec != nil && s.exec.Supported() {
 		caps = append(caps, "scripts.execute", "scripts.escalate")
 		limits["exec_timeout_seconds"] = DefaultExecTimeoutSec
@@ -194,6 +210,7 @@ func (s *Service) Status() Status {
 		ExecutionMode: execMode, TrustRevision: trustRev, TrustRuleCount: trustCount, AllowedItems: allowedItems,
 		Ready: platformSupported() && s.enabled && !s.blocked, Busy: s.busyLocked(), Enforcement: "restricted_service",
 		Capabilities: caps,
+		WebSearch:    &webStatus,
 		Limits:       limits,
 	}
 	if !state.Supported {
@@ -239,7 +256,7 @@ func (s *Service) AcquireTurnScope(scope Scope) error {
 		s.mu.Unlock()
 		return fail("busy")
 	}
-	s.turn, s.scope, s.calls = turn, scope, 0
+	s.turn, s.scope, s.calls, s.turnCancelled = turn, scope, 0, false
 	execMgr := s.exec
 	s.mu.Unlock()
 
@@ -268,8 +285,10 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		s.mu.Unlock()
 		return fail("cleanup_pending")
 	}
+	webIDs := s.closeTurnAdmissionLocked(turn, "turn_released", true)
 	execMgr := s.exec
 	s.mu.Unlock()
+	webErr := s.finishStoppedWebCalls(webIDs, "turn_released")
 
 	var settleErr error
 	if execMgr != nil {
@@ -324,7 +343,7 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		s.recordReleaseUnknownLocked(turn, scope, settleErr, recErr, relErr)
 	}
 	s.turn = ""
-	return nil
+	return webErr
 }
 
 func (s *Service) recordReleaseUnknownLocked(turn string, scope Scope, errs ...error) {
@@ -393,8 +412,11 @@ func (s *Service) Register(req Register) (Operation, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.turnCancelled && req.Scope.Turn == s.turn {
+		return Operation{}, fail("cancelled")
+	}
 	if prior, ok := s.records[req.ID]; ok {
-		if prior.Scope != req.Scope {
+		if prior.Scope != req.Scope || prior.Tool != req.Tool {
 			return Operation{}, fail("identity_conflict")
 		}
 		return publicOperation(prior), nil
@@ -405,7 +427,7 @@ func (s *Service) Register(req Register) (Operation, error) {
 	if s.blocked {
 		return Operation{}, fail("reconciliation_required")
 	}
-	if s.turn == "" || req.Scope.Turn != s.turn {
+	if s.turn == "" || req.Scope != s.scope {
 		return Operation{}, fail("busy")
 	}
 	if s.calls >= MaxCalls {
@@ -538,6 +560,10 @@ func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, m
 			itemFailures[item.ID] = Code(err)
 			continue
 		}
+		if isWebTool(item.Tool) && !webDigestPattern.MatchString(item.WebDigest) {
+			itemFailures[item.ID] = "invalid_request"
+			continue
+		}
 		plan, err := PrepareTool(item.Tool, DescriptorInput{WorkspaceRoot: s.root, Targets: item.Targets, Path: item.Path, NewBytes: item.NewBytes})
 		if err != nil {
 			itemFailures[item.ID] = Code(err)
@@ -576,6 +602,13 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 		s.sched.mu.Unlock()
 		return nil
 	}
+	for _, id := range b.ids {
+		if e := s.sched.entries[id]; e != nil && byID[id].Tool != e.tool {
+			s.sched.mu.Unlock()
+			s.abortBatchLocked(batchID, "identity_conflict")
+			return fail("identity_conflict")
+		}
+	}
 	priorMutated := make(map[string]bool, len(b.ids))
 	for _, id := range b.ids {
 		e := s.sched.entries[id]
@@ -588,7 +621,7 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 			rejected = append(rejected, rejectedItem{id: id, tool: item.Tool, fp: item.Fingerprint, summary: resolveBatchSummary(item.Summary, "", ""), reason: failReason})
 			continue
 		}
-		if item.Aborted || e.admissionClosed {
+		if item.Aborted || e.admissionClosed || s.turnCancelled {
 			reason := item.Reason
 			if reason == "" {
 				reason = e.cancelReason
@@ -611,7 +644,8 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 		}
 		s.sched.applyClaimFaults(&plan)
 		sum := resolveBatchSummary(item.Summary, plan.Summary, e.summary)
-		e.tool, e.plan, e.fingerprint, e.newBytes, e.summary, e.progress = item.Tool, plan, item.Fingerprint, item.NewBytes, sum, item.Progress
+		e.plan, e.fingerprint, e.newBytes, e.summary, e.progress = plan, item.Fingerprint, item.NewBytes, sum, item.Progress
+		e.webRequestDigest = item.WebDigest
 		e.sealed, e.waitReason = true, ""
 		if op, ok := s.records[id]; ok {
 			s.sequence++
@@ -679,7 +713,7 @@ func (s *Service) releaseRegisteredSlotLocked(id, reason string) {
 		if reason == "" {
 			reason = "cancelled"
 		}
-		if reason == "cancelled" || reason == "runtime_stopped" {
+		if reason == "cancelled" || reason == "runtime_stopped" || reason == "turn_released" {
 			op.State = "cancelled"
 		} else {
 			op.State = "failed"

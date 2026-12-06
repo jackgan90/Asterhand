@@ -64,7 +64,7 @@ export function domFixture() {
   };
   // Optional feature panels are absent in the base fixture. Dedicated tests
   // explicitly create them with select() before mounting their controllers.
-  const optional = new Set(['#local-commands', '#command-panel', '#command-list']);
+  const optional = new Set(['#local-commands', '#command-panel', '#command-list', '#web-search-settings']);
   document.querySelector = selector => optional.has(selector) && !elements.has(selector) ? null : selector === ".question input:focus" ? document.activeElement : select(selector);
   document.querySelectorAll = () => [];
   document.createElement = tag => new Element(tag, document);

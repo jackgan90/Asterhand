@@ -14,6 +14,9 @@ func (s *Service) Begin(req Begin) (Operation, error) {
 }
 
 func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error) {
+	if isWebTool(req.Tool) {
+		return Operation{}, fail("invalid_call")
+	}
 	if !validStrictID(req.ID) || req.Fingerprint == "" || len(req.Tool) > 100 {
 		return Operation{}, fail("invalid_request")
 	}
@@ -51,6 +54,10 @@ func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error
 	}
 	isPublicMutation := req.Scope.Turn == "" && plan.Modifying
 	if req.Scope.Turn != "" {
+		if s.turnCancelled {
+			s.mu.Unlock()
+			return Operation{}, fail("cancelled")
+		}
 		if s.turn != req.Scope.Turn {
 			s.mu.Unlock()
 			return Operation{}, fail("busy")
@@ -189,6 +196,26 @@ func (s *Service) Acquire(ctx context.Context, id, fingerprint string) (Operatio
 
 func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 	s.mu.Lock()
+	if isWebTool(entry.tool) {
+		if entry.webPreparing {
+			s.mu.Unlock()
+			<-entry.webPrepared
+			s.mu.Lock()
+			op := publicOperation(s.records[entry.id])
+			s.mu.Unlock()
+			if op.State != "started" {
+				return op, fail(op.Detail)
+			}
+			return op, nil
+		}
+		entry.webPreparing = true
+		defer close(entry.webPrepared)
+	}
+	if entry.scope.Turn != "" && (entry.scope.Turn != s.turn || s.turnCancelled) {
+		s.abortGrantedBeforeCaptureLocked(entry, "cancelled")
+		s.mu.Unlock()
+		return Operation{}, fail("cancelled")
+	}
 	if existing := s.callsByID[entry.id]; existing != nil {
 		op := publicOperation(existing.op)
 		s.mu.Unlock()
@@ -225,7 +252,7 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 
 	c := &call{
 		op: baseOp, entry: entry, held: map[string]*heldFile{}, remove: map[string]bool{},
-		newBytes: entry.newBytes, resActivity: MaxOperationBytes,
+		newBytes: entry.newBytes, resActivity: MaxOperationBytes, webRequestDigest: entry.webRequestDigest,
 	}
 	if len(entry.plan.Targets) > 0 {
 		if err := s.capture(c, entry.plan); err != nil {

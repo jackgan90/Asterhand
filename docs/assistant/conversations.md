@@ -127,7 +127,7 @@ Gateway 连接只取得 `operator.read` 与 `operator.write`。`sessions.compact
 
 会话配置/state/workspace 位于节点数据目录内独立且受保护的子目录，与现有 `runs/<attempt>/state`、个人 OpenClaw home 和其他节点的数据目录隔离。Gateway 和一次性执行不共享需要独占写入的 state。地址由实例管理分配并认证，不能固定全机唯一端口或接管已存在的不明 Gateway。
 
-配置继承当前节点选择的 provider/model/credential_ref；密钥由适配器在后端注入，UI、任务文本、会话目录和诊断中不出现明文。默认聊天角色禁用所有工具；人工启用本机工作区后的十一项白名单及记忆配置见[能力设计](runtime-capabilities.md)。两种模式均禁用 shell、skills 执行、任意插件发现、外部渠道发送与自动任务。以下零工具配置仅适用于默认模式。只加载所需模型 provider 和应用自带的可信聊天提示词插件，关闭默认 memory 插件槽，并以真实有效工具集合和拒绝用例验证。OpenClaw 配置同时设置 `tools.deny: ["*"]`、`tools.toolSearch: false` 和 `tools.codeMode.enabled: false`；仅 deny 列表不足以移除模型请求中的包装工具。管理命令设置 `commands.allowFrom: {"*": []}`，适配器另行拒绝去除前导空白后以 `/` 开头的输入并保留草稿。
+配置继承当前节点选择的模型 provider、model 和 credential_ref。模型密钥由适配器注入 Gateway 环境，UI、任务文本、会话目录与诊断均不公开明文。工具权限默认为开启，`asterhand-workspace` 注册 13 项工具，包括由 Go 经纪出站的 `web_search` 与 `web_fetch`。两种权限状态均以 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 关闭 OpenClaw 核心同名工具构造。总开关关闭时不加载工作区插件，并用 `tools.deny: ["*"]`、关闭 tool search 和代码模式使有效工具集为空。原生 shell、skills 执行、任意插件发现、外部渠道发送和自动任务保持关闭。管理命令设置 `commands.allowFrom: {"*": []}`，适配器拒绝去除前导空白后以 `/` 开头的输入并保留草稿。见[工具映射](runtime-capabilities.md#首个-openclaw-映射)。
 
 普通文本不进入 runtime 管理命令分派。优先使用已验证的纯文本调用入口；若该版本不能可靠关闭命令/skill 语法，相关输入在适配器调用前明确拒绝且保留草稿，不静默执行 `/reset`、`/new` 或配置命令。应用“新对话”调用自身受限操作，不借用户文本绕过权限。
 
@@ -137,7 +137,9 @@ Gateway 连接只取得 `operator.read` 与 `operator.write`。`sessions.compact
 
 聊天配置状态独立于文件工具诊断：仅检查凭据可读取、所选模型/runtime 有效及固定运行时/provider 的本地安装条件，不要求任务工具插件或文件任务授权目录。检查不启动进程、不调用模型；首条真实消息按需启动 Gateway。`ModelVerified` 仅代表手动诊断证据，详见 [ADR-AST-009](adr/009-on-demand-model-readiness.md)。凭据/provider/model/runtime 有效变化后重新检查本地配置；无凭据仍可读取已有历史，读取不调用模型或工具诊断。
 
-首版有效模型/runtime/凭据配置变更在本机有聊天在途或尚未能证明停止时返回 busy，要求先停止并核对；不能无提示地重启 Gateway。已确认停止的历史送达/保存未知不单独阻止配置变更。空闲时重载后按新配置判断能力，不要求额外模型测试；同 runtime 的新轮次可使用新模型并记录有效选择。更换 runtime/状态目录时新会话采用新绑定，旧会话保留原绑定，只读不可用时给出明确原因，不静默重定向。回退安装旧版本不得删除新会话数据或盲目写入较新 schema。
+有效模型、runtime 或模型凭据配置变更在聊天在途或停止未确认时返回 busy，用户先停止并核对。已确认停止的历史送达或保存未知不单独阻止配置变更。空闲时重载后按新配置判断能力，无需额外模型测试。同 runtime 的新轮次可使用新模型并记录有效选择。更换 runtime 或状态目录时新会话采用新绑定，旧会话保留原绑定，只读不可用时应明确说明原因。回退安装旧版本须保留新会话数据并尊重 schema 边界。
+
+搜索服务、SearXNG 地址和搜索密钥具有独立修订，通过人工端点保存后由 Go 发布新快照，下一次 Web 调用读取新配置。搜索设置无需等待聊天空闲，也不参与 Gateway 指纹。已开始的请求可使用原快照完成，旧修订的结果不会回填缓存。搜索密钥与模型凭据使用各自的保护与注入边界。见 [ADR-AST-015](adr/015-brokered-chat-web-tools.md)。
 
 节点关闭先停止会话准入，再请求停止本机轮次并有界收尾、保存可确认状态，最后停止自有 Gateway 与 UI；托盘忙时确认覆盖聊天。强制退出后的不明状态由下次启动核对。UI 故障、聊天运行时故障和任务执行隔离；后台回复不得抢焦点。首版 Gateway 初始化失败只使聊天不可用，输入草稿、设置和既有任务服务继续。
 
@@ -163,7 +165,7 @@ Hermes、DeepSeek harness、Pi 等仅为候选，不声明已支持。每个适�
 
 ### 工具、代码与任务
 
-Conversation / Turn / Task 分离。未来轮次可以产生工具活动、问答、产物和关联任务块，按真实事件渲染；Task 仍由目标节点的任务契约管理。聊天轮次停止与任务取消是不同操作。工具循环留给 harness，权限、执行范围、去重与产物证据在执行边界落实；允许经过验证的 harness/worker 实施动作，不要求每个副作用都由 agentd 亲自执行。本机文件/记忆/进度、受限与受控提权脚本及内联交互确认已按[工作区设计](runtime-capabilities.md)实现（`turbo` 模式亦经同一受控执行器热生效），审批状态随活动与 `reconcile` 原位流转；普通任意任务委派与远端跨节点审批仍未开放。
+Conversation、Turn 与 Task 分离。工具循环留给 harness，授权、执行范围、去重和产物证据在对应服务落实。聊天停止针对当前轮次，持久任务仍由目标节点的任务契约管理。本机文件、记忆、进度、受限脚本与联网工具均已接入[工作区设计](runtime-capabilities.md)，审批状态随活动原位更新。普通任意任务委派与远端跨节点审批留待独立能力接入。
 
 ### 单机多节点与角色
 

@@ -30,6 +30,7 @@ const (
 	MissingRevision   = "missing"
 
 	MaxActiveCalls    = 8
+	MaxWebCalls       = 4
 	MaxModifyingCalls = 4
 	MaxIndexCalls     = 1
 	MaxQueuedCalls    = 64
@@ -56,6 +57,7 @@ const (
 
 type Error struct {
 	Code string `json:"code"`
+	Hint string `json:"-"`
 }
 
 func (e *Error) Error() string { return "workspace: " + e.Code }
@@ -118,6 +120,7 @@ type Register struct {
 }
 
 type SealItem struct {
+	WebDigest   string   `json:"web_digest,omitempty"`
 	ID          string   `json:"id"`
 	Tool        string   `json:"tool"`
 	Summary     string   `json:"summary,omitempty"`
@@ -228,6 +231,7 @@ type Artifact struct {
 }
 
 type Status struct {
+	WebSearch      *WebSearchStatus `json:"web_search,omitempty"`
 	ID             string           `json:"workspace_id"`
 	Supported      bool             `json:"supported"`
 	Authorized     bool             `json:"authorized"`

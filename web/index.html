@@ -236,6 +236,30 @@
                   <ul id="assistant-tools-allowed-list" class="tools-allowed-list"></ul>
                 </div>
               </div>
+              <div id="web-search-settings" class="tools-trust" hidden>
+                <label class="field"><span data-i18n="web.settings.web_search.provider">联网搜索服务</span>
+                  <select id="web-search-provider">
+                    <option value="builtin" data-i18n="web.settings.web_search.builtin">内置搜索（无需密钥）</option>
+                    <option value="tavily" data-i18n="web.settings.web_search.tavily">Tavily</option>
+                    <option value="brave" data-i18n="web.settings.web_search.brave">Brave</option>
+                    <option value="exa" data-i18n="web.settings.web_search.exa">Exa</option>
+                    <option value="searxng" data-i18n="web.settings.web_search.searxng">SearXNG</option>
+                  </select>
+                </label>
+                <label id="web-search-key-box" class="field" hidden>
+                  <span data-i18n="web.settings.web_search.key">API 密钥</span>
+                  <input id="web-search-key" type="password" autocomplete="new-password" maxlength="4096" />
+                </label>
+                <label id="web-search-url-box" class="field" hidden>
+                  <span data-i18n="web.settings.web_search.endpoint">SearXNG 实例地址</span>
+                  <input id="web-search-url" type="url" placeholder="https://search.example.com" data-i18n-placeholder="web.settings.web_search.endpoint_placeholder" maxlength="2048" />
+                </label>
+                <div class="actions">
+                  <button id="web-search-save" type="button" class="secondary" data-i18n="web.settings.web_search.save">保存联网搜索设置</button>
+                  <button id="web-search-clear" type="button" class="secondary" hidden data-i18n="web.settings.web_search.clear">清除密钥</button>
+                </div>
+                <small id="web-search-status" role="status"></small>
+              </div>
             </div>
           </section>
 

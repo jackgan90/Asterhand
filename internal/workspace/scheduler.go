@@ -43,6 +43,12 @@ type schedEntry struct {
 	sealed           bool
 	admissionClosed  bool
 	inflight         int
+	webRequestDigest string
+	webExecuted      bool
+	webCancel        context.CancelFunc
+	webPrepared      chan struct{}
+	webPreparing     bool
+	webEnding        chan struct{}
 	cancelReason     string
 	violation        string
 	system           bool
@@ -71,6 +77,7 @@ type scheduler struct {
 	activeCalls      int
 	modifyCalls      int
 	indexCalls       int
+	webCalls         int
 	maxActive        int
 	maxModifying     int
 	maxIndex         int
@@ -208,6 +215,9 @@ func (sc *scheduler) canGrantLocked(e *schedEntry) (bool, string) {
 			return false, "approval_pending"
 		}
 	}
+	if isWebTool(e.tool) && sc.webCalls >= MaxWebCalls {
+		return false, "web_limit"
+	}
 	if e.plan.Indexing && sc.indexCalls >= sc.maxIndex {
 		return false, "index_limit"
 	}
@@ -241,6 +251,10 @@ func (sc *scheduler) grantLocked(e *schedEntry) {
 	e.waitReason = ""
 	e.phase = PhasePreparing
 	sc.activeCalls++
+	if isWebTool(e.tool) {
+		sc.webCalls++
+		e.webPrepared = make(chan struct{})
+	}
 	if e.plan.Modifying {
 		sc.modifyCalls++
 	}
@@ -253,6 +267,9 @@ func (sc *scheduler) releaseEntryLocked(e *schedEntry) {
 	if e.granted {
 		e.granted = false
 		sc.activeCalls--
+		if isWebTool(e.tool) {
+			sc.webCalls--
+		}
 		if e.plan.Modifying {
 			sc.modifyCalls--
 		}

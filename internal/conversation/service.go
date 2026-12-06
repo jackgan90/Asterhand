@@ -26,16 +26,26 @@ type Service struct {
 	active        *turnRecord
 	dispatching   bool
 	creating      map[string]bool
-	stopping      bool
-	configuring   bool
-	fault         error
-	ctx           context.Context
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
-	start         sync.Once
-	close         sync.Once
-	closeErr      error
-	onCompleted   func()
+	stopping         bool
+	configuring      bool
+	fault            error
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
+	start            sync.Once
+	close            sync.Once
+	closeErr         error
+	onCompleted      func()
+	firstUserText        map[string]pendingOpCandidate
+	earliestHistoryUser  map[string]historyAnchor
+	titleInFlight        map[string]bool
+	titleAttemptedOp     map[string]string
+	titleSummaryQueue    []titleSummaryJob
+	titleSummaryQueued   map[string]int
+	titleBackfillInFlight map[string]bool
+	titleBackfillDone     map[string]bool
+	titleBackfillQueue    []titleBackfillJob
+	titleBackfillQueued   map[string]int
 }
 
 // SetCompletionHandler connects a best-effort desktop notification. The handler
@@ -49,9 +59,18 @@ func (s *Service) SetCompletionHandler(handler func()) {
 func New(node string, records *store.Store, runtime Runtime) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{catalog: catalog{store: records, target: Target{Node: node, Role: DefaultRole}}, runtime: runtime,
-		creating: map[string]bool{}, queueWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+		creating: map[string]bool{}, queueWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+		firstUserText: map[string]pendingOpCandidate{}, earliestHistoryUser: map[string]historyAnchor{},
+		titleInFlight: map[string]bool{}, titleAttemptedOp: map[string]string{},
+		titleSummaryQueued: map[string]int{}, titleBackfillInFlight: map[string]bool{},
+		titleBackfillDone: map[string]bool{}, titleBackfillQueued: map[string]int{}}
 	s.recoverCatalog()
 	s.recoverQueueIntents()
+	if s.fault == nil {
+		if err := s.reconcileLegacyActivity(); err != nil {
+			s.fault = err
+		}
+	}
 	return s
 }
 
@@ -168,9 +187,20 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	case "hello":
 		return response, describeErr
 	case "list":
-		var err error
-		response.Conversations, err = s.catalog.list(request.Offset)
+		s.mu.Lock()
+		snap := s.listSnapshotLocked()
+		convs, err := s.catalog.list(request.Offset, snap.visible)
+		s.mu.Unlock()
+		for i := range convs {
+			convs[i] = snap.decorate(convs[i])
+		}
+		response.Conversations = convs
 		return response, err
+	case "select":
+		if request.Conversation == "" {
+			return response, nil
+		}
+		return s.readOrCancel(ctx, request, response)
 	case "create":
 		if describeErr != nil {
 			return response, describeErr
@@ -198,7 +228,11 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	if item.Conversation.State == "creating" && request.Action == "history" {
 		// Reading an unprepared or failed conversation never retries creation.
 		// A subsequent explicit send queues a new preparation with the same key.
-		response.Conversation = &item.Conversation
+		if snap, snapErr := s.conversationSnapshot(request.Conversation); snapErr == nil {
+			response.Conversation = &snap
+		} else {
+			response.Conversation = &item.Conversation
+		}
 		return response, nil
 	}
 	response.Conversation = &item.Conversation
@@ -216,6 +250,11 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	}
 	switch request.Action {
 	case "select":
+		snap, snapErr := s.conversationSnapshot(request.Conversation)
+		if snapErr != nil {
+			return response, snapErr
+		}
+		response.Conversation = &snap
 		return response, nil
 	case "history":
 		if response.Turn != nil && (response.Turn.Delivery != "accepted" || response.Turn.Persistence != "saved") {
@@ -225,6 +264,10 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 			}
 		}
 		page, err := s.runtime.History(ctx, item.Binding, request.Offset, request.Cursor)
+		if err == nil {
+			updated := s.backfillHistoryConversation(item, page, request.Offset)
+			response.Conversation = &updated
+		}
 		response.Page = &page
 		return response, err
 	case "message":
@@ -245,6 +288,9 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	case "reconcile":
 		if response.Turn != nil {
 			response.Turn, response.Live, err = s.reconcile(ctx, response.Turn.Operation)
+			if snap, catErr := s.conversationSnapshot(request.Conversation); catErr == nil {
+				response.Conversation = &snap
+			}
 			if err == nil {
 				if acts, actErr := s.activities(Request{Conversation: request.Conversation, Operation: response.Turn.Operation, Offset: request.Offset}); actErr == nil && acts != nil {
 					response.Activities = acts

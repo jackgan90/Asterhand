@@ -20,3 +20,4 @@
 - [ADR-AST-011：默认开启受限助手工具](011-default-assistant-tools.md)。
 - [ADR-AST-012：本机工作区受限脚本执行、敏感目录保护与统一中断边界](012-workspace-script-execution-boundary.md)。
 - [ADR-AST-013：受控提权脚本执行（`OrdinaryToken`）、多层信任策略与无审批极速模式](013-controlled-escalated-script-execution.md)。
+- [ADR-AST-014：持续会话延迟创建、空会话过滤与路径 A 后台标题总结](014-chat-history-lazy-creation-and-titles.md)。

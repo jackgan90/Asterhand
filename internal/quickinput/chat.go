@@ -24,6 +24,7 @@ type chatController struct {
 	pending           map[string]*chatSubmission
 	order             uint64
 	selected          string
+	selectionKnown    bool
 	selectionRequest  string
 	selectionInFlight int
 }
@@ -127,8 +128,17 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	reply := hostipc.ChatReply{Response: response}
-	if response.Conversation != nil && response.Error == nil && c.selectionRequest == requestID {
-		c.selected = response.Conversation.ID
+	if c.selected != "" {
+		c.selectionKnown = true
+	}
+	if response.Error == nil && c.selectionRequest == requestID {
+		if response.Conversation != nil {
+			c.selected = response.Conversation.ID
+			c.selectionKnown = true
+		} else if request.Action == "select" && request.Conversation == "" {
+			c.selected = ""
+			c.selectionKnown = true
+		}
 	}
 	var receiptIntent *chatSubmission
 	observe := func(turn *wire.Turn) {
@@ -179,6 +189,7 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 		reply.Pending = &identity
 	}
 	reply.Selected = c.selected
+	reply.SelectionCleared = c.selected == "" && c.selectionKnown
 	return reply
 }
 

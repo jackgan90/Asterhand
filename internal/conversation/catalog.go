@@ -11,13 +11,16 @@ import (
 
 const catalogVersion = 1
 
-// These records intentionally contain no prompt, title derived from a prompt,
-// response body, or runtime credential. Bodies have one owner: the harness.
+// These records intentionally contain no full prompt, queued body, response
+// body, or runtime credential. Bounded sanitized titles may be stored only
+// after durable runtime custody or read-only backfill from persisted history.
 type conversationRecord struct {
 	Version         int          `json:"version"`
 	Conversation    Conversation `json:"conversation"`
 	Binding         Binding      `json:"binding"`
 	LatestOperation string       `json:"latest_operation,omitempty"`
+	ActivityTracked bool         `json:"activity_tracked,omitempty"`
+	HasActivity     bool         `json:"has_activity,omitempty"`
 }
 
 type turnRecord struct {
@@ -74,7 +77,7 @@ func (c catalog) saveTurn(record turnRecord) error {
 	return c.store.Put("chat-turn", record.Turn.Operation, record)
 }
 
-func (c catalog) list(offset int) ([]Conversation, error) {
+func (c catalog) list(offset int, include func(conversationRecord) bool) ([]Conversation, error) {
 	var records []conversationRecord
 	if err := c.store.List("chat-conversation", &records); err != nil {
 		return nil, err
@@ -84,7 +87,7 @@ func (c catalog) list(offset int) ([]Conversation, error) {
 		if record.Version != catalogVersion {
 			return nil, FailKey("binding_changed", "err.conv.catalog_incompatible")
 		}
-		if record.Conversation.Target == c.target {
+		if record.Conversation.Target == c.target && (include == nil || include(record)) {
 			list = append(list, record.Conversation)
 		}
 	}
@@ -127,8 +130,10 @@ func createRecord(target Target, operation string, d Descriptor) conversationRec
 	}{target, operation})[:32]
 	now := time.Now().UTC()
 	return conversationRecord{
-		Version:      catalogVersion,
-		Conversation: Conversation{ID: id, Target: target, RoleRevision: "default-v1", Runtime: d.ID, State: "creating", CreatedAt: now, UpdatedAt: now},
-		Binding:      Binding{Runtime: d.ID, Generation: d.Binding, Key: id},
+		Version:         catalogVersion,
+		Conversation:    Conversation{ID: id, Target: target, RoleRevision: "default-v1", Runtime: d.ID, State: "creating", CreatedAt: now, UpdatedAt: now},
+		Binding:         Binding{Runtime: d.ID, Generation: d.Binding, Key: id},
+		ActivityTracked: true,
+		HasActivity:     false,
 	}
 }

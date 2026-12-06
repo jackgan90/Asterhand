@@ -33,7 +33,7 @@
 
 | 人类操作 / 已有入口 | 公共操作或等价行为 | 必须保留的规则 |
 |---|---|---|
-| 新对话、历史会话列表、切换会话 | `conversations.create/list/get` 与显式 conversation ID | 目标/角色/runtime 绑定不变，不改变人类当前选择 |
+| 新对话、历史会话列表、切换会话 | `conversations.create/list/get` 与显式 conversation ID | 目标/角色/runtime 绑定不变，不改变人类当前选择；返回 `title`/`title_source`；`conversations.list` 默认过滤无已接受/在途/排队内容的空会话，支持可选 `include_empty` |
 | 普通文本发送、命令样式“作为文本发送” | `conversations.send`，显式纯文本模式 | 后者复用 UI 的文本转义语义，不把 `/` 当 runtime 管理命令 |
 | 查看等待/未送达/待确认/失败、停止回复 | `turns.get/wait/stop`，按原 operation 查询 | queued/accepted 分开；只停止指定已接收轮次；后续队列继续 |
 | 历史分页、完整正文、复制 Markdown/代码/公式 | `messages.list/get`，有界正文片段 | 按发生顺序返回文本/工具块（含工具定义声明的有界目标摘要 `summary`）；混合消息的文本段 ID 支持完整分片读取；注明截断/未保存，不泄露完整原始入参、输出或隐藏推理 |

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,18 +28,20 @@ var chatBridgeFiles embed.FS
 // ConversationRuntime is independent of task Execute. It owns a private Gateway
 // and never adopts an existing listener or the user's personal OpenClaw home.
 type ConversationRuntime struct {
-	config       *config.Manager
-	gate         chan struct{}
-	process      *chatProcess
-	fingerprint  string
-	startup      *chatStartup
-	start        chatStarter
-	ctx          context.Context
-	cancel       context.CancelFunc
-	workspaceMu  sync.Mutex
-	trustApplyMu sync.Mutex
-	workspace    *workspace.Service
-	onApproval   func()
+	config        *config.Manager
+	gate          chan struct{}
+	process       *chatProcess
+	fingerprint   string
+	startup       *chatStartup
+	start         chatStarter
+	ctx           context.Context
+	cancel        context.CancelFunc
+	workspaceMu   sync.Mutex
+	trustApplyMu  sync.Mutex
+	workspace     *workspace.Service
+	onApproval    func()
+	titleClient   *http.Client
+	titleEndpoint string
 }
 
 // SetApprovalHandler registers a best-effort UI attention callback fired when an

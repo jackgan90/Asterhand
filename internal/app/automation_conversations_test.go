@@ -104,3 +104,138 @@ func TestAutomationConversationSharesHumanHistoryAndNeverResends(t *testing.T) {
 		t.Fatal("read or replay resent a message")
 	}
 }
+
+func TestAutomationConversationListFiltersEmptyAndIncludesTitles(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	a.Chat.Close()
+	rt := &automationChatRuntime{}
+	a.Chat = conversation.New(a.Config.Get().NodeID, a.Store, rt)
+	a.Chat.Start()
+
+	emptyRes, err := a.Chat.Call(context.Background(), conversation.Request{Action: "create", Target: a.Chat.Target(), Operation: model.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeRes, err := a.Chat.Call(context.Background(), conversation.Request{Action: "create", Target: a.Chat.Target(), Operation: model.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token := grantTestAutomation(t, a, []string{"read", "execute"}, map[string][]string{"conversations": {"*"}})
+	sendReply := testAutomationCall(a, token, "conversations_send", operations.NewID(time.Now()), automation.ConversationSend{
+		ID: activeRes.Conversation.ID, Role: "default", Text: "梳理本周项目进度",
+	})
+	if sendReply.Error != nil {
+		t.Fatal(sendReply.Error)
+	}
+	await(t, "accepted send", func() bool { return rt.sends.Load() == 1 })
+
+	defaultList := testAutomationCall(a, token, "conversations_list", "", automation.ConversationList{})
+	if defaultList.Error != nil {
+		t.Fatal(defaultList.Error)
+	}
+	var listed struct {
+		Items []conversation.Conversation `json:"items"`
+	}
+	_ = json.Unmarshal(compactResult(defaultList.Data), &listed)
+	if len(listed.Items) != 1 || listed.Items[0].ID != activeRes.Conversation.ID || listed.Items[0].Title != "梳理本周项目进度" {
+		t.Fatalf("unexpected default conversations_list output: %+v", listed.Items)
+	}
+
+	fullList := testAutomationCall(a, token, "conversations_list", "", automation.ConversationList{IncludeEmpty: true})
+	if fullList.Error != nil {
+		t.Fatal(fullList.Error)
+	}
+	var all struct {
+		Items []conversation.Conversation `json:"items"`
+	}
+	_ = json.Unmarshal(compactResult(fullList.Data), &all)
+	if len(all.Items) != 2 {
+		t.Fatalf("include_empty=true expected 2 items, got %+v (empty=%s)", all.Items, emptyRes.Conversation.ID)
+	}
+}
+
+func TestAutomationConversationListLimit200WithTitlesPaginatesUnderByteBudget(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	a.Chat.Close()
+	rt := &automationChatRuntime{}
+	a.Chat = conversation.New(a.Config.Get().NodeID, a.Store, rt)
+	a.Chat.Start()
+
+	const totalConvs = 200
+	longTitle := strings.Repeat("优化聊天历史标题长度上限", 4) // 44 CJK runes (~132 UTF-8 bytes)
+	createdIDs := make(map[string]bool, totalConvs)
+	for range totalConvs {
+		res, err := a.Chat.Call(context.Background(), conversation.Request{Action: "create", Target: a.Chat.Target(), Operation: model.ID()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := model.ID()
+		_, err = a.Chat.Call(context.Background(), conversation.Request{
+			Action:       "submit",
+			Target:       a.Chat.Target(),
+			Conversation: res.Conversation.ID,
+			Operation:    op,
+			Text:         longTitle,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.Chat.Call(context.Background(), conversation.Request{
+			Action:       "reconcile",
+			Target:       a.Chat.Target(),
+			Conversation: res.Conversation.ID,
+			Operation:    op,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		createdIDs[res.Conversation.ID] = true
+	}
+
+	_, token := grantTestAutomation(t, a, []string{"read"}, map[string][]string{"conversations": {"*"}})
+	seen := make(map[string]bool, totalConvs)
+	cursor := ""
+	pages := 0
+	for {
+		pages++
+		reply := testAutomationCall(a, token, "conversations_list", "", automation.ConversationList{Limit: 200, Cursor: cursor})
+		if reply.Error != nil {
+			t.Fatalf("page %d failed with %+v", pages, reply.Error)
+		}
+		raw, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) > automation.MaxResponse {
+			t.Fatalf("page %d exceeded MaxResponse: %d > %d", pages, len(raw), automation.MaxResponse)
+		}
+		var body struct {
+			Items []conversation.Conversation `json:"items"`
+			Next  string                      `json:"next"`
+		}
+		if err := json.Unmarshal(compactResult(reply.Data), &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range body.Items {
+			if seen[item.ID] {
+				t.Fatalf("duplicate item across cursor boundary: %s", item.ID)
+			}
+			seen[item.ID] = true
+		}
+		if body.Next == "" {
+			break
+		}
+		cursor = body.Next
+		if pages > 10 {
+			t.Fatalf("pagination did not terminate within expected pages: seen=%d", len(seen))
+		}
+	}
+	if pages < 2 {
+		t.Fatalf("expected byte budget to split 200 long-titled conversations across pages, got %d page", pages)
+	}
+	if len(seen) != totalConvs {
+		t.Fatalf("expected all %d conversations across pages, got %d", totalConvs, len(seen))
+	}
+}

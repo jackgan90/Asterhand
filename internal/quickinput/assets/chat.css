@@ -66,6 +66,26 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 #chat-scroll { overflow: auto; flex: 1; padding: 6px 18px 12px; scroll-behavior: auto; overflow-anchor: none; }
 #chat-conversations { overflow: auto; max-height: 220px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
 #chat-conversations button { display: block; width: 100%; margin-block: 5px; text-align: left; }
+#chat-conversations button.chat-conv-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 10px;
+}
+#chat-conversations button.chat-conv-item[aria-current=true] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.chat-conv-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-conv-meta {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--muted); white-space: nowrap;
+}
+.chat-conv-badge {
+  color: var(--accent); font-weight: 500;
+}
+.chat-conv-time { font-variant-numeric: tabular-nums; }
+#chat-conversations button.chat-conv-more { text-align: center; color: var(--muted); }
 .chat-message { padding: 10px 12px; margin: 8px 0; border-radius: 10px; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .chat-user { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .chat-author { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
@@ -79,6 +99,7 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 .chat-code pre { overflow: auto; white-space: pre; margin: 0; padding: 10px; font: 12px/1.55 Consolas, monospace; }
 @media (forced-colors: active) {
   button { border: 1px solid ButtonText; }
+  #chat-conversations button.chat-conv-item[aria-current=true] { border: 2px solid Highlight; }
   #chat-send { background: ButtonFace; color: ButtonText; }
   .tool-activity-name, .tool-activity-target, .tool-activity-state { color: CanvasText; }
 }

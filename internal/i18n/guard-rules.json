@@ -71,6 +71,21 @@
       "file": "internal/tasks/engine.go",
       "symbol": "routePrompt",
       "reason": "LLM routing system prompt intentionally kept outside UI translation catalog."
+    },
+    {
+      "file": "internal/conversation/title.go",
+      "symbol": "titleStripPrefixes",
+      "reason": "Bilingual LLM title prefix sanitization tokens not rendered as UI copy."
+    },
+    {
+      "file": "internal/conversation/title.go",
+      "symbol": "titleWrapPairs",
+      "reason": "CJK and ASCII wrapper pairs stripped during LLM title normalization."
+    },
+    {
+      "file": "internal/conversation/title.go",
+      "symbol": "titleTrimSuffixRunes",
+      "reason": "CJK and ASCII trailing punctuation trimmed during LLM title normalization."
     }
   ],
   "js_ui_sinks": [

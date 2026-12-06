@@ -81,10 +81,15 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 		return nil, false, err
 	}
 	s.active = record
+	allowFallback := s.isFirstMessageCandidateLocked(item, request.Operation)
+	if item.Conversation.TitleSource != TitleSourceGenerated {
+		s.cachePendingOpTextLocked(request.Operation, request.Text, allowFallback)
+	}
 	item.LatestOperation, item.Conversation.UpdatedAt = request.Operation, now
 	if err = s.catalog.saveConversation(item); err != nil {
 		// Dispatch has not started. Retain this definite rejection in RAM and
 		// retry its metadata write before reopening admission.
+		s.dropPendingOpTextLocked(request.Operation)
 		record.Turn.Delivery, record.Turn.Run, record.Turn.Persistence = "rejected", "failed", "unknown"
 		record.Unsettled = false
 		return record, false, err
@@ -139,6 +144,20 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	record.Turn.UpdatedAt = time.Now().UTC()
 	if err = s.catalog.saveTurn(*record); err != nil {
 		return &record.Turn, err
+	}
+	if receipt.Accepted {
+		candidate := s.peekPendingOpCandidateLocked(record.Turn.Operation)
+		fallbackText := ""
+		if candidate.allowFallback {
+			fallbackText = request.Text
+		}
+		s.markConversationActivityLocked(record.Turn.Conversation, true, fallbackText)
+	} else if callErr != nil && PublicError(callErr).Code == "rejected" {
+		s.dropPendingOpTextLocked(record.Turn.Operation)
+	} else {
+		// Unknown delivery makes the conversation visible in history without
+		// persisting unconfirmed prompt text to the catalog database.
+		s.markConversationActivityLocked(record.Turn.Conversation, false, "")
 	}
 	if !record.Unsettled {
 		s.active = nil
@@ -213,6 +232,21 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 		*s.active = record
 	}
 	err = s.catalog.saveTurn(record)
+	var opCandidate pendingOpCandidate
+	switch {
+	case record.Turn.Delivery == "accepted":
+		opCandidate = s.peekPendingOpCandidateLocked(record.Turn.Operation)
+		fallbackText := ""
+		if opCandidate.allowFallback {
+			fallbackText = opCandidate.text
+		}
+		s.markConversationActivityLocked(record.Turn.Conversation, true, fallbackText)
+		if !record.Unsettled {
+			s.dropPendingOpTextLocked(record.Turn.Operation)
+		}
+	case record.Turn.Delivery == "rejected" || !record.Unsettled:
+		s.dropPendingOpTextLocked(record.Turn.Operation)
+	}
 	if err == nil && !record.Unsettled && s.active != nil && s.active.Turn.Operation == operation {
 		s.active = nil
 	}
@@ -220,8 +254,11 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	s.mu.Unlock()
 	// Completion and persistence are separate facts. A catalog write failure must
 	// not hide a confirmed completion or trigger a second notification on retry.
-	if !wasCompleted && record.Turn.Delivery == "accepted" && record.Turn.Run == "completed" && handler != nil {
-		handler()
+	if !wasCompleted && record.Turn.Delivery == "accepted" && record.Turn.Run == "completed" {
+		if handler != nil {
+			handler()
+		}
+		s.maybeStartTitleSummary(record.Turn.Conversation, record.Turn.Operation, record.Binding, opCandidate)
 	}
 	return &record.Turn, observation.Live, err
 }

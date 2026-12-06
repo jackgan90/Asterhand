@@ -10,9 +10,10 @@ type ConversationID struct {
 	Role string `json:"role_id,omitempty"`
 }
 type ConversationList struct {
-	Role   string `json:"role_id,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Role         string `json:"role_id,omitempty"`
+	Cursor       string `json:"cursor,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	IncludeEmpty bool   `json:"include_empty,omitempty" description:"Include empty conversations that have no accepted or queued messages (default false)"`
 }
 type ConversationSend struct {
 	ID   string `json:"conversation_id"`

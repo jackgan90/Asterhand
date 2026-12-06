@@ -136,7 +136,27 @@ func (s *Store) Pending() ([]operations.Receipt, error) {
 
 // Page reads a bounded set without materializing a whole record family. The
 // opaque cursor is the last rowid, represented as a decimal string on the wire.
+// PagedRow pairs a scanned SQLite rowid with its raw JSON payload.
+type PagedRow struct {
+	RowID int64
+	Body  json.RawMessage
+}
+
 func (s *Store) Page(kind string, before int64, limit int) ([]json.RawMessage, int64, error) {
+	entries, next, err := s.PageRows(kind, before, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]json.RawMessage, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.Body
+	}
+	return out, next, nil
+}
+
+// PageRows returns up to limit rows strictly older than before together with the
+// cursor rowid for continuing pagination, or 0 when all matching rows were read.
+func (s *Store) PageRows(kind string, before int64, limit int) ([]PagedRow, int64, error) {
 	if limit < 1 || limit > 200 || before < 0 {
 		return nil, 0, errors.New("invalid_page")
 	}
@@ -145,7 +165,7 @@ func (s *Store) Page(kind string, before int64, limit int) ([]json.RawMessage, i
 		return nil, 0, err
 	}
 	defer rows.Close()
-	out := []json.RawMessage{}
+	out := []PagedRow{}
 	var last int64
 	for rows.Next() {
 		var id int64
@@ -157,7 +177,7 @@ func (s *Store) Page(kind string, before int64, limit int) ([]json.RawMessage, i
 			return out, last, nil
 		}
 		last = id
-		out = append(out, json.RawMessage(b))
+		out = append(out, PagedRow{RowID: id, Body: json.RawMessage(b)})
 	}
 	return out, 0, rows.Err()
 }

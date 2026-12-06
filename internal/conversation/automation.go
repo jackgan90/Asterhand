@@ -6,31 +6,71 @@ import (
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
-// ListPage bounds both row reads and returned metadata, even when an actor's
-// allowed conversations are sparse. A nonempty next cursor can accompany an
-// empty page; callers must continue rather than treating that as end-of-list.
-func (s *Service) ListPage(before int64, limit int, allowed func(string) bool) ([]Conversation, int64, error) {
-	pager, ok := s.catalog.store.(interface {
-		Page(string, int64, int) ([]json.RawMessage, int64, error)
-	})
-	if !ok {
-		return nil, 0, FailKey("unsupported", "err.conv.capability_unsupported")
-	}
-	rows, next, err := pager.Page("chat-conversation", before, limit)
-	if err != nil {
-		return nil, 0, err
-	}
-	items := []Conversation{}
-	for _, raw := range rows {
-		var item conversationRecord
-		if err = json.Unmarshal(raw, &item); err != nil {
+// ListPage bounds both row reads and serialized payload size, even when titles
+// are long or an actor's allowed conversations are sparse. A nonempty next
+// cursor can accompany an empty or shortened page; callers must continue until
+// next == 0 rather than treating that as end-of-list.
+func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed func(string) bool) ([]Conversation, int64, error) {
+	const conversationPageByteBudget = 44 * 1024
+	if rowPager, ok := s.catalog.store.(interface {
+		PageRows(string, int64, int) ([]store.PagedRow, int64, error)
+	}); ok {
+		s.mu.Lock()
+		snap := s.listSnapshotLocked()
+		rows, next, err := rowPager.PageRows("chat-conversation", before, limit)
+		s.mu.Unlock()
+		if err != nil {
 			return nil, 0, err
 		}
-		if item.Version != catalogVersion || item.Conversation.Target != s.Target() {
-			continue
+		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, allowed)
+	}
+	if pager, ok := s.catalog.store.(interface {
+		Page(string, int64, int) ([]json.RawMessage, int64, error)
+	}); ok {
+		s.mu.Lock()
+		snap := s.listSnapshotLocked()
+		rawRows, next, err := pager.Page("chat-conversation", before, limit)
+		s.mu.Unlock()
+		if err != nil {
+			return nil, 0, err
 		}
-		if allowed(item.Conversation.ID) {
-			items = append(items, item.Conversation)
+		rows := make([]store.PagedRow, len(rawRows))
+		for i, raw := range rawRows {
+			rows[i] = store.PagedRow{Body: raw}
+		}
+		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, allowed)
+	}
+	return nil, 0, FailKey("unsupported", "err.conv.capability_unsupported")
+}
+
+func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, allowed func(string) bool) ([]Conversation, int64, error) {
+	items := []Conversation{}
+	totalBytes := 2 // outer JSON array brackets
+	var lastProcessedRowID int64
+	for _, row := range rows {
+		var item conversationRecord
+		if err := json.Unmarshal(row.Body, &item); err != nil {
+			return nil, 0, err
+		}
+		if item.Version == catalogVersion && item.Conversation.Target == s.Target() &&
+			(includeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) {
+			conv := snap.decorate(item.Conversation)
+			encoded, err := json.Marshal(conv)
+			if err != nil {
+				return nil, 0, err
+			}
+			added := len(encoded)
+			if len(items) > 0 {
+				added++ // comma separator
+			}
+			if byteBudget > 0 && len(items) > 0 && totalBytes+added > byteBudget && row.RowID > 0 {
+				return items, lastProcessedRowID, nil
+			}
+			items = append(items, conv)
+			totalBytes += added
+		}
+		if row.RowID > 0 {
+			lastProcessedRowID = row.RowID
 		}
 	}
 	return items, next, nil

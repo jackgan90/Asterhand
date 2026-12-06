@@ -90,3 +90,21 @@ func TestQueuedCustodyRecoversLostReplyAcrossHostRebuild(t *testing.T) {
 		t.Fatal("queued acknowledgment erased a newer draft")
 	}
 }
+
+func TestEmptySelectClearsControllerSelectionWithoutStaleOverride(t *testing.T) {
+	initial := (&chatController{pending: map[string]*chatSubmission{}}).decorate(&remoteSurface{session: "host-1", draft: &Draft{}}, wire.Request{Action: "hello"}, wire.Response{}, "hello-0")
+	if initial.Selected != "" || initial.SelectionCleared {
+		t.Fatalf("fresh controller should distinguish unknown vs cleared selection: %+v", initial)
+	}
+	c := &chatController{pending: map[string]*chatSubmission{}, selectionRequest: "clear-req", selected: "conv-1"}
+	surface := &remoteSurface{session: "host-1", draft: &Draft{}}
+	// A stale non-matching response cannot overwrite or keep the old selection when clear-req finishes.
+	c.decorate(surface, wire.Request{Action: "select", Conversation: "conv-1"}, wire.Response{Conversation: &wire.Conversation{ID: "conv-1"}}, "old-req")
+	if c.selected != "conv-1" {
+		t.Fatalf("expected selection unchanged on stale request, got %q", c.selected)
+	}
+	reply := c.decorate(surface, wire.Request{Action: "select", Conversation: ""}, wire.Response{}, "clear-req")
+	if c.selected != "" || reply.Selected != "" || !reply.SelectionCleared {
+		t.Fatalf("empty select did not clear host selection cleanly: selected=%q reply=%+v", c.selected, reply)
+	}
+}

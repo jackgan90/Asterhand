@@ -127,3 +127,4 @@
 
 - [提示词管理与聊天交互完善](development/features/chat-prompt-interaction/plan.md)、[可选会话提示词策略](assistant/adr/006-optional-conversation-prompt-policy.md)。
 - [原生 Harness 设定保留](development/features/native-harness-prompt-preservation/plan.md)、[验证说明](development/features/native-harness-prompt-preservation/validation.md)：保留原生身份与角色文件，仅适配当前入口冲突。
+- [聊天历史延迟创建、空对话过滤与两阶段标题生成](development/features/chat-history-titles-and-empty-filtering/plan.md)、[架构决策 ADR-AST-014](assistant/adr/014-chat-history-lazy-creation-and-titles.md)：点击新对话进入本地草稿态并过滤空会话，采用首句即时占位加路径 A 后台轻量模型总结标题，存量会话只读本地回填。

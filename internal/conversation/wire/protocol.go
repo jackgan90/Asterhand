@@ -54,6 +54,9 @@ type Conversation struct {
 	RoleRevision string    `json:"role_revision"`
 	Runtime      string    `json:"runtime"`
 	State        string    `json:"state"`
+	Title        string    `json:"title,omitempty"`
+	TitleSource  string    `json:"title_source,omitempty"`
+	TitlePending bool      `json:"title_pending,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -237,9 +240,11 @@ func (r Request) Validate() error {
 	} else if !ValidID(r.Target.Node) || r.Target.Role != DefaultRole {
 		return FailKey("invalid_target", "err.conv.wire.invalid_target")
 	}
-	needsConversation := r.Action == "activities" || r.Action == "approve_tool" || r.Action == "select" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
+	needsConversation := r.Action == "activities" || r.Action == "approve_tool" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
 	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item"
-	if (needsConversation && !ValidID(r.Conversation)) || (!needsConversation && r.Conversation != "") ||
+	if (needsConversation && !ValidID(r.Conversation)) ||
+		(r.Action == "select" && r.Conversation != "" && !ValidID(r.Conversation)) ||
+		(!needsConversation && r.Action != "select" && r.Conversation != "") ||
 		(needsOperation && !ValidID(r.Operation)) || (r.Operation != "" && !ValidID(r.Operation)) {
 		return FailKey("invalid_request", "err.conv.wire.invalid_ids")
 	}

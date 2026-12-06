@@ -145,7 +145,7 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	binding := []any{"conversations", call.Principal.ID, call.Principal.Scopes["conversations"]}
+	binding := []any{"conversations", call.Principal.ID, call.Principal.Scopes["conversations"], v.IncludeEmpty}
 	cursor, err := automation.ParseCursor(v.Cursor, binding)
 	if err != nil {
 		return automation.Outcome{}, err
@@ -157,7 +157,7 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid row cursor")
 		}
 	}
-	items, next, err := a.Chat.ListPage(before, limit, func(id string) bool { return call.Principal.Allows("conversations", id) })
+	items, next, err := a.Chat.ListPage(before, limit, v.IncludeEmpty, func(id string) bool { return call.Principal.Allows("conversations", id) })
 	nextCursor := ""
 	if next != 0 {
 		nextCursor = automation.EncodeCursor(binding, "", strconv.FormatInt(next, 10))

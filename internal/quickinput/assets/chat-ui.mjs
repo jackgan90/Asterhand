@@ -1,11 +1,12 @@
 import {conversationClient} from './chat-client.mjs';
-import {ChatWindow, unsettled, newerTurn} from './chat-model.mjs';
+import {ChatWindow, awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
 import {messageRenderer} from './chat-renderer.mjs';
 import {ChatOutbox} from './chat-outbox.mjs';
 import {replyStatusView} from './chat-status.mjs';
 import {operationQueue} from './chat-queue.mjs';
 import {connectionView} from './chat-connection.mjs';
-import {formatDateTime, localizeError, onLocaleChange, t} from './i18n.mjs';
+import {conversationHeaderState, fallbackTitlePreview, renderConversationList} from './chat-history-view.mjs';
+import {localizeError, onLocaleChange, t} from './i18n.mjs';
 
 export function chatPanel(bridge, editor) {
   const query = id => document.getElementById(id);
@@ -26,6 +27,180 @@ export function chatPanel(bridge, editor) {
   let executionMode = '';
   let activityOffset = 0, activityOp = '';
   let lastStatus = {kind: 'key', key: 'quickinput.chat_hint'};
+  let selectedMeta = null, pendingPreview = '', inNewDraft = false, canSend = true;
+  let explicitTarget = false, listGeneration = 0, listOpen = false;
+  let titleRefreshTimer = null, titleRefreshAttempts = 0, titleRefreshTarget = '', titleRefreshInFlight = false;
+  const localTitles = new Map();
+  const localTitleOps = new Map();
+  const trackedTurnOps = new Set();
+  const awaitingTitleTargets = new Map();
+  const titleRefreshDelays = {
+    generated: [1500, 3500, 5000],
+    any: [300, 1200, 2500],
+  };
+  const titleRefreshFollowupMs = 2500;
+  const maxTitleRefreshAttempts = 24;
+  const titleRefreshSatisfied = target => target === 'any' ? Boolean(selectedMeta?.title) : selectedMeta?.title_source === 'generated';
+  const trackTurnOp = opID => {
+    if (!opID) return;
+    if (trackedTurnOps.size >= 64) trackedTurnOps.delete(trackedTurnOps.values().next().value);
+    trackedTurnOps.add(opID);
+  };
+  const updateConversationName = () => {
+    const headerName = query('chat-conversation-name');
+    if (!headerName) return;
+    headerName.removeAttribute?.('data-i18n');
+    const state = conversationHeaderState({
+      selected,
+      meta: selectedMeta,
+      localTitle: selected ? localTitles.get(selected) || '' : '',
+      pendingPreview,
+      inNewDraft,
+      ready,
+    });
+    headerName.textContent = state.text;
+    if (state.tooltip) headerName.setAttribute?.('title', state.tooltip);
+    else headerName.removeAttribute?.('title');
+  };
+  const clearTitleRefresh = () => {
+    clearTimeout(titleRefreshTimer);
+    titleRefreshTimer = null;
+    titleRefreshAttempts = 0;
+    titleRefreshTarget = '';
+    titleRefreshInFlight = false;
+  };
+  const clearRejectedLocalTitle = (convID, opID) => {
+    if (!convID || !opID || localTitleOps.get(convID) !== opID) return;
+    localTitles.delete(convID);
+    localTitleOps.delete(convID);
+    if (convID === selected) updateConversationName();
+  };
+  const syncConversationMeta = conversation => {
+    if (!conversation?.id) return;
+    if (conversation.title) localTitles.delete(conversation.id);
+    if (conversation.title_source === 'generated') {
+      awaitingTitleTargets.delete(conversation.id);
+    } else if (conversation.title && awaitingTitleTargets.get(conversation.id) === 'any' && !conversation.title_pending) {
+      awaitingTitleTargets.delete(conversation.id);
+    }
+    if (conversation.id === selected) {
+      selectedMeta = {
+        ...selectedMeta,
+        ...conversation,
+        title: conversation.title || selectedMeta?.title || '',
+        title_source: conversation.title_source || selectedMeta?.title_source || '',
+        title_pending: conversation.title_pending === true,
+      };
+      updateConversationName();
+      if (selectedMeta.title_source === 'generated' || (titleRefreshTarget && titleRefreshSatisfied(titleRefreshTarget))) {
+        clearTitleRefresh();
+      }
+      if (selectedMeta.title_pending && selectedMeta.title_source !== 'generated') {
+        const nextTarget = selectedMeta.title ? 'generated' : 'any';
+        if (nextTarget === 'generated' || awaitingTitleTargets.get(selected) !== 'generated') {
+          awaitingTitleTargets.set(selected, nextTarget);
+        }
+        if (!titleRefreshTimer && !titleRefreshInFlight) {
+          scheduleTitleRefresh(selected, selection, awaitingTitleTargets.get(selected));
+        }
+      }
+    }
+    if (lastListState?.entries) {
+      let updated = false;
+      for (const entry of lastListState.entries) {
+        if (entry.id !== conversation.id) continue;
+        if (conversation.title && entry.title !== conversation.title) {
+          entry.title = conversation.title;
+          entry.title_source = conversation.title_source || entry.title_source;
+          updated = true;
+        }
+      }
+      if (updated && !list.hidden) renderList();
+    }
+  };
+  const scheduleTitleRefresh = (id, version, target = 'generated', continuing = false, forceFollowup = false) => {
+    if (!visible || !id || id !== selected || version !== selection) return;
+    if (titleRefreshSatisfied(target)) return;
+    if (!continuing) {
+      if (target === 'generated' && titleRefreshTarget === 'any') clearTitleRefresh();
+      else if (titleRefreshTarget) return;
+    } else if (titleRefreshTarget !== target) {
+      return;
+    }
+    const delays = titleRefreshDelays[target] ?? titleRefreshDelays.generated;
+    const withinInitial = titleRefreshAttempts < delays.length;
+    const canFollowup = forceFollowup && titleRefreshAttempts < maxTitleRefreshAttempts;
+    if (titleRefreshTimer || titleRefreshInFlight || (!withinInitial && !canFollowup)) {
+      if (!titleRefreshTimer && !titleRefreshInFlight && !withinInitial && !canFollowup) {
+        awaitingTitleTargets.delete(id);
+        clearTitleRefresh();
+      }
+      return;
+    }
+    titleRefreshTarget = target;
+    const delay = withinInitial ? delays[titleRefreshAttempts] : titleRefreshFollowupMs;
+    titleRefreshAttempts++;
+    titleRefreshTimer = setTimeout(async () => {
+      titleRefreshTimer = null;
+      if (!visible || id !== selected || version !== selection || titleRefreshTarget !== target || titleRefreshSatisfied(target)) {
+        if (id === selected && version === selection && titleRefreshTarget === target) clearTitleRefresh();
+        return;
+      }
+      titleRefreshInFlight = true;
+      let failed = false;
+      let backendPending = false;
+      try {
+        const response = await client.call('select', {conversation_id: id});
+        if (id !== selected || version !== selection) return;
+        backendPending = response.conversation?.title_pending === true;
+        syncConversationMeta(response.conversation);
+      } catch {
+        failed = true;
+      } finally {
+        if (id === selected && version === selection && titleRefreshTarget === target) {
+          titleRefreshInFlight = false;
+        }
+      }
+      if (id !== selected || version !== selection || titleRefreshTarget !== target) return;
+      if (failed || titleRefreshSatisfied(target)) {
+        awaitingTitleTargets.delete(id);
+        clearTitleRefresh();
+        return;
+      }
+      if (titleRefreshAttempts >= delays.length && !backendPending) {
+        awaitingTitleTargets.delete(id);
+        clearTitleRefresh();
+        return;
+      }
+      scheduleTitleRefresh(id, version, target, true, backendPending);
+    }, delay);
+  };
+  const observeTurnTitleState = (id, version, observedTurn, wasActive = false) => {
+    if (!id || id !== selected || version !== selection) return;
+    if (selectedMeta?.title_source === 'generated') {
+      awaitingTitleTargets.delete(id);
+      return;
+    }
+    if (observedTurn?.conversation_id === id && observedTurn?.operation_id &&
+        (awaitingReply(observedTurn) || unsettled(observedTurn))) {
+      trackTurnOp(observedTurn.operation_id);
+    }
+    if (observedTurn?.conversation_id === id && observedTurn?.delivery === 'accepted' && observedTurn?.run === 'completed' &&
+        (wasActive || trackedTurnOps.has(observedTurn.operation_id) || awaitingTitleTargets.get(id) === 'generated')) {
+      if (observedTurn.operation_id) trackedTurnOps.delete(observedTurn.operation_id);
+      awaitingTitleTargets.set(id, 'generated');
+      scheduleTitleRefresh(id, version, 'generated');
+    }
+  };
+  const resumePendingTitleRefresh = () => {
+    if (!visible || !selected) return;
+    const target = awaitingTitleTargets.get(selected);
+    if (!target || titleRefreshSatisfied(target)) {
+      if (target) awaitingTitleTargets.delete(selected);
+      return;
+    }
+    scheduleTitleRefresh(selected, selection, target);
+  };
   const updateExecutionMode = mode => {
     if (!mode) return;
     executionMode = mode;
@@ -78,6 +253,10 @@ export function chatPanel(bridge, editor) {
     if (value.clear_sequence !== undefined) editor.clearIfRevision(value.clear_sequence);
     const response = value.response ?? {};
     queue.observe(response.queue);
+    if (response.queue?.active?.operation_id) trackTurnOp(response.queue.active.operation_id);
+    for (const item of response.queue?.entries ?? []) {
+      if (item.kind === 'send' && item.operation_id) trackTurnOp(item.operation_id);
+    }
     const stale = turn && (response.turn?.conversation_id === selected || response.conversation?.id === selected) &&
       newerTurn(turn, response.turn) !== response.turn;
     if (!stale) {
@@ -85,7 +264,19 @@ export function chatPanel(bridge, editor) {
       nodeBusy = response.busy === true;
     }
     outbox.observe(response.turn);
-    if (response.turn?.delivery === 'rejected') editor.restoreSubmission(response.turn.operation_id);
+    if (response.turn?.delivery === 'rejected') {
+      editor.restoreSubmission(response.turn.operation_id);
+      clearRejectedLocalTitle(response.turn.conversation_id, response.turn.operation_id);
+    }
+    if (response.queue_item?.turn?.delivery === 'rejected' || response.queue_item?.state === 'failed') {
+      const failedTurn = response.queue_item.turn;
+      clearRejectedLocalTitle(failedTurn?.conversation_id || response.queue_item.conversation_id, failedTurn?.operation_id || response.queue_item.operation_id);
+    }
+    for (const failure of response.queue?.failures ?? []) {
+      if (failure.kind === 'send' && (failure.state === 'failed' || failure.turn?.delivery === 'rejected')) {
+        clearRejectedLocalTitle(failure.conversation_id || failure.turn?.conversation_id, failure.operation_id || failure.turn?.operation_id);
+      }
+    }
     if (response.execution_mode) updateExecutionMode(response.execution_mode);
     if (response.target?.node_id) ready = true;
     connection.visible(visible && expanded && ready);
@@ -147,6 +338,7 @@ export function chatPanel(bridge, editor) {
     query('chat-expand').setAttribute('aria-expanded', String(value));
     editor.setExpanded(value);
     connection.visible(visible && expanded && ready);
+    if (!value) closeList();
     if (value) { paint(); if (selected && !historyLoaded) void safely(() => history()); }
     schedule();
   }
@@ -162,27 +354,94 @@ export function chatPanel(bridge, editor) {
     try {
       const hello = await client.call('hello');
       ready = true;
+      canSend = hello.can_send !== false;
       const conversations = await client.call('list');
       if (queue.enabled) {
         const intent = hello.envelope.pending;
         if (intent) {
+          trackTurnOp(intent.operation_id);
           try { outbox.queued((await client.call('queue_item', intent)).queue_item); }
           catch (error) { if (error.code !== 'not_found') throw error; }
         }
         await queue.refresh();
       }
-      const restored = hello.envelope.pending?.conversation_id || hello.envelope.selected || conversations.conversations?.[0]?.id;
-      if (restored && restored !== selected) await select(restored);
-      else if (selected && expanded) await history();
-      else if (sending) sayTurn();
-      else sayKey(hello.can_send ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+      const explicitPending = hello.envelope.pending?.conversation_id || '';
+      const explicitSelected = hello.envelope.selected || '';
+      const cleared = hello.envelope.selection_cleared === true;
+      const draftText = editor.snapshot()?.text || '';
+      const firstEntry = conversations.conversations?.[0];
+      if (explicitTarget) {
+        if (!selected && inNewDraft) {
+          void safely(() => client.call('select', {conversation_id: ''}));
+        } else if (selected && expanded) {
+          await history();
+        }
+      } else {
+        const restored = explicitSelected || (cleared ? '' : (explicitPending || (!draftText ? firstEntry?.id : '')));
+        if (restored && restored !== selected) {
+          const matched = (conversations.conversations ?? []).find(item => item.id === restored) ?? null;
+          await select(restored, matched, false);
+        } else if (selected && expanded) {
+          await history();
+        } else if (!restored && !selected) {
+          inNewDraft = true;
+          updateConversationName();
+          if (sending) sayTurn();
+          else sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+        } else if (sending) {
+          sayTurn();
+        } else {
+          sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+        }
+      }
+      resumePendingTitleRefresh();
     } catch (error) { if (!ready) connection.unavailable(); sayError(error); }
     finally { loading = false; updateButtons(); schedule(); }
   }
 
-  async function select(id) {
+  function closeList() {
+    listOpen = false;
+    listGeneration++;
+    list.hidden = true;
+    query('chat-history')?.setAttribute?.('aria-expanded', 'false');
+  }
+
+  function enterNewDraft(notifyHost = true) {
+    explicitTarget = true;
+    selection++;
+    selected = '';
+    selectedMeta = null;
+    pendingPreview = '';
+    inNewDraft = true;
+    createOperation = '';
+    clearTitleRefresh();
+    turn = null;
+    activityOffset = 0;
+    activityOp = '';
+    historyLoaded = false;
+    refreshHistory = false;
+    readingOlder = false;
+    windowState.clear();
+    closeList();
+    updateConversationName();
+    paint();
+    updateButtons();
+    sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+    if (notifyHost && ready) void safely(() => client.call('select', {conversation_id: ''}));
+    schedule();
+  }
+
+  async function select(id, meta = null, userAction = true) {
+    if (userAction) explicitTarget = true;
     selection++;
     selected = id;
+    inNewDraft = false;
+    selectedMeta = meta?.id === id ? {...meta, title_pending: meta.title_pending === true} : {id, title: '', title_source: '', title_pending: false};
+    clearTitleRefresh();
+    if (selectedMeta.title_pending && selectedMeta.title_source !== 'generated') {
+      awaitingTitleTargets.set(id, selectedMeta.title ? 'generated' : 'any');
+    }
+    const version = selection;
     if (sendingOperation) outbox.bind(sendingOperation, id);
     turn = null;
     activityOffset = 0;
@@ -191,15 +450,18 @@ export function chatPanel(bridge, editor) {
     refreshHistory = false;
     readingOlder = false;
     windowState.clear();
-    list.hidden = true;
-    query('chat-conversation-name').removeAttribute?.('data-i18n');
-    query('chat-conversation-name').textContent = t('quickinput.conversation_label', {id: id.slice(0, 8)});
+    closeList();
+    updateConversationName();
     paint();
     if (queue.enabled) sayTurn();
-    if (queue.enabled) void safely(() => client.call('select', {conversation_id:id}));
+    void safely(async () => {
+      const response = await client.call('select', {conversation_id: id});
+      syncConversationMeta(response.conversation);
+    });
     if (expanded && !queue.creating(id)) {
       if (queue.enabled) void safely(() => history()); else await history();
     }
+    if (selected === id && selection === version) resumePendingTitleRefresh();
     schedule();
   }
 
@@ -215,6 +477,7 @@ export function chatPanel(bridge, editor) {
       const response = await client.call('history', {conversation_id: id,
         ...(older ? {offset: windowState.next, cursor: windowState.cursor} : {})});
       if (version !== selection || id !== selected) return;
+      syncConversationMeta(response.conversation);
       const incoming = response.turn ?? null;
       const latest = newerTurn(turn, incoming);
       const stale = latest !== incoming;
@@ -234,6 +497,11 @@ export function chatPanel(bridge, editor) {
       else sayTurn();
       paint(readingOlder);
       updateButtons();
+      observeTurnTitleState(id, version, turn);
+      if (!older && !selectedMeta?.title && response.page?.has_more && awaitingTitleTargets.get(id) !== 'generated') {
+        awaitingTitleTargets.set(id, 'any');
+        scheduleTitleRefresh(id, version, 'any');
+      }
     } finally {
       if (historyLoading === version) historyLoading = -1;
       if (refreshHistory) schedule();
@@ -254,7 +522,7 @@ export function chatPanel(bridge, editor) {
     }
     createOperation = '';
     if (typeof expectedSelection === 'number' && selection !== expectedSelection) throw editorConflict();
-    await select(response.conversation.id);
+    await select(response.conversation.id, response.conversation);
     return response.conversation.id;
   }
 
@@ -278,6 +546,12 @@ export function chatPanel(bridge, editor) {
       sayKey('quickinput.ui.pending_queue_full');
       updateButtons(); return;
     }
+    const draftPreview = (!selected || !selectedMeta?.title) ? fallbackTitlePreview(snapshot.text) : '';
+    let targetConvID = selected;
+    if (draftPreview && !selected) {
+      pendingPreview = draftPreview;
+      updateConversationName();
+    }
     readingOlder = false;
     updateButtons();
     setExpanded(true);
@@ -298,10 +572,18 @@ export function chatPanel(bridge, editor) {
         if (!selected) await create();
       }
       const id = selected, version = selection;
+      targetConvID = id;
+      if (draftPreview && !selectedMeta?.title && !localTitles.has(id)) {
+        localTitles.set(id, draftPreview);
+        localTitleOps.set(id, operation);
+      }
+      pendingPreview = '';
+      updateConversationName();
       outbox.bind(operation, id);
       pending = {operation_id: operation, conversation_id: id};
       dispatched = true;
       outbox.dispatched(operation);
+      trackTurnOp(operation);
       const response = await client.call(queue.enabled ? 'enqueue' : 'submit', {conversation_id: id, operation_id: operation,
         text: snapshot.text, draft_revision: snapshot.revision});
       outbox.observe(response.turn);
@@ -310,12 +592,18 @@ export function chatPanel(bridge, editor) {
         sayTurn();
         paint();
         if (!queue.enabled) await history();
+        observeTurnTitleState(id, version, turn, true);
       }
       return response.turn?.delivery==='accepted'?'accepted':'queued';
     } catch (error) {
+      pendingPreview = '';
       outbox.observe(error.response?.turn);
       const rejected=outbox.fail(operation, dispatched, error)==='rejected';
-      if (rejected) editor.restoreSubmission(operation);
+      if (rejected) {
+        editor.restoreSubmission(operation);
+        clearRejectedLocalTitle(targetConvID, operation);
+      }
+      updateConversationName();
       if (error.response?.turn?.conversation_id === selected) turn = newerTurn(turn, error.response.turn);
       sayError(error);
       paint();
@@ -345,15 +633,27 @@ export function chatPanel(bridge, editor) {
         const before = queue.state.active?.operation_id;
         await queue.refresh();
         if (id !== selected || version !== selection) return;
-        if (queue.consumeHistoryChange(id)) historyLoaded = false;
+        const queueChanged = queue.consumeHistoryChange(id);
+        if (queueChanged) historyLoaded = false;
         if (creating && !queue.creating(id) || !historyLoaded && !queue.creating(id) || before && before !== queue.state.active?.operation_id) {
           historyLoaded = false;
           if (expanded && followsLatest()) void safely(() => history());
         }
+        for (const entry of outbox.entries.values()) {
+          if (entry.conversation === id && entry.delivery === 'accepted' && entry.run === 'completed' && trackedTurnOps.has(entry.operation)) {
+            observeTurnTitleState(id, version, {conversation_id: id, operation_id: entry.operation, delivery: entry.delivery, run: entry.run}, true);
+          }
+        }
         if (!queue.state.active || queue.state.active.conversation_id !== id) {
-          if (!queue.waiting && unsettled(turn)) {
+          const hadWaiting = awaitingReply(turn) || unsettled(turn) || queueChanged;
+          if (!queue.waiting && hadWaiting) {
+            const finished = turn;
             if (expanded && followsLatest()) void safely(() => history());
-            else { historyLoaded = false; turn = null; }
+            else {
+              historyLoaded = false;
+              turn = null;
+            }
+            observeTurnTitleState(id, version, finished, unsettled(finished));
           }
           if (!queue.waiting) pending = null;
           sayTurn(); paint(); return;
@@ -370,6 +670,7 @@ export function chatPanel(bridge, editor) {
         ...(curOp ? {operation_id: curOp} : {}),
         ...(activityOffset > 0 ? {offset: activityOffset} : {})});
       if (id !== selected || version !== selection) return;
+      syncConversationMeta(response.conversation);
       turn = newerTurn(turn, response.turn);
       const activitiesChanged = applyActivitiesPage(response.activities);
       const hasAwaiting = (response.activities?.items ?? []).some(item => item.state === 'awaiting_approval' && item.approval?.status === 'pending');
@@ -383,43 +684,38 @@ export function chatPanel(bridge, editor) {
         else if (follow) await history();
         else sayTurn('quickinput.ui.jump_latest_hint');
       }
-      if (turn && !unsettled(turn)) pending = null;
+      if (turn && !unsettled(turn)) {
+        pending = null;
+        observeTurnTitleState(id, version, turn, unsettled(previous));
+      }
     } catch (error) { sayError(error); }
     finally { polling = false; updateButtons(); schedule(); }
   }
 
   function renderList() {
-    if (!lastListState) return;
-    const {entries, activeConversation, hasMore} = lastListState;
-    list.replaceChildren();
-    for (const entry of entries) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      const suffix = entry.id === activeConversation
-        ? t(queue.state?.active?.delivery === 'unknown' ? 'quickinput.ui.list_unknown_suffix' : 'quickinput.ui.list_replying_suffix')
-        : '';
-      button.textContent = formatDateTime(entry.updated_at) + ' · ' + entry.id.slice(0, 8) + suffix;
-      button.addEventListener('click', () => { if (entry.id !== selected) requestSwitch(() => select(entry.id)); });
-      list.append(button);
-    }
-    if (hasMore) {
-      const moreButton = document.createElement('button');
-      moreButton.id = 'chat-list-more'; moreButton.type = 'button'; moreButton.textContent = t('quickinput.ui.more_conversations');
-      moreButton.addEventListener('click', () => safely(() => showList(true)));
-      list.append(moreButton);
-    }
-    if (!list.children.length) list.textContent = t('quickinput.ui.no_conversations');
+    renderConversationList(list, lastListState, {
+      selected,
+      localTitles,
+      activeDelivery: queue.state?.active?.delivery || '',
+      onSelect: entry => requestSwitch(() => select(entry.id, entry)),
+      onClose: closeList,
+      onMore: () => safely(() => showList(true)),
+    });
   }
 
   async function showList(more = false) {
+    if (!more) listOpen = true;
+    const gen = ++listGeneration;
     setExpanded(true);
     if (!more) listOffset = 0;
     const response = await client.call('list', {offset: listOffset});
+    if (gen !== listGeneration || !listOpen || !visible) return;
     const entries = response.conversations ?? [];
     listOffset += entries.length;
     lastListState = {entries, activeConversation: response.active_conversation, hasMore: entries.length === 50};
     renderList();
     list.hidden = false;
+    query('chat-history')?.setAttribute?.('aria-expanded', 'true');
   }
 
   async function expandMessage(messageID, restart = false) {
@@ -488,8 +784,32 @@ export function chatPanel(bridge, editor) {
   });
   listen(sendButton, 'click', submit);
   listen(query('chat-expand'), 'click', () => setExpanded(!expanded));
-  listen(query('chat-history'), 'click', () => safely(() => ready ? showList() : connect().then(() => showList())));
-  listen(query('chat-new'), 'click', () => requestSwitch(async () => { setExpanded(true); if (!ready) await connect(); await create(); }));
+  listen(query('chat-history'), 'click', () => {
+    if (listOpen || (expanded && !list.hidden)) {
+      closeList();
+      return;
+    }
+    listOpen = true;
+    void safely(() => ready ? showList() : connect().then(() => listOpen && showList()));
+  });
+  listen(query('chat-new'), 'click', () => {
+    if (!selected) {
+      explicitTarget = true;
+      if (!inNewDraft) {
+        setExpanded(true);
+        enterNewDraft(true);
+      } else {
+        setExpanded(true);
+        closeList();
+      }
+      return;
+    }
+    requestSwitch(async () => {
+      setExpanded(true);
+      if (!ready) await connect();
+      enterNewDraft(true);
+    });
+  });
   listen(query('chat-refresh'), 'click', () => { connection.refresh(); return safely(() => ready && selected ? history().then(schedule) : connect()); });
   listen(query('chat-latest'), 'click', () => safely(async () => { await history(); scroll.scrollTop = scroll.scrollHeight; schedule(); }));
   listen(olderButton, 'click', () => safely(() => history(true)));
@@ -508,9 +828,7 @@ export function chatPanel(bridge, editor) {
   }));
   function relocalize() {
     query('chat-expand').textContent = t(expanded ? 'quickinput.collapse' : 'quickinput.expand');
-    query('chat-conversation-name').textContent = selected
-      ? t('quickinput.conversation_label', {id: selected.slice(0, 8)})
-      : t('quickinput.default_assistant');
+    updateConversationName();
     const turboBadge = query('chat-turbo-badge');
     if (turboBadge) {
       turboBadge.textContent = t('quickinput.turbo_badge');
@@ -530,17 +848,18 @@ export function chatPanel(bridge, editor) {
       visible = true;
       statusView.visible(true);
       connection.visible(expanded && ready);
-      if (!ready) void connect(); else { paint(); schedule(); }
+      if (!ready) void connect(); else { paint(); schedule(); resumePendingTitleRefresh(); }
     } else if (message.kind === 'visibility' && !message.visible) {
       visible = false;
       statusView.visible(false);
       connection.visible(false);
       clearTimeout(timer);
       timer = null;
+      clearTitleRefresh();
     }
   });
   updateButtons();
-  function dispose() { clearTimeout(timer); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
+  function dispose() { clearTimeout(timer); clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
   listen(window, 'pagehide', dispose);
   return {relocalize, dispose,
     liveTarget:()=>({conversation_id:selected,selection,ready:ready&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)}),

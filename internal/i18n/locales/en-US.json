@@ -381,6 +381,8 @@
   "quickinput.outbox.accepted_failed": "Delivered, reply failed",
   "quickinput.render.copy_code": "Copy code",
   "quickinput.render.code_default": "Code",
+  "quickinput.render.copy_table": "Copy table",
+  "quickinput.render.table_label": "Table",
   "quickinput.render.copy_text": "Copy text",
   "quickinput.render.copy_source": "Copy source",
   "quickinput.render.role_user": "You",

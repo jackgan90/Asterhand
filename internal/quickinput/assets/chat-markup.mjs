@@ -30,7 +30,7 @@ function proseTokens(text) {
       const ticks = /^`+/.exec(text.slice(at))[0];
       const end = text.indexOf(ticks, at + ticks.length);
       if (end !== -1 && !text.slice(at + ticks.length, end).includes('\n')) {
-        push({kind: 'code', text: text.slice(at + ticks.length, end)}, end + ticks.length);
+        push({kind: 'code', text: text.slice(at + ticks.length, end), raw: text.slice(at, end + ticks.length)}, end + ticks.length);
         continue;
       }
     }

@@ -381,6 +381,8 @@
   "quickinput.outbox.accepted_failed": "消息已送达，回复失败",
   "quickinput.render.copy_code": "复制代码",
   "quickinput.render.code_default": "代码",
+  "quickinput.render.copy_table": "复制表格",
+  "quickinput.render.table_label": "表格",
   "quickinput.render.copy_text": "复制文本",
   "quickinput.render.copy_source": "复制原文",
   "quickinput.render.role_user": "你",

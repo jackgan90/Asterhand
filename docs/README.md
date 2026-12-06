@@ -1,5 +1,7 @@
 # 文档导航
 
+[聊天 Markdown 表格渲染](development/features/chat-markdown-tables/plan.md)：快捷输入持续聊天正文新增零依赖 GFM 管道表格解析与受控 DOM 渲染，支持列对齐、转义竖线、单元格内粗斜体/行内代码/KaTeX 公式与无属性 `<br>` 白名单换行、流式半截行稳定呈现、与代码块一致的顶栏及「复制表格」按钮、680 DIP 窄窗口可读列宽与局部横向滚动（不限高）、有界预算无损回退及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。
+
 [可选跨节点联网与非阻塞 Tailscale 计划](development/features/optional-peer-networking/plan.md)：将 Tailscale 与跨节点监听（`PeerListen`）改为可选、非阻塞能力，新节点默认纯本地运行且免装 Tailscale，已配置监听失败时降级提示并后台退避重绑，架构决策见 [ADR-NODE-004](node/adr/004-optional-tailscale-and-peer-networking.md)。
 
 [运行期开机自动启动与跨平台拓展接口计划](development/features/runtime-login-autostart/plan.md)：Windows 正式安装节点在 Web「设置 → 通用」与 CLI/MCP（`settings_get.auto_start` / `settings_auto_start`）提供开机自启动开关及 Windows `StartupApproved` 系统禁用识别/恢复，并在 `internal/launch` 预留跨平台 `AutoStartBackend` 接口；决策见 [ADR-011](installation/adr/011-runtime-login-autostart.md)。

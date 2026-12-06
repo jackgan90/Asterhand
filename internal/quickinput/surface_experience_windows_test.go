@@ -251,3 +251,117 @@ func TestNativeChatMathAndStatus(t *testing.T) {
 	}
 	t.Log("Real WebView2 formula DOM, local fonts, strict CSP, source copy, themes and CSS animation passed.")
 }
+
+type nativeTableMetrics struct {
+	Violations        int    `json:"violations"`
+	Tables            int    `json:"tables"`
+	CopyButtons       int    `json:"copyButtons"`
+	CopiedMatch       bool   `json:"copiedMatch"`
+	Imgs              int    `json:"imgs"`
+	Brs               int    `json:"brs"`
+	BrWithAttrs       int    `json:"brWithAttrs"`
+	Maths             int    `json:"maths"`
+	ScrollOverflowX   bool   `json:"scrollOverflowX"`
+	WideOverflowX     bool   `json:"wideOverflowX"`
+	WideBarOverflowX  bool   `json:"wideBarOverflowX"`
+	TallMaxHeight     string `json:"tallMaxHeight"`
+	TallOverflowY     bool   `json:"tallOverflowY"`
+	FirstHeaderWidth  int    `json:"firstHeaderWidth"`
+	FirstHeaderHeight int    `json:"firstHeaderHeight"`
+	TrailingP         bool   `json:"trailingP"`
+}
+
+func nativeMarkdownTableSample() string {
+	tallRows := ""
+	for i := 1; i <= 24; i++ {
+		tallRows += "\n| 行" + string(rune('A'+(i-1)%26)) + " | 普通内容 |"
+	}
+	return "### 对照默认 OpenClaw 缺失的工具\n\n" +
+		"| 类别 | 缺的代表工具 | 缺了会怎样 |\n" +
+		"|:---|:---:|---:|\n" +
+		"| 联网 | `web_search`、`web_fetch`、`x_search` | 查不了实时信息<br>读不了网页 |\n" +
+		"| 数学与安全 | $|x|$、`a \\| b` | <br onclick=\"alert(1)\"><img src=x onerror=alert(1)> |\n\n" +
+		"表后普通段落。\n\n" +
+		"| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 |\n" +
+		"|---|---|---|---|---|---|---|---|\n" +
+		"| 宽表列一 | 宽表列二 | 宽表列三 | 宽表列四 | 宽表列五 | 宽表列六 | 宽表列七 | 宽表列八 |\n\n" +
+		"| 序号 | 说明 |\n|---|---|\n| 行0 | 首行 |" + tallRows
+}
+
+func TestNativeChatMarkdownTables(t *testing.T) {
+	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
+		t.Skip("explicit desktop gate required")
+	}
+	if os.Getenv("ASTERHAND_CHAT_GATE_CHILD") != "1" {
+		runChatGateAtMedium(t)
+		return
+	}
+	s := backgroundExperienceSurface(t)
+	evaluate(t, s, `document.querySelector('#chat-expand').click();window.__tableReady=false;window.__violations=[];document.addEventListener('securitypolicyviolation',e=>window.__violations.push(e.violatedDirective));true`)
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
+
+	encoded, _ := json.Marshal(nativeMarkdownTableSample())
+	evaluate(t, s, `import('./chat-renderer.mjs').then(m=>{
+      window.__copiedTable='';
+      window.__tableRender=m.messageRenderer(document.querySelector('#chat-messages'),{copy(v){window.__copiedTable=v},expand(){}});
+      window.__tableRender([{id:'tables',role:'assistant',blocks:[{type:'text',text:`+string(encoded)+`}]}]);
+      window.__tableReady=true;
+    });true`)
+	waitChatScript(t, s, `window.__tableReady && document.querySelectorAll('.chat-table-block').length===3`)
+
+	expectedFirstTable := "| 类别 | 缺的代表工具 | 缺了会怎样 |\n|:---|:---:|---:|\n| 联网 | `web_search`、`web_fetch`、`x_search` | 查不了实时信息<br>读不了网页 |\n| 数学与安全 | $|x|$、`a \\| b` | <br onclick=\"alert(1)\"><img src=x onerror=alert(1)> |"
+	encodedExpected, _ := json.Marshal(expectedFirstTable)
+	raw := evaluate(t, s, `(()=>{
+      const scroll=document.querySelector('#chat-scroll');
+      const [mainBlock, wideBlock, tallBlock]=[...document.querySelectorAll('.chat-table-block')];
+      const [mainWrap, wideWrap, tallWrap]=[mainBlock, wideBlock, tallBlock].map(b=>b.querySelector('.chat-table-wrap'));
+      const mainTable=mainWrap.querySelector('table');
+      const headRect=mainWrap.querySelector('th').getBoundingClientRect();
+      mainBlock.querySelector('.chat-table-bar button').click();
+      const wideBar=wideBlock.querySelector('.chat-table-bar');
+      return {
+        violations: window.__violations.length,
+        tables: document.querySelectorAll('.chat-table-block').length,
+        copyButtons: document.querySelectorAll('.chat-table-bar button').length,
+        copiedMatch: window.__copiedTable === `+string(encodedExpected)+`,
+        imgs: document.querySelectorAll('#chat-messages img').length,
+        brs: mainTable.querySelectorAll('br').length,
+        brWithAttrs: [...mainTable.querySelectorAll('br')].filter(b=>b.attributes.length>0).length,
+        maths: mainTable.querySelectorAll('.chat-math .katex').length,
+        scrollOverflowX: scroll.scrollWidth > scroll.clientWidth + 1,
+        wideOverflowX: wideWrap.scrollWidth > wideWrap.clientWidth + 1,
+        wideBarOverflowX: wideBar.scrollWidth > wideBar.clientWidth + 1,
+        tallMaxHeight: getComputedStyle(tallWrap).maxHeight,
+        tallOverflowY: tallWrap.scrollHeight > tallWrap.clientHeight + 2,
+        firstHeaderWidth: Math.round(headRect.width),
+        firstHeaderHeight: Math.round(headRect.height),
+        trailingP: [...document.querySelectorAll('#chat-messages p')].some(p=>p.textContent==='表后普通段落。'),
+      };
+    })()`)
+	var metrics nativeTableMetrics
+	if err := json.Unmarshal([]byte(raw), &metrics); err != nil {
+		t.Fatalf("decode table metrics %q: %v", raw, err)
+	}
+	if metrics.Violations != 0 || metrics.Tables != 3 || metrics.CopyButtons != 3 || !metrics.CopiedMatch || metrics.Imgs != 0 || metrics.Brs != 1 || metrics.BrWithAttrs != 0 || metrics.Maths != 1 || !metrics.TrailingP {
+		t.Fatalf("table DOM/security/copy mismatch: %+v", metrics)
+	}
+	if metrics.ScrollOverflowX || !metrics.WideOverflowX || metrics.WideBarOverflowX || metrics.TallMaxHeight != "none" || metrics.TallOverflowY {
+		t.Fatalf("table overflow/layout mismatch: %+v", metrics)
+	}
+	if metrics.FirstHeaderWidth < 72 || metrics.FirstHeaderHeight > 48 {
+		t.Fatalf("header cell squished unexpectedly: %+v", metrics)
+	}
+	if directory := os.Getenv("ASTERHAND_CHAT_EXPERIENCE_CAPTURE"); directory != "" {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, theme := range []string{"star", "frost"} {
+			if err := s.Update(theme); err != nil {
+				t.Fatal(err)
+			}
+			waitChatScript(t, s, `document.documentElement.dataset.theme==='`+theme+`'`)
+			captureExperience(t, s, filepath.Join(directory, "chat-tables-"+theme+".png"))
+		}
+	}
+	t.Logf("Real WebView2 Markdown table DOM, layout, overflow, security and CSP passed: %+v", metrics)
+}

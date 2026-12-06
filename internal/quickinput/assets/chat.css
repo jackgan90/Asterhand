@@ -97,6 +97,41 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 .chat-code { border: 1px solid var(--line); border-radius: 7px; margin: 8px 0; overflow: hidden; }
 .chat-code-bar { display: flex; justify-content: space-between; align-items: center; background: color-mix(in srgb, var(--fg) 5%, transparent); padding: 4px 8px; font-size: 11px; color: var(--muted); }
 .chat-code pre { overflow: auto; white-space: pre; margin: 0; padding: 10px; font: 12px/1.55 Consolas, monospace; }
+.chat-table-block {
+  border: 1px solid var(--line); border-radius: 7px; margin: 8px 0; overflow: hidden;
+  background: color-mix(in srgb, var(--fg) 2%, transparent);
+}
+.chat-table-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  padding: 4px 8px; font-size: 11px; color: var(--muted);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.chat-table-wrap { max-width: 100%; overflow-x: auto; }
+.chat-table {
+  width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5;
+  white-space: normal; overflow-wrap: break-word;
+}
+.chat-table th, .chat-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+}
+/* Chromium ignores min-width on table-cell; a zero-height strut enforces readable column widths and horizontal scroll on wide tables. */
+.chat-table th::after { content: ""; display: block; width: 64px; height: 0; }
+.chat-table th:last-child, .chat-table td:last-child { border-right: 0; }
+.chat-table thead th {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg); font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.chat-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.chat-table tbody tr:last-child td,
+.chat-table:not(:has(tbody)) thead tr:last-child th { border-bottom: 0; }
+.chat-table [data-align=left] { text-align: left; }
+.chat-table [data-align=center] { text-align: center; }
+.chat-table [data-align=right] { text-align: right; }
+.chat-table code { overflow-wrap: anywhere; }
 @media (forced-colors: active) {
   button { border: 1px solid ButtonText; }
   #chat-conversations button.chat-conv-item[aria-current=true] { border: 2px solid Highlight; }
@@ -105,6 +140,10 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
   .tool-group-toggle { border: 1px solid ButtonText; color: ButtonText; }
   .tool-group-icon::before, .tool-group-caret { background: ButtonText; }
   .tool-group[data-tone=running] .tool-group-icon::before { background: none; border-color: ButtonText; border-right-color: transparent; }
+  .chat-table-block { border: 1px solid CanvasText; background: Canvas; }
+  .chat-table-bar { border-bottom: 1px solid CanvasText; }
+  .chat-table th, .chat-table td { border-color: CanvasText; }
+  .chat-table thead th { background: Canvas; color: CanvasText; }
 }
 
 .chat-delivery-status { color: var(--muted); font-size: 12px; margin: 6px 0 0; }

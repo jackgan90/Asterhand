@@ -847,11 +847,13 @@ export function chatPanel(bridge, editor) {
     if (message.kind === 'focus' || message.kind === 'visibility' && message.visible) {
       visible = true;
       statusView.visible(true);
+      render.visible?.(true);
       connection.visible(expanded && ready);
       if (!ready) void connect(); else { paint(); schedule(); resumePendingTitleRefresh(); }
     } else if (message.kind === 'visibility' && !message.visible) {
       visible = false;
       statusView.visible(false);
+      render.visible?.(false);
       connection.visible(false);
       clearTimeout(timer);
       timer = null;

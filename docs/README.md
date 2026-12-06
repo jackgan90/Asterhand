@@ -28,6 +28,8 @@
 
 [聊天工具调用目标摘要展示](development/features/chat-tool-call-summaries/plan.md)：由工具定义白名单声明可展示目标参数（路径、检索词、记忆位置及补丁目标），前后端与 CLI/MCP 统一承载有界 `summary` 并以紧凑同行最多两行布局呈现；工程验证及本机用户验收完成。
 
+[聊天工具调用折叠与进行中进度提示](development/features/chat-collapsible-tool-groups/plan.md)：将聊天中连续工具调用默认合并折叠为单行自然语言摘要，运行中提供旋转指示、实时动作进度与单步长耗时读秒，待确认审批卡片始终外显，点击摘要展开/收起最多 `320px` 局部可滚的工具列表；工程实现、验证及本机用户验收已完成。
+
 [编程协作者批量归档](development/features/batch-archive-collaborators/plan.md)：Web「编程协作者」管理工具栏多选与全选空闲项、32 项分块批量归档、逐项错误提示及公共 `workers_close` 批处理等价。
 
 [本地命令完成通知](development/features/local-command-completion-notifications/plan.md)：Windows 桌面右下角主题卡片、按内容调整高度、进退动效、多实例排队和逐命令通知开关；工程验证、独立审计修复复审及本机用户验收通过，专项环境边界见[验证说明](development/features/local-command-completion-notifications/validation.md)。

@@ -19,23 +19,33 @@ test('tools and text share native order and status updates preserve their DOM po
   const message = mixed();
   const final = {id: 'final', role: 'assistant', blocks: [{type: 'text', text: 'final answer'}]};
   render([message, final]);
-  const body = withClass(container, 'chat-message-body')[0];
-  assert.deepEqual(body.children.map(node => node.className), ['tool-activity', 'chat-message-text', 'tool-activity', 'chat-message-text']);
+  const leadingBody = withClass(container, 'chat-message-body')[0];
+  const mixedBody = withClass(container, 'chat-message-body')[1];
+  assert.deepEqual(leadingBody.children.map(node => node.className), ['tool-group']);
+  assert.deepEqual(mixedBody.children.map(node => node.className), ['chat-message-text', 'tool-group', 'chat-message-text']);
   assert.match(container.textContent, /list_dir.*first words.*read_file.*last words.*final answer/s);
-  const [firstCall, firstText, secondCall] = body.children;
+  const firstGroup = leadingBody.children[0];
+  const [firstText, secondGroup] = mixedBody.children;
+  const [firstCall, secondCall] = withClass(container, 'tool-activity');
+  assert.ok(firstCall && secondCall);
   message.blocks[0].tool.state = 'completed';
   message.blocks[2].tool.state = 'failed';
   render([message, final]);
-  assert.equal(withClass(container, 'chat-message-body')[0], body);
-  assert.deepEqual(body.children.slice(0, 3), [firstCall, firstText, secondCall]);
+  assert.equal(withClass(container, 'chat-message-body')[0], leadingBody);
+  assert.equal(withClass(container, 'chat-message-body')[1], mixedBody);
+  assert.equal(leadingBody.children[0], firstGroup);
+  assert.deepEqual(mixedBody.children.slice(0, 2), [firstText, secondGroup]);
+  assert.deepEqual(withClass(container, 'tool-activity'), [firstCall, secondCall]);
   assert.match(firstCall.textContent, /已完成/);
   assert.match(secondCall.textContent, /失败/);
-  const button = body.children[3].children.find(node => node.tagName === 'button');
+  assert.equal(firstGroup.dataset.tone, 'completed');
+  assert.equal(secondGroup.dataset.tone, 'failed');
+  const button = mixedBody.children[2].children.find(node => node.tagName === 'button');
   button.listeners.get('click')();
   assert.deepEqual(expand, ['part-two']);
   setLocale('en-US'); render.relocalize();
   assert.match(firstCall.textContent, /Completed/);
-  assert.equal(body.children[1], firstText);
+  assert.equal(mixedBody.children[0], firstText);
   assert.match(button.textContent, /full message/i);
   render.dispose(); setLocale('zh-CN');
 });
@@ -66,21 +76,22 @@ test('out-of-order parallel tool completions preserve original assistant message
     ],
   };
   render([batchMessage]);
-  const body = withClass(container, 'chat-message-body')[0];
-  assert.deepEqual(body.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
-  assert.match(body.children[1].textContent, /排队中/);
+  const list = withClass(container, 'tool-group-list')[0];
+  assert.ok(list);
+  assert.deepEqual(list.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
+  assert.match(list.children[1].textContent, /排队中/);
   // Call 3 finishes first, call 2 starts while call 1 is still running.
   batchMessage.blocks[2].tool.state = 'completed';
   batchMessage.blocks[1].tool.state = 'started';
   render([batchMessage]);
-  assert.deepEqual(body.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
-  assert.deepEqual(body.children.map(node => node.dataset.state), ['started', 'started', 'completed']);
+  assert.deepEqual(list.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
+  assert.deepEqual(list.children.map(node => node.dataset.state), ['started', 'started', 'completed']);
   // Call 2 finishes before call 1.
   batchMessage.blocks[1].tool.state = 'completed';
   batchMessage.blocks[0].tool.state = 'completed';
   render([batchMessage]);
-  assert.deepEqual(body.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
-  assert.deepEqual(body.children.map(node => node.dataset.state), ['completed', 'completed', 'completed']);
+  assert.deepEqual(list.children.map(node => node.dataset.callId), ['call-1', 'call-2', 'call-3']);
+  assert.deepEqual(list.children.map(node => node.dataset.state), ['completed', 'completed', 'completed']);
   render.dispose();
 });
 
@@ -126,13 +137,14 @@ test('toolActivity renders Option A target summaries, tooltips, in-place updates
   assert.equal(heads[1].title, '');
   assert.equal(withClass(heads[1], 'tool-activity-target').length, 0);
 
-  const body = withClass(container, 'chat-message-body')[0];
-  const [textNode, readNode, progNode] = body.children;
+  const textBody = withClass(container, 'chat-message-body')[0];
+  const textNode = textBody.children[0];
+  const [readNode, progNode] = withClass(container, 'tool-activity');
+  assert.ok(textNode && readNode && progNode);
   msg.blocks[1].tool = {id: 'c-read', tool: 'read_file', state: 'completed', summary: 'docs/plan.md:1-60'};
   render([msg]);
-  assert.equal(body.children[0], textNode);
-  assert.equal(body.children[1], readNode);
-  assert.equal(body.children[2], progNode);
+  assert.equal(withClass(container, 'chat-message-body')[0].children[0], textNode);
+  assert.deepEqual(withClass(container, 'tool-activity'), [readNode, progNode]);
   assert.equal(heads[0].textContent, 'read_file docs/plan.md:1-60 · 已完成');
   assert.equal(heads[0].title, 'read_file docs/plan.md:1-60 · 已完成');
 

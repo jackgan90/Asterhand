@@ -5,7 +5,8 @@ const steps={pending:'common.workspace.step.pending',in_progress:'common.workspa
 
 // The owning history message fixes this node's position. A result refresh only
 // changes its status; it never appends the call to a separate activity list.
-export function toolActivity(row, onApprove) {
+export function toolActivity(row, onApprove, options = {}) {
+  const allowInlineApproval = options.inlineApproval !== false;
   const item = document.createElement('div');
   item.className = 'tool-activity';
   const head = document.createElement('div');
@@ -68,7 +69,7 @@ export function toolActivity(row, onApprove) {
         item.append(label, progress);
       }
     }
-    const showCard = current.state === 'awaiting_approval' && current.approval?.status === 'pending' && Boolean(current.approval?.id);
+    const showCard = allowInlineApproval && current.state === 'awaiting_approval' && current.approval?.status === 'pending' && Boolean(current.approval?.id);
     if (showCard) {
       if (card && card.dataset?.approvalId === current.approval.id) {
         card.update(current.approval);

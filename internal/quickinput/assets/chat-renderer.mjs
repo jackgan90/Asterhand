@@ -2,7 +2,7 @@ import {messageText} from './chat-model.mjs';
 import {markupTokens} from './chat-markup.mjs';
 import {mathRenderer, MAX_WINDOW_MATH_NODES} from './chat-math.mjs';
 import {formatDateTime, t} from './i18n.mjs';
-import {toolActivity} from './chat-activities.mjs';
+import {buildTimelineEntries, groupMessageBlocks, isPendingApproval, toolGroupView} from './chat-tool-group.mjs';
 
 const bodyRoleKeys = {
   'code-copy': 'quickinput.render.copy_code',
@@ -166,27 +166,24 @@ function fragmentControls(parent, state, id, expand, transient) {
   return relocalize;
 }
 
-function messageBody(message, copy, expand, approve, math, toolCache) {
+function messageBody(message, copy, expand, math, getGroup) {
   const body = element('div', undefined, 'chat-message-body');
-  const tools = [], fragments = [];
+  const groups = [], fragments = [];
   const structured = message.blocks?.some(block => block.type === 'tool' || block.id);
   if (!structured) body.append(markdown(messageText(message), copy, math));
-  else for (const block of message.blocks) {
-    if (block.type === 'tool' && block.tool) {
-      let node = block.tool.id ? toolCache?.get(block.tool.id) : null;
-      if (!node) {
-        node = toolActivity(block.tool, approve);
-        if (block.tool.id) toolCache?.set(block.tool.id, node);
-      }
-      tools.push(node); body.append(node);
-    } else if (block.type === 'text') {
+  else for (const segment of groupMessageBlocks(message.blocks, message.ui_id ?? message.id)) {
+    if (segment.type === 'tool-group') {
+      const group = getGroup(segment.key);
+      groups.push(group);
+      body.append(group);
+    } else if (segment.type === 'text') {
       const section = element('div', undefined, 'chat-message-text');
-      section.append(markdown(block.text ?? '', copy, math));
-      fragments.push(fragmentControls(section, block, block.id ?? message.id, expand, message.transient));
+      section.append(markdown(segment.text ?? '', copy, math));
+      fragments.push(fragmentControls(section, segment, segment.id ?? message.id, expand, message.transient));
       body.append(section);
     }
   }
-  return {body, tools, fragments, structured};
+  return {body, groups, fragments, structured};
 }
 
 function bodyIdentity(message) {
@@ -194,95 +191,194 @@ function bodyIdentity(message) {
     {type: block.type, id: block.tool?.id, tool: block.tool?.tool} : block));
 }
 
-export function messageRenderer(container, {copy, expand, approve}) {
-  const cache = new Map();
-  const toolCache = new Map();
+function collectActiveTimelineState(entries, expandedGroups) {
+  const activeMessageKeys = new Set();
+  const activeStandaloneKeys = new Set();
+  const activeGroupKeys = new Set();
+  const activeToolIDs = new Set();
+  const activeApprovalIDs = new Set();
+  const registerGroup = (key, tools) => {
+    activeGroupKeys.add(key);
+    if (!expandedGroups.has(key) && tools.some(item => item.id && expandedGroups.has(item.id))) {
+      expandedGroups.add(key);
+    }
+    for (const item of tools) {
+      if (item.id) activeToolIDs.add(item.id);
+      if (isPendingApproval(item)) activeApprovalIDs.add(item.approval.id);
+    }
+  };
+  for (const entry of entries) {
+    if (entry.type === 'tool-group') {
+      activeStandaloneKeys.add(entry.key);
+      registerGroup(entry.key, entry.tools);
+    } else {
+      activeMessageKeys.add(entry.key);
+      for (const seg of groupMessageBlocks(entry.message.blocks ?? [], entry.key)) {
+        if (seg.type === 'tool-group') registerGroup(seg.key, seg.tools);
+      }
+    }
+  }
+  return {activeMessageKeys, activeStandaloneKeys, activeGroupKeys, activeToolIDs, activeApprovalIDs};
+}
+
+function buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup}) {
+  entry.node.classList.toggle('chat-user', message.role === 'user');
+  let nextMathNodes = mathNodes - entry.mathNodes;
+  const formulaBudget = math.message(MAX_WINDOW_MATH_NODES - nextMathNodes);
+  const {body, groups, fragments, structured} = messageBody(message, copy, expand, formulaBudget, getGroup);
+  entry.mathNodes = formulaBudget.nodes;
+  nextMathNodes += entry.mathNodes;
+  const author = element('div', undefined, 'chat-author');
+  const authorLabel = document.createTextNode(authorRoleLabel(message.role, message.transient));
+  author.append(authorLabel);
+  let timeEl = null;
+  if (message.timestamp && Number.isFinite(Date.parse(message.timestamp))) {
+    timeEl = element('time', ' · ' + formatDateTime(message.timestamp));
+    timeEl.dateTime = message.timestamp;
+    author.append(timeEl);
+  }
+  entry.node.classList.toggle('chat-tool-only', false);
+  entry.node.replaceChildren(author, body);
+  let deliveryEl = null;
+  const deliveryText = message.delivery_status_key ? t(message.delivery_status_key) : (message.delivery_status || '');
+  if (deliveryText) {
+    deliveryEl = element('p', deliveryText, 'chat-delivery-status');
+    entry.node.append(deliveryEl);
+  }
+  if (!structured) fragments.push(fragmentControls(entry.node, message, message.id, expand, message.transient));
+  entry.meta = {
+    role: message.role,
+    transient: Boolean(message.transient),
+    timestamp: message.timestamp || '',
+    deliveryStatusKey: message.delivery_status_key || '',
+    deliveryStatusRaw: message.delivery_status || '',
+    authorLabel,
+    timeEl,
+    body,
+    deliveryEl,
+    fragments,
+    groups,
+  };
+  return nextMathNodes;
+}
+
+function pruneRendererCaches(caches, active, mathNodes) {
+  let nextMathNodes = mathNodes;
+  for (const id of [...caches.toolCache.keys()]) { if (!active.activeToolIDs.has(id)) caches.toolCache.delete(id); }
+  for (const id of [...caches.approvalCache.keys()]) { if (!active.activeApprovalIDs.has(id)) caches.approvalCache.delete(id); }
+  for (const key of [...caches.expandedGroups]) { if (!active.activeGroupKeys.has(key)) caches.expandedGroups.delete(key); }
+  for (const [key, group] of [...caches.groupCache]) {
+    if (!active.activeGroupKeys.has(key)) { group.dispose?.(); caches.groupCache.delete(key); }
+  }
+  for (const [key, entry] of [...caches.standaloneCache]) {
+    if (!active.activeStandaloneKeys.has(key)) { entry.node.remove(); caches.standaloneCache.delete(key); }
+  }
+  for (const [key, entry] of [...caches.cache]) {
+    if (!active.activeMessageKeys.has(key)) { nextMathNodes -= entry.mathNodes; entry.node.remove(); caches.cache.delete(key); }
+  }
+  return nextMathNodes;
+}
+
+function renderStandaloneEntry(timelineEntry, standaloneCache, getGroup) {
+  let entry = standaloneCache.get(timelineEntry.key);
+  const group = getGroup(timelineEntry.key);
+  if (!entry) {
+    const article = element('article', undefined, 'chat-message chat-tool-only');
+    const body = element('div', undefined, 'chat-message-body');
+    body.append(group);
+    article.append(body);
+    entry = {node: article, body, group};
+    standaloneCache.set(timelineEntry.key, entry);
+  } else if (entry.body.children[0] !== group) {
+    entry.body.replaceChildren(group);
+    entry.group = group;
+  }
+  entry.node.dataset.messageId = timelineEntry.anchorId;
+  group.update(timelineEntry.tools);
+  return entry.node;
+}
+
+export function messageRenderer(container, {copy, expand, approve, now}) {
+  const caches = {
+    cache: new Map(), standaloneCache: new Map(), groupCache: new Map(),
+    toolCache: new Map(), approvalCache: new Map(), expandedGroups: new Set(),
+  };
   const math = mathRenderer();
-  let mathNodes = 0;
+  let mathNodes = 0, visible = true;
+
+  const getGroup = groupKey => {
+    let group = caches.groupCache.get(groupKey);
+    if (!group) {
+      group = toolGroupView(groupKey, {
+        approve, toolCache: caches.toolCache, approvalCache: caches.approvalCache,
+        expanded: caches.expandedGroups.has(groupKey), visible, now,
+        onToggle: (key, isExpanded) => {
+          if (isExpanded) caches.expandedGroups.add(key);
+          else caches.expandedGroups.delete(key);
+        },
+      });
+      caches.groupCache.set(groupKey, group);
+    } else {
+      group.setExpanded(caches.expandedGroups.has(groupKey));
+    }
+    return group;
+  };
+
   const render = messages => {
     math.beginRender();
-    const activeToolIDs = new Set();
-    for (const message of messages) {
-      for (const block of message.blocks ?? []) {
-        if (block.type === 'tool' && block.tool?.id) activeToolIDs.add(block.tool.id);
-      }
-    }
-    for (const id of [...toolCache.keys()]) {
-      if (!activeToolIDs.has(id)) toolCache.delete(id);
-    }
-    const identities = new Set(messages.map(message => message.ui_id ?? message.id));
-    for (const [id, entry] of cache) {
-      if (!identities.has(id)) { mathNodes -= entry.mathNodes; entry.node.remove(); cache.delete(id); }
-    }
-    messages.forEach((message, index) => {
-      const key = message.ui_id ?? message.id;
-      const deliveryIdentity = message.delivery_status_key || message.delivery_status || '';
-      const signature = message.id + ':' + deliveryIdentity + ':' + message.role + ':' + message.timestamp + ':' + message.truncated + ':' + message.transient + ':' + message.fragmentStart + ':' + bodyIdentity(message);
-      let entry = cache.get(key);
-      if (!entry) {
-        entry = {node: element('article', undefined, 'chat-message'), mathNodes: 0};
-        entry.node.dataset.messageId = key;
-        cache.set(key, entry);
-      }
-      if (entry.signature !== signature) {
-        entry.signature = signature;
-        entry.node.classList.toggle('chat-user', message.role === 'user');
-        mathNodes -= entry.mathNodes;
-        const formulaBudget = math.message(MAX_WINDOW_MATH_NODES - mathNodes);
-        const {body, tools, fragments, structured} = messageBody(message, copy, expand, approve, formulaBudget, toolCache);
-        entry.mathNodes = formulaBudget.nodes;
-        mathNodes += entry.mathNodes;
-        const author = element('div', undefined, 'chat-author');
-        const authorLabel = document.createTextNode(authorRoleLabel(message.role, message.transient));
-        author.append(authorLabel);
-        let timeEl = null;
-        if (message.timestamp && Number.isFinite(Date.parse(message.timestamp))) {
-          timeEl = element('time', ' · ' + formatDateTime(message.timestamp));
-          timeEl.dateTime = message.timestamp;
-          author.append(timeEl);
+    const entries = buildTimelineEntries(messages);
+    const active = collectActiveTimelineState(entries, caches.expandedGroups);
+    mathNodes = pruneRendererCaches(caches, active, mathNodes);
+    entries.forEach((timelineEntry, index) => {
+      let node;
+      if (timelineEntry.type === 'tool-group') {
+        node = renderStandaloneEntry(timelineEntry, caches.standaloneCache, getGroup);
+      } else {
+        const message = timelineEntry.message;
+        const deliveryIdentity = message.delivery_status_key || message.delivery_status || '';
+        const signature = message.id + ':' + deliveryIdentity + ':' + message.role + ':' + message.timestamp + ':' + message.truncated + ':' + message.transient + ':' + message.fragmentStart + ':' + bodyIdentity(message);
+        let entry = caches.cache.get(timelineEntry.key);
+        if (!entry) {
+          entry = {node: element('article', undefined, 'chat-message'), mathNodes: 0};
+          entry.node.dataset.messageId = timelineEntry.key;
+          caches.cache.set(timelineEntry.key, entry);
         }
-        const toolOnly = tools.length > 0 && !message.blocks.some(block => block.type === 'text' && (block.text || block.truncated));
-        entry.node.classList.toggle('chat-tool-only', toolOnly);
-        entry.node.replaceChildren(...(toolOnly ? [body] : [author, body]));
-        let deliveryEl = null;
-        const deliveryText = message.delivery_status_key ? t(message.delivery_status_key) : (message.delivery_status || '');
-        if (deliveryText) {
-          deliveryEl = element('p', deliveryText, 'chat-delivery-status');
-          entry.node.append(deliveryEl);
+        if (entry.signature !== signature) {
+          entry.signature = signature;
+          mathNodes = buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup});
         }
-        if (!structured) fragments.push(fragmentControls(entry.node, message, message.id, expand, message.transient));
-        entry.meta = {
-          role: message.role,
-          transient: Boolean(message.transient),
-          timestamp: message.timestamp || '',
-          deliveryStatusKey: message.delivery_status_key || '',
-          deliveryStatusRaw: message.delivery_status || '',
-          authorLabel,
-          timeEl,
-          body,
-          deliveryEl,
-          fragments,
-          tools,
-        };
+        const inlineGroups = groupMessageBlocks(message.blocks ?? [], timelineEntry.key).filter(seg => seg.type === 'tool-group');
+        entry.meta.groups.forEach((group, groupIndex) => group.update(inlineGroups[groupIndex].tools));
+        node = entry.node;
       }
-      const tools = (message.blocks ?? []).filter(block => block.type === 'tool' && block.tool);
-      entry.meta.tools.forEach((node, toolIndex) => node.update(tools[toolIndex].tool));
       const current = container.children[index];
-      if (current !== entry.node) container.insertBefore(entry.node, current ?? null);
+      if (current !== node) container.insertBefore(node, current ?? null);
     });
   };
+
+  render.visible = value => {
+    visible = Boolean(value);
+    for (const group of caches.groupCache.values()) group.setVisible?.(visible);
+  };
+
   render.relocalize = () => {
-    for (const entry of cache.values()) {
+    for (const entry of caches.cache.values()) {
       const m = entry.meta;
       if (!m) continue;
       m.authorLabel.textContent = authorRoleLabel(m.role, m.transient);
       if (m.timeEl) m.timeEl.textContent = ' · ' + formatDateTime(m.timestamp);
       if (m.deliveryEl) m.deliveryEl.textContent = m.deliveryStatusKey ? t(m.deliveryStatusKey) : m.deliveryStatusRaw;
       m.fragments.forEach(relocalize => relocalize());
-      m.tools.forEach(node => node.relocalize());
       relocalizeBodyControls(m.body);
     }
+    for (const group of caches.groupCache.values()) group.relocalize?.();
   };
-  render.dispose = () => { cache.clear(); toolCache.clear(); math.clear(); mathNodes = 0; };
+
+  render.dispose = () => {
+    for (const group of caches.groupCache.values()) group.dispose?.();
+    caches.cache.clear(); caches.standaloneCache.clear(); caches.groupCache.clear();
+    caches.toolCache.clear(); caches.approvalCache.clear(); caches.expandedGroups.clear();
+    math.clear(); mathNodes = 0;
+  };
   return render;
 }

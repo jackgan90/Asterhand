@@ -102,10 +102,84 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
   #chat-conversations button.chat-conv-item[aria-current=true] { border: 2px solid Highlight; }
   #chat-send { background: ButtonFace; color: ButtonText; }
   .tool-activity-name, .tool-activity-target, .tool-activity-state { color: CanvasText; }
+  .tool-group-toggle { border: 1px solid ButtonText; color: ButtonText; }
+  .tool-group-icon::before, .tool-group-caret { background: ButtonText; }
+  .tool-group[data-tone=running] .tool-group-icon::before { background: none; border-color: ButtonText; border-right-color: transparent; }
 }
 
 .chat-delivery-status { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
-.chat-message.chat-tool-only { border: 0; padding-block: 0; margin-block: 4px; }
+.chat-message.chat-tool-only { border: 0; padding: 0 2px; margin-block: 4px; }
+.tool-group { margin-block: 4px; }
+.tool-group-toggle {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 4px 8px 4px 6px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--muted); font-size: 12px; line-height: 1.4;
+  text-align: left; cursor: pointer;
+}
+.tool-group-toggle:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.tool-group[data-expanded=true] > .tool-group-toggle,
+.tool-group[data-tone=running] > .tool-group-toggle { color: var(--fg); }
+.tool-group[data-tone=awaiting] > .tool-group-toggle {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--state-interrupted, #fbbf24) 45%, var(--line));
+  background: color-mix(in srgb, var(--state-interrupted, #fbbf24) 8%, transparent);
+}
+.tool-group[data-tone=failed] > .tool-group-toggle { color: var(--state-failed, #f87171); }
+.tool-group[data-tone=warn] > .tool-group-toggle { color: var(--state-interrupted, #fbbf24); }
+.tool-group-icon { flex: none; width: 14px; height: 14px; display: grid; place-items: center; }
+.tool-group-icon::before { content: ""; display: block; width: 12px; height: 12px; }
+.tool-group[data-tone=running] .tool-group-icon::before {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--accent); border-right-color: transparent;
+  animation: tool-group-spin .9s linear infinite;
+}
+.tool-group[data-tone=running][data-paused=true] .tool-group-icon::before { animation: none; }
+.tool-group[data-tone=awaiting] .tool-group-icon::before {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--state-interrupted, #fbbf24);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-interrupted, #fbbf24) 24%, transparent);
+}
+.tool-group[data-tone=completed] .tool-group-icon::before {
+  background: var(--state-succeeded, #4ade80); opacity: .82;
+  -webkit-mask: var(--icon-check) center / contain no-repeat;
+}
+.tool-group[data-tone=failed] .tool-group-icon::before {
+  background: var(--state-failed, #f87171);
+  -webkit-mask: var(--icon-cross) center / contain no-repeat;
+}
+.tool-group[data-tone=warn] .tool-group-icon::before {
+  background: var(--state-interrupted, #fbbf24);
+  -webkit-mask: var(--icon-alert) center / contain no-repeat;
+}
+@keyframes tool-group-spin { to { transform: rotate(360deg); } }
+.tool-group-summary {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tool-group-caret {
+  flex: none; width: 12px; height: 12px; display: inline-block;
+  background: currentColor; opacity: .65;
+  -webkit-mask: var(--icon-down) center / contain no-repeat;
+  transform: rotate(-90deg); transition: transform .15s ease;
+}
+.tool-group[data-expanded=true] .tool-group-caret { transform: rotate(0deg); opacity: .9; }
+@media (prefers-reduced-motion: reduce) {
+  .tool-group[data-tone=running] .tool-group-icon::before {
+    animation: none; border-right-color: var(--accent); border-style: dashed;
+  }
+  .tool-group-caret { transition: none; }
+}
+.tool-group-approvals { margin-top: 4px; padding-left: 6px; }
+.tool-group-list {
+  margin: 4px 0 2px 11px; padding-left: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  max-height: 320px; overflow-y: auto;
+}
+.tool-group-list > .tool-activity { margin-block: 3px; padding: 4px 8px; }
 .tool-activity { padding: 6px 10px; margin-block: 5px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .tool-activity[data-state=started], .tool-activity[data-state=awaiting_approval] { border-left-color: var(--accent); }
 .tool-activity[data-state=failed], .tool-activity[data-state=denied], .tool-activity[data-state=unknown] { border-left-style: dashed; }

@@ -200,6 +200,8 @@ if (entry?.enabled) {
 
 console.log(JSON.stringify({
   allowedTools: allowed,
+  modelHasVision: entry?.config.modelHasVision,
+  forbiddenCoreTools: effectiveSurface.filter(tool => ['pdf', 'view_image'].includes(tool.name)).map(tool => tool.name),
   coreWebTools: coreNames.filter(name => name === 'web_search' || name === 'web_fetch'),
   pluginAllowlist: filesMod.allowedTools,
   registeredNames: registered.map(t => t.name),
@@ -229,8 +231,8 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := nativeWorkspaceTools()
-	if len(wantTools) != 13 {
-		t.Fatalf("expected exactly 13 workspace tools, got %v", wantTools)
+	if len(wantTools) != 15 {
+		t.Fatalf("expected exactly 15 workspace tools, got %v", wantTools)
 	}
 	if manifest.ID != workspacePlugin {
 		t.Fatalf("manifest id = %q, want %q", manifest.ID, workspacePlugin)
@@ -255,24 +257,44 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 	if err := os.WriteFile(scriptPath, []byte(sdkPreflightScript), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, enabled := range []bool{true, false} {
-		name := "disabled"
-		if enabled {
-			name = "enabled"
-		}
-		t.Run(name, func(t *testing.T) {
-			runSDKPreflight(t, node, scriptPath, runtimeDir, pluginDir, workDir, enabled, wantTools)
+	for _, fixture := range []struct {
+		name, model     string
+		enabled, vision bool
+	}{
+		{"vision", "deepseek/deepseek-flash", true, true},
+		{"text", "deepseek/deepseek-v4-pro", true, false},
+		{"disabled", "deepseek/deepseek-flash", false, false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			runSDKPreflight(t, node, scriptPath, runtimeDir, pluginDir, workDir, fixture.model, fixture.enabled, fixture.vision, wantTools)
 		})
 	}
 }
 
-func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, workDir string, enabled bool, wantTools []string) {
+type workspaceSDKPreflightReport struct {
+	ModelHasVision        *bool
+	ForbiddenCoreTools    []string
+	CoreWebTools          []string
+	PluginAllowlist       []string
+	AllowedTools          []string `json:"allowedTools"`
+	RegisteredNames       []string `json:"registeredNames"`
+	HasDescriptions       bool     `json:"hasDescriptions"`
+	DisplayErrors         []string `json:"displayErrors"`
+	NegativeDisplayCaught bool     `json:"negativeDisplayCaught"`
+	Hooks                 []string `json:"hooks"`
+	Collisions            []string `json:"collisions"`
+	SimulatedCollisions   []string `json:"simulatedCollisions"`
+	EffectiveNames        []string `json:"effectiveNames"`
+	AllOwnedByPlugin      bool     `json:"allOwnedByPlugin"`
+}
+
+func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, workDir, model string, enabled, vision bool, wantTools []string) {
 	t.Helper()
 	root := filepath.Dir(workDir)
 	c := config.Config{LocalTools: config.LocalToolPolicy{Enabled: enabled, Revision: "preflight-policy"}}
-	c.LLM.Model = "openai/gpt-fixture"
+	c.LLM.Model = model
 
-	conf, err := conversationConfig(c, openClawOptions{}, providerBridge{PluginID: "openai"}, root, 65531, true,
+	conf, err := conversationConfig(c, openClawOptions{}, providerBridge{PluginID: "deepseek"}, root, 65531, true,
 		&workspace.Transport{URL: "http://127.0.0.1:65530"})
 	if err != nil {
 		t.Fatal(err)
@@ -296,20 +318,7 @@ func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, work
 	if err != nil {
 		t.Fatalf("SDK preflight failed: %v\n%s\n%s", err, out, stderr.Bytes())
 	}
-	var report struct {
-		CoreWebTools          []string
-		PluginAllowlist       []string
-		AllowedTools          []string `json:"allowedTools"`
-		RegisteredNames       []string `json:"registeredNames"`
-		HasDescriptions       bool     `json:"hasDescriptions"`
-		DisplayErrors         []string `json:"displayErrors"`
-		NegativeDisplayCaught bool     `json:"negativeDisplayCaught"`
-		Hooks                 []string `json:"hooks"`
-		Collisions            []string `json:"collisions"`
-		SimulatedCollisions   []string `json:"simulatedCollisions"`
-		EffectiveNames        []string `json:"effectiveNames"`
-		AllOwnedByPlugin      bool     `json:"allOwnedByPlugin"`
-	}
+	var report workspaceSDKPreflightReport
 	// OpenClaw may print diagnostics before the fixture's final JSON line.
 	lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
 	if err := json.Unmarshal(lines[len(lines)-1], &report); err != nil {
@@ -326,6 +335,9 @@ func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, work
 			t.Fatalf("disabled tool surface is not empty: %+v", report)
 		}
 		return
+	}
+	if report.ModelHasVision == nil || *report.ModelHasVision != vision || len(report.ForbiddenCoreTools) != 0 {
+		t.Fatalf("incorrect media configuration: %+v", report)
 	}
 	if !reflect.DeepEqual(report.AllowedTools, wantTools) {
 		t.Fatalf("allowedTools = %v, want %v", report.AllowedTools, wantTools)

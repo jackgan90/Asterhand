@@ -79,7 +79,7 @@
 
 | 人类操作 | 公共操作 / CLI 与 MCP 等价 | 规则 |
 |---|---|---|
-| 查看工作区与有效能力 | `workspaces_get`、`conversations_capabilities` | 只读，区分支持、授权、就绪和约束，附脱敏 `web_search` 配置状态 |
+| 查看工作区与有效能力 | `workspaces_get`、`conversations_capabilities` | 只读，区分支持、授权、就绪和约束，附脱敏 `web_search` 配置状态及支持平台的媒体能力与限额 |
 | 浏览目录、搜索文件/内容、读取文件 | workspace_files.list/search/read | 同一工作区根、分页/预算、真实身份与权限检查 |
 | 聊天中创建/修改/移动/删除文件 | conversations.send + 工具结果读取；直接批操作通过 workspace_files.mutate | 复用修改租约、前像、逐项结果、操作身份/修订；不接受任意宿主路径或命令字符串 |
 | 查看工具活动与进度 | 聊天顺序用 messages.list；完整活动用 turn_activities.list/get（及 workspace_operations.get），加 turns.get/wait/stop | 聊天与活动记录包含由工具定义生成的有界目标摘要 `summary`、工具名、状态和声明进度；完整活动仍检查工作区与会话授权；单调游标、真实终态、未知结果核对，不暴露完整正文入参或隐藏推理 |
@@ -88,7 +88,7 @@
 | 处置确认停止的未知工具轮次 | workspace_operations.get/resolve | 记录核对依据；不能借处置伪造成功或重放修改 |
 | 开启/撤销工具权限 | 人工例外；专用设置入口 | 改变执行范围；CLI/MCP 只读状态，模型不能批准自身权限 |
 
-内置助手仅获已授权工作区的窄调用上下文；外部当前用户 CLI/MCP 原有能力保持，不将 commands.run、node 管理或全量自动化凭据注入内置模型。活动展示的展开/折叠为纯展示，等价读取是 turn_activities；文件恢复是业务操作，必须三入口一致。
+内置助手使用绑定会话、轮次、工具和目标的调用授权；外部当前用户 CLI/MCP 原有能力保持，不将 commands.run、node 管理或全量自动化凭据注入内置模型。活动展示的展开/折叠为纯展示，等价读取是 turn_activities；文件恢复是业务操作，必须三入口一致。
 
 ### 工具轮内并发与活动阶段读取
 
@@ -111,6 +111,16 @@
 | 「设置 → 助手 → 联网搜索」 | `workspaces_get` 与 `conversations_capabilities` 返回只读 `web_search`，字段为 `provider`、`revision`、`configured`、`has_key`、`endpoint_configured`。关闭工具总开关时仍可读取已保存的摘要 | `/api/workspace/web-search` 在[机器覆盖清单](../../contracts/automation-coverage.json)中登记为 `human`。仅本机登录会话可管理搜索源、SearXNG 地址和密钥，写入校验 Origin、CSRF 和搜索配置修订 |
 
 设置端点的读取同样只返回脱敏状态。CLI/MCP 只读视图省略密钥、凭据引用和端点地址，聊天活动仅投影脱敏目标摘要。联网执行归属当前助手轮次，公共注册表不提供代替该轮次的搜索、抓取或设置写入操作。验证见[人工 API 与 CLI/MCP 测试](../../internal/app/workspace_web_search_windows_test.go)及[联网工具计划](../development/features/chat-web-tools/plan.md)。
+
+### 本机路径只读访问
+
+工具开启时，聊天的 `read_file`、`list_dir`、`search_files`、`read_pdf` 与 `read_image` 在按需询问和极速免审下可直接读取非敏感宿主机路径。公共 CLI/MCP 的 `workspace_files.*` 与 `artifacts.read` 仍检查原有工作区根和作用域，受控 `workspace.bootstrap` 也保持工作区范围。`workspaces_get`、`conversations_capabilities` 继续提供只读能力和限额，沿用活动入口查看调用结果。本功能不新增公共宿主文件读取端点。见[本机只读访问和路径验证](../assistant/runtime-capabilities.md#本机只读访问和路径验证)。
+
+### 工作区 PDF 与图片读取
+
+`workspaces_get` 和 `conversations_capabilities` 共用工作区状态，在支持的平台上声明只读能力 `media.pdf_read`、`media.image_read`。`limits` 包含 `pdf_bytes`（20 MiB）、`image_bytes`（10 MiB）、`images_per_call`（4）、`media_batch_bytes`（20 MiB）、`media_calls`（2）、`pdf_calls`（1）和 `pdf_memory_bytes`（512 MiB）。支持、授权与就绪字段仍由工作区服务分别裁决，视觉能力取决于当前会话模型。
+
+`read_pdf`、`read_image` 归属已授权的助手轮次，沿用 `turn_activities_list`、`turn_activities_get`、`workspace_operations_get` 与 `messages_list` 读取调用状态和有界目标摘要。公共 CLI/MCP 复用既有只读操作和权限，媒体功能无新写端点，也无独立的公共媒体执行入口。见[媒体工具与结果投影](../assistant/runtime-capabilities.md#工作区媒体工具契约)。
 
 ## 多 Coding Harness 发现、托管接入与协作
 

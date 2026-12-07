@@ -107,6 +107,14 @@ func openChild(parent *os.File, name string, access, share uint32, createDirecto
 }
 
 func canonicalHandleBase(h windows.Handle) (string, error) {
+	name, err := finalHandlePath(h)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Base(name), nil
+}
+
+func finalHandlePath(h windows.Handle) (string, error) {
 	const fileNameNormalized = uint32(0)
 	var stack [windows.MAX_PATH]uint16
 	n, err := windows.GetFinalPathNameByHandle(h, &stack[0], uint32(len(stack)), fileNameNormalized)
@@ -117,7 +125,7 @@ func canonicalHandleBase(h windows.Handle) (string, error) {
 		return "", fail("invalid_path")
 	}
 	if n < uint32(len(stack)) {
-		return filepath.Base(windows.UTF16ToString(stack[:n])), nil
+		return windows.UTF16ToString(stack[:n]), nil
 	}
 	buf := make([]uint16, n+1)
 	written, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), fileNameNormalized)
@@ -127,7 +135,7 @@ func canonicalHandleBase(h windows.Handle) (string, error) {
 		}
 		return "", fail("invalid_path")
 	}
-	return filepath.Base(windows.UTF16ToString(buf[:written])), nil
+	return windows.UTF16ToString(buf[:written]), nil
 }
 
 func checkedHandle(h windows.Handle, name string) (*os.File, error) {

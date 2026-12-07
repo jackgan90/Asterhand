@@ -49,6 +49,12 @@ func Resolve(id string) (Provider, error) {
 		return nil, i18n.ErrArgs("err.llm.provider_missing", map[string]string{"id": id})
 	}
 }
+
+// SupportsImages reports whether a selectable model accepts image inputs.
+func SupportsImages(modelID string) bool {
+	return modelID == "deepseek/deepseek-flash"
+}
+
 func Available() []Descriptor { return []Descriptor{DeepSeek{}.Describe()} }
 func Default() Selection {
 	d := packaging.Dependencies().DefaultTarget()

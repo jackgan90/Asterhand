@@ -29,7 +29,14 @@ type Transport struct {
 	controlSlots chan struct{}
 }
 
+func (t *Transport) ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath string) {
+	t.service.ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath)
+}
+
 type bridgeRequest struct {
+	Kind       string     `json:"kind"`
+	PDFOptions pdfOptions `json:"pdf_options"`
+
 	WebArgs          json.RawMessage   `json:"web_args"`
 	Action           string            `json:"action"`
 	ID               string            `json:"id"`
@@ -223,6 +230,10 @@ func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 			return nil, fail("invalid_call")
 		}
 		return s.readBootstrap(ctx, req.Path)
+	case "media/read":
+		return s.NativeReadMedia(ctx, req)
+	case "media/read_pdf":
+		return s.NativeReadPDF(ctx, req)
 	case "stat":
 		if req.ID == "" {
 			if !req.Bootstrap {

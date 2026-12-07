@@ -88,16 +88,16 @@
 
 ## 持续会话工具执行
 
-以下要求约束本机持续会话的 13 项工作区工具。未设置权限时默认开启，脚本提权默认为按需询问，用户关闭总开关后保留纯文本模式。文件、脚本与联网执行边界见[本机工具能力设计](../assistant/runtime-capabilities.md)。
+以下要求约束本机持续会话的 15 项工具。未设置权限时默认开启，脚本提权默认为按需询问，用户关闭总开关后保留纯文本模式。文件、脚本、联网与媒体读取边界见[本机工具能力设计](../assistant/runtime-capabilities.md)。
 
 | ID | 要求 |
 |---|---|
 | EXEC-TOOLS-01 | 公共层按语义能力、支持/授权/就绪和执行约束表达；adapter 映射原生工具，不能落实的限制明确不可用 |
-| EXEC-TOOLS-02 | 文件读写均限制于真实工作区根，覆盖 Windows 别名/链接和竞态；配置、凭据及运行时 state 不授予模型文件工具，工作区控制桥令牌通过环境注入且不写入 Gateway JSON |
+| EXEC-TOOLS-02 | 工作区内的文件操作校验真实工作区根、Windows 别名、链接和竞态。五项聊天只读工具另按 `HostReadRoot` 访问非敏感本机路径，必须检查受保护目录、最终句柄路径及封存目标。文件写入、记忆和公共工作区操作仅使用工作区授权。节点配置、凭据与运行时 state 维持保护，私有桥令牌通过环境注入 |
 | EXEC-TOOLS-03 | 所有文件修改入口执行前持久保存完整前像并预留预算，具备外部并发保护（含同卷发布后恢复工作区继承 ACL）；第一阶段脚本进程仅能在工作区与受管 `<journal>/sandbox-temp` 内由内核放开 `Modify` 写入，第二阶段 Tier 2 以普通用户 `OrdinaryToken` + 具名 `JobObject` 在声明外部目录或原生 HTTPS 环境下执行，退出后均触发配额重算、reparse point 检测与文件修订冲突保护 |
-| EXEC-TOOLS-04 | 同工作区工具轮次与恢复串行，轮次内按资源声明调度并发与等待（前台 `exec_command` 在等待切片窗持有工作区写排他，超出 `yieldMs` 持久化 `<journal>/es_*.json` 转由 `execManager` 后台托管后释放 `DomainFS` 锁放行只读、控制与多脚本并发，并通过 `exec_active` 写屏障延迟并发受管文件修改直至脚本退出，且待确认提权票据通过 `approval_pending` 写屏障保护引用脚本不被并发修改，`process_control` 使用独立控制域）；取消（`CancelCall`/`CancelTurn`）、轮次结束与崩溃均在锁外并行强制终止并排空 Turn 内全部在途/后台脚本及可取消搜索扫描，不自动重放未知副作用 |
+| EXEC-TOOLS-04 | 同工作区工具轮次与恢复串行，轮次内按资源声明调度并发与等待（前台 `exec_command` 在等待切片窗同时独占 `DefaultRoot` 和 `HostReadRoot` 的文件子树，超出 `yieldMs` 持久化 `<journal>/es_*.json` 转由 `execManager` 后台托管后释放 `DomainFS` 锁放行只读、控制与多脚本并发，并通过 `exec_active` 写屏障延迟并发受管文件修改直至脚本退出，且待确认提权票据通过 `approval_pending` 写屏障保护引用脚本不被并发修改，`process_control` 使用独立控制域）；取消（`CancelCall`/`CancelTurn`）、轮次结束与崩溃均在锁外并行强制终止并排空 Turn 内全部在途/后台脚本及可取消搜索扫描，不自动重放未知副作用 |
 | EXEC-TOOLS-05 | 文件大小、搜索扫描、工具调用、脚本时长/输出流/轮内会话数、`sandbox-temp` 磁盘配额、版本和事件存储有界，达到上限明确强杀该轮全部活动脚本并截断/锁存，不静默丢失活跃证据；`"exec/start"`、`"exec/approval_wait"` 与 `"exec/poll"` 分片通过独立 `waitSlots`（24 槽）阻塞等待（单次切片 `<= 2.5s`），`"exec/kill"` 走 `controlSlots`（12 槽），`"exec/control"`（`status`/`log`/`list`）走 `ioSlots`（12 槽），避免耗尽通道或触发写超时 |
-| EXEC-TOOLS-06 | 统一校验 13 项工具白名单、提示词钩子、原生权限和插件归属。生产配置用 `tools.web.search.enabled=false` 与 `tools.web.fetch.enabled=false` 抑制核心同名构造，两项标准工具名由 `asterhand-workspace` 独占，工具总开关关闭时有效工具集为空。Go 准入绑定工具身份与规范化 Web 参数，掌握出站与搜索凭据。配置端点和密钥只允许人工管理。原生 `exec`、`process` 和 `code_execution` 保持拒绝，受控提权仍按 Go 策略和分片审批或 `turbo` 单次授权执行 |
+| EXEC-TOOLS-06 | 统一校验 15 项工具白名单、提示词钩子、原生权限和插件归属。`tools.web.search.enabled=false` 与 `tools.web.fetch.enabled=false` 抑制核心同名构造，`tools.deny` 屏蔽核心 `pdf`、`view_image`。`asterhand-workspace` 独占 `web_search`、`web_fetch`、`read_pdf` 与 `read_image`，总开关关闭时有效工具集为空。Go 绑定调用身份与规范化 Web 参数，掌握出站与搜索凭据。适配器将真实用户主目录注入 `userHome`。`readCodingToolConfig` 设置 `tools.fs.workspaceOnly=false`，`read_file` 和 `list_dir` 使用绑定单一封存目标的 `readBridge`。`writeCodingToolConfig` 对文件与补丁维持 `workspaceOnly=true`。外部只读目标由 Go 归入 `HostReadRoot`，按 `standard` 与 `turbo` 共用的路径规则裁决。适配器按已选模型派生 `modelHasVision`，写出 PDF Worker 后校验锁定的 Node、Worker 和 clawpdf 入口，经 `ConfigurePDFRuntime` 注入 Go 服务后才启动 Gateway。配置端点和密钥由人工管理。原生 `exec`、`process` 和 `code_execution` 保持拒绝，受控提权仍按 Go 策略和分片审批或 `turbo` 单次授权执行 |
 | EXEC-TOOLS-07 | 提权策略独立保存于受限节点配置的 `ExecutionMode`（`standard`/`turbo`）、`TrustRevision` 与 `TrustRules`：按“系统硬底线 → 用户禁止 → 用户每次询问 → 会话/持久允许 → 模式兜底”五层执行，保守词法解析阻止复合连接符或裸通用解释器取得持久自动放行，修改模式或移除信任项目须在不重启 Gateway 的前提下毫秒热生效并同步清除被撤销/覆盖的会话级缓存 |
 | EXEC-TOOLS-08 | 每次待确认审批票据设置 `5 分钟`最长等待上限、绑定工作目录/外部目录/可执行身份与引用工作区脚本 SHA-256 摘要，启动前复核任何篡改均返回 `approval_tampered`；用户拒绝返回非阻塞 `denied_by_user` 且不锁存 `reconciliation_required` |
 | EXEC-SCHED-01 | 保留同工作区工具轮次串行，在轮次内允许无冲突工具同时执行；公共文件入口使用相同资源规则 |

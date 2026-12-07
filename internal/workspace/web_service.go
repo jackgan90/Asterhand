@@ -132,6 +132,18 @@ func (w *webService) searchSnapshot() (WebSearchConfig, string, error) {
 
 func isWebTool(name string) bool { return name == webSearchTool || name == webFetchTool }
 
+func isNonBlockingReadTool(name string) bool {
+	return isWebTool(name) || name == readPDFTool || name == readImageTool
+}
+
+func isReadOnlyFileTool(name string) bool {
+	return name == "read_file" || name == "list_dir" || name == "search_files"
+}
+
+func isRestartSafeReadTool(name string) bool {
+	return isNonBlockingReadTool(name) || isReadOnlyFileTool(name)
+}
+
 func (s *Service) enterWebCall(ctx context.Context, req bridgeRequest, tool, digest string) (context.Context, *schedEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,29 +177,31 @@ func (s *Service) enterWebCall(ctx context.Context, req bridgeRequest, tool, dig
 		timeout = time.Duration(min(req.TimeoutSec, int(maxWebTimeout/time.Second))) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	e.webExecuted, e.webCancel = true, cancel
+	e.webExecuted, e.cancelFn = true, cancel
 	e.inflight++
 	return ctx, e, nil
 }
 
 // closeTurnAdmissionLocked closes the turn before inspecting the scheduler.
-// Signal every Web request before waiting on any response body.
-func (s *Service) closeTurnAdmissionLocked(turn, reason string, webOnly bool) []string {
+// Signal all selected calls before waiting for their work to exit.
+func (s *Service) closeTurnAdmissionLocked(turn, reason string, readOnly bool) []string {
+	return s.closeAdmissionsLocked(reason, func(e *schedEntry) bool {
+		return e.scope.Turn == turn && (!readOnly || isNonBlockingReadTool(e.tool))
+	})
+}
+
+func (s *Service) closeAdmissionsLocked(reason string, includes func(*schedEntry) bool) []string {
 	s.turnCancelled = true
 	s.sched.mu.Lock()
 	defer s.sched.mu.Unlock()
 	var ids []string
 	for id, e := range s.sched.entries {
-		if e.scope.Turn != turn || e.system {
+		if e.system || !includes(e) {
 			continue
 		}
-		if isWebTool(e.tool) {
-			e.admissionClosed, e.cancelReason = true, reason
-			if e.webCancel != nil {
-				e.webCancel()
-			}
-		} else if webOnly {
-			continue
+		e.admissionClosed, e.cancelReason = true, reason
+		if e.cancelFn != nil {
+			e.cancelFn()
 		}
 		ids = append(ids, id)
 	}
@@ -195,14 +209,14 @@ func (s *Service) closeTurnAdmissionLocked(turn, reason string, webOnly bool) []
 	return ids
 }
 
-func (s *Service) finishStoppedWebCalls(ids []string, reason string) error {
+func (s *Service) finishStoppedNonBlockingCalls(ids []string, reason string) error {
 	var firstErr error
 	for _, id := range ids {
 		s.sched.mu.Lock()
 		e := s.sched.entries[id]
 		var prepared <-chan struct{}
 		if e != nil {
-			prepared = e.webPrepared
+			prepared = e.readPrepared
 		}
 		s.sched.mu.Unlock()
 		_ = s.CancelCall(id, reason)
@@ -216,10 +230,12 @@ func (s *Service) finishStoppedWebCalls(ids []string, reason string) error {
 	return firstErr
 }
 
-func (s *Service) closeWebCall(e *schedEntry) {
+func (s *Service) closeCancellableRead(e *schedEntry) {
 	s.sched.mu.Lock()
-	e.webCancel()
-	e.webCancel = nil
+	if e.cancelFn != nil {
+		e.cancelFn()
+		e.cancelFn = nil
+	}
 	e.inflight--
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
@@ -238,7 +254,7 @@ func (s *Service) callWeb(ctx context.Context, req bridgeRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer s.closeWebCall(entry)
+	defer s.closeCancellableRead(entry)
 
 	w := s.web
 	var cfg WebSearchConfig

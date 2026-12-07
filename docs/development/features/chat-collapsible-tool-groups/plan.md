@@ -51,7 +51,7 @@
 - **契约、配置、安装、测试和用户说明变化**：
   - 仅在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 静态资源白名单新增 `chat-tool-group.mjs`，不改变通信协议、配置文件或安装器契约。
 - **日常操作与自动化覆盖一致性**：
-  - 依据 [日常操作覆盖清单](../../../automation/coverage.md#L91)，聊天工具活动的展开/折叠与摘要聚合属于纯展示行为，等价结构化读取继续由公共 `messages_list` 与 `turn_activities_list/get` 提供；审批动作 `approve_tool` 维持人工例外不变。
+  - 依据 [日常操作覆盖清单](../../../automation/coverage.md#本机持续会话工具能力)，聊天工具活动的展开/折叠与摘要聚合属于纯展示行为，等价结构化读取继续由公共 `messages_list` 与 `turn_activities_list/get` 提供；审批动作 `approve_tool` 维持人工例外不变。
 
 ## 规模与拆分评估
 

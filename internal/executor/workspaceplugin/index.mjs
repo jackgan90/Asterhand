@@ -1,5 +1,7 @@
 import {registerSandboxBackend} from 'openclaw/plugin-sdk/sandbox';
 import {declareAgentWorkspaceAccess, registerAgentWorkspaceAccess} from 'openclaw/plugin-sdk/agent-workspace-runtime';
+import {buildImageResizeSideGrid, getImageMetadata} from 'openclaw/plugin-sdk/media-runtime';
+import {optimizeImageToJpeg, optimizeImageToPng} from 'openclaw/plugin-sdk/web-media';
 import {allowedTools, fileClient} from './files.mjs';
 import {memoryFiles} from './memory.mjs';
 import {createBatchCoordinator} from './batch.mjs';
@@ -34,7 +36,8 @@ export default {
         createFsBridge: () => client.bootstrapBridge,
       }),
     });
-    for (const tool of createWorkspaceTools({api, client, memory, coordinator})) {
+    const mediaSDK = {buildImageResizeSideGrid, getImageMetadata, optimizeImageToJpeg, optimizeImageToPng};
+    for (const tool of createWorkspaceTools({api, client, memory, coordinator, mediaSDK})) {
       api.registerTool(tool);
     }
     api.on('before_prompt_build', () => ({toolsAllow: [...allowedTools]}));

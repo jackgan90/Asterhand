@@ -34,7 +34,7 @@ func testTurnService(t *testing.T, seed ...Mutation) (*Service, Scope) {
 func TestDescriptorRegistryAndValidation(t *testing.T) {
 	want := []string{
 		"read_file", "write_file", "edit_file", "apply_file_patch", "list_dir",
-		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch",
+		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch", "read_pdf", "read_image",
 	}
 	got := AssistantToolNames()
 	if !reflect.DeepEqual(got, want) {
@@ -74,7 +74,7 @@ func TestDescriptorRegistryAndValidation(t *testing.T) {
 	if !reflect.DeepEqual(p1.Claims, p2.Claims) {
 		t.Fatalf("normalized claims differ: %+v vs %+v", p1.Claims, p2.Claims)
 	}
-	for _, invalid := range []string{"../escape.txt", `C:\outside.txt`, "CON.txt", ""} {
+	for _, invalid := range []string{`C:outside.txt`, `\\server\share\outside.txt`, "CON.txt", ""} {
 		if _, err := PrepareTool("read_file", DescriptorInput{WorkspaceRoot: root, Path: invalid}); err == nil {
 			t.Fatalf("accepted invalid read_file path %q", invalid)
 		}
@@ -135,7 +135,12 @@ func TestResourceClaimTruthTable(t *testing.T) {
 
 func makePairInput(root, tool, variant string) DescriptorInput {
 	switch tool {
-	case "read_file":
+	case "read_image":
+		in := makePairInput(root, "read_file", variant)
+		in.Targets = []Target{{Path: "fixtures/image.png"}, {Path: in.Path}}
+		in.Path = ""
+		return in
+	case "read_file", "read_pdf":
 		if variant == "same" {
 			return DescriptorInput{WorkspaceRoot: root, Path: "dir/a.txt"}
 		}
@@ -203,8 +208,8 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 		}
 	}
 	tools := AssistantToolNames()
-	if len(tools) != 13 {
-		t.Fatalf("expected 13 tools in the ordered pair matrix, got %d", len(tools))
+	if len(tools) != 15 {
+		t.Fatalf("expected 15 tools in the ordered pair matrix, got %d", len(tools))
 	}
 	isWriter := func(name string) bool {
 		return name == "write_file" || name == "edit_file" || name == "apply_file_patch"
@@ -214,7 +219,7 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 	// progress_card vs progress_card, and foreground exec_command (FS subtree X + memory_sources X vs FS/memory tools).
 	fsOrMem := func(name string) bool {
 		switch name {
-		case "read_file", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "memory_search", "memory_get", "exec_command":
+		case "read_file", "read_pdf", "read_image", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "memory_search", "memory_get", "exec_command":
 			return true
 		}
 		return false
@@ -245,7 +250,7 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 	// 2. Same scope ("dir/a.txt" / "dir"): writers on dir/a.txt conflict with read_file(dir/a.txt), writers(dir/a.txt), list_dir(dir), search_files(dir).
 	fsScoped := func(name string) bool {
 		switch name {
-		case "read_file", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "exec_command":
+		case "read_file", "read_pdf", "read_image", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "exec_command":
 			return true
 		}
 		return false

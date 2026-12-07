@@ -1,7 +1,7 @@
 # 默认助手启用受限工具
 
-- 状态：accepted。
-- 替代关系：仅替代 [ADR-AST-010](010-local-runtime-capability-boundaries.md) 的默认关闭策略；工作区限制、人工权限管理和原生适配原则保持。
+- 状态：accepted，部分替代。
+- 替代关系：替代 [ADR-AST-010](010-local-runtime-capability-boundaries.md) 的默认关闭策略。助手只读路径范围由 [ADR-AST-017](017-host-readonly-filesystem-access.md) 更新。默认开启、保留明确关闭选择、工作区内写入和记忆、凭据保护与人工权限管理规则继续适用。
 
 ## 决策
 

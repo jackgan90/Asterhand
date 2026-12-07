@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {normalizePDFArgs, normalizeImageArgs} from './media-normalize.mjs';
 import {normalizeWebSearchArgs, normalizeWebFetchArgs} from './web-normalize.mjs';
 
 export const allowedTools = Object.freeze([
@@ -15,6 +16,8 @@ export const allowedTools = Object.freeze([
   'process_control',
   'web_search',
   'web_fetch',
+  'read_pdf',
+  'read_image',
 ]);
 
 export function coded(code, message) {
@@ -46,6 +49,83 @@ export function createTracker() {
         await Promise.allSettled([...pending]);
       }
     },
+  };
+}
+
+const driveAbsolute = /^[a-z]:\//i;
+const reservedReadName = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i;
+
+function normalizeReadPath(raw, workspace, userHome, allowEmpty) {
+  const invalidPath = () => coded('invalid_path', 'Invalid read path');
+  if (typeof raw !== 'string' || !raw.isWellFormed() || Buffer.byteLength(raw) > 1024 || /[\x00-\x1f\x7f]/u.test(raw)) {
+    throw invalidPath();
+  }
+  if (raw === '' || raw === '.') {
+    if (allowEmpty) return '';
+    throw invalidPath();
+  }
+  const slashed = raw.replaceAll('\\', '/');
+  const drive = driveAbsolute.test(slashed);
+  const tail = drive ? slashed.slice(3) : slashed;
+  if (slashed.startsWith('//') || tail.includes(':') ||
+      (path.sep === '\\' && slashed.startsWith('/')) ||
+      tail.split('/').some(part => part !== '.' && part !== '..' &&
+        (reservedReadName.test(part) || /[. ]$|[<>"|?*]/u.test(part)))) {
+    throw invalidPath();
+  }
+  let absolute;
+  if (slashed.startsWith('~')) {
+    if ((slashed !== '~' && !slashed.startsWith('~/')) || typeof userHome !== 'string' || !path.isAbsolute(userHome)) {
+      throw invalidPath();
+    }
+    absolute = path.join(userHome, slashed.slice(2));
+  } else {
+    absolute = path.resolve(workspace, slashed);
+  }
+  const rel = path.relative(workspace, absolute).replaceAll('\\', '/');
+  if (rel === '' && !allowEmpty) throw invalidPath();
+  return rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)
+    ? absolute.replaceAll('\\', '/')
+    : rel;
+}
+
+export function normalizeReadFileArgs(params, sealedPath) {
+  const normalized = {...params, path: sealedPath || '.'};
+  delete normalized.file_path;
+  return normalized;
+}
+
+const deniedWrite = async () => {
+  throw coded('missing_call_identity', 'Unscoped workspace write is disabled');
+};
+
+const toDirectoryEntry = item => ({
+  name: path.basename(item.path),
+  type: item.type,
+  isDirectory: item.type === 'directory',
+  isFile: item.type === 'file',
+  size: item.size,
+  mtimeMs: item.mtimeMs,
+});
+
+function createSealedReadBridge(workspace, request, callId, tracker, sealedPath) {
+  if (!callId || !tracker || typeof sealedPath !== 'string') throw coded('missing_call_identity', 'Missing call identity');
+  const hostPath = path.resolve(workspace, sealedPath);
+  const relativePath = path.isAbsolute(sealedPath) ? '' : sealedPath;
+  // SDK path normalization must not widen or rewrite a single-target call.
+  const params = {id: callId, path: sealedPath};
+  const readFile = () => tracker.track(request('read', params).then(b64 => Buffer.from(b64, 'base64')));
+  return {
+    pathMappings: [{hostRoot: workspace, containerRoot: workspace}],
+    resolvePath: () => ({hostPath, containerPath: hostPath, relativePath}),
+    readFile,
+    readFileWithSource: async () => ({data: await readFile(), canonicalPath: hostPath, workspaceRelativePath: relativePath}),
+    stat: () => tracker.track(request('stat', params)),
+    readDirectory: () => tracker.track(request('list', params).then(items => items.map(toDirectoryEntry))),
+    writeFile: deniedWrite,
+    createFileExclusive: deniedWrite,
+    remove: deniedWrite,
+    mkdirp: deniedWrite,
   };
 }
 
@@ -97,17 +177,7 @@ export function fileClient(config) {
     return {hostPath, containerPath: hostPath, relativePath};
   };
   const location = params => resolvePath(params).relativePath;
-  const deniedWrite = async () => {
-    throw coded('missing_call_identity', 'Unscoped workspace write is disabled');
-  };
-  const toDirectoryEntry = item => ({
-    name: path.basename(item.path),
-    type: item.type,
-    isDirectory: item.type === 'directory',
-    isFile: item.type === 'file',
-    size: item.size,
-    mtimeMs: item.mtimeMs,
-  });
+  const resolveReadPath = (rawPath, {allowEmpty = false} = {}) => normalizeReadPath(rawPath, workspace, config.userHome, allowEmpty);
   const bootstrapBridge = {
     pathMappings: [{hostRoot: workspace, containerRoot: workspace}],
     resolvePath,
@@ -152,26 +222,36 @@ export function fileClient(config) {
       mkdirp: params => tracker.track(request('mkdir', {id: callId, path: location(params)})),
     };
   };
-  return {workspace, request, bootstrapBridge, createBridge, relative: filePath => location({filePath})};
+  const createReadBridge = (callId, tracker, sealedPath) => createSealedReadBridge(workspace, request, callId, tracker, sealedPath);
+  return {workspace, request, bootstrapBridge, createBridge, createReadBridge, resolveReadPath, relative: filePath => location({filePath})};
 }
 
-export function callScope(tool, params, relative) {
+export function callScope(tool, params, relative, resolveReadPath = relative) {
   const raw = params && typeof params === 'object' ? params : {};
   if (tool === 'web_search' || tool === 'web_fetch') {
     (tool === 'web_search' ? normalizeWebSearchArgs : normalizeWebFetchArgs)(raw);
     return {path: '', targets: [], new_bytes: 0, progress: []};
   }
+  if (tool === 'read_pdf') {
+    const mediaArgs = normalizePDFArgs(raw, resolveReadPath);
+    return {path: mediaArgs.path, targets: [], new_bytes: 0, progress: [], mediaArgs};
+  }
+  if (tool === 'read_image') {
+    const mediaArgs = normalizeImageArgs(raw, resolveReadPath);
+    const targets = mediaArgs.paths.map(path => ({path}));
+    return {path: '', targets, new_bytes: 0, progress: [], mediaArgs};
+  }
   if (tool === 'read_file') {
-    const file = relative(raw.path ?? raw.file_path);
+    const file = resolveReadPath(raw.path ?? raw.file_path);
     if (!file) throw coded('invalid_path', 'Missing file path');
     return {path: file, targets: [], new_bytes: 0, progress: []};
   }
   if (tool === 'list_dir') {
-    return {path: relative(raw.path ?? raw.file_path ?? '.'), targets: [], new_bytes: 0, progress: []};
+    return {path: resolveReadPath(raw.path ?? raw.file_path ?? '.', {allowEmpty: true}), targets: [], new_bytes: 0, progress: []};
   }
   if (tool === 'search_files') {
     if (typeof raw.query !== 'string' || !raw.query) throw coded('invalid_request', 'Missing search query');
-    return {path: relative(raw.path ?? '.'), targets: [], new_bytes: 0, progress: []};
+    return {path: resolveReadPath(raw.path ?? '.', {allowEmpty: true}), targets: [], new_bytes: 0, progress: []};
   }
   if (tool === 'memory_get') {
     const file = relative(raw.path);

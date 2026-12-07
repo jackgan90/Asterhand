@@ -13,11 +13,11 @@ function prepareRecordSealItem(client, record, toolName, params) {
   const summary = summarizeToolCall(toolName, params, client.workspace ?? '') || record.summary || '';
   if (summary) record.summary = summary;
   try {
-    const scope = callScope(toolName, params, client.relative);
+    const scope = callScope(toolName, params, client.relative, client.resolveReadPath);
     const normalize = toolName === 'web_search' ? normalizeWebSearchArgs : toolName === 'web_fetch' ? normalizeWebFetchArgs : null;
     const digestInput = normalize
       ? webDigestInput(toolName, normalize(params))
-      : JSON.stringify([toolName, params, scope.path, scope.targets, scope.new_bytes, scope.progress]);
+      : JSON.stringify([toolName, scope.mediaArgs ?? params, scope.path, scope.targets, scope.new_bytes, scope.progress]);
     const execFp = createHash('sha256').update(digestInput).digest('hex');
     record.executionFingerprint = execFp;
     record.sealItem = {
@@ -76,6 +76,10 @@ async function executeGrantedCall(client, record, signal, executeFn) {
   let endState = 'completed';
   let endDetail = '';
   try {
+    const sealedPath = record.sealItem?.path;
+    const readBridge = record.tool === 'read_file' || record.tool === 'list_dir'
+      ? client.createReadBridge?.(record.id, tracker, sealedPath)
+      : undefined;
     const result = await executeFn({
       id: record.id,
       run: record.run,
@@ -83,6 +87,8 @@ async function executeGrantedCall(client, record, signal, executeFn) {
       sessionKey: record.sessionKey,
       tracker,
       bridge,
+      readBridge,
+      sealedPath,
       signal,
     });
     if (signal?.aborted) {

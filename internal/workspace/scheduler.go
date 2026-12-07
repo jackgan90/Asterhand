@@ -45,10 +45,11 @@ type schedEntry struct {
 	inflight         int
 	webRequestDigest string
 	webExecuted      bool
-	webCancel        context.CancelFunc
-	webPrepared      chan struct{}
-	webPreparing     bool
-	webEnding        chan struct{}
+	pdfExecuted      bool
+	cancelFn         context.CancelFunc
+	readPrepared     chan struct{}
+	readPreparing    bool
+	readEnding       chan struct{}
 	cancelReason     string
 	violation        string
 	system           bool
@@ -78,6 +79,8 @@ type scheduler struct {
 	modifyCalls      int
 	indexCalls       int
 	webCalls         int
+	mediaCalls       int
+	pdfCalls         int
 	maxActive        int
 	maxModifying     int
 	maxIndex         int
@@ -218,6 +221,12 @@ func (sc *scheduler) canGrantLocked(e *schedEntry) (bool, string) {
 	if isWebTool(e.tool) && sc.webCalls >= MaxWebCalls {
 		return false, "web_limit"
 	}
+	if e.plan.PDF && sc.pdfCalls >= MaxPDFCalls {
+		return false, "pdf_limit"
+	}
+	if e.plan.Media && sc.mediaCalls >= MaxMediaCalls {
+		return false, "media_limit"
+	}
 	if e.plan.Indexing && sc.indexCalls >= sc.maxIndex {
 		return false, "index_limit"
 	}
@@ -253,7 +262,15 @@ func (sc *scheduler) grantLocked(e *schedEntry) {
 	sc.activeCalls++
 	if isWebTool(e.tool) {
 		sc.webCalls++
-		e.webPrepared = make(chan struct{})
+	}
+	if isRestartSafeReadTool(e.tool) {
+		e.readPrepared = make(chan struct{})
+	}
+	if e.plan.Media {
+		sc.mediaCalls++
+	}
+	if e.plan.PDF {
+		sc.pdfCalls++
 	}
 	if e.plan.Modifying {
 		sc.modifyCalls++
@@ -269,6 +286,12 @@ func (sc *scheduler) releaseEntryLocked(e *schedEntry) {
 		sc.activeCalls--
 		if isWebTool(e.tool) {
 			sc.webCalls--
+		}
+		if e.plan.Media {
+			sc.mediaCalls--
+		}
+		if e.plan.PDF {
+			sc.pdfCalls--
 		}
 		if e.plan.Modifying {
 			sc.modifyCalls--

@@ -99,15 +99,16 @@ func (s *Service) ReadContext(ctx context.Context, name, expected string, offset
 // NativeRead validates the exact call identity and granted claims, using only
 // the owning call's pinned handle (when modifying) or an independent shared-read handle.
 func (s *Service) NativeRead(id, name string) ([]byte, error) {
-	rel, err := relative(name, false)
+	c, e, access, err := s.enterReadCall(id, name, EffectRead, false)
 	if err != nil {
 		return nil, err
 	}
-	c, e, err := s.enterCallIO(id, DefaultRoot, rel, EffectRead, false)
-	if err != nil {
-		return nil, err
+	defer s.leaveCallIO(e, EffectRead, access.Root, access.Key)
+	if access.Root == HostReadRoot {
+		s.fireIOHook(c.op.ID, c.op.Tool, EffectRead, access.Abs)
+		return s.readHostFile(access)
 	}
-	defer s.leaveCallIO(e, EffectRead, DefaultRoot, rel)
+	rel := access.Rel
 
 	c.mu.Lock()
 	own := c.held[pathKey(rel)]
@@ -164,16 +165,17 @@ func (s *Service) Stat(name string) (*Entry, error) {
 }
 
 func (s *Service) StatWithCall(id, name string) (*Entry, error) {
-	rel, err := relative(name, true)
-	if err != nil {
-		return nil, err
-	}
 	if id != "" {
-		c, e, err := s.enterCallIO(id, DefaultRoot, rel, EffectStat, false)
+		c, e, access, err := s.enterReadCall(id, name, EffectStat, true)
 		if err != nil {
 			return nil, err
 		}
-		defer s.leaveCallIO(e, EffectStat, DefaultRoot, rel)
+		defer s.leaveCallIO(e, EffectStat, access.Root, access.Key)
+		if access.Root == HostReadRoot {
+			s.fireIOHook(c.op.ID, c.op.Tool, EffectStat, access.Abs)
+			return s.statHostRead(access)
+		}
+		rel := access.Rel
 		c.mu.Lock()
 		if own := c.held[pathKey(rel)]; own != nil {
 			if own.file == nil || own.removed {
@@ -255,17 +257,16 @@ func (s *Service) ReadDirectoryWithCall(id, name string) ([]Entry, error) {
 	if id == "" {
 		return s.ReadDirectoryContext(context.Background(), name)
 	}
-	rel, err := relative(name, true)
+	c, e, access, err := s.enterReadCall(id, name, EffectList, true)
 	if err != nil {
 		return nil, err
 	}
-	c, e, err := s.enterCallIO(id, DefaultRoot, rel, EffectList, false)
-	if err != nil {
-		return nil, err
+	defer s.leaveCallIO(e, EffectList, access.Root, access.Key)
+	s.fireIOHook(c.op.ID, c.op.Tool, EffectList, access.path())
+	if access.Root == HostReadRoot {
+		return s.directoryEntriesHost(access)
 	}
-	defer s.leaveCallIO(e, EffectList, DefaultRoot, rel)
-	s.fireIOHook(c.op.ID, c.op.Tool, EffectList, rel)
-	return s.directoryEntries(rel, MaxWorkspaceFiles+1)
+	return s.directoryEntries(access.Rel, MaxWorkspaceFiles+1)
 }
 
 func (s *Service) directoryEntries(name string, limit int) ([]Entry, error) {
@@ -341,20 +342,16 @@ func (s *Service) SearchWithCallContext(ctx context.Context, id, base, query, cu
 	if id == "" {
 		return s.SearchContext(ctx, base, query, cursor, content, recursive)
 	}
-	rel, err := relative(base, true)
-	if err != nil {
-		return Page{}, err
-	}
 	if len(query) > 1024 {
 		return Page{}, fail("query_limit")
 	}
-	c, e, err := s.enterCallIO(id, DefaultRoot, rel, EffectSearch, false)
+	c, e, access, err := s.enterReadCall(id, base, EffectSearch, true)
 	if err != nil {
 		return Page{}, err
 	}
-	defer s.leaveCallIO(e, EffectSearch, DefaultRoot, rel)
-	s.fireIOHook(c.op.ID, c.op.Tool, EffectSearch, rel)
-	return s.searchInternal(rel, query, cursor, content, recursive, func() error {
+	defer s.leaveCallIO(e, EffectSearch, access.Root, access.Key)
+	s.fireIOHook(c.op.ID, c.op.Tool, EffectSearch, access.path())
+	checkCancelled := func() error {
 		if ctx != nil && ctx.Err() != nil {
 			return fail("cancelled")
 		}
@@ -362,7 +359,11 @@ func (s *Service) SearchWithCallContext(ctx context.Context, id, base, query, cu
 			return fail("cancelled")
 		}
 		return nil
-	})
+	}
+	if access.Root == HostReadRoot {
+		return s.searchHost(access, query, cursor, content, recursive, checkCancelled)
+	}
+	return s.searchInternal(access.Rel, query, cursor, content, recursive, checkCancelled)
 }
 
 func matchFileContent(root string, item *Entry, needle string, checkCancelled func() error) (bool, int64, error) {

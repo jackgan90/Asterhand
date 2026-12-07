@@ -16,7 +16,9 @@
       "exec_command",
       "process_control",
       "web_search",
-      "web_fetch"
+      "web_fetch",
+      "read_pdf",
+      "read_image"
     ]
   },
   "configSchema": {
@@ -25,7 +27,9 @@
       "workspace": {"type": "string"},
       "endpoint": {"type": "string"},
       "token": {"type": "string"},
-      "policy": {"type": "string"}
+      "policy": {"type": "string"},
+      "modelHasVision": {"type": "boolean"},
+      "userHome": {"type": "string"}
     },
     "required": ["workspace", "endpoint", "token", "policy"],
     "additionalProperties": false

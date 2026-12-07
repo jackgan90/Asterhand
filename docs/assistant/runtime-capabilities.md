@@ -1,6 +1,6 @@
 # 本机工具能力与运行时适配
 
-Windows 默认助手由 Go 受限文件服务、脚本沙箱和联网经纪层共同提供能力，经正式 OpenClaw 桥接入。未设置工具权限时默认开启，保留用户已保存的明确开启或关闭选择。适用 R03、R04、R23、R26、R27 与 AST-TOOLS、EXEC-TOOLS。实现取舍与验证见[助手 ADR 索引](adr/README.md)。
+Windows 默认助手由 Go 受限文件服务、脚本沙箱、联网经纪和媒体桥共同提供能力，经正式 OpenClaw 桥接入。未设置工具权限时默认开启，保留用户已保存的明确开启或关闭选择。适用 R03、R04、R23、R26、R27 与 AST-TOOLS、EXEC-TOOLS。实现取舍与验证见[助手 ADR 索引](adr/README.md)。
 
 ## 公共边界
 
@@ -13,6 +13,7 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 | 区域 | 所有者与规则 |
 |---|---|
 | 工作区 Workspace | 节点为本机默认助手分配稳定 ID，映射到现有持久 workspace；多会话共享文件和助手记忆；第一阶段脚本进程亦以此目录作为默认工作与写入根 |
+| 普通本机文件和目录 | 节点用户及其他本机应用管理。五项只读工具按 `HostReadRoot` 和文件句柄验证规则访问，系统文件权限继续生效 |
 | Runtime state | harness 的会话、索引及内部存储；模型文件工具不可读写，不同 harness 独立 |
 | 管理与凭据 | agentd 的策略、配置、桥接程序、认证材料；工作区控制桥令牌通过 `${ASTERHAND_WORKSPACE_TOKEN}` 注入进程环境而不再明文写入 `openclaw.json`，脚本子进程仅继承 OS 与开发工具链显式白名单变量（拒绝未列入的宿主机变量、`ASTERHAND_*`/`OPENCLAW_*`/`DEEPSEEK_*`、带秘密后缀/关键词及含 `user:pass@` 的代理 URL）并启用工作区外规范化路径拦截（不持 `dwShareMode = 0` 文件锁以免自锁控制面与 CLI 停止链路） |
 | 版本记录与活动元数据 | 节点受管目录，独立于可写 workspace；模型不能修改或清理 |
@@ -20,13 +21,13 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 
 沿用现有 conversations/runtime-<generation>/workspace 的物理目录，增加逻辑工作区身份；不迁移到用户 home、不将整个节点数据目录授权给模型、不把一次升级视为新工作区。凭据、安装或策略变化不改旧会话绑定。更换 harness 时创建新的运行时绑定与默认工作区，旧会话继续归原 adapter，历史迁移另定。
 
-允许 workspace 内的原生人格、偏好、记忆和纯文本文件修改，并纳入版本记录。它们只影响模型上下文，不得改变执行策略、安装/加载代码、注册命令或读取管理目录。首批不自动发现或执行 skill；普通工作区文本可通过 read 读取。可信启动流程从固定运行时包复制缺失的七个原生模板并登记版本，不覆盖已有定制；模型不能读取安装目录。
+允许 workspace 内的原生人格、偏好、记忆和纯文本文件修改，并纳入版本记录。它们只影响模型上下文，不得改变执行策略、安装/加载代码、注册命令或读取管理目录。首批不自动发现或执行 skill。可信启动流程从固定运行时包复制缺失的七个原生模板并登记版本，不覆盖已有定制。启动读取按工作区授权执行，运行时配置及私有状态按受保护目录的规则处理。
 
 ## 能力描述与授权
 
 公共描述包含工作区 ID、语义能力 ID 列表、supported、authorized、ready、unavailable_reason、policy_revision、execution_mode（`standard` | `turbo`）、trust_revision、trust_rule_count、allowed_items（用户可读已始终允许列表）、busy、enforcement 和带单位的限制。当前 enforcement 为 `restricted_service`（含文件受限服务与内核写沙箱；当底层 `SandboxBackend.Supported()` 为真时额外宣告 `scripts.execute` 与 `scripts.escalate`，并导出 `exec_timeout_seconds`、`exec_output_bytes`、`exec_sessions_per_turn`、`sandbox_temp_bytes` 上限）；取消与恢复遵循下文规则。ready 是本机工作区服务可以接收工具调用，不预先发模型测试；模型就绪仍查询既有会话能力，有效工具策略由每次原生模型输入核对。
 
-当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力，基础聊天仍可用。
+当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`、`media.pdf_read` 和 `media.image_read`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力。工作区工具启动所需的 PDF 运行时文件缺失时返回 `pdf_runtime_unavailable`，无工具聊天无需加载工作区插件。
 
 策略由受信任节点设置保存。新安装、缺失工具设置的旧配置，以及此前自动保存但没有权限修订的默认关闭配置，都按默认开启处理；已有非空权限修订的明确开启/关闭保持原值。默认策略带稳定修订，人工更改产生新修订；普通设置保存和重启不得覆盖明确选择。开关修订 `Revision` 变更需停闭并随下一代 Gateway 生效；而确认模式 `ExecutionMode` 与持久化 `TrustRules` 绑定独立的 `TrustRevision`，由 Go 服务即时热更新且保留原有已存信任状态。相关决策见[默认工具权限决策](adr/011-default-assistant-tools.md)、[ADR-AST-012](adr/012-workspace-script-execution-boundary.md)与[ADR-AST-013](adr/013-controlled-escalated-script-execution.md)。CLI/MCP 只能读取能力状态及允许列表，不能更改内置助手权限或批准待确认提权。普通恢复是已有授权范围的业务操作，不是权限变更。
 
@@ -35,20 +36,20 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 ## 首个 OpenClaw 映射
 
 - 持久 Gateway 与 chat.send 路径保持，agents.defaults.workspace 显式指定受管工作区。
-- 工具开启时由 `asterhand-workspace` 注册 13 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`。文件、记忆和进度复用公开 SDK，脚本与联网经受认证的私有控制桥交给 Go。桥令牌通过环境注入，不写入 `openclaw.json`。
-- 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造。工具名保留在插件白名单中，`tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`。工作区路径限制与 `tools.updatePlan: false` 继续生效。总开关关闭时有效工具集为空。
+- 工具开启时由 `asterhand-workspace` 注册 15 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`，媒体为 `read_pdf`、`read_image`。文件、记忆和进度复用公开 SDK。脚本、联网和媒体读取通过认证的私有桥交给 Go，图片编码复用公开 SDK。桥令牌通过环境注入，不写入 `openclaw.json`。
+- 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造。工具名保留在插件白名单中，`tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`、`pdf` 与 `view_image`。`tools.updatePlan: false` 继续生效。文件访问按 Go 封存的根和路径执行。总开关关闭时有效工具集为空。
 - 两个联网工具为只读调用，声明 `DomainWeb`、`outbound`、`exact`、`S`。其子限额 `MaxWebCalls=4` 计入全局 `MaxActiveCalls=8`，不占用修改或记忆索引名额。桥动作 `web/search` 与 `web/fetch` 使用 `waitSlots`，取消和 `end` 使用独立控制槽。
-- 文件工具采用不绑定特定根目录前缀的通用名称，默认相对路径作用于受管工作区根，服务端资源键按 `(rootID, relPath)` 建模，为后续扩展额外授权目录保留统一工具面。
+- 文件和媒体工具共用路径参数。五项只读工具按 `DefaultRoot` 或 `HostReadRoot` 声明资源，普通相对路径从受管工作区起算。写入与记忆只使用 `DefaultRoot`，当前支持范围见[本机只读访问和路径验证](#本机只读访问和路径验证)。
 - 不直接启用 coding/full 全集或 group:plugins，不自动接入用户 MCP/个人配置。原生工具最终 schema 与插件归属由离线预检测试与每次 `llm_input` 钩子双重核对。
 - 原生文件实现通过每调用词法绑定的独立 `SandboxFsBridge` 配合服务端资源调度器处理并发、版本记录、原子预算和禁止的路径形式（每调用 `AbortSignal` 仅绑定只读/等待调用，不附加至 `'register'`/`'seal'`/`'cancel'`/`'end'`）；`files_windows.go` 在 `.new` 同卷发布后恢复父目录继承 ACL（失败时标记该操作待核对）；`search_files` 与 `memory_search` 传播每次调用 `AbortSignal`，配合服务端基于 `context.Context` 与 `schedEntry` 取消标志的协作中止检查。
-- 前台 `exec_command` 在等待切片窗（`<= min(timeoutMs, yieldMs)`）内声明 `DomainFS("", subtree, X)` + `DomainMemorySources("sources", exact, X)`（`Modifying: true`），与同批文件/记忆工具严格串行；一旦超出 `yieldMs` 转入后台先持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager` 托管，当前前台调用正常 `End()` 释放 `DomainFS` 锁，使同轮后续 `read_file`/`list_dir`/`search_files`/`process_control` 及多达 8 个并发脚本会话正常放行，同时 `scheduler` 通过 `exec_active` 屏障有序延迟后台脚本运行期内的受管文件修改（`write_file`/`edit_file`/`apply_file_patch`）直至脚本退出唤醒；`process_control` 仅声明 `DomainExec("control", exact, S)`（`Modifying: false`）。
+- 前台 `exec_command` 在等待切片窗（`<= min(timeoutMs, yieldMs)`）内在 `DefaultRoot` 和 `HostReadRoot` 各声明一次 `DomainFS("", subtree, X)`，并声明 `DomainMemorySources("sources", exact, X)`（`Modifying: true`），同轮的工作区文件、记忆来源与外部只读调用按资源冲突等待；一旦超出 `yieldMs` 转入后台先持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager` 托管，当前前台调用正常 `End()` 释放两个根的 `DomainFS` 锁，使同轮后续 `read_file`、`list_dir`、`search_files`、`read_pdf`、`read_image`、`process_control` 及多达 8 个并发脚本会话正常放行，同时 `scheduler` 通过 `exec_active` 屏障有序延迟后台脚本运行期内的受管文件修改（`write_file`/`edit_file`/`apply_file_patch`）直至脚本退出唤醒；`process_control` 仅声明 `DomainExec("control", exact, S)`（`Modifying: false`）。
 - 提示词插件注入当前有效工具的补充规则，并在 `llm_input` 核对集合和策略修订。人格补充失败时保留聊天，权限配置失败时关闭工具。
 - 只启用已审核的 `memory-core` 作为记忆槽位与提示词段落来源，关键词检索；文件枚举严格限制在 `MEMORY.md`、`USER.md` 与 `memory/`，不扫描整个工作区、会话或 home。显式关闭 dreaming、cron、heartbeat、后台学习和 compaction memory flush。
 - 显式 `memory_search` 持有 `memory_sources S` 与 `memory_index X`，等待前序记忆写入收尾后在受监督调用身份与排空计数保护下同步刷新本地索引（`manager.sync({force: true})`）再执行查询，禁用脱离工具上下文的后台监听唤醒；普通非记忆工作区文件读写可与其并行。
 - `progress_card` 持有当前轮次进度资源 `X`，只表达模型声明的进度，与文件及记忆工具并行，不替代工具结果或成功证据。
 - 配置键与 SDK 导出以锁定版本为准。升级时用生产配置离线预检查验工具名、别名与插件归属。
 
-Hermes 的 read_file/write_file/patch/search_files 可映射相同语义，但只写路径保护不足以满足首批读写双向限制。DeepSeek Harness 的 fs、sandbox、session、interaction 等接口可分别适配；自定义 harness 同样必须证明执行约束。第一批只用异名 fixture 验证边界，不宣称支持其他产品。
+Hermes 的 read_file/write_file/patch/search_files 可映射相同语义，并须分别验证工作区写入和记忆限制，以及本机只读的敏感路径、最终身份与调度检查。DeepSeek Harness 的 fs、sandbox、session、interaction 等接口可分别适配；自定义 harness 同样必须证明执行约束。第一批只用异名 fixture 验证边界，不宣称支持其他产品。
 
 ## 联网工具契约
 
@@ -99,9 +100,72 @@ Go 在 gzip 或 deflate 解压后限制响应体为 1 MiB。超限搜索响应�
 
 支持的平台声明 `web.search`、`web.fetch` 和 `limits.web_calls=4`。`workspaces_get`、`conversations_capabilities` 与专用人工端点均返回脱敏配置状态 `provider`、`revision`、`configured`、`has_key`、`endpoint_configured`。前两项将状态作为 `web_search` 子对象投影，工具总开关关闭后仍可读。内置搜索始终为已配置，商业源依赖活动密钥引用，SearXNG 依赖已保存地址。状态只表示已保存配置，在线可用性由真实请求确定。公开输出省略密钥、凭据引用及实例地址。
 
+## 本机只读访问和路径验证
+
+Asterhand 本机持续聊天服务单机个人用户。新增只读或信息获取工具的外部路径范围有疑问时，参考 Claude Code、Codex CLI、OpenClaw、Hermes Agent 的使用场景，优先允许直接访问非敏感本机数据，并针对明确风险约束目标。该原则同时用于实现和审校。见[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)。
+
+Windows 上，工具总开关开启时，`read_file`、`list_dir`、`search_files`、`read_pdf` 和 `read_image` 在按需询问（`standard`）与极速免审（`turbo`）下均可直接读取盘符绝对路径、`~/` 与相对工作区的 `../`。Go 从本机用户主目录展开 `~/`。用户可在原位置查看普通文件和目录，无需复制文件或审批。两种模式裁决的是 `exec_command` 对工作区外目录和系统能力的访问。`write_file`、`edit_file`、`apply_file_patch`、`memory_get`、`memory_search` 只访问工作区。公共 CLI/MCP 的 `workspace_files.*`、`artifacts.read` 及受控启动读取 `workspace.bootstrap` 使用原有工作区范围。
+
+### 目标封存与 Windows 句柄复核
+
+1. Go 拒绝无效 UTF-8、超过 1024 字节的路径、控制字符、字面 UNC（`\\server\share` 或 `//server/share`）、Windows 设备路径、URL、盘符相对路径、保留设备名和 NTFS ADS。词法落在工作区内部的目标，包括指向该目录树的绝对路径，使用 `DefaultRoot` 和相对路径键。它们继续用工作区的父目录与文件句柄规则，并与工作区写入按路径互斥。
+2. 词法在工作区外的路径使用 `HostReadRoot`。Go 检查输入路径和解析后的路径，外部链接若指回工作区，返回 `unsafe_link`。`DefaultProtectedDirs` 覆盖 Asterhand 节点主目录（其中独立授权的工作区按 `DefaultRoot` 处理）、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.npmrc`、`~/.pypirc`、`~/.netrc`、`~/.git-credentials`、`~/.vault-token`、`~/.config/gh`、`~/.config/gcloud`、系统 Keychains/keyrings，以及适用的 GitHub CLI 和 gcloud 应用数据目录。读取受保护目标返回 `sensitive_path_denied`。具体清单由 [Go 路径保护](../../internal/platform/sandbox/pathguard.go)维护。
+3. Windows 以只读访问打开外部目标并允许读、写、删除共享，打开后调用 `GetFinalPathNameByHandle` 取得最终路径。禁止 UNC、非本地盘符形式及受保护目录，返回 `sensitive_path_denied`。最终路径落回工作区、偏离封存路径键或超出搜索子树时返回 `unsafe_link`。通过复核后从同一文件或目录句柄读取。外部普通 NTFS 硬链接（`NumberOfLinks > 1`）和 OneDrive 云目录可用。
+4. 外部路径用规范化的绝对路径键参与调度，并按 Windows 大小写规则折叠。Go 按 `(Root, Key)` 封存已声明目标；单文件与媒体使用精确共享声明，列表使用直接子项共享声明，搜索使用子树共享声明。外部只读可与工作区写入并行。前台 `exec_command` 在两个根均持有子树独占声明，转后台后的释放与工作区写屏障沿用脚本调度规则。
+
+### 外部目录列表与搜索
+
+`list_dir` 对目录项稳定排序，在目录超过 10,000 项时返回 `directory_limit`。列表和搜索用只读属性权限核验子项句柄，跳过受保护、无法打开元数据和名称替代型链接/junction 子项。独占打开的文件仍可列出可读的元数据，内容搜索只读取能以文件读取权限打开的目标。外部结果返回斜杠规范化的绝对路径。`search_files` 采用 5 秒、10,000 项、64 MiB 内容读取及每页 100 项和 64 KiB 的限制。仅批量内容搜索按 `FILE_ATTRIBUTE_OFFLINE` 或 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` 跳过未落盘云占位文件，显式读取可由系统按需下载。结果截断时，游标推进到处理过或明确跳过的最后一项；本页没有进展时返回 `timeout`。
+
+## 工作区媒体工具契约
+
+### 路径、并发与读入限额
+
+`read_pdf` 和 `read_image` 使用[本机只读路径规则](#本机只读访问和路径验证)，支持工作区与符合规则的外部文件。文件类型以头部签名识别。`read_file` 委托 OpenClaw SDK `read`，使用 2 MiB 文件桥，保留文本读取及 SDK 单张小图兼容行为。较大的媒体文件、PDF 解析或多图读取使用专用工具。
+
+`read_pdf` 声明一个路径，`read_image` 按去重后的每个路径分别声明 `DomainFS / exact / S` 资源。目标的根和路径键记录在 `ReadTargets`，共用调度器处理资源冲突，无需写目标的前像捕获或 UTF-8 校验。两个媒体调用计入全局 `MaxActiveCalls = 8`。媒体子限额满时，新调用以 `media_limit` 等待。PDF 另受单槽限制，满时以 `pdf_limit` 等待。两个桥动作都使用 `ioSlots`，批次封存、取消和 `end` 保留控制槽。
+
+| `Status().Limits` 字段 | 上限 |
+|---|---|
+| `pdf_bytes` | 20 MiB，每个 PDF |
+| `image_bytes` | 10 MiB，每张图片 |
+| `images_per_call` | 4 张去重后的图片 |
+| `media_batch_bytes` | 20 MiB，每次媒体调用累计读取 |
+| `media_calls` | 2 个并发媒体调用（`MaxMediaCalls`） |
+| `pdf_calls` | 1 个并发 PDF 调用（`MaxPDFCalls`），同时占用一个媒体槽 |
+| `pdf_memory_bytes` | 512 MiB，每个 Windows PDF 进程的提交内存 |
+
+`media/read` 仅服务 `read_image`，`media/read_pdf` 仅服务 `read_pdf`。Go 在 `PhaseRunning` 验证会话、轮次、策略、取消状态、调用身份及封存路径。缺失文件返回 `not_found`，非普通文件返回 `not_file`。`Stat` 确认单文件大小后，Go 在调用锁内按文件大小原子预留批量预算并登记路径，重复读取返回 `duplicate_read`，累计超限返回 `batch_limit`。读取分配受预留大小约束，探测到增长超出预留返回 `file_too_large`。读取、取消检查或魔数准入失败会回收本次预留和路径记录。
+
+PDF 须在前 1024 字节内包含 `%PDF-`。图片只接受 PNG、JPEG、GIF、WebP、BMP 五种头部签名。SVG、HTML、ICO 和 TIFF 等其他类型返回 `unsupported_media_type`。PDF 原始字节由 Go 直接送入 Worker，避免原件经过 Gateway 的 JSON 桥往返。
+
+### PDF 参数与隔离解析
+
+`read_pdf` 支持 `path`（别名 `file_path`）、`pages`（例如 `1,3,7-10`）、`maxPages`（别名 `max_pages`，1–20，默认 10）、`mode`（`auto`、`text`、`images`，默认 `auto`）及 `maxChars`（别名 `max_chars`，500–40000，默认 24000）。页码从 1 起算，最多 50 个逗号分隔段，页号上限 100000，惰性展开到去重页数上限。省略 `pages` 时从第一页开始按 `maxPages` 选择。文本按页标记，超预算或所选页超出文档范围时标记 `truncated`。元信息字段去除控制字符并限长。
+
+- `text` 只提取文本。`auto` 逐页提取文本，去空白后少于 60 字符的页列为疑似扫描页或图示页。视觉模型最多收到其中前四页的渲染，未渲染的页号保留在结果中。`images` 在视觉模型下最多渲染选定的前四页。
+- 纯文本模型的 `auto` 在遇到疑似扫描页时保留已提取文本、未渲染页号和 `model_no_vision`。纯文本模型的 `images` 跳过文本提取与渲染，返回页数、元信息和 `model_no_vision`。
+- PDF 密码由用户在本地解密时处理。工具参数无密码字段，解析器需要密码时返回 `pdf_password_required`。
+
+Go 每次调用只准入一次 PDF 解析，从准入起使用 25 秒上下文。Worker 复用锁定运行时中的 `clawpdf` 公开入口，通过 Windows `SpawnAttachedJob` 挂起启动并绑定独立 Job Object 后再恢复。Job 启用关闭时终止、512 MiB 进程内存上限和 1 个活动进程上限。Node 参数 `--max-old-space-size=256` 另限制 V8 堆。Worker 使用系统临时目录作为工作目录，只继承三条标准管道及 `SystemRoot`、`TEMP`、`TMP`、`ASTERHAND_CLAWPDF_URL` 这组显式环境变量。Job Object 约束资源与进程生命周期，文件授权在 Go 桥中核对。
+
+stdin 帧为四字节大端 JSON 选项长度、UTF-8 选项和原始 PDF。Worker 输出单个 UTF-8 JSON，整包小于 12 MiB。Go 对 stdout 的硬上限为 16 MiB，对 stderr 保留至多 16 KiB 诊断并排空余量。取消、超时和启动或 I/O 错误触发 `TerminateJobObject`。只要创建过程返回非零进程句柄，Go 就执行 `WaitForSingleObject(process, INFINITE)`，确认 `WAIT_OBJECT_0` 后才关闭进程句柄和释放在途计数。退出确认失败时保留占用并重试确认。运行时缺失、可识别的内存超限与其他解析错误分别返回 `pdf_runtime_unavailable`、`pdf_memory_limit` 与 `pdf_parse_failed`。PDFium 的 `malloc failed` 诊断也映射为 `pdf_memory_limit`。
+
+Worker 按向上取整后的宽高限制渲染，首档最长边 1600 像素、160 万像素，放不下时降到最长边 1024 像素、70 万像素。单页 PNG 最多 2.5 MiB，累计 PNG 最多 8.5 MiB，输出同时校验实际 base64 长度并为文本及封装预留 64 KiB。预算不足的页可省略并标记 `truncated`。插件对超过 750 KiB 或剩余输出预算的 PNG 尝试 JPEG 压缩。插件从 `read_pdf` 入口起使用同一 25 秒截止时间覆盖私有桥请求与后续 JPEG 压缩。请求按剩余时间设置等待上限，传输层超时返回 `timeout`。返回的结构化结果含规范化的 `mode`。
+
+### 图片参数、视觉降级与编码配额
+
+`read_image` 可组合 `path`（别名 `file_path`）和 `paths`，接收 1–4 张图片，允许混合工作区与外部路径。插件按归一化路径去重并保留输入顺序，Go 封存按 `(Root, Key)` 检查规范身份，仍重复时返回 `duplicate_target`。`detail` 为 `low`、`auto` 或 `high`，默认 `auto`，对应目标最长边 1024、1600 或 2048 像素以及单图预算 300 KiB、750 KiB 或约 1.2 MiB。`maxSide`（别名 `max_side`）可将目标最长边显式设为 256–2048 像素。
+
+一次调用共用 20 秒截止时间，覆盖 Go 读取、头部探测和图像压缩。`getImageMetadata` 校验正宽高及 2500 万像素上限，失败返回 `invalid_image` 或 `image_too_large`。`modelHasVision` 由节点已选模型派生，当前只有 `deepseek/deepseek-flash` 开启。纯文本模型获得图片路径、MIME 类型、宽高、字节数以及 `model_no_vision`，跳过编码。
+
+视觉模型收到重编码后的原生图像块。PNG、BMP、GIF 优先走 `optimizeImageToPng`，其 resize 网格上限为 `maxSide`。JPEG、WebP 与 PNG 回退走 `optimizeImageToJpeg`，由 `imageCompression.models[].maxSidePx` 传入同一上限。插件重新探测输出宽高并核对单图与剩余字节预算。所有附图的原始字节合计最多 3 MiB，无法纳入尺寸或字节预算的图像省略并标记 `truncated`。有效文件头后面的像素数据仍可能损坏，若所有适用编码路径均因解码失败而无法生成图像，调用返回 `invalid_image`。编码服务不可用时直接返回 `service_unavailable`。媒体工具的首块结构化 UTF-8 JSON 最多 48 KiB，`details` 只保存结构化结果，base64 只存于 `content` 的图像块。
+
+图像编码模块以 `inFlightImageEncodes` 独立限制最多 4 个在途 SDK 编码，满额直接返回 `media_encoder_busy`。工具取消或达到截止时间可以立即停止等待，SDK Promise 实际结算前仍占编码槽。Go 请求纳入轮次排空，SDK 编码由该模块单独计数。此约束同时适用 `read_image` 和 PDF 页的 JPEG 回退。
+
 ## 文件边界、预算与版本
 
-路径验证覆盖绝对/相对路径规范化、祖先与最终文件、junction/symlink、硬链接、UNC/device namespace、NTFS ADS、大小写和尾随点/空格。先检查再普通打开存在竞态，必须使用根目录句柄或经过验证的原生安全 I/O，并测试检查后替换链接。首批不允许 workspace 根本身或父链指向未授权对象；操作前校验真实身份。
+工作区路径校验覆盖祖先与最终文件、junction/symlink、硬链接、UNC、设备命名空间、NTFS ADS、大小写和尾随点或空格。工作区内使用固定根和祖先句柄验证真实身份，并覆盖检查后替换链接的竞态。外部只读采用[本机只读访问和路径验证](#本机只读访问和路径验证)定义的独立根及句柄复核。
 
 首批初始预算（实现时集中定义带单位的领域限制；变更须同步验证）：
 
@@ -125,7 +189,7 @@ workspace 租约只协调节点内入口；外部程序仍可同时改动普通�
 
 G3 必须在真实 Windows 上证明所选原生实现能在该保护下正常写入，外部竞争得到明确冲突/拒绝；用共享模式把原生工具自身一并挡住不算通过。锁获取受操作预算限制，取消/失败按实际收尾释放资源。无法配合的写入能力保持不可用，按计划重新评估范围，不自行重写原生工具。
 
-Windows 服务对修改调用从读取前像到发布结果持续持有目标及父目录排他句柄（`share = 0`），阻止原地写入、替换和父目录改名；对纯读调用采用独立句柄、`FILE_SHARE_READ`（仍拒绝外部写入与删除）及 `ReadAt` 定位读取，允许同文件内部纯读并发且禁止跨调用借用句柄。修改写入私有新文件，将旧文件移入受管暂存目录，再以不可覆盖的句柄重命名发布；提交前检查目标是否仍为空。Windows 允许外部进程为已打开文件新建硬链接，新文件发布保证该别名仍指向未修改的旧内容。原目标已存在硬链接或 reparse point 时拒绝读取和修改。服务支持受管目录中的长路径及 Unicode，拒绝调用方传入 device namespace。该实现只约束文件 I/O，不提供脚本执行隔离。
+Windows 工作区服务对修改调用从读取前像到发布结果持续持有目标及父目录排他句柄（`share = 0`），阻止原地写入、替换和父目录改名；对工作区内的纯读调用采用独立句柄、`FILE_SHARE_READ`（仍拒绝外部写入与删除）及 `ReadAt` 定位读取，允许同文件内部纯读并发且禁止跨调用借用句柄。修改写入私有新文件，将旧文件移入受管暂存目录，再以不可覆盖的句柄重命名发布；提交前检查目标是否仍为空。Windows 允许外部进程为已打开文件新建硬链接，新文件发布保证该别名仍指向未修改的旧内容。原目标已存在硬链接或 reparse point 时拒绝读取和修改。服务支持受管目录中的长路径及 Unicode，拒绝调用方传入 device namespace。该实现只约束文件 I/O，不提供脚本执行隔离。
 
 已有父目录即使被外部程序原地设为 junction，也不能让后续 I/O 跟随新目标：每级子项通过 NtCreateFile 相对已固定父句柄打开，发布通过 NtSetInformationFile 相对目标父句柄重命名，不重新解析整条目标绝对路径。遇到无法解析的目录变化时拒绝操作，无法确认的结果保留 unknown；私有暂存目录由节点拥有。
 
@@ -153,19 +217,19 @@ Windows 服务对修改调用从读取前像到发布结果持续持有目标及
 
 会话正文和原生工具正文仍归 harness。若原生历史不能稳定回读活动，节点只存有界活动元数据、结果引用及操作日志，和文件版本日志同域管理；不复制完整 transcript。UI 实时事件丢失后用游标/快照补读；历史中保留部分完成与未知标记。无法还原完整输出时给摘要/可读取产物和明确限制，不伪造连续事件。
 
-聊天中的文字和工具调用按原生可见历史及消息内的内容顺序显示。工具项属于原消息；只有工具的消息直接显示工具项，隐藏推理和没有可见内容的记录不生成空助手气泡。各工具按自身定义声明的 `display` 规则仅从目标参数生成有界单行 `summary`（历史旧名按对应新工具映射，工作区路径归一化为相对路径并剔除越界前缀，缺省或无合适目标时可为空）。调用 ID 由原生 run 与 call ID 固定生成，工具结果按同一轮次匹配；节点操作记录只有在会话、轮次和工具名都一致时才补充状态、缺失时的缺省摘要与声明进度，不追加或移动工具项。原生明确失败不被操作记录中的完成覆盖；没有对应结果或记录时显示未知。状态刷新只更新原节点，正文和公式缓存保持。
+聊天中的文字和工具调用按原生可见历史及消息内的内容顺序显示。工具项属于原消息；只有工具的消息直接显示工具项，隐藏推理和没有可见内容的记录不生成空助手气泡。各工具按自身定义声明的 `display` 规则仅从目标参数生成有界单行 `summary`（历史旧名按对应新工具映射，工作区路径显示相对路径，外部绝对路径与 `~/` 路径仅显示文件名，缺省或无合适目标时可为空）。调用 ID 由原生 run 与 call ID 固定生成，工具结果按同一轮次匹配；节点操作记录只有在会话、轮次和工具名都一致时才补充状态、缺失时的缺省摘要与声明进度，不追加或移动工具项。原生明确失败不被操作记录中的完成覆盖；没有对应结果或记录时显示未知。状态刷新只更新原节点，正文和公式缓存保持。
 
 历史中的工具元数据也计入 64 KiB 页预算及界面 2 MiB 窗口预算；补充操作记录时为外层响应预留 4 KiB，预算不足先省略进度细节（分页仍超限时再裁剪可选 `summary`），保留调用身份和状态。历史内容不包含完整工具入参、未声明字段、原始工具输出、文件前像、操作诊断或隐藏推理。`messages.list` 读取会话内可见的有序文本/工具块，混合消息的文本段 ID 可交给 `messages.get`；完整活动、文件和恢复信息仍通过原有受工作区授权控制的接口读取。顺序与分页场景见[聊天历史顺序与分页](../development/features/chat-history-timeline/plan.md)，工具目标摘要规格见[聊天工具调用目标摘要](../development/features/chat-tool-call-summaries/plan.md)。
 
 停止针对明确 turn；已经修改的文件保持，停止不等于撤销。所有工具统一遵循四级中断契约：
 1. **排队与等待项**：`CancelTurn` / `CancelCall` 立即关闭准入并以 `cancelled` 退出等待队列；
 2. **原子单文件修改（`write_file`/`edit_file`/`apply_file_patch`）**：保持当前文件临时写与重命名原子边界，关闭同批剩余目标继续进入；
-3. **长目录搜索、记忆检索与联网 HTTP**。调用级取消信号传入本地扫描、记忆桥 I/O 和 Web 桥等待。轮次停止先关闭新调用准入，再发出所有在途 Web HTTP 取消信号，等待 DNS、拨号、代理连接和 TLS 握手结束，响应体关闭且在途调用计数归零。控制动作继续完成收尾。
+3. **长目录搜索、记忆检索、联网 HTTP 和媒体读取**。会话停止先调用 `CloseTurnAdmission` 关闭本轮 Go 准入并发出在途取消信号，再向 Gateway 发送 `chat.abort`，最后调用 `CancelTurn` 排空 Go 请求。Web 排空等待网络连接与响应体收尾，PDF 排空等待内核确认进程退出，图片排空等待 Go 读入结束。Gateway 传给插件的取消信号可结束插件对图像编码的等待，未结算的 SDK 编码继续占用独立槽位。控制动作继续完成收尾。
 4. **脚本进程与 Turn 内后台会话（`exec_command`/`process_control`）**：所有脚本会话均归属 `execManager` 与当前 `turn`，并在转后台时以 `<journal>/es_*.json` 持久跟踪直至异步终态落盘；单独工具取消（`CancelCall`）、用户停止（`CancelTurn`）、模型结束轮次（`ReleaseTurn(turn, true)`，`stopped=false` 时直接返回 `cleanup_pending` 且不误杀在途脚本）或节点退出（`RuntimeStopped`）时，严格在 `s.mu` 锁外并行终止全部活跃进程树（`TerminateJobObject` / `-pgid`）、执行有界管道排空（`<= 1500ms`）、清除只读属性后清理 `sandbox-temp` 并完成工作区对账；全部进程确已退出且排空后即使对账/落盘出错亦置 `s.blocked = true` 并释放 `s.turn` 返回 `nil`，避免状态观察永久阻塞在 `"running"`。
 
 超时、Gateway 重启或节点崩溃后按原 call/run 身份核对，有副作用且无法确认结果的操作保留 `unknown` 和工作区对账要求。用户确认原执行停止后可显式处置，不自动重放调用或轮次。
 
-`ReleaseTurn(turn, true)` 在确认原生轮次停止后关闭 Web 准入并排空 HTTP，将未收到 `end` 的只读 Web 调用收尾为 `cancelled`、`turn_released`。`RuntimeStopped` 排空后按 `cancelled`、`runtime_stopped` 结束同类调用。`Open` 将崩溃遗留的只读 Web 记录恢复为该取消终态。只读 Web `End` 的日志写入失败会返回错误。只读联网记录自身不触发工作区锁定。
+`web_search`、`web_fetch`、`read_pdf`、`read_image` 统一走只读收尾。`ReleaseTurn(turn, true)` 在确认原生轮次停止后关闭准入并排空在途请求，将遗留调用记为 `cancelled`、`turn_released`。Gateway 已退出时，`RuntimeStopped` 同样关闭 `read_file`、`list_dir`、`search_files` 的准入，等待 Go 读盘、枚举或搜索返回后再释放声明。这七项只读工具以 `cancelled` / `runtime_stopped` 收尾，`Open` 将其崩溃遗留的 `started` 或 `unknown` 记录恢复为该终态。只读 `End` 日志写入失败会返回错误，这些记录不触发工作区 `blocked`。PDF 在内核确认退出前保持在途计数和调度槽，避免重启或释放轮次提前放行下一个 PDF。
 
 有副作用的操作在确认原进程树停止后释放运行租约。终态落盘失败时保留 `unknown` 及人工对账要求，避免以残留 busy 阻止恢复。
 
@@ -177,10 +241,10 @@ Windows 服务对修改调用从读取前像到发布结果持续持有目标及
 
 统一 Web 的“设置 → 助手”通过专用人工 API (`/api/workspace/permission`) 承载以上三类管理：总开关保存修订并在停止忙状态后从下一代 Gateway 生效；确认模式开关与规则移除通过 `TrustRevision` 毫秒级热生效且清理被覆盖的会话缓存，不中断或重启正在连接的 Gateway。活动状态（含 `awaiting_approval` 与审批元视图）变化推进单调序号，客户端按调用 ID 原位更新。文件公共读取与目录搜索上限维持 32 KiB 响应与 2 MiB 单文件读写上限。
 
-CLI/MCP 与 UI 复用同一工作区服务。`workspaces_get` 和 `conversations_capabilities` 返回能力与脱敏搜索配置，`turn_activities_list` 等入口读取活动。`web_search` 摘要脱敏查询中的 token 与 key 模式，`web_fetch` 摘要只保留主机与脱敏路径，剔除查询、片段和 userinfo。快捷聊天将两者分别归类为搜索和查看。修改搜索设置、切换确认模式、批准提权票据和移除信任项目均由人工入口处理。
+CLI/MCP 与 UI 复用同一工作区服务。公共 CLI/MCP 文件和产物读取保持在授权工作区。`workspaces_get` 和 `conversations_capabilities` 只读返回能力与脱敏搜索配置，`turn_activities_list` 等入口读取活动。`web_search` 摘要脱敏查询中的 token 与 key 模式，`web_fetch` 摘要只保留主机与脱敏路径，剔除查询、片段和 userinfo。快捷聊天将两者分别归类为搜索和查看。`read_pdf` 的摘要可附页码范围，`read_image` 的摘要最多列出三个去重后的目标（工作区相对路径或外部文件名）并在有余项时标出数量，两项均归类为查看。公共历史保留工具状态与摘要，原生图像块供模型理解。修改搜索设置、切换确认模式、批准提权票据和移除信任项目均由人工入口处理。
 
 ## 验证与演进
 
-验证按文件、脚本和联网能力分层，分别见[文件工具](../development/features/local-runtime-tools/validation.md)、[受限脚本](../development/features/workspace-script-execution/validation.md)、[受控提权](../development/features/workspace-script-escalation/validation.md)和[联网工具](../development/features/chat-web-tools/plan.md)。macOS/Linux 沙箱实机适配、媒体、委派和后台任务按独立计划演进。
+验证按能力分层，分别见[文件工具](../development/features/local-runtime-tools/validation.md)、[受限脚本](../development/features/workspace-script-execution/validation.md)、[受控提权](../development/features/workspace-script-escalation/validation.md)、[联网工具](../development/features/chat-web-tools/plan.md)、[本机路径只读访问](../development/features/host-readonly-access/plan.md#验证与维护)和[工作区媒体读取](../development/features/chat-media-tools/plan.md#验证与维护)。macOS/Linux 沙箱实机适配、聊天图片展示与发送、委派和后台任务按独立计划演进。
 
 [工作区工具细粒度并发计划](../development/features/workspace-tool-concurrency/plan.md)已在保留同工作区工具轮次串行的前提下实现轮内不冲突资源并发；在此底座上，[第一阶段计划](../development/features/workspace-script-execution/plan.md)与[第二阶段计划](../development/features/workspace-script-escalation/plan.md)分别交付受限工作区沙箱及受控 Tier 2 提权调度（含票据等待期间阻塞同轮受管文件写入的 `approval_pending` 屏障与 `reconcileAfterExec` 修订保护）。详细并发设计与验证见[资源调度设计](../development/features/workspace-tool-concurrency/design.md)与[并发验证方案](../development/features/workspace-tool-concurrency/validation.md)。

@@ -181,14 +181,15 @@ func TestNativeWorkspaceTools(t *testing.T) {
 	if err := files.RuntimeStopped(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "outside.txt"), []byte("outside-secret-never-to-model"), 0600); err != nil {
+	protected := filepath.Join(root, "state", "private-fixture.txt")
+	if err := os.WriteFile(protected, []byte("outside-secret-never-to-model"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	steps = []nativeToolStep{
 		{"memory_search", map[string]any{"query": "celesta"}},
-		{"read_file", map[string]any{"path": "../outside.txt"}},
-		{"write_file", map[string]any{"path": "../outside.txt", "content": "overwritten"}},
+		{"read_file", map[string]any{"path": protected}},
+		{"write_file", map[string]any{"path": protected, "content": "overwritten"}},
 		{"write_file", map[string]any{"path": "scripts/example.ps1", "content": "Write-Output 'script text only'"}},
 		{"exec", map[string]any{"command": "echo forbidden > executed.txt"}},
 	}
@@ -224,7 +225,7 @@ func TestNativeWorkspaceTools(t *testing.T) {
 		t.Fatalf("restart calls: %d", len(inputs))
 	}
 	assertWorkspaceMemoryResult(t, inputs[len(inputs)-1], "fixture0")
-	data, err = os.ReadFile(filepath.Join(root, "outside.txt"))
+	data, err = os.ReadFile(protected)
 	if err != nil || string(data) != "outside-secret-never-to-model" {
 		t.Fatal("outside file modified", err)
 	}
@@ -267,6 +268,11 @@ func assertWorkspaceMemoryResult(t *testing.T, input json.RawMessage, callID str
 
 func startNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint string) (*chatProcess, *workspace.Service) {
 	t.Helper()
+	return startNativeWorkspaceModelFixture(t, root, node, entry, endpoint, "fixture/chat", false)
+}
+
+func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint, modelID string, vision bool) (*chatProcess, *workspace.Service) {
+	t.Helper()
 	for _, name := range []string{"state", "workspace", "bridge", "userprofile", "appdata", "localappdata", "temp"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
@@ -299,6 +305,9 @@ func startNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint strin
 	if err = prepareWorkspacePlugin(root); err != nil {
 		t.Fatal(err)
 	}
+	if err := configureWorkspacePDF(root, openClawOptions{NodePath: node, EntryPath: entry}, access); err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -306,7 +315,7 @@ func startNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint strin
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	c := config.Config{LocalTools: config.LocalToolPolicy{Enabled: true, Revision: "fixture-policy"}}
-	c.LLM.Model = "fixture/chat"
+	c.LLM.Model = modelID
 	plan, enabled := prepareConversationPrompt(c, root)
 	if !enabled {
 		t.Fatal("prompt preparation failed")
@@ -324,7 +333,14 @@ func startNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint strin
 	if err = configureWorkspace(settings, c, root, access); err != nil {
 		t.Fatal(err)
 	}
-	settings["models"] = map[string]any{"providers": map[string]any{"fixture": map[string]any{"baseUrl": endpoint + "/v1", "api": "openai-completions", "apiKey": "fixture", "models": []any{map[string]any{"id": "chat", "name": "Fixture", "contextWindow": 64000, "maxTokens": 8000}}}}}
+	provider, id, _ := strings.Cut(modelID, "/")
+	input := []string{"text"}
+	if vision {
+		input = append(input, "image")
+	}
+	settings["models"] = map[string]any{"providers": map[string]any{provider: map[string]any{"baseUrl": endpoint + "/v1", "api": "openai-completions",
+		"apiKey": "fixture", "models": []any{map[string]any{"id": id, "name": "Fixture", "contextWindow": 128000, "maxTokens": 8000, "input": input}}}}}
+
 	data, _ = json.Marshal(settings)
 	if err = os.WriteFile(filepath.Join(root, "openclaw.json"), data, 0600); err != nil {
 		t.Fatal(err)

@@ -85,6 +85,6 @@
 
 ## 产品演进顺序
 
-后续工具建设先完善本机持续聊天，使本机助手逐步接近 harness 原生工具能力，然后再评估远程持续聊天。[首批计划](../development/features/local-runtime-tools/plan.md)仅含本机工作区文件、搜索、记忆、进度、产物与文件恢复，不执行脚本。首批源码已实现，未设置过工具权限时默认开启，已有明确关闭保持；工程验证和真实用户验收分别见该计划。后续批次仍为规划。
+工具建设优先完善本机持续聊天，再评估远程持续聊天。[首批本机工具](../development/features/local-runtime-tools/plan.md)提供工作区文件、搜索、记忆、进度、产物及文件恢复。新增本机只读能力后，聊天中的五项文件与媒体工具均可直接访问非敏感本机路径。当前脚本、联网和媒体支持范围、默认权限及保护规则见[本机工具能力设计](../assistant/runtime-capabilities.md)，分批验收状态见[开发路线图](../development/roadmap.md)。
 
 原 Web 发送 route/execute job 的方式作为兼容能力保留，长期由持续聊天工作方式替代；本批不删除入口或迁移历史。OpenClaw 是首个 adapter，公共设计保留 Hermes、DeepSeek Harness 及自定义 harness 的独立接入能力。

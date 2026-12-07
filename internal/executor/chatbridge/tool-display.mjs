@@ -13,6 +13,19 @@ export const toolDisplaySpecs = Object.freeze({
     aliasParams: Object.freeze(['file_path']),
     rangeParams: Object.freeze(['offset', 'limit']),
   }),
+  read_pdf: Object.freeze({
+    kind: 'path',
+    pathParams: Object.freeze(['path']),
+    aliasParams: Object.freeze(['file_path']),
+    pagesParam: 'pages',
+  }),
+  read_image: Object.freeze({
+    kind: 'path',
+    pathParams: Object.freeze(['path']),
+    aliasParams: Object.freeze(['file_path']),
+    pathsParam: 'paths',
+    maxTargets: 3,
+  }),
   write_file: Object.freeze({
     kind: 'path',
     pathParams: Object.freeze(['path']),
@@ -106,6 +119,8 @@ export function validateToolDisplaySpec(tool) {
   const schemaParams = [
     ...(Array.isArray(display.pathParams) ? display.pathParams : []),
     ...(Array.isArray(display.rangeParams) ? display.rangeParams : []),
+    display.pagesParam,
+    display.pathsParam,
     display.patchParam,
     display.queryParam,
     display.urlParam,
@@ -119,6 +134,13 @@ export function validateToolDisplaySpec(tool) {
     if (!Object.hasOwn(props, paramName)) {
       errors.push(`unknown display param "${paramName}" on ${tool.name}`);
     }
+  }
+  if (display.pathsParam && (props[display.pathsParam]?.type !== 'array' ||
+      !Number.isInteger(display.maxTargets) || display.maxTargets < 1)) {
+    errors.push(`invalid path list display on ${tool.name}`);
+  }
+  if (display.pagesParam && props[display.pagesParam]?.type !== 'string') {
+    errors.push(`invalid page display on ${tool.name}`);
   }
   return {ok: errors.length === 0, errors};
 }
@@ -184,7 +206,16 @@ function normalizeDisplayPath(rawValue, workspaceRoot = '', defaultPath = '') {
   if (typeof rawValue !== 'string') return defaultPath;
   const cleaned = rawValue.replace(/[\x00-\x1f\x7f]/g, '').trim();
   if (!cleaned) return defaultPath;
-  const slashed = cleaned.replaceAll('\\', '/').replace(/\/+/g, '/');
+  const rawSlashed = cleaned.replaceAll('\\', '/');
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(rawSlashed)) return '';
+  const slashed = rawSlashed.replace(/\/+/g, '/');
+  const tail = /^[a-z]:(?:\/|$)/i.test(slashed) ? slashed.slice(2) : slashed;
+  if (/[<>:"|?*]/u.test(tail)) return '';
+  if (slashed === '~') return defaultPath;
+  if (slashed.startsWith('~/')) {
+    const base = path.posix.basename(path.posix.normalize(slashed.slice(2)));
+    return base && base !== '.' && base !== '..' ? base : defaultPath;
+  }
   const isWinAbs = /^[a-zA-Z]:(?:\/|$)/.test(slashed);
   if (isWinAbs || slashed.startsWith('/')) {
     const rootNorm = typeof workspaceRoot === 'string'
@@ -242,6 +273,48 @@ function formatLineRange(args, rangeParams) {
   return '';
 }
 
+// Validate every segment before expanding at most maxPages distinct page numbers.
+export function parsePdfPageSpec(value, maxPages = 20) {
+  if (typeof value !== 'string' || value.length > 1024 ||
+      !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 20) return null;
+  const segments = value.split(',');
+  if (segments.length > 50) return null;
+  const ranges = [];
+  for (const segment of segments) {
+    const match = /^([0-9]{1,6})(?:[ \t]*-[ \t]*([0-9]{1,6}))?$/.exec(segment.trim());
+    if (!match) return null;
+    const first = Number(match[1]);
+    const last = Number(match[2] ?? match[1]);
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+        first < 1 || last > 100000 || first > last) return null;
+    ranges.push([first, last]);
+  }
+  const label = ranges.map(([first, last]) => first === last ? String(first) : `${first}-${last}`).join(',');
+  const pages = new Set();
+  for (const [first, last] of ranges) {
+    for (let page = first; page <= last; page++) {
+      if (pages.has(page)) continue;
+      if (pages.size === maxPages) return {pages: [...pages], pagesTruncated: true, label};
+      pages.add(page);
+    }
+  }
+  return {pages: [...pages], pagesTruncated: false, label};
+}
+
+function summarizePathList(spec, args, workspaceRoot, chosen) {
+  const values = Array.isArray(args[spec.pathsParam]) ? args[spec.pathsParam] : [];
+  const paths = new Map();
+  for (const value of [chosen, ...values]) {
+    const relative = normalizeDisplayPath(value, workspaceRoot);
+    const key = relative.toLowerCase();
+    if (relative && relative !== '.' && !paths.has(key)) paths.set(key, relative);
+  }
+  const extra = paths.size - spec.maxTargets;
+  const suffix = extra > 0 ? ` (+${extra})` : '';
+  const shown = Array.from(paths.values()).slice(0, spec.maxTargets).join(', ');
+  return truncateText(shown, MAX_SUMMARY_UNITS - measureUnits(suffix), MAX_SUMMARY_BYTES - encoder.encode(suffix).length) + suffix;
+}
+
 function summarizePathSpec(spec, args, workspaceRoot) {
   const keys = [...(spec.pathParams ?? []), ...(spec.aliasParams ?? [])];
   let chosen = '';
@@ -251,8 +324,13 @@ function summarizePathSpec(spec, args, workspaceRoot) {
       break;
     }
   }
+  if (spec.pathsParam) return summarizePathList(spec, args, workspaceRoot, chosen);
   const normalized = normalizeDisplayPath(chosen, workspaceRoot, spec.defaultPath ?? '');
   if (!normalized) return '';
+  if (spec.pagesParam) {
+    const pageSpec = parsePdfPageSpec(args[spec.pagesParam]);
+    return pageSpec ? clampPath(`${normalized} (p.${pageSpec.label})`) : clampPath(normalized);
+  }
   return clampPath(normalized + formatLineRange(args, spec.rangeParams));
 }
 

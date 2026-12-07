@@ -14,7 +14,7 @@ func (s *Service) Begin(req Begin) (Operation, error) {
 }
 
 func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error) {
-	if isWebTool(req.Tool) {
+	if isNonBlockingReadTool(req.Tool) {
 		return Operation{}, fail("invalid_call")
 	}
 	if !validStrictID(req.ID) || req.Fingerprint == "" || len(req.Tool) > 100 {
@@ -30,7 +30,10 @@ func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error
 	if err != nil {
 		return Operation{}, err
 	}
-	plan, err := PrepareTool(req.Tool, DescriptorInput{WorkspaceRoot: s.root, Targets: req.Targets, Path: req.Path, NewBytes: req.NewBytes})
+	s.mu.Lock()
+	homeRoot := s.homeRoot
+	s.mu.Unlock()
+	plan, err := PrepareTool(req.Tool, DescriptorInput{WorkspaceRoot: s.root, HomeRoot: homeRoot, Targets: req.Targets, Path: req.Path, NewBytes: req.NewBytes})
 	if err != nil {
 		return Operation{}, err
 	}
@@ -196,10 +199,10 @@ func (s *Service) Acquire(ctx context.Context, id, fingerprint string) (Operatio
 
 func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 	s.mu.Lock()
-	if isWebTool(entry.tool) {
-		if entry.webPreparing {
+	if isRestartSafeReadTool(entry.tool) {
+		if entry.readPreparing {
 			s.mu.Unlock()
-			<-entry.webPrepared
+			<-entry.readPrepared
 			s.mu.Lock()
 			op := publicOperation(s.records[entry.id])
 			s.mu.Unlock()
@@ -208,8 +211,8 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 			}
 			return op, nil
 		}
-		entry.webPreparing = true
-		defer close(entry.webPrepared)
+		entry.readPreparing = true
+		defer close(entry.readPrepared)
 	}
 	if entry.scope.Turn != "" && (entry.scope.Turn != s.turn || s.turnCancelled) {
 		s.abortGrantedBeforeCaptureLocked(entry, "cancelled")

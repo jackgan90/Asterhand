@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,9 @@ func (s *Service) enterCallIO(id, root, rel string, eff Effect, needWrite bool) 
 		return nil, nil, fail("invalid_call")
 	}
 	e := c.entry
+	if e.plan.Media {
+		return nil, nil, fail("invalid_call")
+	}
 	s.sched.mu.Lock()
 	if e.phase != PhaseRunning && e.phase != PhasePreparing {
 		reason := "invalid_call"
@@ -36,7 +40,10 @@ func (s *Service) enterCallIO(id, root, rel string, eff Effect, needWrite bool) 
 		s.sched.mu.Unlock()
 		return nil, nil, fail("cancelled")
 	}
-	if !ClaimCoversAccess(e.plan.Claims, e.plan.Effects, defaultRootID(root), rel, eff, needWrite) {
+	hostTargetSealed := root != HostReadRoot || slices.ContainsFunc(e.plan.ReadTargets, func(t ReadTarget) bool {
+		return t.matches(root, pathKey(rel))
+	})
+	if !hostTargetSealed || !ClaimCoversAccess(e.plan.Claims, e.plan.Effects, defaultRootID(root), rel, eff, needWrite) {
 		e.violation = "undeclared_effect:" + string(eff) + ":" + pathKey(rel)
 		e.admissionClosed = true
 		e.phase = PhaseDraining
@@ -257,8 +264,8 @@ func (s *Service) CancelCall(id, reason string) error {
 	}
 	e.admissionClosed = true
 	e.cancelReason = reason
-	if e.webCancel != nil {
-		e.webCancel()
+	if e.cancelFn != nil {
+		e.cancelFn()
 	}
 	if !e.granted {
 		s.sched.releaseEntryLocked(e)
@@ -270,19 +277,33 @@ func (s *Service) CancelCall(id, reason string) error {
 	e.phase = PhaseDraining
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
-	if c != nil && e.webEnding == nil && c.op.Phase != PhaseDraining {
+	if c != nil && e.readEnding == nil && c.op.Phase != PhaseDraining {
 		s.sequence++
 		c.op.Sequence = s.sequence
 		c.op.Phase = PhaseDraining
 		s.records[id] = publicOperation(c.op)
 	}
 	s.mu.Unlock()
-	if isWebTool(e.tool) {
+	if isNonBlockingReadTool(e.tool) {
 		s.sched.waitDrained(id)
 	} else if s.exec != nil {
 		s.exec.CancelForegroundCall(id, reason)
 	}
 	return nil
+}
+
+// CloseTurnAdmission signals cancellation before the Gateway abort and I/O drain.
+func (s *Service) CloseTurnAdmission(turn string) {
+	s.mu.Lock()
+	if turn == "" || s.turn != turn {
+		s.mu.Unlock()
+		return
+	}
+	s.closeTurnAdmissionLocked(turn, "cancelled", false)
+	s.mu.Unlock()
+	if s.exec != nil {
+		s.exec.InitiateTurnStop(turn, "cancelled")
+	}
 }
 
 func (s *Service) CancelTurn(turn string) {
@@ -316,8 +337,9 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		return op, err
 	}
 	e := c.entry
-	if isWebTool(e.tool) {
-		if ending := e.webEnding; ending != nil {
+	readOnly := isRestartSafeReadTool(e.tool)
+	if readOnly {
+		if ending := e.readEnding; ending != nil {
 			s.mu.Unlock()
 			<-ending
 			s.mu.Lock()
@@ -325,8 +347,8 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 			s.mu.Unlock()
 			return op, nil
 		}
-		e.webEnding = make(chan struct{})
-		defer close(e.webEnding)
+		e.readEnding = make(chan struct{})
+		defer close(e.readEnding)
 	}
 	s.sched.mu.Lock()
 	e.admissionClosed = true
@@ -350,7 +372,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		s.exec.PurgeResolvedCallApproval(id)
 	}
 	s.fireEndHook(id, "after_drain")
-	if isWebTool(e.tool) {
+	if readOnly {
 		s.mu.Lock()
 		s.sched.mu.Lock()
 		reason := e.cancelReason
@@ -378,7 +400,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 	var rawBytes []byte
 	if !c.ephemeral {
 		rawBytes, persistErr = s.persist(c.op)
-		if persistErr != nil && !isWebTool(e.tool) {
+		if persistErr != nil && !readOnly {
 			c.op.State = "unknown"
 		}
 	}
@@ -483,7 +505,7 @@ func (s *Service) commitEndedCall(id string, c *call, e *schedEntry, rawBytes []
 		}
 		s.records[id] = publicOperation(c.op)
 	}
-	if c.op.State == "unknown" && !isWebTool(e.tool) {
+	if c.op.State == "unknown" && !isRestartSafeReadTool(e.tool) {
 		s.blocked = true
 		s.closeOtherModifyingAdmissionsLocked(id)
 	}
@@ -526,20 +548,24 @@ func (s *Service) closeOtherModifyingAdmissionsLocked(exceptID string) {
 // RuntimeStopped is called only after the owned process tree has exited.
 func (s *Service) RuntimeStopped() error {
 	s.mu.Lock()
-	webIDs := s.closeTurnAdmissionLocked(s.turn, "runtime_stopped", true)
+	readIDs := s.closeAdmissionsLocked("runtime_stopped", func(e *schedEntry) bool {
+		return isRestartSafeReadTool(e.tool)
+	})
 	s.mu.Unlock()
-	webErr := s.finishStoppedWebCalls(webIDs, "runtime_stopped")
 	var execStopErr error
 	if s.exec != nil {
 		execStopErr = s.exec.StopAll(3 * time.Second)
 	}
+	readErr := s.finishStoppedNonBlockingCalls(readIDs, "runtime_stopped")
 	s.sched.mu.Lock()
 	var ungranted []string
 	for id, e := range s.sched.entries {
 		if !e.granted {
 			ungranted = append(ungranted, id)
 		} else {
-			e.inflight = 0
+			if !isRestartSafeReadTool(e.tool) {
+				e.inflight = 0
+			}
 			e.admissionClosed = true
 		}
 	}
@@ -571,7 +597,7 @@ func (s *Service) RuntimeStopped() error {
 	}
 	s.mu.Unlock()
 
-	firstErr := webErr
+	firstErr := readErr
 	if execStopErr != nil {
 		firstErr = execStopErr
 	}
@@ -580,12 +606,13 @@ func (s *Service) RuntimeStopped() error {
 			firstErr = err
 		}
 	}
-	s.markInterruptedExecUnknown()
+	s.finishInterruptedRecords()
 	s.mu.Lock()
 	s.sched.mu.Lock()
 	s.sched.entries = map[string]*schedEntry{}
 	s.sched.batches = map[string]*schedBatch{}
 	s.sched.activeCalls, s.sched.modifyCalls, s.sched.indexCalls, s.sched.webCalls = 0, 0, 0, 0
+	s.sched.mediaCalls, s.sched.pdfCalls = 0, 0
 	s.sched.activeExec.Store(0)
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
@@ -597,16 +624,22 @@ func (s *Service) RuntimeStopped() error {
 	return firstErr
 }
 
-func (s *Service) markInterruptedExecUnknown() {
+func (s *Service) finishInterruptedRecords() {
 	s.mu.Lock()
 	var pending []Operation
 	for _, op := range s.records {
-		if op.State == "unknown" {
+		readOnly := isRestartSafeReadTool(op.Tool)
+		if op.State == "unknown" && !readOnly {
 			s.blocked = true
 			continue
 		}
-		if op.State == "started" {
+		if op.State == "started" || op.State == "unknown" {
 			op.State = "unknown"
+			if readOnly {
+				op.State = "cancelled"
+			} else {
+				s.blocked = true
+			}
 			op.Phase = PhaseTerminal
 			op.WaitReason = ""
 			op.Detail = "runtime_stopped"
@@ -614,7 +647,6 @@ func (s *Service) markInterruptedExecUnknown() {
 			s.sequence++
 			op.Sequence = s.sequence
 			pending = append(pending, op)
-			s.blocked = true
 		}
 	}
 	s.mu.Unlock()
@@ -626,7 +658,6 @@ func (s *Service) markInterruptedExecUnknown() {
 		}
 		s.records[op.ID] = publicOperation(op)
 		s.unpinJournalLocked(op.ID)
-		s.blocked = true
 		s.mu.Unlock()
 	}
 }

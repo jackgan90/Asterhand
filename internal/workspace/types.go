@@ -29,12 +29,21 @@ const (
 	PageItems         = 100
 	MissingRevision   = "missing"
 
+	MaxPDFBytes              = 20 << 20
+	MaxImageBytes            = 10 << 20
+	MaxImagesPerCall         = 4
+	MaxMediaBatchBytes       = 20 << 20
+	MaxMediaCalls            = 2
+	MaxPDFCalls              = 1
+	MaxPDFProcessMemoryBytes = 512 << 20
+
 	MaxActiveCalls    = 8
 	MaxWebCalls       = 4
 	MaxModifyingCalls = 4
 	MaxIndexCalls     = 1
 	MaxQueuedCalls    = 64
 	DefaultRoot       = "workspace"
+	HostReadRoot      = "host"
 
 	MaxExecSessionsPerTurn        = 8
 	DefaultExecYieldMs            = 10000

@@ -2,9 +2,15 @@ import {createOpenClawCodingTools} from 'openclaw/plugin-sdk/agent-harness';
 import {getActiveMemorySearchManager} from 'openclaw/plugin-sdk/memory-host-search';
 import {createExecTools} from './exec.mjs';
 import {createWebTools} from './web.mjs';
+import {createMediaTools} from './media.mjs';
+import {normalizeReadFileArgs} from './files.mjs';
 import {toolDisplaySpecs} from './tool-display.mjs';
 
-const codingToolConfig = Object.freeze({
+const readCodingToolConfig = Object.freeze({
+  tools: {fs: {workspaceOnly: false}, deny: ['exec', 'process']},
+});
+
+const writeCodingToolConfig = Object.freeze({
   tools: {
     fs: {workspaceOnly: true},
     exec: {applyPatch: {enabled: true, workspaceOnly: true}},
@@ -29,20 +35,20 @@ const progressPlan = Object.freeze({
 });
 
 const delegatedFileMap = Object.freeze([
-  {publicName: 'read_file', sdkName: 'read', label: 'Read file'},
+  {publicName: 'read_file', sdkName: 'read', label: 'Read file', readOnly: true},
   {publicName: 'write_file', sdkName: 'write', label: 'Write file'},
   {publicName: 'edit_file', sdkName: 'edit', label: 'Edit file'},
   {publicName: 'apply_file_patch', sdkName: 'apply_patch', label: 'Apply file patch'},
-  {publicName: 'list_dir', sdkName: 'ls', label: 'List directory'},
+  {publicName: 'list_dir', sdkName: 'ls', label: 'List directory', readOnly: true},
 ]);
 
-function buildCodingToolSet(workspace, fsBridge, abortSignal) {
+function buildCodingToolSet(workspace, fsBridge, config, abortSignal) {
   const list = createOpenClawCodingTools({
     workspaceDir: workspace,
     modelProvider: 'openai',
     abortSignal,
     wrapBeforeToolCallHook: false,
-    config: codingToolConfig,
+    config,
     sandbox: {
       enabled: true,
       workspaceDir: workspace,
@@ -85,7 +91,7 @@ function createSearchFilesTool(client, coordinator) {
   return {
     name: 'search_files',
     label: 'Search files',
-    description: 'Find files by name or literal text within a directory subtree. Results and scans are bounded; pass next as cursor to continue.',
+    description: 'Find files by name or literal text within a workspace or non-sensitive local directory. Results and scans are bounded; pass next as cursor to continue.',
     display: toolDisplaySpecs.search_files,
     parameters: {
       type: 'object',
@@ -105,7 +111,7 @@ function createSearchFilesTool(client, coordinator) {
             'search',
             {
               id: ctx.id,
-              path: client.relative(params.path ?? '.'),
+              path: client.resolveReadPath(params.path ?? '.', {allowEmpty: true}),
               query: params.query,
               content: params.content === true,
               cursor: params.cursor ?? '',
@@ -219,27 +225,33 @@ function createProgressCardTool(progressProto, coordinator) {
   };
 }
 
-export function createWorkspaceTools({api, client, memory, coordinator}) {
-  const prototypes = buildCodingToolSet(client.workspace, client.bootstrapBridge);
+export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK}) {
+  const readers = buildCodingToolSet(client.workspace, client.bootstrapBridge, readCodingToolConfig);
+  const writers = buildCodingToolSet(client.workspace, client.bootstrapBridge, writeCodingToolConfig);
   const progressProto = buildProgressTool(client.workspace);
   const tools = [];
 
   for (const mapping of delegatedFileMap) {
-    const proto = prototypes.get(mapping.sdkName);
+    const {readOnly} = mapping;
+    const proto = (readOnly ? readers : writers).get(mapping.sdkName);
     if (!proto) throw new Error(`Missing OpenClaw SDK tool prototype: ${mapping.sdkName}`);
     tools.push({
       name: mapping.publicName,
       label: mapping.label,
-      description: proto.description,
+      description: readOnly
+        ? proto.description + ' Accepts workspace and non-sensitive local paths outside it.'
+        : proto.description,
       display: toolDisplaySpecs[mapping.publicName],
-      parameters: proto.parameters,
-      ...(typeof proto.prepareArguments === 'function' ? {prepareArguments: proto.prepareArguments.bind(proto)} : {}),
+      parameters: readOnly ? readFileParameters(proto.parameters) : proto.parameters,
+      ...(!readOnly && typeof proto.prepareArguments === 'function' ? {prepareArguments: proto.prepareArguments.bind(proto)} : {}),
       execute: (toolCallId, params, signal, onUpdate) =>
         coordinator.runTool(mapping.publicName, toolCallId, params, signal, async ctx => {
-          const scopedSet = buildCodingToolSet(client.workspace, ctx.bridge, ctx.signal);
+          const config = readOnly ? readCodingToolConfig : writeCodingToolConfig;
+          const scopedSet = buildCodingToolSet(client.workspace, readOnly ? ctx.readBridge : ctx.bridge, config, ctx.signal);
           const impl = scopedSet.get(mapping.sdkName);
           if (!impl) throw new Error(`Missing OpenClaw SDK delegate: ${mapping.sdkName}`);
-          return impl.execute(toolCallId, params, ctx.signal, onUpdate);
+          const args = readOnly ? normalizeReadFileArgs(params, ctx.sealedPath) : params;
+          return impl.execute(toolCallId, args, ctx.signal, onUpdate);
         }),
     });
   }
@@ -249,5 +261,14 @@ export function createWorkspaceTools({api, client, memory, coordinator}) {
   tools.push(createProgressCardTool(progressProto, coordinator));
   tools.push(...createExecTools(client, coordinator));
   tools.push(...createWebTools(client, coordinator));
+  tools.push(...createMediaTools(client, coordinator, api.pluginConfig.modelHasVision === true, mediaSDK));
   return tools;
+}
+
+function readFileParameters(parameters) {
+  return {
+    ...parameters,
+    properties: {...parameters.properties, file_path: {type: 'string'}},
+    required: (parameters.required ?? []).filter(key => key !== 'path'),
+  };
 }

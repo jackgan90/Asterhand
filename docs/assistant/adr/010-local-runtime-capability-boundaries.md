@@ -1,6 +1,6 @@
 # ADR-AST-010：跨 harness 工具能力与本机优先
 
-- 状态：accepted；首批以正式文件 I/O 桥接实现。下文默认关闭策略已由 [ADR-AST-011](011-default-assistant-tools.md) 替代，其他决定保留。验证边界见功能计划。
+- 状态：accepted，部分替代。首批以正式文件 I/O 桥接实现。默认关闭策略由 [ADR-AST-011](011-default-assistant-tools.md) 替代，助手只读路径范围由 [ADR-AST-017](017-host-readonly-filesystem-access.md) 更新。工作区内写入、记忆和凭据保护原则继续适用。
 - 所属需求：AST-TOOLS-01—06、EXEC-TOOLS-01—06。
 - 设计：[本机工具能力](../runtime-capabilities.md)；[计划](../../development/features/local-runtime-tools/plan.md)。
 - 替代关系：替代 ADR-AST-005 的永久零工具限制，保留默认关闭；其会话权威、目标身份与恢复原则保留。旧任务路径的 ADR-AST-002 仍用于兼容，不再作为新工具能力的主入口。

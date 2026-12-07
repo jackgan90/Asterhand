@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fileClient, createTracker, callScope} from '../internal/executor/workspaceplugin/files.mjs';
+import {fileClient, createTracker, callScope, normalizeReadFileArgs} from '../internal/executor/workspaceplugin/files.mjs';
 import {createBatchCoordinator} from '../internal/executor/workspaceplugin/batch.mjs';
 import {createExecTools} from '../internal/executor/workspaceplugin/exec.mjs';
 import {memoryFiles} from '../internal/executor/workspaceplugin/memory.mjs';
@@ -38,6 +38,42 @@ test('readDirectory maps directory and file metadata and marks bootstrap request
   }
 });
 
+test('read-only bridge expands the supplied user home and always sends the sealed path', async () => {
+  const disk = process.platform === 'win32' ? 'C:' : '';
+  const client = fileClient({
+    workspace: disk + '/workspace', userHome: disk + '/user', endpoint: 'http://127.0.0.1/', token: 'fixture', policy: 'fixture',
+  });
+  const args = {file_path: '~\\docs\\report.doccodex', limit: 4};
+  const sealed = disk + '/user/docs/report.doccodex';
+  assert.equal(callScope('read_file', args, client.relative, client.resolveReadPath).path, sealed);
+  assert.deepEqual(normalizeReadFileArgs(args, sealed), {path: sealed, limit: 4});
+  assert.equal(client.resolveReadPath(disk + '/workspace/inside.txt'), 'inside.txt');
+  assert.equal(client.resolveReadPath('.', {allowEmpty: true}), '');
+  assert.throws(() => client.resolveReadPath('C:private'), {code: 'invalid_path'});
+  const tracker = createTracker();
+  const bridge = client.createReadBridge('call', tracker, sealed);
+  const originalFetch = globalThis.fetch;
+  const actions = [];
+  try {
+    globalThis.fetch = async (_url, req) => {
+      const body = JSON.parse(req.body);
+      assert.equal(body.id, 'call');
+      assert.equal(body.path, sealed);
+      actions.push(body.action);
+      const value = {read: 'dGV4dA==', stat: {type: 'file'}, list: []}[body.action];
+      return {ok: true, json: async () => ({value})};
+    };
+    const rewritten = {filePath: 'report.docx'};
+    assert.equal((await bridge.readFile(rewritten)).toString(), 'text');
+    assert.deepEqual(await bridge.stat(rewritten), {type: 'file'});
+    assert.deepEqual(await bridge.readDirectory(rewritten), []);
+    await assert.rejects(bridge.writeFile(rewritten), {code: 'missing_call_identity'});
+    await assert.rejects(bridge.remove(rewritten), {code: 'missing_call_identity'});
+    assert.deepEqual(actions, ['read', 'stat', 'list']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 test('batch coordinator differentiates equal-length write fingerprints and surfaces conflicting_batch_write', async () => {
   const registered = [];
   const sealedBatches = [];

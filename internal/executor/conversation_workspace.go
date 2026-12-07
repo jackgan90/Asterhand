@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
@@ -259,6 +260,19 @@ func prepareWorkspacePlugin(root string) error {
 	return config.AtomicFile(filepath.Join(destination, "tool-display.mjs"), sharedDisplay, 0600)
 }
 
+func configureWorkspacePDF(root string, options openClawOptions, access *workspace.Transport) error {
+	worker := filepath.Join(root, "workspace-plugin", "pdf-worker.mjs")
+	clawpdf := filepath.Join(filepath.Dir(filepath.Dir(options.EntryPath)), "clawpdf", "dist", "index.js")
+	for _, path := range []string{options.NodePath, worker, clawpdf} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return workspaceError(&workspace.Error{Code: "pdf_runtime_unavailable"})
+		}
+	}
+	access.ConfigurePDFRuntime(options.NodePath, worker, clawpdf)
+	return nil
+}
+
 func nativeWorkspaceTools() []string {
 	return workspace.AssistantToolNames()
 }
@@ -279,7 +293,7 @@ func configureWorkspace(value map[string]any, c config.Config, root string, acce
 	defaults["sandbox"] = map[string]any{"mode": "all", "backend": "asterhand-files", "scope": "agent", "workspaceAccess": "rw",
 		"workspaceRoot": filepath.Join(root, "sandboxes"), "docker": map[string]any{"workdir": workspaceRoot},
 		"browser": map[string]any{"enabled": false}, "prune": map[string]any{"idleHours": 0, "maxAgeDays": 0}}
-	value["tools"] = map[string]any{"web": web, "allow": tools, "deny": []string{"exec", "process", "code_execution", "skills_read", "memory-core"},
+	value["tools"] = map[string]any{"web": web, "allow": tools, "deny": []string{"exec", "process", "code_execution", "skills_read", "memory-core", "pdf", "view_image"},
 		"updatePlan": false, "fs": map[string]any{"workspaceOnly": true}, "exec": map[string]any{"applyPatch": map[string]any{"enabled": true, "workspaceOnly": true}},
 		"codeMode": map[string]any{"enabled": false}, "toolSearch": false, "sandbox": map[string]any{"tools": map[string]any{"allow": tools}}}
 	plugins := value["plugins"].(map[string]any)
@@ -290,8 +304,11 @@ func configureWorkspace(value map[string]any, c config.Config, root string, acce
 	if entry, ok := entries[chatPromptPlugin].(map[string]any); ok {
 		entry["config"].(map[string]any)["toolsAllow"] = tools
 	}
-	entries[workspacePlugin] = map[string]any{"enabled": true, "hooks": map[string]any{"allowConversationAccess": true, "allowPromptInjection": true},
-		"config": map[string]any{"workspace": workspaceRoot, "endpoint": access.URL, "token": "${ASTERHAND_WORKSPACE_TOKEN}", "policy": c.LocalTools.Revision}}
+	workspaceConfig := map[string]any{"workspace": workspaceRoot, "endpoint": access.URL, "token": "${ASTERHAND_WORKSPACE_TOKEN}", "policy": c.LocalTools.Revision, "modelHasVision": llm.SupportsImages(c.LLM.Model)}
+	if userHome, err := os.UserHomeDir(); err == nil && userHome != "" {
+		workspaceConfig["userHome"] = userHome
+	}
+	entries[workspacePlugin] = map[string]any{"enabled": true, "hooks": map[string]any{"allowConversationAccess": true, "allowPromptInjection": true}, "config": workspaceConfig}
 	entries["memory-core"] = map[string]any{"enabled": true, "config": map[string]any{"dreaming": map[string]any{"enabled": false}}}
 	value["memory"] = map[string]any{"search": map[string]any{"provider": "none", "sources": []string{"memory"},
 		"rememberAcrossConversations": false, "extraPaths": []string{}, "experimental": map[string]any{"sessionMemory": false},

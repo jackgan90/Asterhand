@@ -1,5 +1,9 @@
 # 文档导航
 
+[个人助手本机路径只读访问](development/features/host-readonly-access/plan.md)已完成实现、工程验证和领域文档同步，待联合 Review 与本机人工验收。五项只读工具可直接读取非敏感本机路径，写入和记忆仍限于工作区。权限准则和保护目标见[本机只读访问和路径验证](assistant/runtime-capabilities.md#本机只读访问和路径验证)与 [ADR-AST-017](assistant/adr/017-host-readonly-filesystem-access.md)。
+
+[工作区 PDF 与图片读取](development/features/chat-media-tools/plan.md)已完成实现、工程验证和领域文档同步，待联合 Review 与本机人工验收。`read_pdf` 支持按页读取和扫描页渲染，`read_image` 支持一次读取多张图片。使用边界见[媒体工具契约](assistant/runtime-capabilities.md#工作区媒体工具契约)，架构取舍见 [ADR-AST-016](assistant/adr/016-workspace-pdf-and-image-tools.md)。
+
 [持续会话联网工具](development/features/chat-web-tools/plan.md)已完成实现与工程验证，待审查及本机用户验收。默认助手可搜索网页、抓取公网正文，并在「设置 → 助手」热切换搜索源。契约见[工具能力设计](assistant/runtime-capabilities.md)，架构取舍见 [ADR-AST-015](assistant/adr/015-brokered-chat-web-tools.md)。
 
 [编程协作者 Markdown 表格与轻量富文本渲染](development/features/worker-markdown-tables/plan.md)：抽离跨端共享的零依赖 Markdown/GFM 表格内核（`web/markdown-*.mjs` 与 `web/markdown.css`），接入 Web「编程协作者」任务说明、结果正文与中断前部分输出，维持原有框高与工作树快照不变，提供顶栏表格/代码复制、分页续读友好预算及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。

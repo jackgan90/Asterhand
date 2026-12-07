@@ -124,7 +124,7 @@ Go 用真实 HTTP/TLS 双实例验证改名不撤销模型就绪、单向地址�
 
 ## 本机工具测试层
 
-当前并发矩阵在 [`TestOrderedToolPairMatrix`](../../internal/workspace/concurrency_matrix_windows_test.go) 对 13 项工具的全部 `13×13` 有序配对分别检查同范围与互不相交范围，覆盖两个共享 Web 声明与文件、记忆、进度、脚本的组合。实际 I/O 轨迹、确定性交错、固定种子重放与故意错误变异见[工作区并发验证](../development/features/workspace-tool-concurrency/validation.md)。
+当前并发矩阵在 [`TestOrderedToolPairMatrix`](../../internal/workspace/concurrency_matrix_windows_test.go) 对 15 项工具的全部 `15×15` 有序配对分别检查同范围与互不相交范围，覆盖共享 Web、PDF 单路径读取、图片多路径读取与文件、记忆、进度、脚本的组合。实际 I/O 轨迹、确定性交错、固定种子重放与故意错误变异见[工作区并发验证](../development/features/workspace-tool-concurrency/validation.md)。
 
 [文件工具验证](../development/features/local-runtime-tools/validation.md)按真实 Windows 文件系统、锁定 Gateway、本地模型夹具、公共注册与 UI 分层。独立测试子进程制造外部写入竞争，文件前像与实际字节直接核对，junction 和硬链接使用真实文件系统。
 
@@ -133,8 +133,28 @@ Go 用真实 HTTP/TLS 双实例验证改名不撤销模型就绪、单向地址�
 | [Go 网络与代理](../../internal/workspace/web_http_test.go) | 全量 DNS 答案、混合地址、映射 IPv6、精确 IP 拨号与 Host/SNI、逐跳重定向、Fake-IP、静态代理与绕过规则、SearXNG 直连、MIME、转码及解压上限 |
 | [Go 搜索源](../../internal/workspace/web_search_test.go) | 五个 provider 离线夹具、Bing HTML/RSS、域名复核、参数与日期映射、空结果和脱敏错误 |
 | [Windows 调度与恢复](../../internal/workspace/web_service_windows_test.go) | 封存身份、单次准入、Web 子限额、传输池、取消排空、孤儿终态、日志故障、缓存隔离与搜索热切换 |
-| [生产配置 SDK 预检](../../internal/executor/workspace_sdk_preflight_test.go) | 由实际配置生成代码导出启用和关闭配置。验证核心同名工具缺失、插件归属、13 项与空集合，以及 SDK 信封与 UTF-8 字节预算。必须提供锁定运行时，否则用例跳过 |
-| [锁定 Gateway 集成](../../internal/executor/conversation_workspace_web_integration_test.go) | `ASTERHAND_CHAT_RUNTIME=1` 下使用本机模型和 SearXNG 夹具。模型实际收到恰好 13 项工具，搜索到达 Go 客户端，抓取由 Go 拦截回环地址 |
+| [生产配置 SDK 预检](../../internal/executor/workspace_sdk_preflight_test.go) | 由实际配置生成代码导出视觉模型启用、纯文本模型启用、总开关关闭三种配置。验证核心同名工具缺失、插件归属、15 项与空集合，以及 SDK 信封与 UTF-8 字节预算。必须提供锁定运行时，否则用例跳过 |
+| [锁定 Gateway 集成](../../internal/executor/conversation_workspace_web_integration_test.go) | `ASTERHAND_CHAT_RUNTIME=1` 下使用本机模型和 SearXNG 夹具。模型实际收到恰好 15 项工具，搜索到达 Go 客户端，抓取由 Go 拦截回环地址 |
 | [人工 API 与 CLI/MCP](../../internal/app/workspace_web_search_windows_test.go)、[前端](../../tests/chat-web-tools.test.mjs) | 认证、Origin、CSRF、修订冲突、DPAPI 替换失败回滚、只读状态投影、参数别名、批次摘要、设置交互、摘要脱敏与双语折叠文案 |
 
 复现命令与运行时准备见[联网工具计划](../development/features/chat-web-tools/plan.md#工程验证)。离线夹具覆盖契约，用户验收另检查真实 DeepSeek、公网服务与本机界面。
+
+### 本机路径只读访问
+
+- [Windows 文件句柄与调度测试](../../internal/workspace/host_read_windows_test.go)通过 `TestHost*` 覆盖两种执行模式、工作区与外部混合路径、`~/`、`../`、普通硬链接与 8.3 短名。使用真实目录 junction 验证工作区回指、凭据保护以及目标变更后的最终句柄复核。文件符号链接子用例需本机允许创建符号链接。云占位跳过规则使用属性夹具验证。
+- 同组测试核对目录上限、共享冲突过滤、循环链接、分页游标与零进展超时，并验证外部只读与工作区写入并行、与前台 `exec_command` 互斥。指向工作区的绝对路径仍与工作区写操作按目标互斥，写入、记忆与公共文件操作继续使用工作区范围。
+- [锁定 Gateway 集成](../../internal/executor/conversation_workspace_media_integration_test.go)的 `TestNativeWorkspaceMediaTools` 在视觉和纯文本配置下使用本机模型夹具，检查五项工具读取外部文件与目录，涵盖 `file_path`、`~/`、`.doccodex` 文件、PDF、PNG，以及受保护节点目录和外部写入被拒。[离线文件桥测试](../../tests/workspace-plugin.test.mjs)和[媒体工具测试](../../tests/chat-media-tools.test.mjs)检查单目标桥、路径归一化和外部文件名摘要。
+
+复现和本机人工验收见[本机只读访问计划](../development/features/host-readonly-access/plan.md#验证与维护)。
+
+### 工作区 PDF 与图片工具
+
+| 验证层 | 目的与边界 |
+|---|---|
+| [Windows 媒体读取与运行期调度](../../internal/workspace/media_read_windows_test.go) | 执行真实 `Acquire → media/read` 或 `media/read_pdf → End` 调用路径。验证多图第二路径写冲突、PDF 与图片并行、媒体和 PDF 满槽时仍可准入 `read_file` 与 `web_search`，以及前台脚本独占和转后台后的放行。校验工作区路径和调用身份、junction/ADS 拒绝、魔数、读前原子预留、重复读取、文件增长探测与错误归还预算。PDF 调度夹具隔离解析实现 |
+| [Windows PDF Job Object](../../internal/workspace/media_pdf_windows_test.go) | 用锁定 Node 子进程实测 512 MiB 内存上限、1 个活动进程、最小环境、超时和管道预算。用 4 MiB 输入覆盖 Worker 提前退出及 stdout 超过 16 MiB 上限，核对进程退出与下一轮 PDF 槽位可用。覆盖启动失败仍返回非零进程句柄、取消后等待 `WAIT_OBJECT_0` 才释放媒体/PDF 槽、重复 `End`、落盘失败与重启后只读记录不锁定工作区 |
+| [生产配置 SDK 预检](../../internal/executor/workspace_sdk_preflight_test.go) | 用锁定版 SDK 检查视觉模型、纯文本模型、工具关闭三组配置。确认视觉标志、媒体工具 schema、15 项有效工具及插件归属，排除 `pdf`、`view_image` 等核心工具，关闭时集合为空 |
+| [锁定 Gateway 媒体集成](../../internal/executor/conversation_workspace_media_integration_test.go) | 真实 Gateway、Windows Go 桥和 clawpdf 处理本地夹具。覆盖 `read_file` 文本及小图兼容、PDF 文本/扫描页/加密错误、五种位图、`maxSide`、像素限制、视觉块透传、纯文本降级以及通过生产 `ConversationRuntime.Cancel` 停止运行中的 PDF 并排空。对隔离运行时的已落盘 `toolResult` 检查一张原始图像大于 1 MiB，再跨页读取 `chat.history`，核对游标推进、消息顺序、工具状态和无重复漏项，重启后重读比较并核验历史读取未调用模型 |
+| [Node 媒体工具](../../tests/chat-media-tools.test.mjs)、[PDF Worker](../../tests/chat-pdf-worker.test.mjs) | 离线验证页码惰性展开、多路径去重、独立编码槽在连续取消后达到 `media_encoder_busy` 并随底层结算恢复、迟到拒绝的处理、PDF 总期限与模式、损坏图片与预算截断的区分、UTF-8 摘要预算与双语状态。Worker 夹具验证向上取整的像素上限、降档重试、累计 PNG 预算、纯文本降级、密码错误、PDFium 分配失败与释放顺序 |
+
+前置条件与执行命令见[媒体工具验证入口](../development/features/chat-media-tools/plan.md#验证与维护)。Gateway 测试使用本地模型夹具验证传输与持久历史。本机人工验收另使用真实模型和快捷聊天窗口。Linux、macOS 的工作区检查为交叉编译。

@@ -8,7 +8,7 @@
 
 [持续会话设计](conversations.md)是本机快捷聊天的数据、运行时与恢复契约权威，关联 [ADR-AST-005](adr/005-conversation-runtime-and-transport-boundaries.md)。当前源码已接入，产品验收边界见验证说明；下文 route/execute/probe 和一次性 `agent exec` 仍描述已交付任务路径。
 
-独立会话服务位于 `internal/conversation`，运行时适配器位于 `internal/executor/conversation*.go`。首个实现使用受管 OpenClaw Gateway，正文和上下文保存在其独立持久目录，agentd 只保存会话绑定及请求恢复元数据。当前节点/默认角色支持文本多轮、流式回复、历史分页和停止；默认支持受限工作区文件、记忆检索和进度，用户可关闭工具，已有明确选择保持。管理命令保持关闭。模型就绪与任务工具 probe 分开，纯聊天不要求文件授权目录。
+独立会话服务位于 `internal/conversation`，运行时适配器位于 `internal/executor/conversation*.go`。首个实现使用受管 OpenClaw Gateway，正文和上下文保存在其独立持久目录，agentd 只保存会话绑定及请求恢复元数据。当前节点/默认角色支持文本多轮、流式回复、历史分页和停止；默认启用受控工具，包括本机只读、工作区文件修改、记忆检索和进度，用户可关闭工具，已有明确选择保持。管理命令保持关闭。模型就绪与任务工具 probe 分开，纯聊天不要求文件授权目录。
 
 UI 经受限 IPC 访问会话服务，不接触 Gateway 凭据或厂商协议。公共层显式区分节点、角色、会话与轮次，runtime 替换、任务执行、多节点、多角色和远程通信仅保留边界。锁定运行时的接入决策与验证边界见[功能计划](../development/features/local-node-chat/plan.md)；尚未完成的真实模型、实体 IME 与安装验收单独列出。
 
@@ -58,8 +58,12 @@ executor 层统一提供 `capabilities.chat` 与 `capabilities.model_tasks`，�
 
 ## 本机工具能力
 
-[能力设计](runtime-capabilities.md)定义持续会话的工作区授权、原生工具适配、出站、文件版本与恢复。工具默认开启，当前白名单为 13 项，涵盖文件、记忆、进度、脚本及 `web_search`、`web_fetch`。总开关关闭时仅提供纯文本聊天。会话正文与原生工具结果由 Gateway 保存，节点侧只保存有界活动和文件修改日志。工具授权由节点配置裁决，模型提示词、旧任务目录和外部自动化凭据均不能扩大这一授权。
+[能力设计](runtime-capabilities.md)定义持续会话的工作区授权、原生工具适配、出站、文件版本与恢复。工具默认开启，当前白名单为 15 项，涵盖文件、记忆、进度、受限脚本、联网和本机媒体读取。`read_pdf` 与 `read_image` 共用总开关。会话适配器根据已选模型派生 `modelHasVision` 并传给工作区插件。纯文本模型仍可提取 PDF 文本、读取图片元信息，需要视觉时收到 `model_no_vision`。总开关关闭时有效工具集为空。会话正文与原生工具结果由 Gateway 保存，节点侧只保存有界活动和文件修改日志。公共聊天历史保留工具活动、有界目标摘要与状态，图像字节供原生模型上下文使用。工具授权由节点配置裁决，模型提示词、旧任务目录和外部自动化凭据均不能扩大这一授权。
+
+Asterhand 本机持续聊天面向单机个人用户，日常查看文件时可直接读原位置。遇到尚未明确外部路径范围的只读或信息获取工具，参考 Claude Code、Codex CLI、OpenClaw 和 Hermes Agent 的使用场景，默认允许访问普通本机路径，并针对明确的风险限制目标。实现和审校均以[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)为准。
+
+`read_file`、`list_dir`、`search_files`、`read_pdf` 和 `read_image` 在按需询问与极速免审下使用同一套读取规则，支持盘符绝对路径、`~/` 和工作区相对的 `../`。Go 将外部目标登记为 `HostReadRoot`，按 `DefaultProtectedDirs` 拦截敏感路径，并用 Windows `GetFinalPathNameByHandle` 验证最终路径及封存身份。普通硬链接和 OneDrive 云目录可用。工作区内目标继续参与原有读写调度。写入、记忆和公共工作区操作仍受工作区授权约束，两种执行模式用于裁决 `exec_command` 对外部目录和系统能力的访问。见[本机只读访问和路径验证](runtime-capabilities.md#本机只读访问和路径验证)。
 
 联网调用由 Go 工作区服务执行。网页抓取强制直连公网，搜索只连接固定服务或用户保存的 SearXNG 实例。OpenClaw 插件使用公开 SDK 清洗并包装外部内容，模型只将其作为参考数据。搜索服务、地址与版本化 DPAPI 密钥经独立人工入口提交，发布后由下一次调用读取，Gateway 保持复用。见 [ADR-AST-015](adr/015-brokered-chat-web-tools.md)。
 
-共享服务位于 internal/workspace，跨平台脚本沙箱后端位于 internal/platform/sandbox，会话通过可选 WorkspaceRuntime（含即时模式/信任规则更新与待确认提醒回调 `WorkspaceTrustRuntime`）取得能力；UI、CLI、MCP 和原生文件桥使用同一修改、修订、执行调度及恢复规则。Windows 文件 I/O 拒绝不安全路径和链接，同卷重命名发布后恢复工作区继承 ACL，未知修改阻止后续写入直到显式核对。常规脚本由 Go 服务经独立 `execManager` 在清理环境与内核写隔离下经纪启动并受 Turn 级 Job Object 约束；对受控提权调用与 `turbo` 极速免审路径，Go 服务端按严格五层规则与 `TOCTOU` 校验后以非提权普通用户 `OrdinaryToken()` 配合具名 JobObject 执行，任何工具轮次在原生终态、脚本子进程树并行排空、`sandbox-temp` 配额清理与工作区对账完成前保持占用，停止保留已经产生的文件。
+共享服务位于 internal/workspace，跨平台脚本沙箱后端位于 internal/platform/sandbox，会话通过可选 WorkspaceRuntime（含即时模式/信任规则更新与待确认提醒回调 `WorkspaceTrustRuntime`）取得能力；UI、CLI、MCP 和原生文件桥使用同一修改、修订、执行调度及恢复规则。工作区文件 I/O 检查不安全路径和链接，同卷重命名发布后恢复工作区继承 ACL，未知修改阻止后续写入直到显式核对。常规脚本由 Go 服务经独立 `execManager` 在清理环境与内核写隔离下经纪启动并受 Turn 级 Job Object 约束；对受控提权调用与 `turbo` 极速免审路径，Go 服务端按严格五层规则与 `TOCTOU` 校验后以非提权普通用户 `OrdinaryToken()` 配合具名 JobObject 执行，任何工具轮次在原生终态、脚本子进程树并行排空、`sandbox-temp` 配额清理与工作区对账完成前保持占用，停止保留已经产生的文件。

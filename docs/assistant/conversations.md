@@ -127,7 +127,11 @@ Gateway 连接只取得 `operator.read` 与 `operator.write`。`sessions.compact
 
 会话配置/state/workspace 位于节点数据目录内独立且受保护的子目录，与现有 `runs/<attempt>/state`、个人 OpenClaw home 和其他节点的数据目录隔离。Gateway 和一次性执行不共享需要独占写入的 state。地址由实例管理分配并认证，不能固定全机唯一端口或接管已存在的不明 Gateway。
 
-配置继承当前节点选择的模型 provider、model 和 credential_ref。模型密钥由适配器注入 Gateway 环境，UI、任务文本、会话目录与诊断均不公开明文。工具权限默认为开启，`asterhand-workspace` 注册 13 项工具，包括由 Go 经纪出站的 `web_search` 与 `web_fetch`。两种权限状态均以 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 关闭 OpenClaw 核心同名工具构造。总开关关闭时不加载工作区插件，并用 `tools.deny: ["*"]`、关闭 tool search 和代码模式使有效工具集为空。原生 shell、skills 执行、任意插件发现、外部渠道发送和自动任务保持关闭。管理命令设置 `commands.allowFrom: {"*": []}`，适配器拒绝去除前导空白后以 `/` 开头的输入并保留草稿。见[工具映射](runtime-capabilities.md#首个-openclaw-映射)。
+配置继承当前节点选择的模型 provider、model 和 credential_ref。模型密钥由适配器注入 Gateway 环境，UI、任务文本、会话目录与诊断均不公开明文。工具权限默认为开启，`asterhand-workspace` 注册 15 项工具，包括由 Go 经纪出站的 `web_search`、`web_fetch` 和受 Go 文件桥控制的 `read_pdf`、`read_image`。工具开启时，`tools.deny` 同时屏蔽原生 `pdf` 与 `view_image`。两种权限状态均以 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 关闭 OpenClaw 核心同名工具构造。总开关关闭时不加载工作区插件，并用 `tools.deny: ["*"]`、关闭 tool search 和代码模式使有效工具集为空。原生 shell、skills 执行、任意插件发现、外部渠道发送和自动任务保持关闭。管理命令设置 `commands.allowFrom: {"*": []}`，适配器拒绝去除前导空白后以 `/` 开头的输入并保留草稿。见[工具映射](runtime-capabilities.md#首个-openclaw-映射)。
+
+本机默认助手按[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)优先支持在原位置查看普通文件。工具开启时，`read_file`、`list_dir`、`search_files`、`read_pdf` 和 `read_image` 在按需询问和极速免审下均可读取盘符绝对路径、`~/` 及工作区相对的 `../`。适配器从 Go 注入真实用户主目录 `userHome`，Gateway 仍使用独立的 `HOME`。Go 将外部读目标归入 `HostReadRoot`，核对 `DefaultProtectedDirs`，并以 `GetFinalPathNameByHandle` 复核实际打开的目标。写入和记忆留在工作区，确认模式管理 `exec_command` 的外部目录和系统能力访问。公共工作区入口沿用原有授权。见[本机只读访问和路径验证](runtime-capabilities.md#本机只读访问和路径验证)。
+
+`modelHasVision` 由适配器按配置的模型 ID 计算并传入插件。已选模型纳入 Gateway 指纹，切换模型时重建 Gateway 并同步视觉标志。当前 `deepseek/deepseek-flash` 启用视觉能力，`deepseek/deepseek-v4-flash`、`deepseek/deepseek-v4-pro` 和未知模型按纯文本处理。纯文本模型在媒体结果需要视觉时收到 `model_no_vision`。视觉块只用于原生模型上下文，公共聊天历史继续投影有界工具活动，保持原生文本与工具调用顺序。见[媒体参数与结果](runtime-capabilities.md#工作区媒体工具契约)。
 
 普通文本不进入 runtime 管理命令分派。优先使用已验证的纯文本调用入口；若该版本不能可靠关闭命令/skill 语法，相关输入在适配器调用前明确拒绝且保留草稿，不静默执行 `/reset`、`/new` 或配置命令。应用“新对话”调用自身受限操作，不借用户文本绕过权限。
 
@@ -165,7 +169,7 @@ Hermes、DeepSeek harness、Pi 等仅为候选，不声明已支持。每个适�
 
 ### 工具、代码与任务
 
-Conversation、Turn 与 Task 分离。工具循环留给 harness，授权、执行范围、去重和产物证据在对应服务落实。聊天停止针对当前轮次，持久任务仍由目标节点的任务契约管理。本机文件、记忆、进度、受限脚本与联网工具均已接入[工作区设计](runtime-capabilities.md)，审批状态随活动原位更新。普通任意任务委派与远端跨节点审批留待独立能力接入。
+Conversation、Turn 与 Task 分离。工具循环留给 harness，授权、执行范围、去重和产物证据在对应服务落实。聊天停止针对当前轮次，持久任务仍由目标节点的任务契约管理。本机文件、记忆、进度、受限脚本、联网与媒体读取工具均已接入[工作区设计](runtime-capabilities.md)，审批状态随活动原位更新。普通任意任务委派与远端跨节点审批留待独立能力接入。
 
 ### 单机多节点与角色
 
@@ -185,7 +189,7 @@ Conversation、Turn 与 Task 分离。工具循环留给 harness，授权、执�
 
 节点已有的后台核对在轮次首次转换为 accepted/completed 时发出本地完成回调，应用将其连接到桌面宿主的提醒入口。回调在会话状态锁之外执行，通知接收方只作有界投递；不增加模型请求、正文副本或轮询。运行完成与持久保存状态分别处理，保存失败仍可提示运行完成。读取已有 completed 轮次、失败、取消或 unknown 不触发；通知是当前进程内的桌面提示，不是可恢复事件日志。
 
-提示词管理以原生设定为基础：保留 harness 的身份、人格、语气、行为和上下文组装，仅适配与当前工具、入口和展示能力冲突的内容。独立提示词计划组装版本化的差异规则与当前有效配置，不重新定义统一人格。默认文本聊天没有工具；人工启用工作区后，提示词按当前工具白名单描述文件、记忆和进度能力。命令、浏览器、定时任务和外部消息工具保持关闭；建议和示例不描述为已执行结果。工具清单与定义由运行时有效策略生成，角色文本不授予权限。
+提示词管理以原生设定为基础：保留 harness 的身份、人格、语气、行为和上下文组装，仅适配与当前工具、入口和展示能力冲突的内容。独立提示词计划组装版本化的差异规则与当前有效配置，不重新定义统一人格。工具默认开启，提示词按当前白名单描述可用能力。PDF 和图片内容均作为不可信资料，`read_pdf` 提示用户本地解密受保护文件，`read_image` 可提示纯文本模型的用户切换视觉模型。工具总开关关闭后使用无工具聊天。原生 shell、浏览器、定时任务和外部消息工具保持关闭，建议和示例不描述为已执行结果。工具清单与定义由运行时有效策略生成，角色文本不授予权限。
 
 完整覆盖、补充和不支持分别声明；实际应用待确认、已应用和降级分别报告。不支持或应用失败继续使用原生提示词聊天；应用状态保留在轮次元数据，不显示在聊天界面。append 已确认是正常成功。展示决策见[提示词诊断分离 ADR](adr/008-keep-prompt-diagnostics-out-of-chat.md)。OpenClaw 首个适配器通过可信插件的 appendSystemContext 补充当前入口约束，保留原生系统提示词，并通过模型输入事件确认版本与内容；插件内存只保存最多 16 轮的请求/会话身份、版本和状态，通过已有认证 Gateway 的私有只读方法查询，不保存提示词、用户正文或隐藏推理。每次模型输入先撤销前次观察，查询失败或匹配失败不复用旧确认。
 

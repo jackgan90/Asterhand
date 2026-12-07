@@ -165,6 +165,9 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 		if err := prepareWorkspacePlugin(root); err != nil {
 			return nil, err
 		}
+		if err := configureWorkspacePDF(root, options, access); err != nil {
+			return nil, err
+		}
 		wsToken = access.Token
 	}
 	data, err := conversationConfig(c, options, provider, root, port, promptEnabled, access)
@@ -317,7 +320,8 @@ func (r *ConversationRuntime) Cancel(ctx context.Context, binding conversation.B
 	files := r.workspace
 	r.workspaceMu.Unlock()
 	if files != nil {
-		files.CancelTurn(request)
+		files.CloseTurnAdmission(request)
+		defer files.CancelTurn(request)
 	}
 	return r.invoke(ctx, binding, chatCommand{Action: "cancel", Run: request}, nil)
 }

@@ -70,6 +70,8 @@ const (
 	SemanticControl        = "exec.control"
 	SemanticWebSearch      = "web.search"
 	SemanticWebFetch       = "web.fetch"
+	SemanticPDFRead        = "media.pdf_read"
+	SemanticImageRead      = "media.image_read"
 )
 
 type ResourceClaim struct {
@@ -80,6 +82,10 @@ type ResourceClaim struct {
 	Access   AccessMode `json:"access"`
 }
 
+type ReadTarget struct {
+	Root, Key, Rel, Abs, Canonical string
+}
+
 type PreparedPlan struct {
 	Tool                  string
 	Semantic              string
@@ -87,6 +93,10 @@ type PreparedPlan struct {
 	Effects               map[Effect]bool
 	Targets               []Target
 	ReadPath              string
+	ReadPaths             []string
+	ReadTargets           []ReadTarget
+	Media                 bool
+	PDF                   bool
 	Summary               string
 	Modifying             bool
 	Indexing              bool
@@ -263,6 +273,7 @@ func summarizeTargets(targets []Target) string {
 }
 
 type DescriptorInput struct {
+	HomeRoot      string
 	WorkspaceRoot string
 	RootID        string
 	Targets       []Target
@@ -295,6 +306,8 @@ func AssistantToolNames() []string {
 		"process_control",
 		webSearchTool,
 		webFetchTool,
+		readPDFTool,
+		readImageTool,
 	}
 }
 

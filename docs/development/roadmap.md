@@ -16,6 +16,10 @@
 
 ## 本机助手工具能力优先
 
+[工作区 PDF 与图片读取](features/chat-media-tools/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。默认助手可提取 PDF 文本，在视觉模型下查看扫描页与图片。纯文本模型按契约返回元信息和降级提示。相关边界见[媒体工具契约](../assistant/runtime-capabilities.md#工作区媒体工具契约)与 [ADR-AST-016](../assistant/adr/016-workspace-pdf-and-image-tools.md)。
+
+[个人助手本机路径只读访问](features/host-readonly-access/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。五项只读工具在两种执行模式下可在原位置读取非敏感本机路径。Go 始终保护凭据及节点主目录，并复核 Windows 最终句柄路径。写入、记忆和公共工作区入口保持原有范围。见[本机只读访问决策](../assistant/adr/017-host-readonly-filesystem-access.md)。
+
 [持续会话联网工具](features/chat-web-tools/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。默认助手可使用 Go 经纪的 `web_search` 与 `web_fetch`。搜索源及版本化 DPAPI 凭据在「设置 → 助手」保存后即时生效。出站、清洗和取消边界见[能力设计](../assistant/runtime-capabilities.md)与 [ADR-AST-015](../assistant/adr/015-brokered-chat-web-tools.md)。
 
 [跨 Harness 点时上下文共享](features/worker-context-sharing/plan.md)（**已完成实现、工程验证、独立代码审查收敛、本机 Windows 跨厂商实测与用户验收**）：`harnesses_list/get` 按平台声明 `supports_context_source` / `supports_context_receive`；`workers_create` 新增可选 `context_source`（`none` / `caller_session` / `worker`）在创建时刻以 OS 只读防逃逸与 Win32 SQLite DB/SHM 共享字节锁镜像确定性冻结发起方活动分支（穿透 Codex `experimental_mode` 切窗、`thread/revert` 物理分段与 Claude `/compact` 祖先链，零 LLM 清洗、脱敏与编码后三层预算裁剪），在首轮 `workers_send` 合并单条原生用户消息一次性投递给 B（B 零工具调用依赖），配套 SQLite Schema v3、认证绑定 `CollabCallerEpoch` 写前同步裁决、候选 SID 延迟晋升、七断点正交恢复与 Web 五态徽标；详见[前置验证](features/worker-context-sharing/preflight.md)与 [ADR-009](../executors/adr/009-cross-harness-context-sharing.md)。
@@ -38,7 +42,7 @@
 
 [聊天工具调用目标摘要展示](features/chat-tool-call-summaries/plan.md)已完成实现、工程验证与本机用户验收：由工具定义白名单声明可展示目标参数并生成有界单行 `summary`（兼容历史旧工具名，排除写入正文、编辑前后文本和补丁差异正文），聊天界面按紧凑同行最多两行显示目标与状态并同步至 CLI/MCP。
 
-[本机工具计划](features/local-runtime-tools/plan.md)首批交付文件读写与发现、记忆、产物和版本恢复，已完成工程回归、审查与验收。脚本和网页联网能力见本节对应条目，媒体、委派与后台工作按独立计划演进。底层文件 I/O 方案见[正式文件桥接](features/local-runtime-tools/preflight.md)，验证范围见[工具验证说明](features/local-runtime-tools/validation.md)。
+[本机工具计划](features/local-runtime-tools/plan.md)首批交付文件读写与发现、记忆、产物和版本恢复，已完成工程回归、审查与验收。脚本、联网、媒体和本机路径读取见本节对应条目，委派与后台工作按独立计划演进。底层文件 I/O 方案见[正式文件桥接](features/local-runtime-tools/preflight.md)，验证范围见[工具验证说明](features/local-runtime-tools/validation.md)。
 
 本地命令统一脚本图与多实例执行已实现并通过用户验收；范围和验证见[统一命令计划](features/unified-command-runs/plan.md)。
 

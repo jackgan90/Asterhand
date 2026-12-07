@@ -43,12 +43,20 @@ func defaultRootID(root string) string {
 	return root
 }
 
-func singleReadTarget(in DescriptorInput, rootAllowed bool) (string, error) {
-	raw := in.Path
-	if raw == "" && len(in.Targets) == 1 && !in.Targets[0].Remove {
-		raw = in.Targets[0].Path
-	} else if len(in.Targets) > 0 {
+func singleReadPath(in DescriptorInput) (string, error) {
+	if in.Path == "" && len(in.Targets) == 1 && !in.Targets[0].Remove {
+		return in.Targets[0].Path, nil
+	}
+	if len(in.Targets) > 0 {
 		return "", fail("batch_limit")
+	}
+	return in.Path, nil
+}
+
+func singleReadTarget(in DescriptorInput, rootAllowed bool) (string, error) {
+	raw, err := singleReadPath(in)
+	if err != nil {
+		return "", err
 	}
 	rel, err := relative(raw, rootAllowed)
 	if err != nil {
@@ -58,6 +66,104 @@ func singleReadTarget(in DescriptorInput, rootAllowed bool) (string, error) {
 		return "", err
 	}
 	return rel, nil
+}
+
+func assistantReadTarget(in DescriptorInput, rootAllowed bool) (ReadTarget, error) {
+	raw, err := singleReadPath(in)
+	if err != nil {
+		return ReadTarget{}, err
+	}
+	return resolveReadTarget(in.WorkspaceRoot, in.HomeRoot, raw, rootAllowed)
+}
+
+func readClaim(in DescriptorInput, target ReadTarget, coverage Coverage) ResourceClaim {
+	root := target.Root
+	if root == DefaultRoot {
+		root = defaultRootID(in.RootID)
+	}
+	return ResourceClaim{Domain: DomainFS, Root: root, Key: target.Key, Coverage: coverage, Access: AccessShared}
+}
+
+func readTargetSummary(target ReadTarget) string {
+	if target.Root == HostReadRoot {
+		return filepath.Base(target.Abs)
+	}
+	return target.Rel
+}
+
+func singleAssistantReadPlan(in DescriptorInput, tool, semantic string, coverage Coverage, effects []Effect) (PreparedPlan, error) {
+	target, err := assistantReadTarget(in, coverage != CoverageExact)
+	if err != nil {
+		return PreparedPlan{}, err
+	}
+	summary := readTargetSummary(target)
+	if summary == "" && tool == "list_dir" {
+		summary = "."
+	}
+	return PreparedPlan{Tool: tool, Semantic: semantic, Claims: []ResourceClaim{readClaim(in, target, coverage)},
+		ReadPath: target.path(), ReadTargets: []ReadTarget{target}, Summary: summary, Effects: effectSet(effects...)}, nil
+}
+
+func multiReadTargets(in DescriptorInput, maxTargets int) ([]ReadTarget, error) {
+	if in.Path != "" || len(in.Targets) == 0 || len(in.Targets) > maxTargets {
+		return nil, fail("batch_limit")
+	}
+	targets := make([]ReadTarget, 0, len(in.Targets))
+	type identity struct{ root, key string }
+	seen := make(map[identity]bool, len(in.Targets))
+	for _, target := range in.Targets {
+		if target.Remove {
+			return nil, fail("undeclared_effect")
+		}
+		resolved, err := resolveReadTarget(in.WorkspaceRoot, in.HomeRoot, target.Path, false)
+		if err != nil {
+			return nil, err
+		}
+		key := identity{resolved.Root, resolved.Key}
+		if seen[key] {
+			return nil, fail("duplicate_target")
+		}
+		seen[key] = true
+		targets = append(targets, resolved)
+	}
+	return targets, nil
+}
+
+func registerMediaDescriptors(register func(ToolDescriptor)) {
+	for _, d := range []struct{ tool, semantic string }{
+		{readPDFTool, SemanticPDFRead}, {readImageTool, SemanticImageRead},
+	} {
+		effects := []Effect{EffectRead, EffectStat}
+		register(ToolDescriptor{Name: d.tool, Semantic: d.semantic, Assistant: true, Effects: effects,
+			Prepare: func(in DescriptorInput) (PreparedPlan, error) {
+				if in.NewBytes != 0 {
+					return PreparedPlan{}, fail("invalid_request")
+				}
+				pdf := d.tool == readPDFTool
+				var targets []ReadTarget
+				var err error
+				if pdf {
+					var target ReadTarget
+					target, err = assistantReadTarget(in, false)
+					targets = []ReadTarget{target}
+				} else {
+					targets, err = multiReadTargets(in, MaxImagesPerCall)
+				}
+				if err != nil {
+					return PreparedPlan{}, err
+				}
+				claims := make([]ResourceClaim, 0, len(targets))
+				var paths, summaries []string
+				for _, target := range targets {
+					claims = append(claims, readClaim(in, target, CoverageExact))
+					paths = append(paths, target.path())
+					summaries = append(summaries, readTargetSummary(target))
+				}
+				return PreparedPlan{Tool: d.tool, Semantic: d.semantic, Media: true, PDF: pdf, ReadPaths: paths, ReadTargets: targets,
+					Claims: claims, Effects: effectSet(effects...), Summary: truncateSummary(strings.Join(summaries, ", "))}, nil
+			},
+		})
+	}
 }
 
 func prepareMutatingTargets(in DescriptorInput, maxTargets int, allowRemove bool) ([]Target, []ResourceClaim, error) {
@@ -157,6 +263,9 @@ func buildDescriptorTable() map[string]ToolDescriptor {
 		register(ToolDescriptor{
 			Name: item.name, Semantic: item.semantic, Assistant: item.assistant, Effects: eff,
 			Prepare: func(in DescriptorInput) (PreparedPlan, error) {
+				if item.assistant {
+					return singleAssistantReadPlan(in, item.name, item.semantic, CoverageExact, eff)
+				}
 				rel, err := singleReadTarget(in, item.name == "workspace.bootstrap")
 				if err != nil {
 					return PreparedPlan{}, err
@@ -219,6 +328,7 @@ func buildDescriptorTable() map[string]ToolDescriptor {
 		})
 	}
 
+	registerMediaDescriptors(register)
 	registerDirectoryDescriptors(register)
 	registerMemoryAndProgressDescriptors(register)
 	return table
@@ -228,16 +338,7 @@ func registerDirectoryDescriptors(register func(ToolDescriptor)) {
 	register(ToolDescriptor{
 		Name: "list_dir", Semantic: SemanticFileList, Assistant: true, Effects: []Effect{EffectStat, EffectList},
 		Prepare: func(in DescriptorInput) (PreparedPlan, error) {
-			rel, err := singleReadTarget(in, true)
-			if err != nil {
-				return PreparedPlan{}, err
-			}
-			summary := rel
-			if summary == "" {
-				summary = "."
-			}
-			claims, err := dedupClaims([]ResourceClaim{{Domain: DomainFS, Root: defaultRootID(in.RootID), Key: rel, Coverage: CoverageChildren, Access: AccessShared}})
-			return PreparedPlan{Tool: "list_dir", Semantic: SemanticFileList, Claims: claims, ReadPath: rel, Summary: summary, Effects: effectSet(EffectStat, EffectList)}, err
+			return singleAssistantReadPlan(in, "list_dir", SemanticFileList, CoverageChildren, []Effect{EffectStat, EffectList})
 		},
 	})
 
@@ -266,6 +367,9 @@ func registerDirectoryDescriptors(register func(ToolDescriptor)) {
 		register(ToolDescriptor{
 			Name: item.name, Semantic: SemanticFileSearch, Assistant: item.assistant, Effects: eff,
 			Prepare: func(in DescriptorInput) (PreparedPlan, error) {
+				if item.assistant {
+					return singleAssistantReadPlan(in, item.name, SemanticFileSearch, CoverageSubtree, eff)
+				}
 				rel, err := singleReadTarget(in, true)
 				if err != nil {
 					return PreparedPlan{}, err
@@ -337,6 +441,7 @@ func registerMemoryAndProgressDescriptors(register func(ToolDescriptor)) {
 			root := defaultRootID(in.RootID)
 			claims, err := dedupClaims([]ResourceClaim{
 				{Domain: DomainFS, Root: root, Key: "", Coverage: CoverageSubtree, Access: AccessExclusive},
+				{Domain: DomainFS, Root: HostReadRoot, Key: "", Coverage: CoverageSubtree, Access: AccessExclusive},
 				{Domain: DomainMemorySources, Root: root, Key: "sources", Coverage: CoverageExact, Access: AccessExclusive},
 			})
 			sum, _ := sanitizeSummary(in.Path)

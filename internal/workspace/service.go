@@ -31,9 +31,13 @@ type call struct {
 	pinned           bool
 	ephemeral        bool
 	webRequestDigest string
+	mediaReadBytes   int64
+	mediaReadSeen    map[string]bool
 }
 
 type Service struct {
+	pdf                   pdfRuntime
+	runPDF                pdfRunner
 	mu                    sync.Mutex
 	root                  string
 	journal               string
@@ -125,11 +129,12 @@ func Open(root, journal, id string) (*Service, error) {
 		if err != nil || json.Unmarshal(data, &op) != nil || !validID(op.ID) {
 			return nil, fail("journal_corrupt")
 		}
-		if op.State == "started" || op.State == "unknown" && isWebTool(op.Tool) {
+		readOnly := isRestartSafeReadTool(op.Tool)
+		if op.State == "started" || op.State == "unknown" && readOnly {
 			op.State = "unknown"
 			op.Phase = PhaseTerminal
 			op.WaitReason = ""
-			if isWebTool(op.Tool) {
+			if readOnly {
 				op.State, op.Detail = "cancelled", "runtime_stopped"
 				op.Finished = time.Now().UTC()
 				if updated, err := s.persist(op); err == nil {
@@ -191,8 +196,15 @@ func (s *Service) Status() Status {
 		"page_bytes": PageBytes, "active_calls": MaxActiveCalls, "modifying_calls": MaxModifyingCalls, "queued_calls": MaxQueuedCalls,
 	}
 	if platformSupported() {
-		caps = append(caps, SemanticWebSearch, SemanticWebFetch)
+		caps = append(caps, SemanticWebSearch, SemanticWebFetch, SemanticPDFRead, SemanticImageRead)
 		limits["web_calls"] = MaxWebCalls
+		limits["pdf_bytes"] = MaxPDFBytes
+		limits["image_bytes"] = MaxImageBytes
+		limits["images_per_call"] = MaxImagesPerCall
+		limits["media_batch_bytes"] = MaxMediaBatchBytes
+		limits["media_calls"] = MaxMediaCalls
+		limits["pdf_calls"] = MaxPDFCalls
+		limits["pdf_memory_bytes"] = MaxPDFProcessMemoryBytes
 	}
 	webStatus := s.web.status()
 	if s.exec != nil && s.exec.Supported() {
@@ -285,10 +297,10 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		s.mu.Unlock()
 		return fail("cleanup_pending")
 	}
-	webIDs := s.closeTurnAdmissionLocked(turn, "turn_released", true)
+	readIDs := s.closeTurnAdmissionLocked(turn, "turn_released", true)
 	execMgr := s.exec
 	s.mu.Unlock()
-	webErr := s.finishStoppedWebCalls(webIDs, "turn_released")
+	readErr := s.finishStoppedNonBlockingCalls(readIDs, "turn_released")
 
 	var settleErr error
 	if execMgr != nil {
@@ -343,7 +355,7 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		s.recordReleaseUnknownLocked(turn, scope, settleErr, recErr, relErr)
 	}
 	s.turn = ""
-	return webErr
+	return readErr
 }
 
 func (s *Service) recordReleaseUnknownLocked(turn string, scope Scope, errs ...error) {
@@ -542,6 +554,9 @@ func resolveBatchSummary(itemSummary, planSummary, existing string) string {
 }
 
 func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, map[string]string) {
+	s.mu.Lock()
+	homeRoot := s.homeRoot
+	s.mu.Unlock()
 	plans := make(map[string]PreparedPlan, len(items))
 	itemFailures := make(map[string]string)
 	for _, item := range items {
@@ -564,7 +579,7 @@ func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, m
 			itemFailures[item.ID] = "invalid_request"
 			continue
 		}
-		plan, err := PrepareTool(item.Tool, DescriptorInput{WorkspaceRoot: s.root, Targets: item.Targets, Path: item.Path, NewBytes: item.NewBytes})
+		plan, err := PrepareTool(item.Tool, DescriptorInput{WorkspaceRoot: s.root, HomeRoot: homeRoot, Targets: item.Targets, Path: item.Path, NewBytes: item.NewBytes})
 		if err != nil {
 			itemFailures[item.ID] = Code(err)
 			continue

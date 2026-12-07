@@ -52,7 +52,7 @@
 - **契约、配置、安装、测试和用户说明变化**：
   - 在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 资源白名单新增 `chat-table.mjs`，在双语词表新增 `quickinput.render.table_label` / `quickinput.render.copy_table` 并同步生成前端词表；无 API、配置或安装器变化。
 - **日常操作与自动化覆盖一致性**：
-  - 依据 [日常操作覆盖清单](../../../automation/coverage.md#L39)，Markdown 表格渲染属于纯前端展示增强，不新增或改变业务操作；结构化消息原文读取继续由公共 `messages_list` / `messages_get` 提供。
+  - 依据 [日常操作覆盖清单](../../../automation/coverage.md#聊天任务与节点)，Markdown 表格渲染属于纯前端展示增强，不新增或改变业务操作；结构化消息原文读取继续由公共 `messages_list` / `messages_get` 提供。
 
 ## 规模与拆分评估
 

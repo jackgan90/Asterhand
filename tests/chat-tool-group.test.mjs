@@ -303,3 +303,16 @@ test('prepending older tool-only messages on pagination inherits user expanded s
 
   render.dispose();
 });
+
+test('platform tool groups use localized labels and expected categories', () => {
+  setLocale('zh-CN');
+  assert.match(formatGroupSummary([toolRow('1','coding_worker_create','started')]), /正在创建编程协作者/);
+  assert.match(formatGroupSummary([toolRow('2','local_command_run')]), /已启动本机命令/);
+  const items = ['local_commands_list','coding_harnesses_list','coding_workers_list','nodes_list',
+    'local_command_run','local_command_run_status','coding_worker_create','coding_worker_send',
+    'coding_worker_wait','node_task_submit','node_task_status'].map((tool,i) => toolRow(String(i),tool));
+  assert.match(formatGroupSummary(items), /查看 4.*命令 7/);
+  setLocale('en-US');
+  assert.match(formatGroupSummary(items), /4.*7/);
+  assert.match(formatGroupSummary([toolRow('2','local_command_run')]), /Started local command/);
+});

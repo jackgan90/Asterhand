@@ -34,8 +34,11 @@ func (t *Transport) ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath stri
 }
 
 type bridgeRequest struct {
-	Kind       string     `json:"kind"`
-	PDFOptions pdfOptions `json:"pdf_options"`
+	PlatformArgs   json.RawMessage `json:"platform_args"`
+	PlatformAction string          `json:"platform_action"`
+	PlatformDigest string          `json:"platform_digest"`
+	Kind           string          `json:"kind"`
+	PDFOptions     pdfOptions      `json:"pdf_options"`
 
 	WebArgs          json.RawMessage   `json:"web_args"`
 	Action           string            `json:"action"`
@@ -110,7 +113,7 @@ func (t *Transport) acquirePool(action string) (func(), bool) {
 	switch {
 	case isControlAction(action):
 		pool = t.controlSlots
-	case action == "acquire" || action == "exec/start" || action == "exec/approval_wait" || action == "exec/poll" || action == "web/search" || action == "web/fetch":
+	case action == "platform/call" || action == "acquire" || action == "exec/start" || action == "exec/approval_wait" || action == "exec/poll" || action == "web/search" || action == "web/fetch":
 		pool = t.waitSlots
 	default:
 		pool = t.ioSlots
@@ -184,6 +187,8 @@ func (t *Transport) verifyTurn(req bridgeRequest) (Scope, error) {
 func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 	s := t.service
 	switch req.Action {
+	case "platform/call":
+		return s.callPlatform(ctx, req)
 	case "register":
 		scope, err := t.verifyTurn(req)
 		if err != nil {

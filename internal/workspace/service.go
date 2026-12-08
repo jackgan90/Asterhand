@@ -36,35 +36,39 @@ type call struct {
 }
 
 type Service struct {
-	pdf                   pdfRuntime
-	runPDF                pdfRunner
-	mu                    sync.Mutex
-	root                  string
-	journal               string
-	id                    string
-	policy                string
-	enabled               bool
-	turn                  string
-	turnCancelled         bool
-	web                   *webService
-	scope                 Scope
-	calls                 int
-	publicMutating        bool
-	callsByID             map[string]*call
-	registered            map[string]bool
-	sched                 *scheduler
-	sequence              int64
-	records               map[string]Operation
-	journalSizes          map[string]int64
-	pinnedJournals        map[string]int
-	publishGen            uint64
-	reservedVersionBytes  int64
-	reservedActivityBytes int64
-	blocked               bool
-	overQuota             bool
-	homeRoot              string
-	bundledNodeDir        string
-	exec                  *execManager
+	platformBridge                      PlatformBridge
+	platformClosed                      bool
+	platformShutdown                    bool
+	platformPreparing, platformInflight int
+	pdf                                 pdfRuntime
+	runPDF                              pdfRunner
+	mu                                  sync.Mutex
+	root                                string
+	journal                             string
+	id                                  string
+	policy                              string
+	enabled                             bool
+	turn                                string
+	turnCancelled                       bool
+	web                                 *webService
+	scope                               Scope
+	calls                               int
+	publicMutating                      bool
+	callsByID                           map[string]*call
+	registered                          map[string]bool
+	sched                               *scheduler
+	sequence                            int64
+	records                             map[string]Operation
+	journalSizes                        map[string]int64
+	pinnedJournals                      map[string]int
+	publishGen                          uint64
+	reservedVersionBytes                int64
+	reservedActivityBytes               int64
+	blocked                             bool
+	overQuota                           bool
+	homeRoot                            string
+	bundledNodeDir                      string
+	exec                                *execManager
 
 	traceMu      sync.Mutex
 	traceEnabled bool
@@ -129,7 +133,7 @@ func Open(root, journal, id string) (*Service, error) {
 		if err != nil || json.Unmarshal(data, &op) != nil || !validID(op.ID) {
 			return nil, fail("journal_corrupt")
 		}
-		readOnly := isRestartSafeReadTool(op.Tool)
+		readOnly := isRestartSafeReadTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
 		if op.State == "started" || op.State == "unknown" && readOnly {
 			op.State = "unknown"
 			op.Phase = PhaseTerminal
@@ -137,12 +141,18 @@ func Open(root, journal, id string) (*Service, error) {
 			if readOnly {
 				op.State, op.Detail = "cancelled", "runtime_stopped"
 				op.Finished = time.Now().UTC()
+			}
+			if isPlatformTool(op.Tool) {
+				op.Detail = "runtime_stopped"
+				op.Finished = time.Now().UTC()
+			}
+			if readOnly || isPlatformTool(op.Tool) {
 				if updated, err := s.persist(op); err == nil {
 					data = updated
 				}
 			}
 		}
-		if op.State == "unknown" {
+		if op.State == "unknown" && requiresWorkspaceReconciliation(op.Tool) {
 			s.blocked = true
 		}
 		s.records[op.ID] = publicOperation(op)
@@ -198,6 +208,19 @@ func (s *Service) Status() Status {
 	if platformSupported() {
 		caps = append(caps, SemanticWebSearch, SemanticWebFetch, SemanticPDFRead, SemanticImageRead)
 		limits["web_calls"] = MaxWebCalls
+		limits["platform_calls"] = MaxPlatformCalls
+		if s.platformBridge != nil {
+			capabilities := s.platformBridge.Capabilities()
+			if capabilities.Commands {
+				caps = append(caps, "platform.commands")
+			}
+			if capabilities.Workers {
+				caps = append(caps, "platform.workers")
+			}
+			if capabilities.Tasks {
+				caps = append(caps, "platform.tasks")
+			}
+		}
 		limits["pdf_bytes"] = MaxPDFBytes
 		limits["image_bytes"] = MaxImageBytes
 		limits["images_per_call"] = MaxImagesPerCall
@@ -269,6 +292,7 @@ func (s *Service) AcquireTurnScope(scope Scope) error {
 		return fail("busy")
 	}
 	s.turn, s.scope, s.calls, s.turnCancelled = turn, scope, 0, false
+	s.platformClosed = s.platformShutdown
 	execMgr := s.exec
 	s.mu.Unlock()
 
@@ -298,6 +322,7 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		return fail("cleanup_pending")
 	}
 	readIDs := s.closeTurnAdmissionLocked(turn, "turn_released", true)
+	s.closeAdmissionsLocked("turn_released", func(e *schedEntry) bool { return e.scope.Turn == turn && isPlatformTool(e.tool) })
 	execMgr := s.exec
 	s.mu.Unlock()
 	readErr := s.finishStoppedNonBlockingCalls(readIDs, "turn_released")
@@ -312,6 +337,9 @@ func (s *Service) ReleaseTurn(turn string, stopped bool) error {
 		}
 	}
 
+	if err := s.finishPlatformTurn(turn, "turn_released"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.turn != turn {
 		s.mu.Unlock()
@@ -424,7 +452,7 @@ func (s *Service) Register(req Register) (Operation, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.turnCancelled && req.Scope.Turn == s.turn {
+	if (s.turnCancelled || s.platformClosed && isPlatformTool(req.Tool)) && req.Scope.Turn == s.turn {
 		return Operation{}, fail("cancelled")
 	}
 	if prior, ok := s.records[req.ID]; ok {
@@ -575,11 +603,11 @@ func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, m
 			itemFailures[item.ID] = Code(err)
 			continue
 		}
-		if isWebTool(item.Tool) && !webDigestPattern.MatchString(item.WebDigest) {
+		if isPlatformTool(item.Tool) && !webDigestPattern.MatchString(item.PlatformDigest) || isWebTool(item.Tool) && !webDigestPattern.MatchString(item.WebDigest) {
 			itemFailures[item.ID] = "invalid_request"
 			continue
 		}
-		plan, err := PrepareTool(item.Tool, DescriptorInput{WorkspaceRoot: s.root, HomeRoot: homeRoot, Targets: item.Targets, Path: item.Path, NewBytes: item.NewBytes})
+		plan, err := PrepareTool(item.Tool, DescriptorInput{PlatformAction: item.PlatformAction, WorkspaceRoot: s.root, HomeRoot: homeRoot, Targets: item.Targets, Path: item.Path, NewBytes: item.NewBytes})
 		if err != nil {
 			itemFailures[item.ID] = Code(err)
 			continue
@@ -661,6 +689,7 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 		sum := resolveBatchSummary(item.Summary, plan.Summary, e.summary)
 		e.plan, e.fingerprint, e.newBytes, e.summary, e.progress = plan, item.Fingerprint, item.NewBytes, sum, item.Progress
 		e.webRequestDigest = item.WebDigest
+		e.platformAction, e.platformDigest, e.platformOutcome = item.PlatformAction, item.PlatformDigest, PlatformNone
 		e.sealed, e.waitReason = true, ""
 		if op, ok := s.records[id]; ok {
 			s.sequence++

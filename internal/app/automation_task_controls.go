@@ -33,6 +33,10 @@ func (a *App) cancelOutbox(id, actor string) error {
 }
 
 func (a *App) queueRemoteAnswer(o model.Outbox, input remoteAnswerInput, actor string) (pendingAnswer, error) {
+	return a.queueRemoteAnswerContext(context.Background(), o, input, actor)
+}
+
+func (a *App) queueRemoteAnswerContext(ctx context.Context, o model.Outbox, input remoteAnswerInput, actor string) (pendingAnswer, error) {
 	if len(input.AnswerID) < 8 || input.Answer == "" || len(input.Answer) > 4000 {
 		return pendingAnswer{}, i18n.Err("err.app.remote_invalid_answer")
 	}
@@ -48,6 +52,9 @@ func (a *App) queueRemoteAnswer(o model.Outbox, input remoteAnswerInput, actor s
 		return existing, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return existing, err
+	}
+	if err := ctx.Err(); err != nil {
+		return pendingAnswer{}, err
 	}
 	answer := pendingAnswer{ID: key, OutboxID: o.ID, Body: body, State: "saved", Actor: actor}
 	return answer, a.Store.Put("answer-outbox", key, answer)
@@ -66,7 +73,9 @@ func (a *App) automationTaskCancel(ctx context.Context, call automation.Call, v 
 		summary := map[string]any{"outbox_id": outbox.ID, "cancel_registered": err == nil}
 		return automation.Outcome{Data: summary, Summary: summary, Accepted: err == nil, Unknown: err != nil}, err
 	}
-	j, err = a.Engine.CancelAs(j.ID, "automation:"+call.Principal.ID)
+	j, err = a.cancelLocalJobWithOutbox(ctx, j.ID, "automation:"+call.Principal.ID, func(target, project string) error {
+		return call.Principal.Require("projects", projectScope(target, project))
+	})
 	return automation.Outcome{Data: taskSummary(j), Summary: map[string]string{"task_id": v.ID, "state": j.State}, Accepted: err == nil}, taskError(err)
 }
 

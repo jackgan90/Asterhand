@@ -21,6 +21,7 @@ const (
 	DomainProgress      Domain = "progress"
 	DomainExec          Domain = "exec"
 	DomainWeb           Domain = "web"
+	DomainPlatform      Domain = "platform"
 )
 
 type Coverage string
@@ -87,22 +88,23 @@ type ReadTarget struct {
 }
 
 type PreparedPlan struct {
-	Tool                  string
-	Semantic              string
-	Claims                []ResourceClaim
-	Effects               map[Effect]bool
-	Targets               []Target
-	ReadPath              string
-	ReadPaths             []string
-	ReadTargets           []ReadTarget
-	Media                 bool
-	PDF                   bool
-	Summary               string
-	Modifying             bool
-	Indexing              bool
-	DeferInitialGrowthRes bool
-	AddSourceBytesToBound bool
-	AddOldBytesToBound    bool
+	Platform, PlatformReadOnly bool
+	Tool                       string
+	Semantic                   string
+	Claims                     []ResourceClaim
+	Effects                    map[Effect]bool
+	Targets                    []Target
+	ReadPath                   string
+	ReadPaths                  []string
+	ReadTargets                []ReadTarget
+	Media                      bool
+	PDF                        bool
+	Summary                    string
+	Modifying                  bool
+	Indexing                   bool
+	DeferInitialGrowthRes      bool
+	AddSourceBytesToBound      bool
+	AddOldBytesToBound         bool
 }
 
 var (
@@ -273,12 +275,13 @@ func summarizeTargets(targets []Target) string {
 }
 
 type DescriptorInput struct {
-	HomeRoot      string
-	WorkspaceRoot string
-	RootID        string
-	Targets       []Target
-	Path          string
-	NewBytes      int64
+	PlatformAction string
+	HomeRoot       string
+	WorkspaceRoot  string
+	RootID         string
+	Targets        []Target
+	Path           string
+	NewBytes       int64
 }
 
 type ToolDescriptor struct {
@@ -308,6 +311,9 @@ func AssistantToolNames() []string {
 		webFetchTool,
 		readPDFTool,
 		readImageTool,
+		"local_commands_list", "local_command_run", "local_command_run_status",
+		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
+		"nodes_list", "node_task_submit", "node_task_status",
 	}
 }
 
@@ -318,7 +324,7 @@ func IsMemorySourcePath(rel string) bool {
 
 func ValidClaim(c ResourceClaim) bool {
 	switch c.Domain {
-	case DomainFS, DomainMemorySources, DomainMemoryIndex, DomainProgress, DomainExec, DomainWeb:
+	case DomainFS, DomainMemorySources, DomainMemoryIndex, DomainProgress, DomainExec, DomainWeb, DomainPlatform:
 	default:
 		return false
 	}

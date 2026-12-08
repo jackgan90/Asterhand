@@ -25,6 +25,13 @@ func buildWorkerWaitView(
 	hasAfterSeq bool,
 	afterSeq int64,
 ) workerWaitView {
+	return buildWorkerWaitViewBudgeted(t, preview, origTrunc, expired, commentaries, verbose, hasAfterSeq, afterSeq, workerWaitMaxPayloadJSONBytes)
+}
+
+func buildWorkerWaitViewBudgeted(
+	t workers.Turn, preview string, origTrunc, expired bool, commentaries []workers.CommentaryEntry,
+	verbose, hasAfterSeq bool, afterSeq int64, maxBytes int,
+) workerWaitView {
 	var fullTurn *workers.Turn
 	if verbose {
 		cp := cloneWaitTurn(t)
@@ -56,7 +63,7 @@ func buildWorkerWaitView(
 		LatestCommentarySeq: t.LatestCommentarySeq,
 		PendingInteraction:  cloneWaitInteraction(t.PendingInteraction),
 	}
-	return fitWorkerWaitViewBudget(t, base, preview, origTrunc, commentaries, hasAfterSeq, afterSeq, workerWaitMaxPayloadJSONBytes)
+	return fitWorkerWaitViewBudget(t, base, preview, origTrunc, commentaries, hasAfterSeq, afterSeq, maxBytes)
 }
 
 func fitWorkerWaitViewBudget(

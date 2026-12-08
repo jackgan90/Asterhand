@@ -465,12 +465,12 @@ func (s *Service) mapModelProbeError(harnessID string, flight *modelProbeFlight,
 			return automation.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
 		}
 	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return automation.Fail("probe_timeout", "Model catalog discovery timed out")
+	}
 	var autoErr *automation.Error
 	if errors.As(err, &autoErr) {
 		return autoErr
-	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return automation.Fail("probe_failed", "Model catalog discovery timed out")
 	}
 	if flight.flightCtx != nil && flight.flightCtx.Err() != nil {
 		return automation.Fail("cancelled", "Model catalog discovery was cancelled")
@@ -615,7 +615,7 @@ func (s *Service) commitModelProbeOutcome(
 	}
 	if commitCtxErr != nil {
 		if errors.Is(commitCtxErr, context.DeadlineExceeded) {
-			return HarnessModelCatalog{}, automation.Fail("probe_failed", "Model catalog discovery timed out")
+			return HarnessModelCatalog{}, automation.Fail("probe_timeout", "Model catalog discovery timed out")
 		}
 		return HarnessModelCatalog{}, automation.Fail("cancelled", "Model catalog discovery was cancelled")
 	}

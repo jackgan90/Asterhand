@@ -363,6 +363,9 @@ func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint,
 	defer cancel()
 	if err = process.call(ctx, chatCommand{Action: "bootstrap", Entry: entry, Port: port, Token: token, Prompt: &plan.Application, PromptInstance: plan.Instance, StartupTimeoutMS: 140000}, nil); err != nil {
 		process.close()
+		if _, ok := os.LookupEnv("ASTERHAND_CHAT_EVIDENCE"); ok {
+			t.Logf("isolated Gateway diagnostics: %s", filepath.Join(root, "gateway.log"))
+		}
 		t.Fatal(err)
 	}
 	return process, files

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -338,7 +339,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 	}
 	e := c.entry
 	readOnly := isRestartSafeReadTool(e.tool)
-	if readOnly {
+	if readOnly || e.plan.Platform {
 		if ending := e.readEnding; ending != nil {
 			s.mu.Unlock()
 			<-ending
@@ -372,7 +373,14 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		s.exec.PurgeResolvedCallApproval(id)
 	}
 	s.fireEndHook(id, "after_drain")
-	if readOnly {
+	if e.plan.Platform {
+		s.sched.mu.Lock()
+		state, detail = platformEndState(e, state, detail)
+		s.sched.mu.Unlock()
+		s.mu.Lock()
+		observeAndFinalizeCall(c, violation, state, detail)
+		s.mu.Unlock()
+	} else if readOnly {
 		s.mu.Lock()
 		s.sched.mu.Lock()
 		reason := e.cancelReason
@@ -400,7 +408,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 	var rawBytes []byte
 	if !c.ephemeral {
 		rawBytes, persistErr = s.persist(c.op)
-		if persistErr != nil && !readOnly {
+		if persistErr != nil && !readOnly && !e.plan.Platform {
 			c.op.State = "unknown"
 		}
 	}
@@ -505,7 +513,7 @@ func (s *Service) commitEndedCall(id string, c *call, e *schedEntry, rawBytes []
 		}
 		s.records[id] = publicOperation(c.op)
 	}
-	if c.op.State == "unknown" && !isRestartSafeReadTool(e.tool) {
+	if c.op.State == "unknown" && requiresWorkspaceReconciliation(e.tool) {
 		s.blocked = true
 		s.closeOtherModifyingAdmissionsLocked(id)
 	}
@@ -556,6 +564,10 @@ func (s *Service) RuntimeStopped() error {
 	if s.exec != nil {
 		execStopErr = s.exec.StopAll(3 * time.Second)
 	}
+	// The process-exit owner keeps settling after Close's bounded wait.
+	if err := s.DrainPlatform(context.Background()); err != nil {
+		return err
+	}
 	readErr := s.finishStoppedNonBlockingCalls(readIDs, "runtime_stopped")
 	s.sched.mu.Lock()
 	var ungranted []string
@@ -563,7 +575,7 @@ func (s *Service) RuntimeStopped() error {
 		if !e.granted {
 			ungranted = append(ungranted, id)
 		} else {
-			if !isRestartSafeReadTool(e.tool) {
+			if !isRestartSafeReadTool(e.tool) && !e.plan.Platform {
 				e.inflight = 0
 			}
 			e.admissionClosed = true
@@ -612,7 +624,7 @@ func (s *Service) RuntimeStopped() error {
 	s.sched.entries = map[string]*schedEntry{}
 	s.sched.batches = map[string]*schedBatch{}
 	s.sched.activeCalls, s.sched.modifyCalls, s.sched.indexCalls, s.sched.webCalls = 0, 0, 0, 0
-	s.sched.mediaCalls, s.sched.pdfCalls = 0, 0
+	s.sched.mediaCalls, s.sched.pdfCalls, s.sched.platformCalls = 0, 0, 0
 	s.sched.activeExec.Store(0)
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
@@ -628,16 +640,16 @@ func (s *Service) finishInterruptedRecords() {
 	s.mu.Lock()
 	var pending []Operation
 	for _, op := range s.records {
-		readOnly := isRestartSafeReadTool(op.Tool)
-		if op.State == "unknown" && !readOnly {
+		readOnly := isRestartSafeReadTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
+		if op.State == "unknown" && !readOnly && requiresWorkspaceReconciliation(op.Tool) {
 			s.blocked = true
 			continue
 		}
-		if op.State == "started" || op.State == "unknown" {
+		if op.State == "started" || op.State == "unknown" && readOnly {
 			op.State = "unknown"
 			if readOnly {
 				op.State = "cancelled"
-			} else {
+			} else if requiresWorkspaceReconciliation(op.Tool) {
 				s.blocked = true
 			}
 			op.Phase = PhaseTerminal

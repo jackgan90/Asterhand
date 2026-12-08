@@ -40,6 +40,8 @@ type RunRecord struct {
 	LogComplete    bool                 `json:"log_complete"`
 	StorageError   bool                 `json:"storage_error,omitempty"`
 	CleanupPending bool                 `json:"cleanup_pending,omitempty"`
+
+	committedLogEnd *int64 // live snapshot only, including an empty log
 }
 
 type LogChunk struct {
@@ -134,20 +136,18 @@ func (s runStore) read(r RunRecord, cursor int64) (LogPage, error) {
 		return page, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	end, err := r.logEnd(f)
 	if err != nil {
 		return page, err
 	}
-	if cursor > info.Size() {
+	if cursor < 0 || cursor > end {
 		return page, problem("invalid", "err.localcmd.invalid_log_cursor")
 	}
 	page.Previous, err = previousLogPage(f, cursor)
 	if err != nil {
 		return page, err
 	}
-	if _, err = f.Seek(cursor, io.SeekStart); err != nil {
-		return page, err
-	}
+	reader := io.NewSectionReader(f, cursor, end-cursor)
 	// Include metadata, base64 expansion and per-frame JSON overhead. Reserve
 	// space for decoder context, cursors and the outer response envelope.
 	metadata, err := json.Marshal(r)
@@ -158,7 +158,7 @@ func (s runStore) read(r RunRecord, cursor int64) (LogPage, error) {
 	seenNodes := map[string]bool{}
 	for size := 0; size < logPageBytes && len(page.Chunks) < logPageFrames; {
 		var header [logHeaderSize]byte
-		_, err = io.ReadFull(f, header[:])
+		_, err = io.ReadFull(reader, header[:])
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			page.End = true
 			return page, nil
@@ -190,7 +190,7 @@ func (s runStore) read(r RunRecord, cursor int64) (LogPage, error) {
 			}
 		}
 		b := make([]byte, n)
-		if _, err = io.ReadFull(f, b); err != nil {
+		if _, err = io.ReadFull(reader, b); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				page.End = true
 				return page, nil
@@ -199,7 +199,7 @@ func (s runStore) read(r RunRecord, cursor int64) (LogPage, error) {
 		}
 		stream := "stdout"
 		var footer [4]byte
-		if _, err = io.ReadFull(f, footer[:]); err != nil {
+		if _, err = io.ReadFull(reader, footer[:]); err != nil {
 			page.End = true
 			return page, nil
 		}
@@ -234,7 +234,7 @@ func (s runStore) read(r RunRecord, cursor int64) (LogPage, error) {
 		page.Next += int64(logFrameOverhead) + int64(n)
 		size += int(n)
 	}
-	page.End = page.Next == info.Size()
+	page.End = page.Next == end
 	return page, nil
 }
 
@@ -267,11 +267,22 @@ func (s runStore) tailCursor(r RunRecord) (int64, error) {
 		return 0, err
 	}
 	defer f.Close()
+	end, err := r.logEnd(f)
+	if err != nil {
+		return 0, err
+	}
+	return previousLogPage(f, end)
+}
+
+func (r RunRecord) logEnd(f *os.File) (int64, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return 0, err
 	}
-	return previousLogPage(f, info.Size())
+	if r.committedLogEnd != nil {
+		return min(info.Size(), *r.committedLogEnd), nil
+	}
+	return info.Size(), nil
 }
 
 func (s runStore) loadRun(id, runID string) (*RunRecord, error) {

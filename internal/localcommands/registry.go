@@ -20,6 +20,8 @@ import (
 const maxCatalogBytes = 16 * 1024 * 1024
 
 type Registry struct {
+	runsConfigured, launchSupported bool
+
 	mu           sync.RWMutex
 	path         string
 	catalog      Catalog

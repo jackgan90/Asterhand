@@ -1,3 +1,4 @@
+import {normalizePlatformArgs, platformTools} from './platform-normalize.mjs';
 import {createHash} from 'node:crypto';
 import {allowedTools, callScope, coded, createTracker, errorCode} from './files.mjs';
 import {summarizeToolCall} from './tool-display.mjs';
@@ -15,16 +16,18 @@ function prepareRecordSealItem(client, record, toolName, params) {
   try {
     const scope = callScope(toolName, params, client.relative, client.resolveReadPath);
     const normalize = toolName === 'web_search' ? normalizeWebSearchArgs : toolName === 'web_fetch' ? normalizeWebFetchArgs : null;
+    const platform = platformTools.includes(toolName) ? normalizePlatformArgs(toolName, params) : null;
     const digestInput = normalize
       ? webDigestInput(toolName, normalize(params))
       : JSON.stringify([toolName, scope.mediaArgs ?? params, scope.path, scope.targets, scope.new_bytes, scope.progress]);
-    const execFp = createHash('sha256').update(digestInput).digest('hex');
+    const execFp = platform?.digest ?? createHash('sha256').update(digestInput).digest('hex');
     record.executionFingerprint = execFp;
     record.sealItem = {
       id: record.id,
       tool: toolName,
       fingerprint: execFp,
       ...(normalize ? {web_digest: execFp} : {}),
+      ...(platform ? {platform_action: platform.action, platform_digest: platform.digest} : {}),
       path: scope.path,
       targets: scope.targets,
       new_bytes: scope.new_bytes,
@@ -75,6 +78,7 @@ async function executeGrantedCall(client, record, signal, executeFn) {
   const bridge = client.createBridge(record.id, tracker);
   let endState = 'completed';
   let endDetail = '';
+  let committedPlatform = false;
   try {
     const sealedPath = record.sealItem?.path;
     const readBridge = record.tool === 'read_file' || record.tool === 'list_dir'
@@ -91,6 +95,11 @@ async function executeGrantedCall(client, record, signal, executeFn) {
       sealedPath,
       signal,
     });
+    committedPlatform = result?.platformCommitted === true;
+    if (committedPlatform) {
+      const {platformCommitted, ...output} = result;
+      return output;
+    }
     if (signal?.aborted) {
       endState = 'cancelled';
       endDetail = 'cancelled';
@@ -115,7 +124,14 @@ async function executeGrantedCall(client, record, signal, executeFn) {
   } finally {
     tracker.close();
     await tracker.drain();
-    await client.request('end', {id: record.id, state: endState, detail: endDetail});
+    const end = {id: record.id, state: endState, detail: endDetail};
+    try {
+      await client.request('end', end);
+    } catch (err) {
+      if (!committedPlatform) throw err;
+      // A lost journal acknowledgement cannot undo the platform operation.
+      if (err?.code === 'busy') await client.request('end', end).catch(() => {});
+    }
   }
 }
 

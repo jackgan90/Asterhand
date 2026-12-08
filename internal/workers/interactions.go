@@ -402,6 +402,10 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 	}
 
 	s.mu.Lock()
+	if rt.cancelled || ctx.Err() != nil {
+		s.mu.Unlock()
+		return InteractionDecision{Decision: DecisionCancelTurn, Actor: "system"}, nil
+	}
 	s.interactions[reqID] = pi
 	s.syncTurnInteractionStateLocked(turnID, rt, "", "", now, false)
 	s.mu.Unlock()
@@ -492,7 +496,7 @@ func (s *Service) awaitInteractionDecision(ctx context.Context, rt *runningTurn,
 	return <-pi.decisionCh
 }
 
-func (s *Service) markInputObservedByCaller(turnID, requestID string) {
+func (s *Service) markInputObservedByCaller(turnID, requestID string, check func() error) {
 	s.mu.Lock()
 	var pi *pendingInteraction
 	if requestID != "" {
@@ -528,7 +532,7 @@ func (s *Service) markInputObservedByCaller(turnID, requestID string) {
 	now := s.now().UTC()
 	nextAt := now.Add(claimedGrace)
 	pi.mu.Lock()
-	if pi.resolved || pi.view.Kind != InteractionInput || pi.view.VisibleToHuman || pi.view.ClaimedByCaller {
+	if pi.resolved || pi.view.Kind != InteractionInput || pi.view.VisibleToHuman || pi.view.ClaimedByCaller || check != nil && check() != nil {
 		pi.mu.Unlock()
 		return
 	}
@@ -681,15 +685,18 @@ func (s *Service) ensureTurnSecretInputPersisted(turnID string) error {
 }
 
 type ReplyInput struct {
-	OperationID     string
-	TurnID          string
-	RequestID       string
-	WorkspaceID     string
-	Text            string
-	Answers         map[string][]string
-	EscalateToHuman bool
-	DeferSeconds    int
-	Note            string
+	RejectWaitingApproval bool
+	Actor                 string
+	CheckCaller           func() error
+	OperationID           string
+	TurnID                string
+	RequestID             string
+	WorkspaceID           string
+	Text                  string
+	Answers               map[string][]string
+	EscalateToHuman       bool
+	DeferSeconds          int
+	Note                  string
 }
 
 type ReplyResult struct {
@@ -707,151 +714,6 @@ type ReplyResult struct {
 func (s *Service) ReplyTurn(in ReplyInput) (Turn, bool, error) {
 	res, err := s.ReplyTurnWithReceipt(in)
 	return res.Turn, res.Escalated, err
-}
-
-func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
-	turnID := strings.TrimSpace(in.TurnID)
-	if turnID == "" {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "turn_id is required")
-	}
-	t, err := s.store.GetTurn(turnID)
-	if err != nil {
-		return ReplyResult{}, automation.Fail("not_found", "Turn not found")
-	}
-	if in.WorkspaceID != "" && t.WorkspaceID != in.WorkspaceID {
-		if w, wErr := s.store.GetWorker(t.WorkerID); wErr != nil || !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, in.WorkspaceID) {
-			return ReplyResult{}, automation.Fail("workspace_mismatch", "Turn belongs to a different workspace")
-		}
-	}
-	reqID := strings.TrimSpace(in.RequestID)
-	if reqID == "" {
-		if t.State == TurnWaitingApproval {
-			return ReplyResult{}, automation.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
-		}
-		if t.State != TurnWaitingInput {
-			return ReplyResult{}, automation.Fail("conflict", fmt.Sprintf("Turn is no longer waiting for input (current state: %s; it may have been answered already)", t.State))
-		}
-	} else if t.State != TurnWaitingInput && t.State != TurnWaitingApproval {
-		return ReplyResult{}, automation.Fail("conflict", fmt.Sprintf("Turn is no longer waiting for input (current state: %s; it may have been answered already)", t.State))
-	}
-
-	s.mu.Lock()
-	var pi *pendingInteraction
-	if reqID != "" {
-		if cand, ok := s.interactions[reqID]; ok && !cand.isResolved() && cand.snapshot().TurnID == turnID {
-			pi = cand
-		}
-	} else {
-		ordered := s.pendingListForTurnLocked(turnID)
-		if len(ordered) > 0 {
-			pi = ordered[0]
-		}
-	}
-	s.mu.Unlock()
-	if pi == nil {
-		return ReplyResult{}, automation.Fail("not_found", "Pending input request not found")
-	}
-	snap := pi.snapshot()
-	if snap.Kind != InteractionInput {
-		return ReplyResult{}, automation.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
-	}
-	if hasSecretQuestion(snap.Questions) {
-		return ReplyResult{}, automation.Fail("forbidden", "Secret input questions require direct human entry in desktop or Web UI")
-	}
-
-	hasAnswer := strings.TrimSpace(in.Text) != "" || len(in.Answers) > 0
-	if in.EscalateToHuman && in.DeferSeconds > 0 {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "Cannot combine escalate_to_human=true with defer_seconds")
-	}
-	if in.DeferSeconds > 0 && hasAnswer {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "Cannot combine defer_seconds with answer text/answers")
-	}
-
-	if in.EscalateToHuman {
-		note := truncateSummary(strings.TrimSpace(in.Note), 1000)
-		s.escalateInteractionToHuman(snap.RequestID, turnID, note)
-		logMsg := "Caller escalated question to human"
-		if note != "" {
-			logMsg += ": " + truncateSummary(note, 200)
-		}
-		s.appendInteractionLog(turnID, "input_escalated", logMsg)
-		updated, _ := s.store.GetTurn(turnID)
-		updated.PendingInteraction = s.pendingForTurn(turnID)
-		return ReplyResult{Turn: updated, RequestID: snap.RequestID, Escalated: true}, nil
-	}
-
-	if in.DeferSeconds > 0 {
-		if in.DeferSeconds < MinDeferSeconds || in.DeferSeconds > MaxDeferSeconds {
-			return ReplyResult{}, automation.Fail("invalid_parameters", fmt.Sprintf("defer_seconds must be between %d and %d", MinDeferSeconds, MaxDeferSeconds))
-		}
-		now := s.now().UTC()
-		dur := time.Duration(in.DeferSeconds) * time.Second
-		nextAt := now.Add(dur)
-		note := truncateSummary(strings.TrimSpace(in.Note), 1000)
-		pi.mu.Lock()
-		if pi.resolved {
-			pi.mu.Unlock()
-			return ReplyResult{}, automation.Fail("conflict", "Input request was already resolved")
-		}
-		if pi.view.VisibleToHuman {
-			pi.mu.Unlock()
-			return ReplyResult{}, automation.Fail("conflict", "Question has already been escalated to human UI")
-		}
-		pi.view.ClaimedByCaller = true
-		pi.view.DeferCount++
-		pi.view.EscalateAt = &nextAt
-		if note != "" {
-			pi.view.EscalationNote = note
-		}
-		pi.mu.Unlock()
-
-		pi.resetEscalationTimer(dur)
-		logMsg := fmt.Sprintf("Caller verifying question; deferred human escalation by %ds", in.DeferSeconds)
-		if note != "" {
-			logMsg += " (" + truncateSummary(note, 160) + ")"
-		}
-		s.mu.Lock()
-		waitProg := ""
-		if head := s.pendingForTurnLocked(turnID); head != nil && head.RequestID == snap.RequestID {
-			waitProg = logMsg
-		}
-		s.syncTurnInteractionStateLocked(turnID, nil, waitProg, "", now, false)
-		s.mu.Unlock()
-		s.appendInteractionLog(turnID, "input_deferred", logMsg)
-		s.notifyInteractionsChanged()
-		updated, _ := s.store.GetTurn(turnID)
-		updated.PendingInteraction = s.pendingForTurn(turnID)
-		return ReplyResult{Turn: updated, RequestID: snap.RequestID, Deferred: true, EscalateAt: &nextAt}, nil
-	}
-
-	if !hasAnswer {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "Provide text/answers, defer_seconds, or set escalate_to_human=true")
-	}
-	if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, in.Text, in.Answers); err != nil {
-		return ReplyResult{}, err
-	}
-	dec := InteractionDecision{
-		Decision: DecisionAnswer,
-		Text:     strings.TrimSpace(in.Text),
-		Answers:  in.Answers,
-		Actor:    "caller",
-	}
-	now := s.now().UTC()
-	s.mu.Lock()
-	if !pi.claim() {
-		s.mu.Unlock()
-		return ReplyResult{}, automation.Fail("conflict", "Input request was already resolved")
-	}
-	delete(s.interactions, snap.RequestID)
-	s.syncTurnInteractionStateLocked(turnID, nil, "", resolvedInteractionProgress(InteractionInput, DecisionAnswer), now, true)
-	s.mu.Unlock()
-
-	pi.deliver(dec)
-	s.notifyWaiters(turnID)
-	s.notifyInteractionsChanged()
-	updated, _ := s.store.GetTurn(turnID)
-	updated.PendingInteraction = s.pendingForTurn(turnID)
-	return ReplyResult{Turn: updated, RequestID: snap.RequestID}, nil
 }
 
 // SetSessionAutoApproveHuman allows a human (Web UI) to enable or revoke the

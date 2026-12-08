@@ -38,33 +38,33 @@ type session struct {
 type App struct {
 	Automation *automation.Server
 
-	Editors         *editors.Broker
-	Config          *config.Manager
-	Store           *store.Store
-	Peers           *peer.Manager
-	Engine          *tasks.Engine
-	Input           *quickinput.Controller
-	Shortcut        *launch.ShortcutManager
-	AutoStart       *launch.AutoStartManager
-	Chat            *conversation.Service
-	Commands        *localcommands.Registry
-	CommandLogs     quickinput.LogWindowHost
-	Notifications   *notifications.Service
-	Harnesses       *harnesses.Service
-	Workers         *workers.Service
-	pickScript      func(context.Context) (string, error)
-	commandPicking  bool
-	desktopRequests chan struct{}
-	loginToken      string
-	mu              sync.Mutex
-	sessions        map[string]session
-	probeTokens     map[string]bool
-	probeRunning    bool
-	runningBatches  int
-	probeStatus     string
-	probeError      string
-	probeErrorKey   string
-	probeErrorArgs  map[string]string
+	Editors          *editors.Broker
+	Config           *config.Manager
+	Store            *store.Store
+	Peers            *peer.Manager
+	Engine           *tasks.Engine
+	Input            *quickinput.Controller
+	Shortcut         *launch.ShortcutManager
+	AutoStart        *launch.AutoStartManager
+	Chat             *conversation.Service
+	Commands         *localcommands.Registry
+	CommandLogs      quickinput.LogWindowHost
+	Notifications    *notifications.Service
+	Harnesses        *harnesses.Service
+	Workers          *workers.Service
+	pickScript       func(context.Context) (string, error)
+	commandPicking   bool
+	desktopRequests  chan struct{}
+	loginToken       string
+	mu               sync.Mutex
+	sessions         map[string]session
+	probeTokens      map[string]bool
+	probeRunning     bool
+	runningBatches   int
+	probeStatus      string
+	probeError       string
+	probeErrorKey    string
+	probeErrorArgs   map[string]string
 	webAddress       string
 	peerListenMu     sync.Mutex
 	peerListenTarget string
@@ -77,19 +77,21 @@ type App struct {
 	peerRetryBase    time.Duration
 	peerRetryMax     time.Duration
 	wg               sync.WaitGroup
-	cancel          context.CancelFunc
-	done            <-chan struct{}
-	ctx             context.Context
-	peerSync        chan struct{}
-	refreshMu       sync.Mutex
-	refreshCh       chan struct{}
-	workersCh       chan struct{}
-	requests        requestGate
-	stopping        bool
-	closeOnce       sync.Once
-	closeErr        error
+	cancel           context.CancelFunc
+	done             <-chan struct{}
+	ctx              context.Context
+	peerSync         chan struct{}
+	refreshMu        sync.Mutex
+	refreshCh        chan struct{}
+	workersCh        chan struct{}
+	requests         requestGate
+	stopping         bool
+	closeOnce        sync.Once
+	closeErr         error
 
 	webSearchMu sync.Mutex
+	outboxMu    sync.Mutex
+	chatRuntime *executor.ConversationRuntime
 }
 
 func New(c *config.Manager, x executor.Executor) (*App, error) {
@@ -140,7 +142,8 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.prepareCommandNotifications(runs)
 	preferences := a.Input.Status()
 	a.updateDesktopAppearance(preferences)
-	a.Chat = conversation.New(c.Get().NodeID, s, executor.NewConversationRuntime(c))
+	a.chatRuntime = executor.NewConversationRuntime(c)
+	a.Chat = conversation.New(c.Get().NodeID, s, a.chatRuntime)
 	a.Input.SetConversationClient(conversation.Client{Target: a.Chat.Target(), Transport: a.Chat})
 	a.Chat.SetCompletionHandler(a.Input.ReplyCompleted)
 	a.Chat.SetApprovalHandler(a.Input.ReplyCompleted)
@@ -166,6 +169,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		a.Workers = ws
 		a.wireWorkerNotifications()
 	}
+	a.chatRuntime.SetPlatformBridge(&chatPlatformBridge{app: a})
 	a.desktopRequests = make(chan struct{}, 8)
 	if err = a.prepareAutomation(); err != nil {
 		a.Close()
@@ -235,6 +239,9 @@ func (a *App) Close() error {
 		a.Editors.Close()
 	}
 	a.closeOnce.Do(func() {
+		if a.chatRuntime != nil {
+			a.chatRuntime.BeginPlatformShutdown()
+		}
 		a.RequestStop(true)
 		a.requests.wg.Wait()
 		a.wg.Wait()
@@ -258,7 +265,7 @@ func (a *App) Close() error {
 			workerErr = a.Workers.Close(workerCtx)
 			workerCancel()
 		}
-		a.closeErr = errors.Join(chatErr, commandErr, workerErr, logErr, a.Store.Close())
+		a.closeErr = errors.Join(chatErr, commandErr, workerErr, logErr, a.closeStoreAfterPlatformDrain())
 	})
 	return a.closeErr
 }

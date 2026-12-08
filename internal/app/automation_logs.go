@@ -16,6 +16,7 @@ type logPosition struct {
 	Offset   string                                `json:"offset"`
 	Fragment int                                   `json:"fragment,omitempty"`
 	Before   bool                                  `json:"before,omitempty"`
+	Until    string                                `json:"until,omitempty"` // chat continuation of a backward page
 	Pending  map[string]localcommands.DecoderState `json:"pending,omitempty"`
 }
 

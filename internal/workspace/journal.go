@@ -269,7 +269,7 @@ func (s *Service) pruneLocked() error {
 	cutoff := time.Now().Add(-30 * 24 * time.Hour)
 	for i := len(ops) - 1; i >= 0; i-- {
 		op := ops[i]
-		pinned := (!skipPin && s.pinnedJournals[op.ID] > 0) || (!skipPin && op.State == "started") || op.State == "unknown"
+		pinned := (!skipPin && s.pinnedJournals[op.ID] > 0) || (!skipPin && op.State == "started") || op.State == "unknown" && requiresWorkspaceReconciliation(op.Tool)
 		keep := pinned || op.Started.After(cutoff)
 		expire := map[string]bool{}
 		for _, change := range op.Changes {
@@ -429,7 +429,7 @@ func (s *Service) ResolveRequest(request, id, evidence string) (Operation, error
 	s.records[id] = publicOperation(op)
 	s.blocked = false
 	for _, record := range s.records {
-		if record.State == "unknown" {
+		if record.State == "unknown" && requiresWorkspaceReconciliation(record.Tool) {
 			s.blocked = true
 		}
 	}

@@ -48,16 +48,16 @@ func applySettingsNames(before, c config.Config, name string, nameEdited *bool, 
 	return c
 }
 func (a *App) info(projects []string) map[string]any {
-	return a.infoFor(projects, i18n.Effective())
+	return a.infoFor(projects, projects != nil, i18n.Effective())
 }
-func (a *App) infoFor(projects []string, locale string) map[string]any {
+func (a *App) infoFor(projects []string, filterProjects bool, locale string) map[string]any {
 	if !i18n.ValidLocale(locale) {
 		locale = i18n.Effective()
 	}
 	c := a.Config.Get()
 	visible := []config.Project{}
 	for _, p := range c.Projects {
-		if projects == nil || contains(projects, p.ID) {
+		if !filterProjects || contains(projects, p.ID) {
 			visible = append(visible, p)
 		}
 	}
@@ -110,7 +110,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
 	switch r.URL.Path {
 	case "/api/info":
-		send(w, 200, a.infoFor(nil, reqLocale))
+		send(w, 200, a.infoFor(nil, false, reqLocale))
 	case "/api/stop":
 		if r.Method != "POST" {
 			w.WriteHeader(405)

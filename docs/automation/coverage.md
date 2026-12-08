@@ -135,3 +135,5 @@
 | 批准或拒绝被控 Harness B 的权限审批、开启/撤销 Worker「本会话免审」或作为人类接管回答待处理队列（含提前抢答主控核实中的提问） | 无（右下角单一交互浮窗与 Web「编程协作者」`/api/workers/interactions*`、`/api/workers/session-auto-approve` 人工专用入口） | **人工例外**（`AUTO-20`）：绝不开放给发起方 A 的模型代批或自行开启会话免审 |
 
 `antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)
+
+持续会话的私有平台桥复用本表中既有命令、协作者和任务服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。公共 CLI/MCP 操作契约保持现有范围。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。

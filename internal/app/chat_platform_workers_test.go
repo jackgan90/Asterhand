@@ -1,0 +1,207 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/workers"
+	"github.com/jackgan90/Asterhand/internal/workspace"
+)
+
+type timingOutCatalogAdapter struct{ stubCatalogAdapter }
+
+func (*timingOutCatalogAdapter) ProbeModels(ctx context.Context, _ workers.ModelProbeSpec) (workers.HarnessModelCatalog, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
+	defer cancel()
+	<-probeCtx.Done()
+	return workers.HarnessModelCatalog{}, fmt.Errorf("fixture native probe: %w", probeCtx.Err())
+}
+
+func TestHarnessModelProbeTimeoutPublicAndChat(t *testing.T) {
+	n, _, _ := setupM1WorkerNode(t, &timingOutCatalogAdapter{stubCatalogAdapter{harnessID: harnesses.HarnessCodex}})
+	_, token := grantTestAutomation(t, n.app, []string{"read"}, map[string][]string{"workers": {harnesses.HarnessCodex}})
+	public := testAutomationCall(n.app, token, "harnesses_models", "", harnessesModelsInput{HarnessID: harnesses.HarnessCodex})
+	if public.Error == nil || public.Error.Code != "probe_failed" {
+		t.Fatalf("harnesses_models timeout = %+v", public)
+	}
+	out := platformAppCall(t, n.app, "coding_harnesses_list", "", workspace.PlatformArgs{
+		"harness_id": harnesses.HarnessCodex, "include_models": true,
+	})
+	harness, _ := out["harness"].(map[string]any)
+	if out["models_error"] != "timeout" || harness["harness_id"] != harnesses.HarnessCodex ||
+		harness["worker_enabled"] != true || out["models"] != nil {
+		t.Fatalf("missing harness or unexpected catalog result: %+v", out)
+	}
+}
+
+func TestChatPlatformWorkerCreateDispatchAndResult(t *testing.T) {
+	answer := strings.Repeat("<&😀\n\x01", 7000)
+	adapter := &stubWorkerAdapter{startFn: func(_ context.Context, _ workers.ThreadHandle, _ workers.TurnStartSpec, _ func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		ch := make(chan workers.TurnOutcome, 1)
+		ch <- workers.TurnOutcome{State: workers.TurnCompleted, Items: []workers.NativeItem{{ItemID: "answer", Type: "agentMessage", Phase: "final_answer", Text: answer}}}
+		return "native-worker-turn", ch, nil
+	}}
+	n, ws, _ := setupM1WorkerNode(t, adapter)
+	a := n.app
+	create := workspace.PlatformArgs{"harness_id": "codex", "workspace_root": ws.RootPath, "access_mode": "read_only", "approval_mode": "deny_escalation"}
+	w := platformAppCall(t, a, "coding_worker_create", "", create)
+	if w["effective_approval_mode"] != "deny_escalation" {
+		t.Fatal(w)
+	}
+	create["access_mode"], create["approval_mode"] = "workspace_write", "auto"
+	_, err := (&chatPlatformBridge{app: a}).Call(context.Background(), workspace.PlatformRequest{Tool: "coding_worker_create", Args: create})
+	if workspace.Code(err) != "authorization_revoked" {
+		t.Fatal(err)
+	}
+	id := w["worker_id"].(string)
+	list := platformAppCall(t, a, "coding_workers_list", "", workspace.PlatformArgs{"limit": float64(1)})
+	if len(list["items"].([]any)) != 1 {
+		t.Fatal(list)
+	}
+	turn := platformAppCall(t, a, "coding_worker_send", "send", workspace.PlatformArgs{"worker_id": id, "prompt": "Return fixture text"})
+	if !strings.Contains(turn["next_step"].(string), "coding_worker_wait") {
+		t.Fatal(turn)
+	}
+	args := workspace.PlatformArgs{"turn_id": turn["turn_id"], "wait_seconds": float64(5)}
+	result, err := (&chatPlatformBridge{app: a}).Call(context.Background(), workspace.PlatformRequest{Tool: "coding_worker_wait", Action: "wait", Args: args})
+	if err != nil || result.Value.(workerWaitView).State != workers.TurnCompleted {
+		t.Fatalf("%+v %v", result, err)
+	}
+	assertChatWorkerResult(t, a, turn["turn_id"].(string), answer)
+	closed := platformAppCall(t, a, "coding_worker_wait", "close", workspace.PlatformArgs{"worker_id": id})
+	if closed["state"] != workers.WorkerClosed {
+		t.Fatal(closed)
+	}
+}
+
+func TestChatPlatformWorkerSendRejectsPersistedUNCWorkspace(t *testing.T) {
+	n, ws, _ := setupM1WorkerNode(t, &stubWorkerAdapter{})
+	a := n.app
+	ctx := context.Background()
+	worker, err := a.Workers.Create(ctx, workers.CreateInput{
+		HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath, AccessMode: harnesses.AccessReadOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a legacy record directly so the fixture does not resolve the UNC path.
+	worker.WorkspaceRoot = `\\localhost\asterhand-round3-fixture\worker`
+	body, err := json.Marshal(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(a.Config.Home, "workers", "workers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE workers SET body=? WHERE worker_id=?", body, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Check the chat error before the bridge maps domain validation failures.
+	value, err := a.chatWorkerSend(ctx, workspace.PlatformRequest{
+		Tool: "coding_worker_send", Action: "send", OperationID: "legacy-unc-send",
+		Args: workspace.PlatformArgs{"worker_id": worker.ID, "prompt": "Run the fixture"},
+	})
+	if value != nil || workspace.Code(err) != "invalid_request" {
+		t.Fatalf("send to persisted UNC workspace = %+v, %v", value, err)
+	}
+}
+
+func assertChatWorkerResult(t *testing.T, a *App, id, want string) {
+	t.Helper()
+	args := workspace.PlatformArgs{"turn_id": id, "part": "answer", "max_bytes": float64(24576), "cursor": float64(0)}
+	var got strings.Builder
+	for i := 0; ; i++ {
+		if i > 100 {
+			t.Fatal("worker cursor did not advance")
+		}
+		result, err := a.chatWorkerResult(args)
+		if err != nil || !workspace.PlatformJSONFits(result) {
+			t.Fatalf("%d %v", i, err)
+		}
+		b, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Text     string
+			Complete bool
+			Offset   int
+			Next     int `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(b, &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Offset != got.Len() {
+			t.Fatalf("offset %d want %d", page.Offset, got.Len())
+		}
+		got.WriteString(page.Text)
+		if page.Complete {
+			break
+		}
+		if page.Next != got.Len() {
+			t.Fatalf("next cursor %d != delivered %d", page.Next, got.Len())
+		}
+		args["cursor"] = float64(page.Next)
+	}
+	if got.String() != want {
+		t.Fatalf("got %d bytes, want %d", got.Len(), len(want))
+	}
+}
+
+func TestChatPlatformModelPagesBindSnapshotAndEncodedBudget(t *testing.T) {
+	catalog := workers.HarnessModelCatalog{HarnessID: "codex", Status: "ok", Truncated: true, CheckedAt: time.Now()}
+	for i := range 50 {
+		catalog.Models = append(catalog.Models, workers.HarnessModelInfo{ID: fmt.Sprintf("model-%d", i), Description: strings.Repeat("<&😀", 70)})
+	}
+	v := workspace.PlatformArgs{"models_limit": float64(50)}
+	var delivered []string
+	for i := 0; ; i++ {
+		if i > 50 {
+			t.Fatal("model cursor did not advance")
+		}
+		page, err := chatModelPage(map[string]any{}, catalog, v)
+		if err != nil || !workspace.PlatformJSONFits(page) {
+			t.Fatalf("%v", err)
+		}
+		out := page.(map[string]any)
+		if out["catalog_truncated"] != true {
+			t.Fatal(out)
+		}
+		for _, row := range out["models"].([]any) {
+			delivered = append(delivered, row.(workers.HarnessModelInfo).ID)
+		}
+		next, more := out["models_next_cursor"]
+		if !more {
+			break
+		}
+		if out["models_truncated"] != true {
+			t.Fatal(out)
+		}
+		v["models_cursor"] = next
+		changed := catalog
+		changed.DefaultModel = model.ID()
+		if _, err := chatModelPage(map[string]any{}, changed, v); workspace.Code(err) != "conflict" {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range delivered {
+		if name != fmt.Sprintf("model-%d", i) {
+			t.Fatal(delivered)
+		}
+	}
+	if len(delivered) != len(catalog.Models) {
+		t.Fatal(len(delivered))
+	}
+}

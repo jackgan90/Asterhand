@@ -10,6 +10,7 @@ func (r *Registry) ConfigureRuns(manager *RunManager) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.managed = manager
+	r.runsConfigured, r.launchSupported = false, false
 	if err := r.ready(); err != nil {
 		return err
 	}
@@ -30,6 +31,8 @@ func (r *Registry) ConfigureRuns(manager *RunManager) error {
 			}
 		}
 	}
+	r.runsConfigured = true
+	r.launchSupported = manager.Available()
 	return nil
 }
 
@@ -54,7 +57,9 @@ func (r *Registry) StopRuns(id string, ids []string) error {
 	return r.managed.StopAll(id, ids)
 }
 
-func (r *Registry) ManagedAvailable() bool          { return r.managed.Available() }
+func (r *Registry) ManagedAvailable() bool {
+	return r.launchSupported && !r.managed.historyFailed.Load()
+}
 func (r *Registry) CurrentRun(id string) *RunRecord { return r.managed.Current(id) }
 func (r *Registry) ReadLog(id, run string, cursor int64, node string, before bool) (LogPage, error) {
 	if r.managed == nil {

@@ -11,7 +11,7 @@ import (
 )
 
 // A sparse node can be far from the cursor in a busy merged log. Bound the
-// work performed while holding the run lock; empty pages still advance it.
+// scan work per page; empty pages still advance the cursor.
 const nodeLogScanBytes = 1024 * 1024
 const nodeLogScanFrames = 4096
 
@@ -32,22 +32,22 @@ func (s runStore) readNode(record RunRecord, nodeID string, cursor int64, before
 		return LogPage{}, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	end, err := record.logEnd(f)
 	if err != nil {
 		return LogPage{}, err
 	}
 	tail := cursor == -1
 	if tail {
-		cursor, before = info.Size(), true
+		cursor, before = end, true
 	}
-	if cursor < 0 || cursor > info.Size() {
+	if cursor < 0 || cursor > end {
 		return LogPage{}, problem("invalid", "err.localcmd.invalid_log_cursor")
 	}
-	page, err := readNodeLogPage(f, record, nodeID, cursor, info.Size(), before)
+	page, err := readNodeLogPage(f, record, nodeID, cursor, end, before)
 	if err != nil && tail {
 		// As for merged tail reads, a partial crash tail falls back to a
 		// bounded first page so intact earlier output remains readable.
-		return readNodeLogPage(f, record, nodeID, 0, info.Size(), false)
+		return readNodeLogPage(f, record, nodeID, 0, end, false)
 	}
 	return page, err
 }
@@ -127,6 +127,9 @@ func readNodeLogFrame(f *os.File, record RunRecord, nodeID string, cursor, end i
 			return frame, problem("invalid", "err.localcmd.invalid_log_cursor")
 		}
 		frame.start = cursor - n - logFrameOverhead
+	}
+	if end-frame.start < logHeaderSize {
+		return frame, io.ErrUnexpectedEOF
 	}
 	if _, err := f.ReadAt(frame.header[:], frame.start); err != nil {
 		return frame, err

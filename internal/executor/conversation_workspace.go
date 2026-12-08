@@ -17,7 +17,7 @@ import (
 
 const workspacePlugin = "asterhand-workspace"
 
-//go:embed workspaceplugin/*
+//go:embed workspaceplugin/*.mjs workspaceplugin/*.json
 var workspacePluginFiles embed.FS
 
 type workspaceTransportKey struct{}
@@ -25,6 +25,34 @@ type workspaceTransportKey struct{}
 func workspaceUnavailable() error { return errors.New("workspace service is unavailable") }
 func workspaceError(err error) error {
 	return &conversation.Error{Code: workspace.Code(err), Message: "Workspace operation failed", MessageKey: "err.workspace.operation", MessageArgs: map[string]string{"code": workspace.Code(err)}}
+}
+
+func (r *ConversationRuntime) SetPlatformBridge(bridge workspace.PlatformBridge) {
+	r.workspaceMu.Lock()
+	defer r.workspaceMu.Unlock()
+	r.platformBridge = bridge
+	if r.workspace != nil {
+		r.workspace.ConfigurePlatformBridge(bridge)
+	}
+}
+
+func (r *ConversationRuntime) DrainPlatform(ctx context.Context) error {
+	r.workspaceMu.Lock()
+	files := r.workspace
+	r.workspaceMu.Unlock()
+	if files == nil {
+		return nil
+	}
+	return files.DrainPlatform(ctx)
+}
+
+func (r *ConversationRuntime) BeginPlatformShutdown() {
+	r.workspaceMu.Lock()
+	defer r.workspaceMu.Unlock()
+	r.platformShutdown = true
+	if r.workspace != nil {
+		r.workspace.BeginPlatformShutdown()
+	}
 }
 
 func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
@@ -39,6 +67,10 @@ func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
 			return nil, err
 		}
 		r.workspace.SetHomeRoot(r.config.Home)
+		r.workspace.ConfigurePlatformBridge(r.platformBridge)
+		if r.platformShutdown {
+			r.workspace.BeginPlatformShutdown()
+		}
 		r.workspace.ConfigureWebSearch(c.LocalTools.WebSearch, r.config.Credential)
 		r.workspace.SetTrustCallbacks(r.persistTrustRules, r.fireApprovalAttention)
 		r.workspace.ConfigureTrust(c.LocalTools.ExecutionMode, c.LocalTools.TrustRevision, c.LocalTools.TrustRules)

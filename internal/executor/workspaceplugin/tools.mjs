@@ -1,6 +1,7 @@
 import {createOpenClawCodingTools} from 'openclaw/plugin-sdk/agent-harness';
 import {getActiveMemorySearchManager} from 'openclaw/plugin-sdk/memory-host-search';
 import {createExecTools} from './exec.mjs';
+import {createPlatformTools} from './platform.mjs';
 import {createWebTools} from './web.mjs';
 import {createMediaTools} from './media.mjs';
 import {normalizeReadFileArgs} from './files.mjs';
@@ -262,6 +263,7 @@ export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK
   tools.push(...createExecTools(client, coordinator));
   tools.push(...createWebTools(client, coordinator));
   tools.push(...createMediaTools(client, coordinator, api.pluginConfig.modelHasVision === true, mediaSDK));
+  tools.push(...createPlatformTools(client, coordinator));
   return tools;
 }
 

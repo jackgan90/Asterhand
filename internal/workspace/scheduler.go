@@ -24,35 +24,40 @@ type schedBatch struct {
 	ids    []string
 }
 
+const MaxPlatformCalls = 4
+
 type schedEntry struct {
-	id               string
-	batch            string
-	order            int
-	ticket           int64
-	scope            Scope
-	tool             string
-	summary          string
-	inputFingerprint string
-	fingerprint      string
-	plan             PreparedPlan
-	newBytes         int64
-	progress         []Step
-	phase            string
-	waitReason       string
-	granted          bool
-	sealed           bool
-	admissionClosed  bool
-	inflight         int
-	webRequestDigest string
-	webExecuted      bool
-	pdfExecuted      bool
-	cancelFn         context.CancelFunc
-	readPrepared     chan struct{}
-	readPreparing    bool
-	readEnding       chan struct{}
-	cancelReason     string
-	violation        string
-	system           bool
+	platformAction, platformDigest, platformDetail string
+	platformExecuted                               bool
+	platformOutcome                                PlatformOutcome
+	id                                             string
+	batch                                          string
+	order                                          int
+	ticket                                         int64
+	scope                                          Scope
+	tool                                           string
+	summary                                        string
+	inputFingerprint                               string
+	fingerprint                                    string
+	plan                                           PreparedPlan
+	newBytes                                       int64
+	progress                                       []Step
+	phase                                          string
+	waitReason                                     string
+	granted                                        bool
+	sealed                                         bool
+	admissionClosed                                bool
+	inflight                                       int
+	webRequestDigest                               string
+	webExecuted                                    bool
+	pdfExecuted                                    bool
+	cancelFn                                       context.CancelFunc
+	readPrepared                                   chan struct{}
+	readPreparing                                  bool
+	readEnding                                     chan struct{}
+	cancelReason                                   string
+	violation                                      string
+	system                                         bool
 }
 
 // mutationFaultHooks lets isolated mutation tests inject single-point bugs without
@@ -79,6 +84,7 @@ type scheduler struct {
 	modifyCalls      int
 	indexCalls       int
 	webCalls         int
+	platformCalls    int
 	mediaCalls       int
 	pdfCalls         int
 	maxActive        int
@@ -218,6 +224,9 @@ func (sc *scheduler) canGrantLocked(e *schedEntry) (bool, string) {
 			return false, "approval_pending"
 		}
 	}
+	if e.plan.Platform && sc.platformCalls >= MaxPlatformCalls {
+		return false, "platform_limit"
+	}
 	if isWebTool(e.tool) && sc.webCalls >= MaxWebCalls {
 		return false, "web_limit"
 	}
@@ -260,10 +269,13 @@ func (sc *scheduler) grantLocked(e *schedEntry) {
 	e.waitReason = ""
 	e.phase = PhasePreparing
 	sc.activeCalls++
+	if e.plan.Platform {
+		sc.platformCalls++
+	}
 	if isWebTool(e.tool) {
 		sc.webCalls++
 	}
-	if isRestartSafeReadTool(e.tool) {
+	if isRestartSafeReadTool(e.tool) || e.plan.Platform {
 		e.readPrepared = make(chan struct{})
 	}
 	if e.plan.Media {
@@ -284,6 +296,9 @@ func (sc *scheduler) releaseEntryLocked(e *schedEntry) {
 	if e.granted {
 		e.granted = false
 		sc.activeCalls--
+		if e.plan.Platform {
+			sc.platformCalls--
+		}
 		if isWebTool(e.tool) {
 			sc.webCalls--
 		}

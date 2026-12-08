@@ -35,6 +35,9 @@ func TestDescriptorRegistryAndValidation(t *testing.T) {
 	want := []string{
 		"read_file", "write_file", "edit_file", "apply_file_patch", "list_dir",
 		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch", "read_pdf", "read_image",
+		"local_commands_list", "local_command_run", "local_command_run_status",
+		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
+		"nodes_list", "node_task_submit", "node_task_status",
 	}
 	got := AssistantToolNames()
 	if !reflect.DeepEqual(got, want) {
@@ -42,7 +45,7 @@ func TestDescriptorRegistryAndValidation(t *testing.T) {
 	}
 	for _, name := range want {
 		desc, ok := LookupDescriptor(name)
-		if !ok || desc.Name != name || desc.Prepare == nil {
+		if !ok || desc.Name != name || desc.Prepare == nil || !desc.Assistant {
 			t.Fatalf("descriptor missing or incomplete for %s", name)
 		}
 	}
@@ -134,6 +137,9 @@ func TestResourceClaimTruthTable(t *testing.T) {
 }
 
 func makePairInput(root, tool, variant string) DescriptorInput {
+	if isPlatformTool(tool) {
+		return DescriptorInput{WorkspaceRoot: root, PlatformAction: defaultPlatformAction(tool, nil)}
+	}
 	switch tool {
 	case "read_image":
 		in := makePairInput(root, "read_file", variant)
@@ -208,8 +214,8 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 		}
 	}
 	tools := AssistantToolNames()
-	if len(tools) != 15 {
-		t.Fatalf("expected 15 tools in the ordered pair matrix, got %d", len(tools))
+	if len(tools) != 26 {
+		t.Fatalf("expected 26 tools in the ordered pair matrix, got %d", len(tools))
 	}
 	isWriter := func(name string) bool {
 		return name == "write_file" || name == "edit_file" || name == "apply_file_patch"

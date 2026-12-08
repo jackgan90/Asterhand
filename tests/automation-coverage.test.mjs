@@ -25,3 +25,15 @@ test('every UI endpoint and closed native action has an explicit coverage classi
     for(const file of group.tests)await access(new URL(file,root));
   }
 });
+
+test('private platform bridge reuses existing public operations and preserves human approval', async () => {
+  const plugin = JSON.parse(await text('internal/executor/workspaceplugin/openclaw.plugin.json'));
+  const operationNames = new Set(manifest.groups.flatMap(group => group.operations));
+  assert.equal(plugin.contracts.tools.length,26);
+  for (const op of ['local_command_run','coding_worker_create','coding_worker_send','coding_worker_wait','node_task_submit']) {
+    assert.ok(plugin.contracts.tools.includes(op));
+    assert.ok(!operationNames.has(op), op);
+  }
+  assert.ok(!plugin.contracts.tools.some(op => /approve|resolve|settings|pair$/.test(op)));
+  assert.match(await text('docs/automation/coverage.md'), /持续会话.*平台桥/);
+});

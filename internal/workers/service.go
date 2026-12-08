@@ -50,13 +50,13 @@ const (
 )
 
 type runningTurn struct {
-	turnID          string
-	workerID        string
-	workspaceID     string
-	workspaceRoot   string
-	worktreeKey     string
-	harnessID           string
-	accessMode          string
+	turnID                 string
+	workerID               string
+	workspaceID            string
+	workspaceRoot          string
+	worktreeKey            string
+	harnessID              string
+	accessMode             string
 	callerID               string
 	callerEpoch            uint64
 	targetWorkerEpoch      uint64
@@ -69,34 +69,34 @@ type runningTurn struct {
 	contextAttemptEpoch    int
 	contextCandidateSID    string
 	contextDeliveredAt     time.Time
-	nativeTurnID        string
-	handle          *ThreadHandle
-	revoked          bool
-	revokeReason     string
-	cancelled        bool
-	enteredReconcile bool
-	turnCtx         context.Context
-	turnCancel      context.CancelFunc
-	cancelCh        chan struct{}
-	cancelOnce      sync.Once
-	forceKillCtx    context.Context
-	forceKillCancel context.CancelFunc
-	forceKillCh     chan struct{}
-	forceKillOnce   sync.Once
-	forceKillErr    error
-	stopErr         error
-	persistErr      error
-	wallClock       time.Duration
-	execStarted     time.Time
-	waitingSince    time.Time
-	pausedTotal     time.Duration
-	lastEventAt     time.Time
-	lastProgress    string
-	streamEvents    int64
-	streamBytes     int64
-	commentarySeq   int64
-	commentaries    []CommentaryEntry
-	doneCh          chan struct{}
+	nativeTurnID           string
+	handle                 *ThreadHandle
+	revoked                bool
+	revokeReason           string
+	cancelled              bool
+	enteredReconcile       bool
+	turnCtx                context.Context
+	turnCancel             context.CancelFunc
+	cancelCh               chan struct{}
+	cancelOnce             sync.Once
+	forceKillCtx           context.Context
+	forceKillCancel        context.CancelFunc
+	forceKillCh            chan struct{}
+	forceKillOnce          sync.Once
+	forceKillErr           error
+	stopErr                error
+	persistErr             error
+	wallClock              time.Duration
+	execStarted            time.Time
+	waitingSince           time.Time
+	pausedTotal            time.Duration
+	lastEventAt            time.Time
+	lastProgress           string
+	streamEvents           int64
+	streamBytes            int64
+	commentarySeq          int64
+	commentaries           []CommentaryEntry
+	doneCh                 chan struct{}
 }
 
 func (rt *runningTurn) signalCancel() {
@@ -158,6 +158,7 @@ type Service struct {
 	turnCommentaries         map[string][]CommentaryEntry
 	turnCommentaryOrder      []string
 	interactions             map[string]*pendingInteraction
+	replyReceipts            map[replyReceiptKey]replyReceipt
 	onInteractionsChanged    func([]InteractionView)
 	beforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) ([]string, error)
 	probeCtx                 context.Context
@@ -531,6 +532,9 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	targetDisableEpoch := policySample.disableEpoch
 	targetWriteEpoch := policySample.writeEpoch
 	saveTurnFn := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		_, _, sErr := s.store.SaveNewTurnWithSnapshotCheck(t, &w, in.Prompt, now)
 		return sErr
 	}
@@ -570,15 +574,15 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 		targetWorkerEpoch:  targetWorkerEpoch,
 		targetDisableEpoch: targetDisableEpoch,
 		targetWriteEpoch:   targetWriteEpoch,
-		turnCtx:           turnCtx,
-		turnCancel:        turnCancel,
-		cancelCh:          make(chan struct{}),
-		forceKillCtx:      forceKillCtx,
-		forceKillCancel:   forceKillCancel,
-		forceKillCh:       make(chan struct{}),
-		wallClock:         time.Duration(in.WallClockSeconds) * time.Second,
-		lastEventAt:       now,
-		doneCh:            make(chan struct{}),
+		turnCtx:            turnCtx,
+		turnCancel:         turnCancel,
+		cancelCh:           make(chan struct{}),
+		forceKillCtx:       forceKillCtx,
+		forceKillCancel:    forceKillCancel,
+		forceKillCh:        make(chan struct{}),
+		wallClock:          time.Duration(in.WallClockSeconds) * time.Second,
+		lastEventAt:        now,
+		doneCh:             make(chan struct{}),
 	}
 	s.activeTurns[t.ID] = rt
 	s.workerTurn[w.ID] = t.ID
@@ -597,7 +601,9 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	return t, nil
 }
 
-func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string) (Turn, error) {
+type CancelOptions struct{ RejectWaitingApproval bool }
+
+func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string, options ...CancelOptions) (Turn, error) {
 	t, err := s.GetTurn(turnID, expectedWorkspaceID)
 	if err != nil {
 		return Turn{}, err
@@ -606,6 +612,21 @@ func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string
 		return t, nil
 	}
 	s.mu.Lock()
+	if len(options) > 0 && options[0].RejectWaitingApproval {
+		if err = ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return Turn{}, err
+		}
+		latest, err := s.store.GetTurn(turnID)
+		if err != nil {
+			s.mu.Unlock()
+			return Turn{}, err
+		}
+		if s.waitingApprovalLocked(latest) {
+			s.mu.Unlock()
+			return Turn{}, humanApprovalPending()
+		}
+	}
 	rt := s.activeTurns[turnID]
 	if rt != nil {
 		rt.cancelled = true
@@ -780,6 +801,10 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 	w.ActiveTurnID = ""
 	w.UpdatedAt = now
 	w.ClosedAt = &now
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return Worker{}, err
+	}
 	snapView, err := s.store.CloseWorkerWithSnapshotExpire(w, now)
 	if err != nil {
 		s.mu.Unlock()

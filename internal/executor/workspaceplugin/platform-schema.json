@@ -1,0 +1,503 @@
+{
+  "tools": {
+    "local_commands_list": {
+      "subsystem": "commands",
+      "description": "List registered local commands.",
+      "fields": "query limit cursor",
+      "required": "",
+      "defaults": {
+        "limit": 20
+      },
+      "readOnly": true
+    },
+    "local_command_run": {
+      "subsystem": "commands",
+      "description": "Start a registered command. Keep its run ID for subsequent status checks.",
+      "fields": "command_id expected_revision",
+      "required": "command_id"
+    },
+    "local_command_run_status": {
+      "subsystem": "commands",
+      "description": "List, observe, or stop registered command runs. Use logs to continue a log cursor.",
+      "fields": "command_id action",
+      "required": "command_id",
+      "fieldOverrides": {
+        "cursor": {"type": "string", "maxLength": 24576},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+      },
+      "defaults": {},
+      "actions": {
+        "list": {
+          "fields": "cursor limit",
+          "required": "",
+          "defaults": {
+            "limit": 10
+          },
+          "readOnly": true
+        },
+        "status": {
+          "fields": "run_id wait_seconds include_logs step_id stream encoding",
+          "required": "run_id",
+          "rule": "Omit wait_seconds or set wait_seconds=0.",
+          "defaults": {
+            "include_logs": true,
+            "encoding": "auto",
+            "wait_seconds": 0
+          },
+          "readOnly": true
+        },
+        "wait": {
+          "fields": "run_id wait_seconds include_logs step_id stream encoding",
+          "required": "run_id",
+          "rule": "Omit wait_seconds or set wait_seconds>=1.",
+          "defaults": {
+            "wait_seconds": 15,
+            "include_logs": true,
+            "encoding": "auto"
+          },
+          "readOnly": true
+        },
+        "logs": {
+          "fields": "run_id step_id stream encoding cursor",
+          "required": "run_id",
+          "defaults": {
+            "encoding": "auto"
+          },
+          "readOnly": true
+        },
+        "stop": {
+          "fields": "run_id",
+          "required": "run_id"
+        }
+      }
+    },
+    "coding_harnesses_list": {
+      "subsystem": "workers",
+      "description": "List coding harnesses and optionally page the model catalog for one harness.",
+      "fields": "detected_only harness_id include_models refresh_models models_cursor models_limit",
+      "required": "",
+      "defaults": {
+        "detected_only": false,
+        "include_models": false
+      },
+      "readOnly": true
+    },
+    "coding_workers_list": {
+      "subsystem": "workers",
+      "description": "List coding workers or retrieve one worker with its turn summary.",
+      "fields": "worker_id workspace_id workspace_root include_closed limit cursor",
+      "required": "",
+      "readOnly": true
+    },
+    "coding_worker_create": {
+      "subsystem": "workers",
+      "description": "Create a coding worker for an absolute local workspace using its configured harness policy.",
+      "fields": "harness_id workspace_root alias access_mode approval_mode role_hint model reasoning_effort",
+      "required": "harness_id workspace_root",
+      "defaults": {
+        "access_mode": "read_only"
+      }
+    },
+    "coding_worker_send": {
+      "subsystem": "workers",
+      "description": "Send a worker prompt, steer a turn, or reply to an ordinary question. Human approvals require the desktop or Web.",
+      "fields": "action",
+      "required": "",
+      "defaults": {},
+      "actions": {
+        "send": {
+          "fields": "worker_id workspace_id prompt model reasoning_effort artifact_paths git_ref diff_base output_contract wall_clock_seconds",
+          "required": "worker_id prompt"
+        },
+        "steer": {
+          "fields": "turn_id workspace_id text",
+          "required": "turn_id text"
+        },
+        "reply": {
+          "fields": "turn_id workspace_id request_id text answers escalate_to_human defer_seconds note",
+          "required": "turn_id",
+          "rule": "Provide exactly one of text, answers, defer_seconds, or escalate_to_human. Use non-blank text or escalate_to_human=true when selecting those parameters."
+        }
+      }
+    },
+    "coding_worker_wait": {
+      "subsystem": "workers",
+      "description": "Wait for a worker turn, page result or logs, cancel a turn, or close an idle worker. Human approval remains with the user.",
+      "fields": "action",
+      "required": "",
+      "defaults": {},
+      "actions": {
+        "wait": {
+          "fields": "turn_id workspace_id wait_seconds after_commentary_seq wake_on_commentary",
+          "required": "turn_id",
+          "rule": "Omit wait_seconds or set wait_seconds>=1.",
+          "defaults": {
+            "wait_seconds": 15,
+            "wake_on_commentary": false
+          },
+          "readOnly": true
+        },
+        "result": {
+          "fields": "turn_id workspace_id part cursor max_bytes",
+          "required": "turn_id",
+          "defaults": {
+            "part": "answer",
+            "cursor": 0,
+            "max_bytes": 16384
+          },
+          "readOnly": true
+        },
+        "logs": {
+          "fields": "turn_id workspace_id after_seq before_seq log_limit",
+          "required": "turn_id",
+          "rule": "Use at most one of after_seq and before_seq.",
+          "defaults": {
+            "log_limit": 30
+          },
+          "readOnly": true
+        },
+        "cancel": {
+          "fields": "turn_id workspace_id",
+          "required": "turn_id"
+        },
+        "close": {
+          "fields": "worker_id workspace_id",
+          "required": "worker_id"
+        }
+      }
+    },
+    "nodes_list": {
+      "subsystem": "tasks",
+      "description": "List the local and paired nodes with projects the corresponding target has shared.",
+      "fields": "limit cursor refresh",
+      "required": "",
+      "fieldOverrides": {
+        "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+      },
+      "defaults": {
+        "limit": 25,
+        "refresh": false
+      },
+      "readOnly": true
+    },
+    "node_task_submit": {
+      "subsystem": "tasks",
+      "description": "Submit a durable task to an explicit paired or local node and project.",
+      "fields": "target_node_id project_id goal start_before",
+      "required": "target_node_id project_id goal"
+    },
+    "node_task_status": {
+      "subsystem": "tasks",
+      "description": "List or observe routed tasks, refresh delivery state, answer an ordinary question, or cancel a task.",
+      "fields": "action kind",
+      "required": "",
+      "fieldOverrides": {
+        "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+      },
+      "defaults": {},
+      "actions": {
+        "list": {
+          "fields": "cursor limit",
+          "required": "",
+          "defaults": {
+            "kind": "job",
+            "limit": 15
+          },
+          "readOnly": true
+        },
+        "get": {
+          "fields": "task_id part cursor",
+          "required": "task_id",
+          "rule": "A cursor requires part to be explicitly set to a value other than summary.",
+          "defaults": {
+            "kind": "auto",
+            "part": "summary"
+          },
+          "readOnly": true
+        },
+        "reconcile": {
+          "fields": "task_id",
+          "required": "task_id",
+          "defaults": {
+            "kind": "auto"
+          },
+          "readOnly": true
+        },
+        "answer": {
+          "fields": "task_id attempt interaction_id answer",
+          "required": "task_id attempt interaction_id answer",
+          "defaults": {
+            "kind": "auto"
+          }
+        },
+        "cancel": {
+          "fields": "task_id",
+          "required": "task_id",
+          "defaults": {
+            "kind": "auto"
+          }
+        }
+      }
+    }
+  },
+  "fields": {
+    "command_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "expected_revision": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "run_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "step_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "worker_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "workspace_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "turn_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "request_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "task_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "interaction_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "target_node_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "project_id": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "reasoning_effort": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "role_hint": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "git_ref": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "diff_base": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "output_contract": {
+      "type": "string",
+      "maxLength": 16000
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "workspace_root": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "start_before": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "query": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "alias": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "prompt": {
+      "type": "string",
+      "maxLength": 131072
+    },
+    "goal": {
+      "type": "string",
+      "maxLength": 16000
+    },
+    "answer": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "include_logs": {
+      "type": "boolean"
+    },
+    "detected_only": {
+      "type": "boolean"
+    },
+    "include_models": {
+      "type": "boolean"
+    },
+    "refresh_models": {
+      "type": "boolean"
+    },
+    "include_closed": {
+      "type": "boolean"
+    },
+    "escalate_to_human": {
+      "type": "boolean"
+    },
+    "wake_on_commentary": {
+      "type": "boolean"
+    },
+    "refresh": {
+      "type": "boolean"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "models_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "wait_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 25
+    },
+    "wall_clock_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600
+    },
+    "defer_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 300
+    },
+    "after_commentary_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "after_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "before_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 24576
+    },
+    "log_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "attempt": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "stream": {
+      "type": "string",
+      "enum": [
+        "",
+        "stdout",
+        "stderr"
+      ]
+    },
+    "harness_id": {
+      "type": "string",
+      "enum": [
+        "codex",
+        "claude-code",
+        "antigravity",
+        "deepseek-harness"
+      ]
+    },
+    "access_mode": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "workspace_write"
+      ]
+    },
+    "approval_mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "ask_human",
+        "strict_deny"
+      ]
+    },
+    "encoding": {
+      "type": "string",
+      "maxLength": 20
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "job",
+        "outbox"
+      ]
+    },
+    "cursor": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "models_cursor": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "artifact_paths": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "answers": {
+      "type": "object",
+      "maxProperties": 128,
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 128,
+        "items": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      }
+    }
+  }
+}

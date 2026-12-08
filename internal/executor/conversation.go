@@ -28,20 +28,22 @@ var chatBridgeFiles embed.FS
 // ConversationRuntime is independent of task Execute. It owns a private Gateway
 // and never adopts an existing listener or the user's personal OpenClaw home.
 type ConversationRuntime struct {
-	config        *config.Manager
-	gate          chan struct{}
-	process       *chatProcess
-	fingerprint   string
-	startup       *chatStartup
-	start         chatStarter
-	ctx           context.Context
-	cancel        context.CancelFunc
-	workspaceMu   sync.Mutex
-	trustApplyMu  sync.Mutex
-	workspace     *workspace.Service
-	onApproval    func()
-	titleClient   *http.Client
-	titleEndpoint string
+	config           *config.Manager
+	gate             chan struct{}
+	process          *chatProcess
+	fingerprint      string
+	startup          *chatStartup
+	start            chatStarter
+	ctx              context.Context
+	cancel           context.CancelFunc
+	workspaceMu      sync.Mutex
+	trustApplyMu     sync.Mutex
+	workspace        *workspace.Service
+	platformBridge   workspace.PlatformBridge
+	platformShutdown bool
+	onApproval       func()
+	titleClient      *http.Client
+	titleEndpoint    string
 }
 
 // SetApprovalHandler registers a best-effort UI attention callback fired when an
@@ -217,15 +219,21 @@ func (r *ConversationRuntime) Close() error {
 	}
 	r.gate <- struct{}{}
 	defer func() { <-r.gate }()
+	var processErr error
 	if r.process != nil {
-		if err := r.process.close(); err != nil {
-			return err
-		}
+		processErr = r.process.close()
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	drainErr := r.DrainPlatform(drainCtx)
+	if processErr != nil || drainErr != nil {
+		return errors.Join(processErr, drainErr)
 	}
 	r.workspaceMu.Lock()
-	defer r.workspaceMu.Unlock()
-	if r.workspace != nil {
-		return r.workspace.RuntimeStopped()
+	files := r.workspace
+	r.workspaceMu.Unlock()
+	if files != nil {
+		return files.RuntimeStopped()
 	}
 	return nil
 }

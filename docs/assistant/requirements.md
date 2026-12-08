@@ -64,5 +64,6 @@
 | AST-TOOLS-13 | 工具总开关开启时，Windows 本机持续会话可用 `read_pdf` 读取单个已封存的工作区或非敏感本机路径，输入上限 20 MiB。支持选择页码、提取有界文本，以及在视觉模型下渲染选定页或疑似扫描页。Go 以独立 Job Object 限制解析进程的内存与运行时间，取消和超时须确认子进程退出后才释放并发配额。加密 PDF 返回 `pdf_password_required`，由用户在本地解密。纯文本模型在需要渲染时返回 `model_no_vision`，保留可用的元信息与已提取文本 |
 | AST-TOOLS-14 | 工具总开关开启时，Windows 本机持续会话可用 `read_image` 查看 1–4 张去重后的已封存图片，允许混合工作区和非敏感本机路径。仅接受通过文件签名检查的 PNG、JPEG、GIF、WebP、BMP，单图输入最多 10 MiB，单次累计输入最多 20 MiB，每张最多 2500 万像素。视觉模型接收受最长边与字节预算约束的重编码图像，纯文本模型接收元信息和 `model_no_vision`。图像用于助手理解，公共聊天历史显示有界活动摘要 |
 | AST-TOOLS-15 | Asterhand 本机持续聊天面向单机个人用户。新增只读或信息获取工具遇到外部路径范围未明确时，应以直接访问非敏感本机数据为默认方向。工具总开关开启时，`read_file`、`list_dir`、`search_files`、`read_pdf`、`read_image` 在 `standard` 与 `turbo` 下均接受盘符绝对路径、`~/` 和相对工作区的 `../`，无需复制文件。始终阻止受保护目录、字面 UNC、设备路径、NTFS ADS 和句柄核验发现的越界重定向。写入、记忆与公共 CLI/MCP 工作区操作维持各自的工作区授权。具体保护目标和设计取舍见[本机只读访问和路径验证](runtime-capabilities.md#本机只读访问和路径验证)与 [ADR-AST-017](adr/017-host-readonly-filesystem-access.md) |
+| AST-TOOLS-16 | 工具总开关开启时，Windows 持续会话可调用预注册命令、编程协作者及配对节点任务的窄工具。桥以轮次和封存参数认领调用，按领域服务授权并保留持久执行 ID。聊天只能处理普通提问，待人工审批的协作轮次由用户处置。平台结果以 32 KiB UTF-8 JSON 分页，未知提交按领域记录对账。详见[平台工具契约](runtime-capabilities.md#持续会话平台工具) |
 
 公共定义及上游映射见[能力设计](runtime-capabilities.md)。其他 harness 与 macOS/Linux 沙箱后端分别验证能力和平台支持范围。

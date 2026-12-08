@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
@@ -64,7 +65,9 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 		Role:        "read",
 		Toolset:     automation.ToolsetCollab,
 	}, func(v harnessesGetInput) string { return strings.TrimSpace(v.HarnessID) },
-		func(p automation.Principal, v harnessesGetInput) error { return scopeHarnesses(p, strings.TrimSpace(v.HarnessID)) },
+		func(p automation.Principal, v harnessesGetInput) error {
+			return scopeHarnesses(p, strings.TrimSpace(v.HarnessID))
+		},
 		func(ctx context.Context, call automation.Call, v harnessesGetInput) (automation.Outcome, error) {
 			if a.Harnesses == nil {
 				return automation.Outcome{}, automation.Fail("unavailable", "Harnesses service is unavailable")
@@ -99,6 +102,10 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 				IncludeHidden: v.IncludeHidden,
 			})
 			if err != nil {
+				var probeErr *automation.Error
+				if errors.As(err, &probeErr) && probeErr.Code == "probe_timeout" {
+					return automation.Outcome{}, automation.Fail("probe_failed", probeErr.Message)
+				}
 				return automation.Outcome{}, err
 			}
 			return automation.Outcome{Data: cat}, nil

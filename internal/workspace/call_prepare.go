@@ -14,7 +14,7 @@ func (s *Service) Begin(req Begin) (Operation, error) {
 }
 
 func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error) {
-	if isNonBlockingReadTool(req.Tool) {
+	if isNonBlockingReadTool(req.Tool) || isPlatformTool(req.Tool) {
 		return Operation{}, fail("invalid_call")
 	}
 	if !validStrictID(req.ID) || req.Fingerprint == "" || len(req.Tool) > 100 {
@@ -199,7 +199,7 @@ func (s *Service) Acquire(ctx context.Context, id, fingerprint string) (Operatio
 
 func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 	s.mu.Lock()
-	if isRestartSafeReadTool(entry.tool) {
+	if isRestartSafeReadTool(entry.tool) || entry.plan.Platform {
 		if entry.readPreparing {
 			s.mu.Unlock()
 			<-entry.readPrepared
@@ -214,7 +214,7 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 		entry.readPreparing = true
 		defer close(entry.readPrepared)
 	}
-	if entry.scope.Turn != "" && (entry.scope.Turn != s.turn || s.turnCancelled) {
+	if entry.plan.Platform && s.platformClosed || entry.scope.Turn != "" && (entry.scope.Turn != s.turn || s.turnCancelled) {
 		s.abortGrantedBeforeCaptureLocked(entry, "cancelled")
 		s.mu.Unlock()
 		return Operation{}, fail("cancelled")
@@ -251,6 +251,10 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 	baseOp.Phase = PhasePreparing
 	baseOp.WaitReason = ""
 	baseOp.Changes = []Change{}
+	if entry.plan.Platform {
+		s.platformPreparing++
+		defer s.finishPlatformPreparation()
+	}
 	s.mu.Unlock()
 
 	c := &call{
@@ -285,7 +289,14 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 		}
 	}
 
+	return s.persistPreparedCall(entry, c)
+}
+
+func (s *Service) persistPreparedCall(entry *schedEntry, c *call) (Operation, error) {
 	c.op.Phase = PhaseRunning
+	if entry.plan.Platform {
+		s.fireEndHook(entry.id, "platform_before_publish")
+	}
 	rawBytes, err := s.persist(c.op)
 	if err != nil {
 		closeCall(c)
@@ -296,12 +307,24 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 		s.failBeforePublish(entry, Code(err))
 		return Operation{}, err
 	}
-	return s.publishPreparedCall(entry, c, rawBytes), nil
+	return s.publishPreparedCall(entry, c, rawBytes)
 }
 
-func (s *Service) publishPreparedCall(entry *schedEntry, c *call, rawBytes []byte) Operation {
+func (s *Service) publishPreparedCall(entry *schedEntry, c *call, rawBytes []byte) (Operation, error) {
 	s.mu.Lock()
 	s.sched.mu.Lock()
+	if entry.plan.Platform && (s.platformClosed || entry.admissionClosed || s.sched.entries[entry.id] != entry) {
+		reason := entry.cancelReason
+		if reason == "" {
+			reason = "cancelled"
+		}
+		s.sched.mu.Unlock()
+		s.abortGrantedBeforeCaptureLocked(entry, reason)
+		op := publicOperation(s.records[entry.id])
+		s.mu.Unlock()
+		closeCall(c)
+		return op, fail(reason)
+	}
 	if entry.admissionClosed {
 		entry.phase = PhaseDraining
 		c.op.Phase = PhaseDraining
@@ -336,7 +359,7 @@ func (s *Service) publishPreparedCall(entry *schedEntry, c *call, rawBytes []byt
 	for _, claim := range entry.plan.Claims {
 		s.recordTrace(entry.id, entry.tool, "granted", "", claim.Root, claim.Key, string(claim.Access))
 	}
-	return publicOperation(c.op)
+	return publicOperation(c.op), nil
 }
 
 func (s *Service) abortGrantedBeforeCaptureLocked(entry *schedEntry, reason string) {

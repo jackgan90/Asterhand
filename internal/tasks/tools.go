@@ -282,6 +282,10 @@ func (e *Engine) ask(a *active, j model.Job, c ToolCall) (any, error) {
 	}
 }
 func (e *Engine) Answer(id, interactionID, attempt, answerID, answer, actor string) (model.Job, error) {
+	return e.AnswerContext(context.Background(), id, interactionID, attempt, answerID, answer, actor)
+}
+
+func (e *Engine) AnswerContext(ctx context.Context, id, interactionID, attempt, answerID, answer, actor string) (model.Job, error) {
 	if len(answerID) < 8 || len(answer) > 4000 || answer == "" {
 		return model.Job{}, i18n.Err("err.tasks.answer_invalid")
 	}
@@ -302,6 +306,9 @@ func (e *Engine) Answer(id, interactionID, attempt, answerID, answer, actor stri
 		deadline, _ := time.Parse(time.RFC3339Nano, i.Expires)
 		if i.State != "pending" || j.State != "waiting_input" || !time.Now().Before(deadline) {
 			return nil, i18n.Err("err.tasks.question_expired")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		i.Answer = answer
 		i.AnswerID = answerID

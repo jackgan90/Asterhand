@@ -2,6 +2,7 @@ package localcommands
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -46,6 +47,54 @@ func nodeLogText(t *testing.T, page LogPage, nodeID string) string {
 		result.Write(chunk.Data)
 	}
 	return result.String()
+}
+
+func TestLiveLogTailUsesLastCompleteFrame(t *testing.T) {
+	store, record, file := nodeLogFixture(t)
+	record.Phase = "running"
+	run := &managedRun{record: record, file: file, group: &runGroup{}}
+	m := &RunManager{store: store, runs: map[string]*managedRun{record.ID: run}}
+	data := []byte("complete frame\n")
+	for range logPageFrames + 1 {
+		if err := m.appendRunLog(run, 1, 0, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstFrameEnd := int64(logFrameOverhead + len(data))
+	committed := (logPageFrames + 1) * firstFrameEnd
+
+	// Model a capture writing its next header and body without the trailer.
+	var header [logHeaderSize]byte
+	header[0] = 2
+	partial := []byte("unwritten trailer")
+	binary.LittleEndian.PutUint32(header[9:13], uint32(len(partial)))
+	if _, err := file.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(partial); err != nil {
+		t.Fatal(err)
+	}
+
+	for label, read := range map[string]func(int64) (LogPage, error){
+		"merged": func(cursor int64) (LogPage, error) { return m.Read(record.Command.ID, record.ID, cursor) },
+		"node": func(cursor int64) (LogPage, error) {
+			return m.ReadNode(record.Command.ID, record.ID, record.Nodes[1].NodeID, cursor, false)
+		},
+	} {
+		t.Run(label, func(t *testing.T) {
+			page, err := read(-1)
+			if err != nil || page.Start != firstFrameEnd || page.Next != committed || len(page.Chunks) != logPageFrames || !page.End {
+				t.Fatalf("tail start=%d next=%d end=%v frames=%d err=%v", page.Start, page.Next, page.End, len(page.Chunks), err)
+			}
+			page, err = read(committed)
+			if err != nil || page.Next != committed || len(page.Chunks) != 0 || !page.End {
+				t.Fatalf("reading at the committed end: %+v, %v", page, err)
+			}
+			if _, err = read(committed + 1); err == nil {
+				t.Fatal("reader accepted a cursor into a partial frame")
+			}
+		})
+	}
 }
 
 func TestNodeLogsPageForwardAndBackwardWithoutOtherNodes(t *testing.T) {

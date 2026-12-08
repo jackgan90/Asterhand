@@ -360,6 +360,10 @@ func buildWorkerListView(items []workers.Worker, dbHasMore bool, binding any, re
 }
 
 func buildWorkerLogsView(t workers.Turn, entries []workers.LogEntry, dbHasMore bool, backward bool) workerLogsView {
+	return buildWorkerLogsViewBudgeted(t, entries, dbHasMore, backward, workerViewMaxPayloadJSONBytes)
+}
+
+func buildWorkerLogsViewBudgeted(t workers.Turn, entries []workers.LogEntry, dbHasMore, backward bool, maxBytes int) workerLogsView {
 	finalize := func(slice []workers.LogEntry, hasMore, truncated bool) workerLogsView {
 		v := workerLogsView{
 			TurnID:    t.ID,
@@ -384,7 +388,7 @@ func buildWorkerLogsView(t workers.Turn, entries []workers.LogEntry, dbHasMore b
 	}
 
 	view := finalize(entries, dbHasMore, false)
-	if len(entries) == 0 || serializedJSONBytes(view) <= workerViewMaxPayloadJSONBytes {
+	if len(entries) == 0 || serializedJSONBytes(view) <= maxBytes {
 		return view
 	}
 
@@ -392,30 +396,30 @@ func buildWorkerLogsView(t workers.Turn, entries []workers.LogEntry, dbHasMore b
 		firstTooLarge := sort.Search(len(entries), func(i int) bool {
 			k := i + 1
 			probe := finalize(entries[:k], dbHasMore || k < len(entries), true)
-			return serializedJSONBytes(probe) > workerViewMaxPayloadJSONBytes
+			return serializedJSONBytes(probe) > maxBytes
 		})
 		if firstTooLarge > 0 {
 			return finalize(entries[:firstTooLarge], dbHasMore || firstTooLarge < len(entries), true)
 		}
 		more := dbHasMore || len(entries) > 1
-		single := fitSingleLogEntry(finalize([]workers.LogEntry{entries[0]}, more, true), entries[0])
+		single := fitSingleLogEntry(finalize([]workers.LogEntry{entries[0]}, more, true), entries[0], maxBytes)
 		return finalize([]workers.LogEntry{single}, more, true)
 	}
 
 	firstFitStart := sort.Search(len(entries), func(start int) bool {
 		probe := finalize(entries[start:], dbHasMore || start > 0, true)
-		return serializedJSONBytes(probe) <= workerViewMaxPayloadJSONBytes
+		return serializedJSONBytes(probe) <= maxBytes
 	})
 	if firstFitStart < len(entries) {
 		return finalize(entries[firstFitStart:], dbHasMore || firstFitStart > 0, true)
 	}
 	more := dbHasMore || len(entries) > 1
 	last := entries[len(entries)-1]
-	single := fitSingleLogEntry(finalize([]workers.LogEntry{last}, more, true), last)
+	single := fitSingleLogEntry(finalize([]workers.LogEntry{last}, more, true), last, maxBytes)
 	return finalize([]workers.LogEntry{single}, more, true)
 }
 
-func fitSingleLogEntry(base workerLogsView, entry workers.LogEntry) workers.LogEntry {
+func fitSingleLogEntry(base workerLogsView, entry workers.LogEntry, maxBytes int) workers.LogEntry {
 	out := entry
 	out.Truncated = true
 	ends := waitUTF8StrictPrefixBoundaries(entry.Summary)
@@ -425,7 +429,7 @@ func fitSingleLogEntry(base workerLogsView, entry workers.LogEntry) workers.LogE
 			cand.Summary = entry.Summary[:ends[i]] + "..."
 			probe := base
 			probe.Entries = []workers.LogEntry{cand}
-			return serializedJSONBytes(probe) > workerViewMaxPayloadJSONBytes
+			return serializedJSONBytes(probe) > maxBytes
 		})
 		if firstTooLarge > 0 {
 			out.Summary = entry.Summary[:ends[firstTooLarge-1]] + "..."

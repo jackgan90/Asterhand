@@ -4,7 +4,7 @@ export const MAX_SUMMARY_UNITS = 96;
 export const MAX_SUMMARY_BYTES = 240;
 
 const encoder = new TextEncoder();
-const validKinds = new Set(['path', 'patch', 'query', 'url', 'command', 'process', 'none']);
+const validKinds = new Set(['path', 'patch', 'query', 'url', 'command', 'process', 'platform', 'none']);
 
 export const toolDisplaySpecs = Object.freeze({
   read_file: Object.freeze({
@@ -65,6 +65,17 @@ export const toolDisplaySpecs = Object.freeze({
   }),
   web_search: Object.freeze({kind: 'query', queryParam: 'query'}),
   web_fetch: Object.freeze({kind: 'url', urlParam: 'url'}),
+  local_commands_list: Object.freeze({kind: 'platform', queryParam: 'query'}),
+  local_command_run: Object.freeze({kind: 'platform', primaryParam: 'command_id'}),
+  local_command_run_status: Object.freeze({kind: 'platform', primaryParam: 'command_id', secondaryParam: 'run_id', actionParam: 'action'}),
+  coding_harnesses_list: Object.freeze({kind: 'platform', primaryParam: 'harness_id'}),
+  coding_workers_list: Object.freeze({kind: 'platform', primaryParam: 'worker_id', pathParam: 'workspace_root'}),
+  coding_worker_create: Object.freeze({kind: 'platform', primaryParam: 'harness_id', secondaryParam: 'alias', pathParam: 'workspace_root'}),
+  coding_worker_send: Object.freeze({kind: 'platform', primaryParam: 'worker_id', secondaryParam: 'turn_id', actionParam: 'action'}),
+  coding_worker_wait: Object.freeze({kind: 'platform', primaryParam: 'turn_id', secondaryParam: 'worker_id', actionParam: 'action'}),
+  nodes_list: Object.freeze({kind: 'platform'}),
+  node_task_submit: Object.freeze({kind: 'platform', primaryParam: 'target_node_id', secondaryParam: 'project_id'}),
+  node_task_status: Object.freeze({kind: 'platform', primaryParam: 'task_id', actionParam: 'action'}),
   progress_card: Object.freeze({kind: 'none'}),
   exec_command: Object.freeze({
     kind: 'command',
@@ -129,6 +140,8 @@ export function validateToolDisplaySpec(tool) {
     display.commandParam,
     display.actionParam,
     display.sessionParam,
+    display.primaryParam,
+    display.secondaryParam,
   ].filter(name => typeof name === 'string' && name.length > 0);
   for (const paramName of schemaParams) {
     if (!Object.hasOwn(props, paramName)) {
@@ -438,6 +451,42 @@ function summarizeURL(raw) {
   }
 }
 
+const platformActions = {
+  local_command_run_status: ['list', 'status', 'wait', 'logs', 'stop'],
+  coding_worker_send: ['send', 'steer', 'reply'],
+  coding_worker_wait: ['wait', 'result', 'logs', 'cancel', 'close'],
+  node_task_status: ['list', 'get', 'reconcile', 'answer', 'cancel'],
+};
+
+function summarizePlatformSpec(toolName, spec, args, workspaceRoot) {
+  let action = args[spec.actionParam];
+  if (action === undefined) {
+    action = platformActions[toolName]?.[0];
+    if (toolName === 'local_command_run_status' && args.run_id) action = args.wait_seconds > 0 ? 'wait' : 'status';
+    if (toolName === 'node_task_status' && args.task_id) action = 'get';
+  }
+  const parts = [];
+  if (platformActions[toolName]?.includes(action)) parts.push(action);
+  for (const key of [spec.primaryParam, spec.secondaryParam]) {
+    const value = args[key];
+    if (key === 'alias') {
+      if (typeof value === 'string' && !value.includes('://')) parts.push(redactCommandSummary(value));
+    } else if (typeof value === 'string' && /^[a-z0-9_.-]{1,96}$/i.test(value)) {
+      parts.push(value);
+    }
+  }
+  const rawPath = args[spec.pathParam];
+  if (typeof rawPath === 'string' && !rawPath.replaceAll('\\', '/').includes('://')) {
+    parts.push(redactCommandSummary(normalizeDisplayPath(rawPath, workspaceRoot)));
+  }
+  const rawQuery = args[spec.queryParam];
+  if (typeof rawQuery === 'string') {
+    const query = redactCommandSummary(rawQuery.replace(/\S+:\/\/\S+/g, '[REDACTED]'));
+    if (query) parts.push('"' + truncateText(query, 56, 128) + '"');
+  }
+  return truncateText(parts.filter(Boolean).join(' · '));
+}
+
 export function summarizeToolCall(toolName, rawArgs, workspaceRoot = '') {
   const spec = resolveToolDisplaySpec(toolName);
   if (!spec || spec.kind === 'none') return '';
@@ -454,5 +503,6 @@ export function summarizeToolCall(toolName, rawArgs, workspaceRoot = '') {
   if (spec.kind === 'url') return summarizeURL(args[spec.urlParam]);
   if (spec.kind === 'command') return summarizeCommandSpec(spec, args);
   if (spec.kind === 'process') return summarizeProcessSpec(spec, args);
+  if (spec.kind === 'platform') return summarizePlatformSpec(toolName, spec, args, workspaceRoot);
   return '';
 }

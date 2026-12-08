@@ -201,8 +201,9 @@ func (r *Registry) RunHistory(id, before string, limit int) ([]RunSummary, strin
 	for i := range items {
 		if run := m.runs[items[i].ID]; run != nil {
 			run.mu.Lock()
-			details := items[i].Details
+			details, cursor := items[i].Details, items[i].HistoryCursor
 			items[i] = summarizeRun(m.snapshotLocked(run), details)
+			items[i].HistoryCursor = cursor
 			run.mu.Unlock()
 		}
 	}
@@ -216,6 +217,9 @@ func (r *Registry) RunDetails(id, runID string) (RunSummary, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.history == nil {
+		return RunSummary{}, operations.ErrMissing
+	}
 	s, err := m.history.get(runID)
 	if err == nil && s.CommandID != id {
 		return RunSummary{}, operations.ErrMissing

@@ -60,7 +60,7 @@ Go `os.OpenRoot` 约束路径解析，拒绝绝对路径、穿越、NTFS 流、�
 
 ## 持续会话原生工具与轮内并发调度
 
-OpenClaw adapter 按实际授权生成 15 项工具白名单，涵盖文件、记忆、进度、受限脚本、联网和本机媒体读取。可信插件 `asterhand-workspace` 使用公开 `api.registerTool` 注册执行包装。提示词钩子与 `llm_input` 校验有效工具集合，生产配置离线预检验证核心工具重名与插件归属。完整清单见[本机工具能力设计](../assistant/runtime-capabilities.md)。
+OpenClaw adapter 按实际授权生成 26 项工具白名单，涵盖文件、记忆、进度、受限脚本、联网、本机媒体读取、预注册命令、编程协作者和配对节点任务。可信插件 `asterhand-workspace` 使用公开 `api.registerTool` 注册执行包装。提示词钩子与 `llm_input` 校验有效工具集合，生产配置离线预检验证核心工具重名与插件归属。完整清单见[本机工具能力设计](../assistant/runtime-capabilities.md)。
 
 文件与进度工具委托公开 SDK `agent-harness` 的 `createOpenClawCodingTools`，记忆工具委托 `memory-host-search` 的 `getActiveMemorySearchManager`。文件调用使用绑定调用 ID 和在途计数的 `SandboxFsBridge`，只读和等待动作可取消，`cancel` 与 `end` 保留独立控制通道。配置使用 `tools.updatePlan: false` 和 `tools.deny` 屏蔽原生脚本及未授权工具。核心 `web_search` 与 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造，两项工具名保留在插件白名单。`tools.deny` 另屏蔽核心 `pdf` 和 `view_image`，由插件通过 `read_pdf` 和 `read_image` 提供受限媒体读取。工作区总开关关闭时整个有效工具集为空。
 

@@ -265,7 +265,7 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/info" && r.Method == "GET" {
-		send(w, 200, a.infoFor(p.Projects, a.requestLocale(r)))
+		send(w, 200, a.infoFor(p.Projects, true, a.requestLocale(r)))
 		return
 	}
 	if r.URL.Path == "/v1/metadata" {
@@ -341,6 +341,10 @@ func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, actor string, local
 	parts := strings.Split(path, "/")
 	var j model.Job
 	if err := a.Store.Get("job", parts[0], &j); err != nil {
+		if !local && r.Method == "POST" && len(parts) == 2 && parts[1] == "answer" {
+			a.failPeerAnswer(w, r, parts[0], err)
+			return
+		}
 		a.fail(w, r, 404, err)
 		return
 	}
@@ -386,33 +390,19 @@ func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, actor string, local
 			w.WriteHeader(405)
 			return
 		}
-		j, err := a.Engine.Cancel(j.ID)
+		var err error
+		if local {
+			j, err = a.cancelLocalJobWithOutbox(r.Context(), j.ID, "", nil)
+		} else {
+			j, err = a.Engine.Cancel(j.ID)
+		}
 		if err != nil {
 			a.fail(w, r, 409, err)
 			return
 		}
 		send(w, 202, localizeJob(reqLocale, j))
 	case "answer":
-		if r.Method != "POST" {
-			w.WriteHeader(405)
-			return
-		}
-		var input struct {
-			InteractionID string `json:"interaction_id"`
-			Attempt       string `json:"attempt"`
-			AnswerID      string `json:"answer_id"`
-			Answer        string `json:"answer"`
-		}
-		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
-			return
-		}
-		j, err := a.Engine.Answer(j.ID, input.InteractionID, input.Attempt, input.AnswerID, input.Answer, actor)
-		if err != nil {
-			a.fail(w, r, 409, err)
-			return
-		}
-		send(w, 200, localizeJob(reqLocale, j))
+		a.jobAnswer(w, r, j.ID, actor, reqLocale, local)
 	case "resolve":
 		if !local || r.Method != "POST" {
 			w.WriteHeader(403)

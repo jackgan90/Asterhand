@@ -578,8 +578,8 @@ func TestModelCatalogManualPathSwapLastCallerCancelAndErrorPrecedence(t *testing
 	expiredCtx, expiredCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer expiredCancel()
 	cat, cErr := slowSvc.commitModelProbeOutcome(harnesses.HarnessCodex, buildModelCacheKey(harnesses.HarnessCodex, slowExe, false), &modelProbeFlight{startEpoch: slowSnap.Epoch, manualPath: slowSnap.ManualPath, waiters: 1}, expiredCtx, HarnessModelCatalog{Status: "ready", Models: []HarnessModelInfo{{ID: "m1"}}}, time.Now())
-	if !isAutomationCode(cErr, "probe_failed") || len(cat.Models) != 0 {
-		t.Fatalf("expected post-deadline commit rejected as probe_failed, got err=%v cat=%+v", cErr, cat)
+	if !isAutomationCode(cErr, "probe_timeout") || len(cat.Models) != 0 {
+		t.Fatalf("expected post-deadline commit rejected as probe_timeout, got err=%v cat=%+v", cErr, cat)
 	}
 
 	// 4. Stopping node with already-cancelled ctx must prefer unavailable over cancelled.

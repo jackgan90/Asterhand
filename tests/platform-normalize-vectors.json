@@ -1,0 +1,472 @@
+[
+  {
+    "tool": "local_commands_list",
+    "args": {
+      "query": "　///查找 🐈",
+      "limit": 20
+    },
+    "action": "",
+    "digest": "41e9c1ab79984c5fb8f102d0fbd60f4f2f293776561fceb6d0c482312e68ddf8",
+    "longTimeout": false
+  },
+  {
+    "tool": "local_command_run",
+    "args": {
+      "command_id": "abc",
+      "expected_revision": "r1"
+    },
+    "action": "",
+    "digest": "cc415eafc58fa717827c397e8bfb1f93df59f94ec6f1fccb775c55e5a0be9038",
+    "longTimeout": false
+  },
+  {
+    "tool": "local_command_run_status",
+    "args": {
+      "command_id": "abc",
+      "run_id": "run",
+      "wait_seconds": 0,
+      "include_logs": false
+    },
+    "action": "status",
+    "digest": "432a125fc0852851b3e14747d42b967f22fbeaad54c13287651b8d82bcf3f788",
+    "longTimeout": false
+  },
+  {
+    "tool": "local_command_run_status",
+    "args": {
+      "command_id": "abc",
+      "run_id": "run",
+      "action": "logs",
+      "encoding": " GB18030 "
+    },
+    "action": "logs",
+    "digest": "a21a8dc807ac8dbe5748b4ee88ad5555a4f071b6463e87a2ae280837bd943401",
+    "longTimeout": false
+  },
+  {
+    "tool": "local_command_run_status",
+    "args": {
+      "command_id": "abc",
+      "run_id": "run",
+      "wait_seconds": 5
+    },
+    "action": "wait",
+    "digest": "0216781737726caf03d475c6c351cd10289cb526e77f14ce8498d231c0576b93",
+    "longTimeout": true
+  },
+  {
+    "tool": "coding_harnesses_list",
+    "args": {
+      "harness_id": "codex",
+      "include_models": true,
+      "refresh_models": false
+    },
+    "action": "",
+    "digest": "67029a97c09627130419a695669e336416f00f7d095535ab802c7d7c244a736d",
+    "longTimeout": true
+  },
+  {
+    "tool": "coding_workers_list",
+    "args": {
+      "workspace_id": "ws_1",
+      "include_closed": false
+    },
+    "action": "",
+    "digest": "ca25e628a56aaeed0b222c72578a067a4ef634be933a7bf6a7b5437e0946cb3a",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "C:\\工作区\\项目",
+      "alias": "协作者 🐈",
+      "approval_mode": "strict_deny"
+    },
+    "action": "",
+    "digest": "a6350ea63a1f4f45b231c4fbc8f99862640b55da8506b912e188a0a495c74510",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "action": "reply",
+      "turn_id": "turn",
+      "answers": {
+        "2": [
+          "\t "
+        ],
+        "10": [
+          "\"<&>\r\n ",
+          "🌍"
+        ],
+        "𐐀": [
+          "x"
+        ],
+        "": [
+          "y"
+        ]
+      }
+    },
+    "action": "reply",
+    "digest": "f904e06296655dc2a69f85aa13288d74a573304bf550dcd874be2c5300c0ce72",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "action": "reply",
+      "turn_id": "turn",
+      "answers": {
+        "2": [
+          "\t "
+        ],
+        "10": [
+          "\"<&>\r\n ",
+          "🌍"
+        ],
+        "": [
+          "y"
+        ],
+        "𐐀": [
+          "x"
+        ]
+      }
+    },
+    "action": "reply",
+    "digest": "f904e06296655dc2a69f85aa13288d74a573304bf550dcd874be2c5300c0ce72",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "x\\y \n \" & < > 🦉",
+      "artifact_paths": [
+        "a",
+        "b"
+      ]
+    },
+    "action": "send",
+    "digest": "fb137048323f7e1274276eb5a2fd9c78be91c78c65ff12447fcad16ee0542064",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "read artifacts",
+      "artifact_paths": ["local.txt", "\\\\server\\share\\file.txt"]
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "read artifacts",
+      "artifact_paths": ["//server/share/file.txt"]
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "read artifacts",
+      "artifact_paths": ["  \u0085/\\server/share/file.txt"]
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "read artifacts",
+      "artifact_paths": ["\\\\?\\C:\\workspace\\file.txt"]
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "read artifacts",
+      "artifact_paths": ["\\\\.\\pipe\\worker"]
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_wait",
+    "args": {
+      "action": "result",
+      "turn_id": "turn",
+      "cursor": 0
+    },
+    "action": "result",
+    "digest": "17efb15d58d5cfa7dd9ab6d4b004aa04242dac5009d9465a1d075124d94fea1a",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_wait",
+    "args": {
+      "action": "logs",
+      "turn_id": "turn",
+      "after_seq": 0
+    },
+    "action": "logs",
+    "digest": "7dee17abcd1246ecee95852a741dddabde2d48e10016663924876f3de05745d6",
+    "longTimeout": false
+  },
+  {
+    "tool": "nodes_list",
+    "args": {
+      "refresh": false
+    },
+    "action": "",
+    "digest": "59dbd0afb5b2d29019f568867e81f89796ed1f0f6ca38dbbf5418c520f8ed721",
+    "longTimeout": false
+  },
+  {
+    "tool": "node_task_submit",
+    "args": {
+      "target_node_id": "peer",
+      "project_id": "p",
+      "goal": "你好",
+      "start_before": "2031-01-02T03:04:05.123456789+08:00"
+    },
+    "action": "",
+    "digest": "729250fb7ceb20133e0eac24725c5fc5f16dd35357b35090bc18c56035e4a91f",
+    "longTimeout": false
+  },
+  {
+    "tool": "node_task_status",
+    "args": {
+      "task_id": "job",
+      "action": "answer",
+      "attempt": "attempt-id",
+      "interaction_id": "q",
+      "answer": "这是答案"
+    },
+    "action": "answer",
+    "digest": "a39f3fe5cd863f123e1bf426015ccb80bf3f1fcd7ab31b740dede32ba0d5d524",
+    "longTimeout": false
+  },
+  {
+    "tool": "node_task_status",
+    "args": {
+      "task_id": "job"
+    },
+    "action": "get",
+    "digest": "77cfb379146029cf4c2208740981c2124b15f29fa6c98b3393a1eae38acb9fac",
+    "longTimeout": false
+  },
+  {
+    "tool": "local_command_run_status",
+    "args": {
+      "command_id": "abc",
+      "run_id": "run",
+      "action": "list"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "local_command_run_status",
+    "args": {
+      "command_id": "abc",
+      "run_id": "run",
+      "action": "wait",
+      "cursor": "unexpected"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "C:/dir",
+      "approval_mode": "ask_human"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "/workspace/project"
+    },
+    "action": "",
+    "digest": "60441a29590e436378ac01240841e4b8cc17be6f73767aaba69d00e07681bb44",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "D:/workspace/project"
+    },
+    "action": "",
+    "digest": "2e5c71ed4ed77835f5168902d0b9a8210c33e8712aee7c33e9a9f13354f601f3",
+    "longTimeout": false
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "C:relative"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "\\\\server\\share"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "//server/share"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "/\\server/share"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "\\\\?\\C:\\workspace"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "\\\\.\\pipe\\worker"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_create",
+    "args": {
+      "harness_id": "codex",
+      "workspace_root": "/workspace/\u0000project"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_workers_list",
+    "args": {
+      "worker_id": "worker",
+      "include_closed": false
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "action": "reply",
+      "turn_id": "turn",
+      "text": "abc",
+      "defer_seconds": 60
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "action": "reply",
+      "turn_id": "turn",
+      "escalate_to_human": false
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_send",
+    "args": {
+      "worker_id": "worker",
+      "prompt": "abc",
+      "context_source": {}
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_worker_wait",
+    "args": {
+      "action": "logs",
+      "turn_id": "turn",
+      "after_seq": 0,
+      "before_seq": 0
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "node_task_status",
+    "args": {
+      "task_id": "job",
+      "cursor": "secret"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "node_task_status",
+    "args": {
+      "task_id": "job",
+      "action": "answer",
+      "attempt": 0,
+      "interaction_id": "q",
+      "answer": "abc"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_harnesses_list",
+    "args": {
+      "include_models": true
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "coding_harnesses_list",
+    "args": {
+      "include_models": false,
+      "refresh_models": false
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "nodes_list",
+    "args": {
+      "limit": 26
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "local_commands_list",
+    "args": {
+      "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "error": "invalid_request"
+  },
+  {
+    "tool": "node_task_submit",
+    "args": {
+      "target_node_id": "peer",
+      "project_id": "p",
+      "goal": "你好",
+      "start_before": "2031-02-29T03:04:05Z"
+    },
+    "error": "invalid_request"
+  }
+]

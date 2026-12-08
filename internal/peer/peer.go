@@ -315,6 +315,13 @@ func Call(ctx context.Context, p model.Peer, method, path string, input, output 
 				return &rejection
 			}
 		}
+		if method == "POST" && strings.HasPrefix(path, "/v1/jobs/") && strings.HasSuffix(path, "/answer") &&
+			(res.StatusCode == http.StatusConflict || res.StatusCode == http.StatusBadRequest) {
+			var rejection AnswerRejection
+			if json.Unmarshal(b, &rejection) == nil && rejection.validFor(path) {
+				return &rejection
+			}
+		}
 		var failure struct {
 			Error       string            `json:"error"`
 			MessageKey  string            `json:"message_key"`

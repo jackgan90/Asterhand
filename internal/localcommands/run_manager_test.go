@@ -160,6 +160,52 @@ func awaitFinished(t *testing.T, m *RunManager, id string) *RunRecord {
 	return awaitRun(t, m, id, func(r *RunRecord) bool { return r.Phase == "finished" })
 }
 
+func TestCommandShutdownDoesNotWaitForLiveLogRead(t *testing.T) {
+	for _, beginFirst := range []bool{false, true} {
+		name := "close"
+		if beginFirst {
+			name = "begin-and-close"
+		}
+		t.Run(name, func(t *testing.T) {
+			r, m, backend, _, command := managedFixture(t)
+			run, err := m.Start(command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			process := <-backend.created
+			entered, release := make(chan struct{}), make(chan struct{})
+			read := make(chan error, 1)
+			m.beforeLogRead = func() { close(entered); <-release }
+			go func() {
+				_, err := r.LogPage(command.ID, run.ID, "", 0, false)
+				read <- err
+			}()
+			<-entered
+			defer func() {
+				close(release)
+				if err := <-read; err != nil {
+					t.Error(err)
+				}
+			}()
+			closed := make(chan error, 1)
+			go func() {
+				if beginFirst {
+					r.BeginShutdown()
+				}
+				closed <- r.Close(context.Background())
+			}()
+			select {
+			case err := <-closed:
+				if err != nil || process.stops.Load() == 0 {
+					t.Fatalf("shutdown did not stop the live command: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("shutdown blocked behind the live log read")
+			}
+		})
+	}
+}
+
 func TestManagedSingleInstanceDrainLogAndRestart(t *testing.T) {
 	r, m, b, _, c := managedFixture(t)
 	var wg sync.WaitGroup

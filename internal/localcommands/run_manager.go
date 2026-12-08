@@ -16,6 +16,7 @@ type managedRun struct {
 	observeCompletion bool
 	group             *runGroup
 	logBytes          int64
+	committedLogBytes int64
 	finalizing        bool
 	graph             *graphRun
 	mu                sync.Mutex
@@ -46,6 +47,7 @@ type RunManager struct {
 	history       *runHistory
 	diskBytes     atomic.Int64
 	historyFailed atomic.Bool
+	beforeLogRead func() // immutable setup hook for tests that stall log I/O
 }
 
 func NewRunManager(home string, backend ExecutionBackend, clock ExecutionClock) *RunManager {
@@ -89,6 +91,10 @@ func cloneRecord(record RunRecord) RunRecord {
 // snapshotLocked derives live duration from the same clock as the timeout.
 func (m *RunManager) snapshotLocked(run *managedRun) RunRecord {
 	record := cloneRecord(publicRun(run.record))
+	if run.file != nil {
+		end := run.committedLogBytes
+		record.committedLogEnd = &end
+	}
 	if run.graph != nil && (record.Phase == "running" || record.Phase == "stopping") {
 		record.Elapsed = max(0, (m.clock.Now() - run.started).Seconds())
 	}
@@ -273,35 +279,40 @@ func (m *RunManager) readLog(id, runID, nodeID string, cursor int64, before bool
 	if !wire.ValidID(id) || !wire.ValidID(runID) || cursor < -1 {
 		return LogPage{}, problem("invalid", "err.localcmd.invalid_log_cursor")
 	}
-	m.mu.Lock()
 	if m.history != nil {
 		s, err := m.history.get(runID)
 		if err == nil && s.CommandID == id && s.Details != "retained" {
-			m.mu.Unlock()
 			return LogPage{}, problem("record_expired", "err.localcmd.run_changed")
 		}
 	}
+	var snap RunRecord
+	m.mu.Lock()
 	run := m.runs[runID]
+	if run != nil {
+		run.mu.Lock()
+		snap = m.snapshotLocked(run)
+		run.mu.Unlock()
+	}
+	m.mu.Unlock()
 	if run == nil && m.history != nil {
 		record, err := m.archivedRun(id, runID)
 		if err == nil && record != nil && record.Phase == "finished" {
-			run = &managedRun{record: *record}
+			snap = *record
 		}
 	}
-	if run == nil || run.record.Command.ID != id {
-		m.mu.Unlock()
+	if snap.ID != runID || snap.Command.ID != id {
 		return LogPage{}, problem("conflict", "err.localcmd.run_changed")
 	}
-	run.mu.Lock()
-	m.mu.Unlock()
-	defer run.mu.Unlock()
-	if run.record.ID != runID {
-		return LogPage{}, problem("conflict", "err.localcmd.run_changed")
+	if m.beforeLogRead != nil {
+		m.beforeLogRead()
 	}
 	if nodeID != "" {
-		return m.store.readNode(m.snapshotLocked(run), nodeID, cursor, before)
+		return m.store.readNode(snap, nodeID, cursor, before)
 	}
 	if before && cursor >= 0 {
+		if snap.committedLogEnd != nil && cursor > *snap.committedLogEnd {
+			return LogPage{}, problem("invalid", "err.localcmd.invalid_log_cursor")
+		}
 		f, err := os.Open(m.store.logPath(id, runID))
 		if err != nil {
 			return LogPage{}, err
@@ -314,12 +325,12 @@ func (m *RunManager) readLog(id, runID, nodeID string, cursor int64, before bool
 	}
 	if cursor == -1 {
 		var err error
-		cursor, err = m.store.tailCursor(run.record)
+		cursor, err = m.store.tailCursor(snap)
 		if err != nil {
 			cursor = 0
 		}
 	}
-	return m.store.read(m.snapshotLocked(run), cursor)
+	return m.store.read(snap, cursor)
 }
 
 func (m *RunManager) Clear(id string) error {

@@ -24,3 +24,5 @@
 - [ADR-AST-015：持续会话的 Go 联网经纪与搜索凭据热更新](015-brokered-chat-web-tools.md)。
 - [ADR-AST-016：工作区 PDF 与图片读取的隔离边界](016-workspace-pdf-and-image-tools.md)。
 - [ADR-AST-017：个人助手的本机只读访问边界](017-host-readonly-filesystem-access.md)。
+
+- [ADR-AST-018 持续会话平台窄工具桥](018-chat-platform-narrow-tool-bridge.md)

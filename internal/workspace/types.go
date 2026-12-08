@@ -129,17 +129,19 @@ type Register struct {
 }
 
 type SealItem struct {
-	WebDigest   string   `json:"web_digest,omitempty"`
-	ID          string   `json:"id"`
-	Tool        string   `json:"tool"`
-	Summary     string   `json:"summary,omitempty"`
-	Targets     []Target `json:"targets,omitempty"`
-	Path        string   `json:"path,omitempty"`
-	NewBytes    int64    `json:"new_bytes,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	Progress    []Step   `json:"progress,omitempty"`
-	Aborted     bool     `json:"aborted,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
+	PlatformAction string   `json:"platform_action,omitempty"`
+	PlatformDigest string   `json:"platform_digest,omitempty"`
+	WebDigest      string   `json:"web_digest,omitempty"`
+	ID             string   `json:"id"`
+	Tool           string   `json:"tool"`
+	Summary        string   `json:"summary,omitempty"`
+	Targets        []Target `json:"targets,omitempty"`
+	Path           string   `json:"path,omitempty"`
+	NewBytes       int64    `json:"new_bytes,omitempty"`
+	Fingerprint    string   `json:"fingerprint,omitempty"`
+	Progress       []Step   `json:"progress,omitempty"`
+	Aborted        bool     `json:"aborted,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
 }
 
 type SealBatch struct {

@@ -54,6 +54,10 @@ func (e *Engine) Accept(origin string, r model.Request) (model.Job, error) {
 }
 
 func (e *Engine) AcceptAs(origin string, r model.Request, actor string) (model.Job, error) {
+	return e.AcceptAsContext(context.Background(), origin, r, actor)
+}
+
+func (e *Engine) AcceptAsContext(ctx context.Context, origin string, r model.Request, actor string) (model.Job, error) {
 	if len(r.RequestID) < 8 || len(r.RequestID) > 100 || len(r.Goal) == 0 || len(r.Goal) > 16000 {
 		return model.Job{}, i18n.Err("err.tasks.invalid_request_bounds")
 	}
@@ -71,6 +75,9 @@ func (e *Engine) AcceptAs(origin string, r model.Request, actor string) (model.J
 	defer e.mu.Unlock()
 	if e.stopping {
 		return model.Job{}, i18n.Err("err.tasks.stopping_no_accept")
+	}
+	if err := ctx.Err(); err != nil {
+		return model.Job{}, err
 	}
 	j, err := e.Store.AcceptAttributed(e.Config.Get().NodeID, origin, r, actor, func() error {
 		if err := executor.RequireTaskConfiguration(e.Config, e.Config.Get()); err != nil {

@@ -169,7 +169,7 @@ func shouldWakeCaller(t Turn) bool {
 }
 
 func shouldWakeCallerWithOpts(t Turn, opts WaitOptions) bool {
-	if shouldWakeCaller(t) {
+	if shouldWakeCaller(t) || opts.WakeOnApproval && t.State == TurnWaitingApproval {
 		return true
 	}
 	if opts.WakeOnCommentary && t.LatestCommentarySeq > opts.AfterCommentarySeq {
@@ -194,8 +194,18 @@ func (s *Service) WaitSnapshot(ctx context.Context, turnID, expectedWorkspaceID 
 		waitDur = automation.MaxWait
 	}
 	finish := func(t Turn) (WaitResult, error) {
+		if opts.ReturnOnCancel && ctx.Err() != nil {
+			return WaitResult{}, ctx.Err()
+		}
 		if t.State == TurnWaitingInput && t.PendingInteraction != nil && !t.PendingInteraction.VisibleToHuman {
-			s.markInputObservedByCaller(t.ID, t.PendingInteraction.RequestID)
+			var check func() error
+			if opts.ReturnOnCancel {
+				check = ctx.Err
+			}
+			s.markInputObservedByCaller(t.ID, t.PendingInteraction.RequestID, check)
+			if opts.ReturnOnCancel && ctx.Err() != nil {
+				return WaitResult{}, ctx.Err()
+			}
 			if refreshed, gErr := s.GetTurn(t.ID, expectedWorkspaceID); gErr == nil {
 				t = refreshed
 			}
@@ -240,6 +250,9 @@ func (s *Service) WaitSnapshot(ctx context.Context, turnID, expectedWorkspaceID 
 	for {
 		select {
 		case <-ctx.Done():
+			if opts.ReturnOnCancel {
+				return WaitResult{}, ctx.Err()
+			}
 			latest, gErr := s.GetTurn(turnID, expectedWorkspaceID)
 			if gErr != nil {
 				return WaitResult{}, gErr
@@ -721,7 +734,7 @@ func (s *Service) buildWaitAnyItems(turnIDs []string, expectedWorkspaceID string
 			triggered = t.ID
 		}
 		if t.State == TurnWaitingInput && t.PendingInteraction != nil && !t.PendingInteraction.VisibleToHuman {
-			s.markInputObservedByCaller(t.ID, t.PendingInteraction.RequestID)
+			s.markInputObservedByCaller(t.ID, t.PendingInteraction.RequestID, nil)
 			if refreshed, gErr := s.GetTurn(t.ID, expectedWorkspaceID); gErr == nil {
 				t = refreshed
 			}

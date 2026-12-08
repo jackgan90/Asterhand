@@ -62,7 +62,11 @@ func (m *RunManager) appendRunLog(run *managedRun, index int, stream byte, data 
 	}
 	// Reservations remain charged on partial IO failures, conservatively.
 	run.logBytes += size
-	return appendGraphLog(run.file, index, stream, data)
+	if err := appendGraphLog(run.file, index, stream, data); err != nil {
+		return err
+	}
+	run.committedLogBytes += size
+	return nil
 }
 
 func (m *RunManager) logLimitLocked(run *managedRun, index int) error {

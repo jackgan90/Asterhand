@@ -24,15 +24,11 @@ func (a *App) submit(j model.Job, input tasks.Submission) (model.Outbox, error) 
 	if j.Request.TargetExplicit && input.Target != j.Request.Target {
 		return model.Outbox{}, i18n.Err("err.app.target_selector_conflict")
 	}
-	if strings.HasPrefix(j.SubmittedBy, "automation:") && input.Project != j.Request.ProjectID {
+	if (strings.HasPrefix(j.SubmittedBy, "automation:") || strings.HasPrefix(j.SubmittedBy, "assistant:")) && input.Project != j.Request.ProjectID {
 		return model.Outbox{}, i18n.Err("err.tasks.project_unauthorized")
 	}
-	if input.Target != a.Config.Get().NodeID {
-		p, err := a.Peers.Get(input.Target)
-		if err != nil || p.Revoked {
-			return model.Outbox{}, i18n.Err("err.app.target_unpaired_or_revoked")
-		}
-	}
+	a.outboxMu.Lock()
+	defer a.outboxMu.Unlock()
 	id := j.ID
 	var old model.Outbox
 	err := a.Store.Get("outbox", id, &old)
@@ -44,6 +40,19 @@ func (a *App) submit(j model.Job, input tasks.Submission) (model.Outbox, error) 
 	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return old, err
+	}
+	var latest model.Job
+	if err := a.Store.Get("job", id, &latest); err != nil {
+		return old, err
+	}
+	if latest.State != "running" || latest.Attempt != j.Attempt {
+		return old, i18n.Err("err.tasks.attempt_state_changed")
+	}
+	if input.Target != a.Config.Get().NodeID {
+		p, err := a.Peers.Get(input.Target)
+		if err != nil || p.Revoked {
+			return old, i18n.Err("err.app.target_unpaired_or_revoked")
+		}
 	}
 	r := model.Request{RequestID: model.ID(), ProjectID: input.Project, Goal: input.Goal, Mode: "execute", StartBefore: j.Request.StartBefore}
 	o := model.Outbox{ID: id, PeerID: input.Target, Request: r, State: "pending", Updated: model.Now()}
@@ -98,6 +107,10 @@ func (a *App) deliverAnswers(ctx context.Context) {
 		err := peer.Call(ctx, p, "POST", "/v1/jobs/"+url.PathEscape(o.Job.ID)+"/answer", answer.Body, &result)
 		if err != nil {
 			answer.Error = err.Error()
+			var rejection *peer.AnswerRejection
+			if errors.As(err, &rejection) {
+				answer.State = "rejected"
+			}
 		} else {
 			answer.State = "delivered"
 			answer.Error = ""
@@ -122,7 +135,7 @@ func (a *App) refreshOutbox(ctx context.Context, o model.Outbox) {
 		} else {
 			err = a.Store.Get("job", o.Job.ID, &j)
 			if err == nil && o.Cancel && !model.Terminal(j.State) {
-				j, err = a.Engine.Cancel(j.ID)
+				j, err = a.Engine.CancelAs(j.ID, o.CancelledBy)
 			}
 		}
 	} else {
@@ -142,6 +155,7 @@ func (a *App) refreshOutbox(ctx context.Context, o model.Outbox) {
 			err = peer.Call(ctx, p, "GET", "/v1/jobs/"+url.PathEscape(o.Job.ID), nil, &j)
 		}
 	}
+	o.Updated = model.Now()
 	if err != nil {
 		msg, key, args := i18n.LocalizeError(i18n.Effective(), err)
 		o.Error = msg
@@ -157,15 +171,6 @@ func (a *App) refreshOutbox(ctx context.Context, o model.Outbox) {
 		o.ErrorKey = ""
 		o.ErrorArgs = nil
 		o.State = "delivered"
-		o.Updated = model.Now()
 	}
-	// Preserve a concurrently registered cancel; network refresh cannot erase user intent.
-	a.Store.Modify("outbox", o.ID, func(raw []byte) (any, error) {
-		var current model.Outbox
-		if err := decode(raw, &current); err != nil {
-			return nil, err
-		}
-		o.Cancel = o.Cancel || current.Cancel
-		return o, nil
-	})
+	_, _ = a.mergeOutboxState(o)
 }

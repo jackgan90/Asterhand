@@ -25,6 +25,7 @@ const (
 type runHistory struct{ db *sql.DB }
 
 type RunSummary struct {
+	HistoryCursor   string     `json:"-"`
 	CommandID       string     `json:"command_id"`
 	CommandRevision string     `json:"command_revision"`
 	Name            string     `json:"name"`
@@ -203,6 +204,7 @@ func (h *runHistory) page(command, before string, limit int) ([]RunSummary, stri
 			return nil, "", err
 		}
 		s.Details = details
+		s.HistoryCursor = strconv.FormatInt(row, 10)
 		items = append(items, s)
 		last = row
 	}

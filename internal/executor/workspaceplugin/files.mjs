@@ -1,3 +1,4 @@
+import {platformTools} from './platform-normalize.mjs';
 import path from 'node:path';
 import {normalizePDFArgs, normalizeImageArgs} from './media-normalize.mjs';
 import {normalizeWebSearchArgs, normalizeWebFetchArgs} from './web-normalize.mjs';
@@ -18,6 +19,7 @@ export const allowedTools = Object.freeze([
   'web_fetch',
   'read_pdf',
   'read_image',
+  ...platformTools,
 ]);
 
 export function coded(code, message) {
@@ -151,6 +153,7 @@ export function fileClient(config) {
       body: JSON.stringify({action, ...payload}),
       signal: fetchSignal,
     });
+    if (response.status === 429) throw coded('busy', 'Workspace bridge is busy');
     if (!response.ok) throw coded('service_unavailable', 'Workspace service unavailable');
     const result = await response.json();
     if (result.error) {
@@ -228,6 +231,7 @@ export function fileClient(config) {
 
 export function callScope(tool, params, relative, resolveReadPath = relative) {
   const raw = params && typeof params === 'object' ? params : {};
+  if (platformTools.includes(tool)) return {path: '', targets: [], new_bytes: 0, progress: []};
   if (tool === 'web_search' || tool === 'web_fetch') {
     (tool === 'web_search' ? normalizeWebSearchArgs : normalizeWebFetchArgs)(raw);
     return {path: '', targets: [], new_bytes: 0, progress: []};

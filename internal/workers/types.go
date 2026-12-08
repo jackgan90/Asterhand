@@ -177,35 +177,35 @@ func IsTurnTerminal(state string) bool {
 }
 
 type Worker struct {
-	ID                           string     `json:"worker_id"`
-	WorkspaceID                  string     `json:"workspace_id"`
-	WorkspaceRoot                string     `json:"workspace_root"`
-	WorktreeKey                  string     `json:"worktree_key"`
-	Alias                        string     `json:"alias,omitempty"`
-	HarnessID                    string     `json:"harness_id"`
-	AccessMode                   string     `json:"access_mode"`
-	ApprovalMode                 string     `json:"approval_mode,omitempty"`
-	EffectiveApprovalMode        string     `json:"effective_approval_mode,omitempty"`
-	MemoryMode                   string     `json:"memory_mode,omitempty"`
-	SessionAutoApprove           bool       `json:"session_auto_approve,omitempty"`
-	ProtectionLevel              string     `json:"protection_level"`
-	RoleHint                     string     `json:"role_hint,omitempty"`
-	Model                        string     `json:"model,omitempty"`
-	ReasoningEffort              string     `json:"reasoning_effort,omitempty"`
-	State                        string     `json:"state"`
-	SessionEpoch                 int        `json:"session_epoch"`
-	NativeSessionID              string     `json:"native_session_id,omitempty"`
-	NativeDefaultsCaptured       bool       `json:"native_defaults_captured,omitempty"`
-	NativeDefaultModel           string     `json:"native_default_model,omitempty"`
-	NativeDefaultReasoningEffort string     `json:"native_default_reasoning_effort,omitempty"`
-	ActiveTurnID                 string     `json:"active_turn_id,omitempty"`
-	LastTurnSeq                  int        `json:"last_turn_seq,omitempty" description:"Highest turn sequence number assigned to this worker"`
-	OperationID                  string     `json:"operation_id,omitempty"`
-	OperationKey                 string     `json:"-"`
-	ActorID                      string     `json:"actor_id,omitempty"`
-	CreatedAt                    time.Time            `json:"created_at"`
-	UpdatedAt                    time.Time            `json:"updated_at"`
-	ClosedAt                     *time.Time           `json:"closed_at,omitempty"`
+	ID                           string                `json:"worker_id"`
+	WorkspaceID                  string                `json:"workspace_id"`
+	WorkspaceRoot                string                `json:"workspace_root"`
+	WorktreeKey                  string                `json:"worktree_key"`
+	Alias                        string                `json:"alias,omitempty"`
+	HarnessID                    string                `json:"harness_id"`
+	AccessMode                   string                `json:"access_mode"`
+	ApprovalMode                 string                `json:"approval_mode,omitempty"`
+	EffectiveApprovalMode        string                `json:"effective_approval_mode,omitempty"`
+	MemoryMode                   string                `json:"memory_mode,omitempty"`
+	SessionAutoApprove           bool                  `json:"session_auto_approve,omitempty"`
+	ProtectionLevel              string                `json:"protection_level"`
+	RoleHint                     string                `json:"role_hint,omitempty"`
+	Model                        string                `json:"model,omitempty"`
+	ReasoningEffort              string                `json:"reasoning_effort,omitempty"`
+	State                        string                `json:"state"`
+	SessionEpoch                 int                   `json:"session_epoch"`
+	NativeSessionID              string                `json:"native_session_id,omitempty"`
+	NativeDefaultsCaptured       bool                  `json:"native_defaults_captured,omitempty"`
+	NativeDefaultModel           string                `json:"native_default_model,omitempty"`
+	NativeDefaultReasoningEffort string                `json:"native_default_reasoning_effort,omitempty"`
+	ActiveTurnID                 string                `json:"active_turn_id,omitempty"`
+	LastTurnSeq                  int                   `json:"last_turn_seq,omitempty" description:"Highest turn sequence number assigned to this worker"`
+	OperationID                  string                `json:"operation_id,omitempty"`
+	OperationKey                 string                `json:"-"`
+	ActorID                      string                `json:"actor_id,omitempty"`
+	CreatedAt                    time.Time             `json:"created_at"`
+	UpdatedAt                    time.Time             `json:"updated_at"`
+	ClosedAt                     *time.Time            `json:"closed_at,omitempty"`
 	Warnings                     []string              `json:"warnings,omitempty"`
 	ContextSnapshot              *ContextSnapshotView  `json:"context_snapshot,omitempty"`
 	CreateContextSummary         *CreateContextSummary `json:"-"`
@@ -375,6 +375,8 @@ type SteerInput struct {
 }
 
 type WaitOptions struct {
+	WakeOnApproval        bool
+	ReturnOnCancel        bool
 	WaitDuration          time.Duration
 	AfterCommentarySeq    int64
 	HasAfterCommentarySeq bool
@@ -597,7 +599,7 @@ type TurnStartSpec struct {
 	BeforeWriteFrame    func() error
 	OnInteraction       InteractionHandler
 	// OnConfigResolved persists the actual native selection before prompt dispatch.
-	OnConfigResolved    func(model, effort string) error
+	OnConfigResolved func(model, effort string) error
 }
 
 type ThreadHandle struct {

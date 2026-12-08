@@ -231,9 +231,10 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := nativeWorkspaceTools()
-	if len(wantTools) != 15 {
-		t.Fatalf("expected exactly 15 workspace tools, got %v", wantTools)
+	if len(wantTools) != 26 {
+		t.Fatalf("expected exactly 26 workspace tools, got %v", wantTools)
 	}
+	verifyPromptPluginToolLimit(t, len(wantTools))
 	if manifest.ID != workspacePlugin {
 		t.Fatalf("manifest id = %q, want %q", manifest.ID, workspacePlugin)
 	}
@@ -372,5 +373,26 @@ func runSDKPreflight(t *testing.T, node, scriptPath, runtimeDir, pluginDir, work
 		if !slices.Contains(report.Hooks, requiredHook) {
 			t.Fatalf("missing plugin hook %s in %v", requiredHook, report.Hooks)
 		}
+	}
+}
+
+func verifyPromptPluginToolLimit(t *testing.T, tools int) {
+	t.Helper()
+	raw, err := chatPromptFiles.ReadFile("promptplugin/openclaw.plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		ConfigSchema struct {
+			Properties struct {
+				ToolsAllow struct{ MaxItems int }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.ConfigSchema.Properties.ToolsAllow.MaxItems < tools {
+		t.Fatalf("prompt plugin tool schema admits %d of %d tools", manifest.ConfigSchema.Properties.ToolsAllow.MaxItems, tools)
 	}
 }

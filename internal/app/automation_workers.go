@@ -13,16 +13,16 @@ import (
 )
 
 type workerCreateInput struct {
-	HarnessID       string `json:"harness_id" enum:"antigravity,codex,claude-code,deepseek-harness" description:"Target worker harness identifier (antigravity, codex, claude-code, or deepseek-harness). Check harnesses_get for supported access modes and current readiness."`
-	WorkspaceRoot   string `json:"workspace_root" description:"Absolute path to the local project directory"`
-	Alias           string `json:"alias,omitempty" description:"Optional stable worker alias unique within the project (e.g. \"codex-reviewer\")"`
-	AccessMode      string `json:"access_mode,omitempty" enum:"read_only,workspace_write" description:"Worker access mode: \"read_only\" (default) or \"workspace_write\" (requires enabling workspace write for the target harness in Asterhand settings)"`
+	HarnessID       string                    `json:"harness_id" enum:"antigravity,codex,claude-code,deepseek-harness" description:"Target worker harness identifier (antigravity, codex, claude-code, or deepseek-harness). Check harnesses_get for supported access modes and current readiness."`
+	WorkspaceRoot   string                    `json:"workspace_root" description:"Absolute path to the local project directory"`
+	Alias           string                    `json:"alias,omitempty" description:"Optional stable worker alias unique within the project (e.g. \"codex-reviewer\")"`
+	AccessMode      string                    `json:"access_mode,omitempty" enum:"read_only,workspace_write" description:"Worker access mode: \"read_only\" (default) or \"workspace_write\" (requires enabling workspace write for the target harness in Asterhand settings)"`
 	ApprovalMode    string                    `json:"approval_mode,omitempty" enum:"auto,ask_human,strict_deny" description:"Approval policy for writable workers: \"auto\" (default: uses harness native auto-approve when supported, falls back to ask_human otherwise), \"ask_human\" (routes escalations to Asterhand human popup/Web), or \"strict_deny\""`
 	MemoryMode      automation.OptionalString `json:"memory_mode,omitempty,omitzero" enum:"default,disabled" description:"Cross-session memory policy. default inherits the harness behavior. disabled suppresses native auto-memory on supported harnesses, is a no-op on DeepSeek Harness, and is unavailable on Antigravity."`
 	RoleHint        string                    `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
-	Model           string                   `json:"model,omitempty" description:"Optional default model name for this worker"`
-	ReasoningEffort string                   `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
-	ContextSource   workerContextSourceInput `json:"context_source,omitempty,omitzero" description:"Optional point-in-time read-only context snapshot frozen at worker creation and delivered once with the first workers_send turn"`
+	Model           string                    `json:"model,omitempty" description:"Optional default model name for this worker"`
+	ReasoningEffort string                    `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
+	ContextSource   workerContextSourceInput  `json:"context_source,omitempty,omitzero" description:"Optional point-in-time read-only context snapshot frozen at worker creation and delivered once with the first workers_send turn"`
 }
 
 type workerListInput struct {
@@ -653,7 +653,7 @@ func (a *App) registerAutomationWorkers(r *automation.Registry) {
 				return automation.Outcome{}, err
 			}
 			res, err := a.Workers.ReplyTurnWithReceipt(workers.ReplyInput{
-				OperationID:     call.Identity.ID,
+				OperationID:     call.Identity.NativeID(),
 				TurnID:          v.TurnID,
 				RequestID:       v.RequestID,
 				WorkspaceID:     v.WorkspaceID,

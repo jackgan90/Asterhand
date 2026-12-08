@@ -16,6 +16,8 @@
 
 ## 本机助手工具能力优先
 
+[持续会话平台窄工具桥](features/chat-platform-bridge/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步，以及本机预注册命令与编程协作者的本机用户验收（配对跨节点任务属于即将下线的旧版能力，仅完成自动化工程测试、未做双机实机人工验收）。11 项窄工具将预注册命令、编程协作者及配对节点任务接入默认聊天助手，支持跨轮次按 ID 回查、32 KiB 批量合并日志翻页与分动作参数自描述校验，人工审批继续通过桌面和 Web 处理。相关契约与边界见[平台工具契约](../assistant/runtime-capabilities.md#持续会话平台工具)、[ADR-AST-018](../assistant/adr/018-chat-platform-narrow-tool-bridge.md)与[验收范围](features/chat-platform-bridge/plan.md#8-验证与验收计划)。
+
 [工作区 PDF 与图片读取](features/chat-media-tools/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。默认助手可提取 PDF 文本，在视觉模型下查看扫描页与图片。纯文本模型按契约返回元信息和降级提示。相关边界见[媒体工具契约](../assistant/runtime-capabilities.md#工作区媒体工具契约)与 [ADR-AST-016](../assistant/adr/016-workspace-pdf-and-image-tools.md)。
 
 [个人助手本机路径只读访问](features/host-readonly-access/plan.md)已完成实现、工程验证、联合审查收敛、权威文档同步与本机用户验收。五项只读工具在两种执行模式下可在原位置读取非敏感本机路径。Go 始终保护凭据及节点主目录，并复核 Windows 最终句柄路径。写入、记忆和公共工作区入口保持原有范围。见[本机只读访问决策](../assistant/adr/017-host-readonly-filesystem-access.md)。

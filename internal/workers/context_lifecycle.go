@@ -164,15 +164,18 @@ func (s *Service) adjudicateBreakpoint3(
 	revoked bool, revokeReason string,
 ) error {
 	now := s.now().UTC()
-	retainLock := killErr != nil && w.AccessMode == harnesses.AccessWorkspaceWrite
+	stopUnconfirmed := killErr != nil
+	retainLock := stopUnconfirmed && w.AccessMode == harnesses.AccessWorkspaceWrite
 	lockRoot, lockKey := "", ""
 	if retainLock {
 		lockRoot, lockKey = s.retainTurnWriteLock(rt, w)
+	}
+	if stopUnconfirmed {
 		errCode = "process_stop_unconfirmed"
 		errMsg = fmt.Sprintf("%s (process stop unconfirmed: %v)", errMsg, killErr)
 	}
 	var afterVCS *VCSSnapshot
-	if zeroWrite && killErr == nil {
+	if zeroWrite && !stopUnconfirmed {
 		afterVCS = CaptureVCSSnapshot(context.Background(), w.WorkspaceRoot)
 	}
 	latestSeq := s.turnCommentarySeq(rt)
@@ -187,31 +190,31 @@ func (s *Service) adjudicateBreakpoint3(
 		err           error
 	)
 	runCommit := func() error {
-		if revoked && zeroWrite && killErr == nil {
+		if revoked && zeroWrite && !stopUnconfirmed {
 			turnState = TurnCancelledRevoked
 			errCode = "authorization_revoked"
 			errMsg = firstNonEmptyStr(revokeReason, "Authorization was revoked")
 		}
 		var cErr error
 		curTurn, curWorker, workerUpdated, cErr = s.store.CommitBreakpoint3(breakpoint3Commit{
-			workerID:     w.ID,
-			turnID:       t.ID,
-			zeroWrite:    zeroWrite,
-			retainLock:   killErr != nil,
-			lockRoot:     lockRoot,
-			lockKey:      lockKey,
-			turnState:    turnState,
-			errCode:      errCode,
-			errMsg:       errMsg,
-			revoked:      revoked,
-			revokeReason: revokeReason,
-			nativeTurnID: t.NativeTurnID,
-			afterVCS:     afterVCS,
-			latestSeq:    latestSeq,
-			now:          now,
+			workerID:        w.ID,
+			turnID:          t.ID,
+			zeroWrite:       zeroWrite,
+			stopUnconfirmed: stopUnconfirmed,
+			lockRoot:        lockRoot,
+			lockKey:         lockKey,
+			turnState:       turnState,
+			errCode:         errCode,
+			errMsg:          errMsg,
+			revoked:         revoked,
+			revokeReason:    revokeReason,
+			nativeTurnID:    t.NativeTurnID,
+			afterVCS:        afterVCS,
+			latestSeq:       latestSeq,
+			now:             now,
 		})
 		if cErr == nil {
-			if rt != nil && (!zeroWrite || killErr != nil) {
+			if rt != nil && (!zeroWrite || stopUnconfirmed) {
 				rt.enteredReconcile = true
 			}
 			if !retainLock {
@@ -224,7 +227,7 @@ func (s *Service) adjudicateBreakpoint3(
 				delete(s.residents, w.ID)
 			}
 		} else {
-			s.recordPersistFailureLocked(rt, w.ID, t.ID, w.AccessMode, errCode, errMsg, killErr != nil, lockRoot, lockKey, t.NativeTurnID, revoked, revokeReason, true, zeroWrite, cErr)
+			s.recordPersistFailureLocked(rt, w.ID, t.ID, w.AccessMode, errCode, errMsg, retainLock, lockRoot, lockKey, t.NativeTurnID, revoked, revokeReason, true, zeroWrite, cErr)
 		}
 		return cErr
 	}

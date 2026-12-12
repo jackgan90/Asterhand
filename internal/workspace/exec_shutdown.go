@@ -21,7 +21,9 @@ func (m *execManager) InitiateTurnStop(turn, reason string) {
 	var procs []sandbox.SessionProcess
 	var cancelFns []context.CancelFunc
 	for _, sess := range m.sessions {
-		if sess.turn != turn {
+		// Exited sessions remain queryable until turn release. Their waiters
+		// have already captured the stop reason for the terminal activity.
+		if sess.turn != turn || sess.exited {
 			continue
 		}
 		if sess.stopReason == "" || reason == "runtime_stopped" {
@@ -31,7 +33,7 @@ func (m *execManager) InitiateTurnStop(turn, reason string) {
 			cancelFns = append(cancelFns, sess.cancelLaunch)
 		}
 		sess.fgCancelOnce.Do(func() { close(sess.fgCancelCh) })
-		if !sess.exited && sess.proc != nil {
+		if sess.proc != nil {
 			procs = append(procs, sess.proc)
 		}
 	}

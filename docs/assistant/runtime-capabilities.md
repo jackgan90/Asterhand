@@ -207,7 +207,7 @@ Windows 工作区服务对修改调用从读取前像到发布结果持续持有
 
 [前台等待](../../internal/workspace/exec_foreground.go)结束时，已退出的脚本直接返回结果。仍在运行的脚本转入[后台会话](../../internal/workspace/exec_background.go)时，先保存独立的活动记录，再增加后台计数并通知等待退出的协程。此后启动请求结束不影响脚本。[轮询](../../internal/workspace/exec_control.go)默认按会话游标增量读取，显式指定偏移量时可重读输出，保留原游标。
 
-进程退出可以释放本轮的并发名额。后台协程还要完成[工作区对账](../../internal/workspace/exec_quota.go)和终态记录处理，才会减少后台计数并唤醒调度器。[轮次清理](../../internal/workspace/exec_shutdown.go)同时检查审批、进程树和后台收尾状态，避免下一轮过早接管工作区。
+进程退出可以释放本轮的并发名额。轮次释放前，`process_control` 仍能查询已退出的会话。同轮其他脚本后来触发配额限制时，已退出会话保留自己的终态和退出原因。后台协程还要完成[工作区对账](../../internal/workspace/exec_quota.go)和终态记录处理，才会减少后台计数并唤醒调度器。[轮次清理](../../internal/workspace/exec_shutdown.go)同时检查审批、进程树和后台收尾状态，避免下一轮过早接管工作区。
 
 脚本结束后由服务端统一执行 `reconcileAfterExec`：推进 `publishGen` 并重算工作区磁盘占用与文件计数（忽略且记录非预期 reparse point 为 `unsafe_links_detected`）；若超出 `256 MiB` 或 `10,000` 项上限则锁存 `overQuota` 状态阻塞后续工具写入增长直至精简，且 `workspace_versions.restore` 在携带脚本前旧文件修订时必触发 `revision_conflict` 而不会静默覆盖脚本成果。
 

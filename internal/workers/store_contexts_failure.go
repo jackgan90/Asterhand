@@ -8,21 +8,21 @@ import (
 )
 
 type breakpoint3Commit struct {
-	workerID     string
-	turnID       string
-	zeroWrite    bool
-	retainLock   bool
-	lockRoot     string
-	lockKey      string
-	turnState    string // used only when zeroWrite && !retainLock
-	errCode      string
-	errMsg       string
-	revoked      bool
-	revokeReason string
-	nativeTurnID string
-	afterVCS     *VCSSnapshot
-	latestSeq    int64
-	now          time.Time
+	workerID        string
+	turnID          string
+	zeroWrite       bool
+	stopUnconfirmed bool
+	lockRoot        string
+	lockKey         string
+	turnState       string // used only when zeroWrite && !stopUnconfirmed
+	errCode         string
+	errMsg          string
+	revoked         bool
+	revokeReason    string
+	nativeTurnID    string
+	afterVCS        *VCSSnapshot
+	latestSeq       int64
+	now             time.Time
 }
 
 // CommitBreakpoint3 applies the 2x2 orthogonal post-dispatch adjudication rule
@@ -107,7 +107,7 @@ func applyBreakpoint3State(t *Turn, w *Worker, in breakpoint3Commit, now time.Ti
 	}
 	t.UpdatedAt = now
 
-	if in.zeroWrite && !in.retainLock {
+	if in.zeroWrite && !in.stopUnconfirmed {
 		t.State = firstNonEmptyStr(in.turnState, TurnFailed)
 		t.WriteLockRetained = false
 		t.WriteLockRoot = ""
@@ -125,7 +125,7 @@ func applyBreakpoint3State(t *Turn, w *Worker, in breakpoint3Commit, now time.Ti
 	}
 
 	t.State = TurnReconcile
-	if in.retainLock && t.AccessMode == harnesses.AccessWorkspaceWrite {
+	if in.stopUnconfirmed && t.AccessMode == harnesses.AccessWorkspaceWrite {
 		t.WriteLockRetained = true
 		t.WriteLockRoot = firstNonEmptyStr(t.WriteLockRoot, in.lockRoot)
 		t.WriteLockKey = firstNonEmptyStr(t.WriteLockKey, in.lockKey)

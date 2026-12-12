@@ -37,8 +37,13 @@ func TestExecTurnStopPreservesQuotaReason(t *testing.T) {
 			defer cancel()
 			m.sessions["running"] = running
 			m.sessions["starting"] = &execSession{turn: "turn", fgCancelCh: make(chan struct{}), cancelLaunch: cancel}
+			finished := &execSession{turn: "turn", exited: true, fgCancelCh: make(chan struct{})}
+			m.sessions["finished"] = finished
 
 			m.InitiateTurnStop("turn", reason)
+			if finished.stopReason != "" {
+				t.Errorf("already exited session inherited %q", finished.stopReason)
+			}
 			if !cancelled || pending.Err() != context.Canceled {
 				t.Fatal("turn stop did not cancel both launch contexts")
 			}

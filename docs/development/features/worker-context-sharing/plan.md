@@ -147,7 +147,7 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
   3. **AntigravityReader（依据 PF-07）**：
      - 白名单提取 `USER_INPUT`、`PLANNER_RESPONSE.content`（排除 `thinking`），`GENERIC` 与 `tool_calls` 折为单行摘要。
   4. **WorkerReader（`mode="worker"`）**：
-     - 通过单次受限只读查询（绝不在持游标期间重入单连接 `Store`）读取源 Worker 历史 `completed` 轮次（按 `turn_seq` 升序，旧轮次按 `started_at/turn_id` 推导），仅导出 `turn_prompts` 原文 + `final_answer`，过滤 `is_secret` 交互、未完成与待核对轮次；分别记录 `source_turns_expired`（源历史正文已被淘汰）与 `truncated`（本次预算裁剪）；零可导出轮次返回 `context_source_empty`。
+     - 在同一只读事务中选取源 Worker 的 `completed` 轮次，关闭元数据游标后按需读取正文。按 `turn_seq` 升序返回（旧轮次按 `started_at/turn_id` 推导），仅导出 `turn_prompts` 原文 + `final_answer`，过滤 `is_secret` 交互、未完成与待核对轮次；分别记录 `source_turns_expired`（源历史正文已被淘汰）与 `truncated`（本次预算裁剪）；零可导出轮次返回 `context_source_empty`。
 - **脱敏 → XML 转义实测裁剪 → 同编码器全已知字段 + 有界运行时包络预留三层硬预算**：
   - 管线顺序：**① 对完整字段脱敏 → ② 实时按 `xml.EscapeText` 转义（转义 `&`/`<`/`>`/`"`/`'` 并剥离非法 XML 控制字符）后的实际最终 XML UTF-8 字节数计费裁剪**，确保落盘的最终完整 `<shared_context_snapshot>...</shared_context_snapshot>` 块严格 **`<= max_bytes <= 128 KiB`**；
   - **共用编码计量 + 仅对有界运行时字段使用固定预留**：抽出与三家适配器写 stdin 完全一致的 JSON 编码计量器 `measureEncodedTurnPayloadBytes(...)`（复用 Go `json.Marshal` 含 `&`/`<`/`>` 六字节转义），在 `create` 与 `send` 接纳前将**全部已知输入与环境字段**按实际编码计费——包括 `final_snapshot_xml`、首轮业务提示词（`create` 期按 16 KiB 常规任务头寸、`send` 期按实际 `composedPrompt`）、DSH `[Role Instructions]\n<role_hint>\n\n` 前缀，以及 Codex `turn/start` 中所有无固定上限的已知字段（`model` 覆盖值、`effort`、`cwd`/`workspace_root`、`sandboxPolicy.writableRoots`）；仅对有明确长度上限的运行时动态字段（`threadId`/`sessionId` <= 128B、RPC `id` <= 20B、`clientUserMessageId` <= 64B、策略枚举与 JSON 键名框架）叠加固定保守预留 `envelopeReserve = 4 KiB`（单测核验远大于真实动态外壳），写出前再检查完整线帧（彻底杜绝 48 KiB 全 `&` 的 DSH `role_hint` 或 50 KiB 全 `&` 的 `workers_send.model` 穿透接纳检查的漏洞）；
@@ -185,9 +185,9 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
     1. **断点 ① + ②（首次新会话候选 SID 与 `dispatched` 单事务原子登记）**：当 `w.NativeSessionID == ""` 且存在 `pending` 快照时，`acquireHandle` 得到的新会话 ID **跳过 `applyOpenedHandle` 对 `Worker.NativeSessionID` 的提前落盘**；完成拼装与线帧预算校验后，在**同一 SQLite 条件事务**（`WHERE snapshot_id=? AND worker_id=? AND status='pending'` 且核对 `w.ActiveTurnID == t.ID`）内原子写入 `snapshot.status='dispatched'`、`attempt_turn_id=t.ID`、`attempt_epoch=w.SessionEpoch`、`attempt_native_session_id=handle.NativeSessionID`、`t.NativeSessionID=handle.NativeSessionID` 及原生默认模型字段；若事务失败或提交未知，零写业务帧、驱逐并销毁本次常驻句柄，快照与 `Worker.NativeSessionID` 均不被污染（`Worker.NativeSessionID` 仍为空）；
     2. **断点 ③（按“写帧结果”与“进程树停止结果”两正交维度单事务裁决，严格对齐 `EXEC-HARNESS-07`）**：驱逐并销毁本次常驻句柄后，在**同一次单 SQLite 事务**内按以下 2×2 规则联合提交 `Snapshot`、`Turn`、`Worker` 与 `workspace_write` 写锁状态：
        - **确定零写（`ErrPreStartFailed`）且进程树已确认停止（`killErr == nil`）**：按条件 `WHERE status='dispatched' AND attempt_turn_id=?` 将快照回退 `pending`、清空 `attempt_*` 与 `t.NativeSessionID`、保持 `Worker.NativeSessionID == ""`（消除 Claude 零写孤儿 `--resume` 失败），正常终结轮次解锁 `WorkerIdle` 并释放写锁；
-       - **确定零写（`ErrPreStartFailed`）但进程树停止未确认（`killErr != nil`）**：快照同样回退 `pending`、清空 `attempt_*` 与 `t.NativeSessionID`、保持 `Worker.NativeSessionID == ""`，但 `Turn/Worker` 走 `enterReconciliationRetained` 进入 `reconciliation_required`（`process_stop_unconfirmed`）并**保留** `workspace_write` 写锁（后续 `workers_resolve` 走分支 A 保留 `pending` 正文）；
+       - **确定零写（`ErrPreStartFailed`）但进程树停止未确认（`killErr != nil`）**：快照同样回退 `pending`、清空 `attempt_*` 与 `t.NativeSessionID`、保持 `Worker.NativeSessionID == ""`，只读和可写轮次都进入 `reconciliation_required` 并报告 `process_stop_unconfirmed`，仅 `workspace_write` 保留写锁（后续 `workers_resolve` 走分支 A 保留 `pending` 正文）；
        - **可能已写、尚无原生接纳证据（匹配当前 `attempt_turn_id` 且快照为 `dispatched` 或 `delivery_uncertain`，涵盖 `handleCancelDuringStart`、超时、部分写及 Claude 仅返回 `result(is_error=true, num_turns=0)`）且进程树已确认停止（`killErr == nil`）**：快照统一提交 `delivery_uncertain`（保留 `attempt_*` 与 `Worker.NativeSessionID == ""`），`Turn/Worker` 走 `enterReconciliation` 进入 `reconciliation_required`（保留取消/撤权/错误原因，严禁经 `finalizeTurn`/`finalizeRevoked` 解锁 `idle`），同时**释放** `workspace_write` 工作树写锁（允许同工作树其他 Worker 写入）；
-       - **可能已写、尚无原生接纳证据且进程树停止未确认（`killErr != nil`）**：快照统一提交 `delivery_uncertain`，`Turn/Worker` 走 `enterReconciliationRetained` 进入 `reconciliation_required`（`process_stop_unconfirmed`）并**保留** `workspace_write` 工作树写锁；
+       - **可能已写、尚无原生接纳证据且进程树停止未确认（`killErr != nil`）**：快照统一提交 `delivery_uncertain`，只读和可写轮次都进入 `reconciliation_required` 并报告 `process_stop_unconfirmed`，仅 `workspace_write` 保留工作树写锁；
     3. **接纳晋升与迟到 ACK 保护（绝不改写轮次终态、绝不跨代际重绑）**：
        - **Codex 正常启动（含取消宽限期内先收到远端 `turn.id`）**：收到 `turn/start` 远端 `nativeTurnID` 时，在**同一 SQLite 事务**内原子提交 `t.NativeTurnID = nativeTurnID`、**仅当 `cur.State == TurnPrepared` 时推进 `cur.State = TurnRunning`**（保留既有对终态、待核对与等待交互状态的保护）、`Worker.NativeSessionID = attempt_native_session_id`、`snapshot.status = 'delivered'`、`delivered_turn_id = t.ID`、`delivered_at = now`；
        - **Codex `watchLateStartResult`（写后取消/撤权/超时强杀后的迟到远端 ACK）**：仅在匹配 `snapshot.attempt_turn_id == turnID && w.SessionEpoch == snapshot.attempt_epoch` 且快照为 `dispatched`/`delivery_uncertain` 时，原子补记 `t.NativeTurnID`（若空）、将快照补记为 `delivered`（含 `delivered_turn_id`/`delivered_at`）并在 `w.NativeSessionID == ""` 时晋升 `Worker.NativeSessionID`，**严禁修改 `t.State`**（人工处理前到达时 `Turn` 保持 `reconciliation_required`；若已先执行 `workers_resolve`，因 `SessionEpoch` 已递增，迟到旧 ACK 被直接拒绝，既不重绑旧 SID 也不改动已终结 `Turn`）；
@@ -283,10 +283,12 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
 
 ## 验证与维护
 
-在 Windows 上运行 `go test -race -count=1 -run '^Test(ContextReceiptAfterStartupRecovery|ContextReaderLimitAndAnchor|Breakpoint3OrthogonalMatrixAndResolveBranches|R2P12RevocationDuringFinalize|Final3EnterReconciliation)' ./internal/workers`。[恢复与读取测试](../../../../internal/workers/context_recovery_test.go)检查两个边界。
+在 Windows 上运行 `go test -race -count=1 -run '^Test(ContextReceiptAfterStartupRecovery|ContextReaderLimitAndAnchor|ReadOnlyContextStartStopUnconfirmed|Breakpoint3OrthogonalMatrixAndResolveBranches|R2P12RevocationDuringFinalize|Final3EnterReconciliation)' ./internal/workers`。[恢复与读取测试](../../../../internal/workers/context_recovery_test.go)检查两个边界。
 
 - 启动恢复时，尚未确认的投递保留不确定状态。其他会话代次的回执无效，同一代次的有效回执只能确认一次。重放创建请求应看到原来的快照和确认后的会话。
 - 来源读取跳过包含秘密输入的轮次。只读一轮时保留最近一轮，有更多名额时再保留最早可用的提示词，按时间顺序返回结果。
+
+[只读轮次停止测试](../../../../internal/workers/context_stop_reason_test.go)检查首轮启动失败且进程停止未确认时的结果。写入前失败和写入后未收到回执都应报告 `process_stop_unconfirmed`，不保留写锁。两种情况下的快照状态分别为 `pending` 和 `delivery_uncertain`。
 
 - **工程验证命令**：
   - `go test -count=1 ./internal/contexts ./internal/harnesses ./internal/workers ./internal/app ./internal/automation ./internal/i18n`

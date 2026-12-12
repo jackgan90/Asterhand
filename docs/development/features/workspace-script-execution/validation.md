@@ -42,7 +42,9 @@ go test -race -v ./internal/workspace -count=1
 
 Windows 进程会保留收到的第一个停止原因。[轮次停止](../../../../internal/workspace/exec_shutdown.go)先向已启动的进程传递明确原因，再取消启动上下文。否则上下文取消也会终止进程，后台活动可能误报为 `cancelled`。
 
-`go test -count=1 -run '^TestExec(TurnStopPreservesQuotaReason|SandboxTempQuotaWatchdog)$' ./internal/workspace` 同时覆盖[停止通知顺序](../../../../internal/workspace/exec_shutdown_test.go)和[Windows 临时目录超限](../../../../internal/workspace/exec_lifecycle_windows_test.go)。前者模拟通用取消立即生效，检查两种配额原因和待启动会话的取消。后者要求前台调用和后台活动都报告 `sandbox_temp_limit`，且后台活动在期限内进入失败终态。
+`go test -count=1 -run '^TestExec(TurnStopPreservesQuotaReason|SandboxTempQuotaWatchdog|QuotaPreservesCompletedSession)$' ./internal/workspace` 覆盖[停止通知顺序](../../../../internal/workspace/exec_shutdown_test.go)和[Windows 临时目录超限](../../../../internal/workspace/exec_lifecycle_windows_test.go)。前者模拟通用取消立即生效，检查两种配额原因和待启动会话的取消。后者要求前台调用和后台活动都报告 `sandbox_temp_limit`，且后台活动在期限内进入失败终态。
+
+[同轮历史会话测试](../../../../internal/workspace/exec_quota_history_windows_test.go)先让一个后台脚本成功退出，再用另一个脚本触发临时目录超限。前一个脚本在 `status`、`log`、`poll` 和 `list` 中都应显示成功，与持久化的活动记录一致。
 
 ### 3. OpenClaw SDK 离线预检、UI/i18n 守卫与本地 Gateway 原生集成
 

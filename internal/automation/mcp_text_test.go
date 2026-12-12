@@ -14,9 +14,9 @@ func TestFormatMCPTextHarnessesModelsOverBudget(t *testing.T) {
 	longDesc := strings.Repeat("x", 900)
 	for i := 0; i < 80; i++ {
 		item := map[string]any{
-			"id":                        fmt.Sprintf("model-%02d", i),
-			"display_name":              longDesc,
-			"reasoning_efforts_known":   true,
+			"id":                          fmt.Sprintf("model-%02d", i),
+			"display_name":                longDesc,
+			"reasoning_efforts_known":     true,
 			"supported_reasoning_efforts": []string{"low", "medium", "high"},
 		}
 		if i == 0 {
@@ -71,22 +71,6 @@ func TestFormatMCPTextHarnessesModelsOverBudget(t *testing.T) {
 		t.Fatalf("expected overBudgetNextStep to mention default model and harness, got %q", nextStep)
 	}
 
-	// Normal (under-budget) response with hidden=true must ALSO include explicit [hidden] marker.
-	smallOut := formatMCPText("harnesses_models", Response{
-		Version: APIVersion,
-		Data: map[string]any{
-			"harness_id": "codex",
-			"status":     "ready",
-			"models": []map[string]any{
-				{"id": "gpt-vis", "is_default": true},
-				{"id": "gpt-hid", "hidden": true},
-			},
-		},
-	})
-	if !strings.Contains(smallOut, `[hidden]`) {
-		t.Fatalf("expected [hidden] marker in normal harnesses_models MCP text, got %s", smallOut)
-	}
-
 	// Medium-long default_model (3KB < 48KB) must NOT be corrupted/sliced to a 256-byte prefix;
 	// either the full ID fits uncorrupted, or when >48KB it is omitted cleanly.
 	hugeDefault := "huge-default-" + strings.Repeat("d", 3000) + "-END"
@@ -121,6 +105,23 @@ func TestFormatMCPTextHarnessesModelsOverBudget(t *testing.T) {
 	}
 }
 
+func TestFormatMCPTextHarnessesModelsHiddenMarkerUnderBudget(t *testing.T) {
+	smallOut := formatMCPText("harnesses_models", Response{
+		Version: APIVersion,
+		Data: map[string]any{
+			"harness_id": "codex",
+			"status":     "ready",
+			"models": []map[string]any{
+				{"id": "gpt-vis", "is_default": true},
+				{"id": "gpt-hid", "hidden": true},
+			},
+		},
+	})
+	if !strings.Contains(smallOut, `[hidden]`) {
+		t.Fatalf("expected [hidden] marker in normal harnesses_models MCP text, got %s", smallOut)
+	}
+}
+
 func TestFormatMCPTextHarnessesModelsLoginRequiredLongVersionValidJSON(t *testing.T) {
 	resp := Response{
 		Version:  APIVersion,
@@ -150,6 +151,39 @@ func TestFormatMCPTextHarnessesModelsLoginRequiredLongVersionValidJSON(t *testin
 	nextStep, _ := decoded["next_step"].(string)
 	if !strings.Contains(nextStep, "login") {
 		t.Fatalf("expected login_required next_step preserved instead of model-selection text, got %q", nextStep)
+	}
+}
+
+func TestFormatMCPTextWorkerHintFollowsVisiblePage(t *testing.T) {
+	const hint = `Call workers_turns(worker_id="w1", cursor="older").`
+	item := map[string]any{"turn_id": "t1", "state": "interrupted", "error_code": strings.Repeat("a", 10000)}
+	data := map[string]any{
+		"worker_id": "w1", "cursor": "current", "next_cursor": "older", "has_more": true,
+		"next_step": hint, "items": []map[string]any{item},
+	}
+	format := func() map[string]any {
+		t.Helper()
+		text := formatMCPText("workers_turns", Response{Data: data})
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(text), &payload); err != nil || len(text) > maxMCPTextBytes {
+			t.Fatalf("invalid MCP text (%d bytes): %v", len(text), err)
+		}
+		return payload
+	}
+	page := format()
+	if page["next_step"] != nil || page["data"].(map[string]any)["next_step"] != hint {
+		t.Fatal("a visible page should carry only the original embedded hint")
+	}
+
+	// Escaping '<' makes the same size page exceed the text budget.
+	item["error_code"] = strings.Repeat("<", 10000)
+	page = format()
+	retry, _ := page["next_step"].(string)
+	if page["text_truncated"] != true || !strings.Contains(retry, `cursor="current"`) || strings.Contains(retry, "older") {
+		t.Fatalf("expected a retry of the omitted page, got %q", retry)
+	}
+	if data["next_step"] != hint || data["next_cursor"] != "older" {
+		t.Fatal("formatting the retry changed the structured response")
 	}
 }
 

@@ -64,6 +64,10 @@ Ctrl+Z、Ctrl+Y / Ctrl+Shift+Z 只在图编辑器的非输入区域处理；文�
 
 ## 维护性重构的职责边界
 
+[本地 HTTP 路由](../../internal/app/api.go)在统一的本地会话检查之后分派请求。[节点设置](../../internal/app/settings_api.go)负责配置读取、保存和诊断，保存时在同一临界区内核对修订、校验候选配置并完成提交。[设备](../../internal/app/peers_api.go)处理邀请、配对和节点信息刷新，[任务](../../internal/app/jobs_api.go)处理任务集合和发件箱，[事件流](../../internal/app/stream_api.go)维护刷新订阅和编辑器消息的连接生命周期。
+
+[编程协作者路由](../../internal/app/workers_api.go)集中检查服务可用性、路径与 HTTP 方法，分别分派至[列表、轮次和输出查询](../../internal/app/workers_query_api.go)、[运行控制](../../internal/app/workers_action_api.go)、[批量归档](../../internal/app/workers_batch_close.go)与[人工交互](../../internal/app/workers_interaction_api.go)。查询与控制仍调用同一个 Worker 服务，人工审批与会话免审设置继续由人工入口处理。
+
 本次按[维护性计划](../development/features/web-ui-maintainability/plan.md)整理现有职责，功能、认证、接口、样式和支持平台保持原契约。主入口只装配依赖；同源客户端实例持有 CSRF 与登录会话，不生成业务 ID，也不重试写入。页面生命周期拥有事件流、节点刷新计时器和会话代次；任务控制器拥有任务快照、提交互斥与答案 ID，任务视图报告回答编辑状态。节点与配对控制器持有选择状态，节点设置控制器持有表单读取与模型检查轮询，桌面设置继续独立持有录制租约与操作 ID。
 
 认证事务在客户端实例内串行完成，普通请求等待认证的 Cookie/CSRF 对成对落地；已发送登录即使所属页面失效也要完成该配对，再处理下一次认证。过期且尚未发送的认证可以跳过；该调度不自动重试业务写入。桌面设置的互斥归具体页面代次和事务身份，恢复时主动读取并按 last_operation/修订号核对未知保存，未确认时复用原 operation_id，旧完成不解除新事务的锁。通知停止时同时清理计时器并隐藏旧内容。

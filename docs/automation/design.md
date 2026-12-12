@@ -45,6 +45,10 @@ CLI/MCP 通过当前用户可读的节点登录文件派生专用于本机通道
 
 ## 操作定义与机器响应
 
+[Worker 公共操作入口](../../internal/app/automation_workers.go)统一注册操作并声明结果 schema。输入、响应视图和处理函数按[创建与控制](../../internal/app/automation_workers_lifecycle.go)、[列表与轮次](../../internal/app/automation_workers_query.go)、[等待](../../internal/app/automation_workers_wait.go)、[正文与日志](../../internal/app/automation_workers_output.go)及[轮内交互](../../internal/app/automation_workers_interaction.go)组织。各操作继续通过同一个 Registry 调用 Worker 服务，CLI 和 MCP 共用操作定义。
+
+[MCP 文本入口](../../internal/automation/mcp_text.go)组装操作标识、收据、数据和后续提示，优先保留服务端给出的 `next_step`。[文本大小控制](../../internal/automation/mcp_text_budget.go)负责超出 48 KiB 时的降级和 UTF-8 边界。[Worker 提示](../../internal/automation/mcp_text_workers.go)根据操作与轮次状态说明下一步，正文或轮次页整体省略时提示从当前页重读。[模型目录文本](../../internal/automation/mcp_text_models.go)负责标注隐藏模型和精简列表。文本处理不改写结构化响应。
+
 每个操作定义稳定名称、输入/输出 schema、机器错误码、授权类别、是否写入、是否可批处理、目标能力、预算和状态查询方式。公共定义生成或校验 CLI 帮助与 MCP 工具描述；业务规则仍由领域代码执行。命令、脚本图、运行与日志的操作说明及字段 `description` 显式暴露标识符正则、数值区间、`start`/`end` 字段互斥规则、脚本扩展名与引号规则、并发槽位上限及 Windows 非脱离 Job 执行语义，同时保持硬性校验集中于领域服务，确保 CLI 与 MCP 返回一致的业务错误码和收据，且 `commands.validate` 对未保存候选保留空 `id`/`revision`。工具按明确动作暴露，不用接收自由字符串的万能 `execute` 工具替代类型化能力。
 
 请求包含明确目标、业务参数；写入另带操作身份，对已有对象修改带预期修订。`node_id` 表示助手节点，图内步骤使用 `step_id`，避免复用内部日志协议的 `node_id` 含义。名称用于搜索和选择，正式修改及执行使用稳定 ID。

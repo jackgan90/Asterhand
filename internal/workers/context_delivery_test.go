@@ -700,9 +700,9 @@ func TestDeepSeekSessionIDAndStopReasonGuards(t *testing.T) {
 		mu       sync.Mutex
 		accepted []AdapterEvent
 	)
-	sess := &deepseekSession{
+	sess := &acpSession{
 		sessionID: "dsh_real_sid",
-		active: &deepseekActiveTurn{
+		active: &acpActiveTurn{
 			turnID:        "corr_1",
 			attemptTurnID: "turn_real_1",
 			sessionID:     "dsh_real_sid",
@@ -737,7 +737,7 @@ func TestDeepSeekSessionIDAndStopReasonGuards(t *testing.T) {
 	}
 
 	// Matching sessionId -> emits turn_accepted bound to dsh_real_sid + turn_real_2.
-	sess.active = &deepseekActiveTurn{
+	sess.active = &acpActiveTurn{
 		turnID:        "corr_2",
 		attemptTurnID: "turn_real_2",
 		sessionID:     "dsh_real_sid",
@@ -760,4 +760,3 @@ func TestDeepSeekSessionIDAndStopReasonGuards(t *testing.T) {
 		t.Fatalf("expected verified turn_accepted event, got %+v", accepted)
 	}
 }
-

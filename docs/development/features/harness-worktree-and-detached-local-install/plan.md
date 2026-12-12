@@ -22,7 +22,7 @@
     - 拒绝容器根目录本身（如 `~/.gemini/antigravity/worktrees`）；
     - 沿规范路径向上遍历严格位于容器根之下的祖先目录，至少存在一处非符号链接/junction（含 `os.ModeSymlink|os.ModeIrregular`）`.git`（普通目录，或大小 `<= 4096` 字节且去除空白后以 `gitdir:` 开头的常规文件），从而拒绝容器根、分组目录（如 `worktrees/Asterhand`）与普通非 Git 目录。
   - 导出 `IsAllowedHarnessWorktreePath(rawPath string) bool`、`IsRepoHarnessWorktreePath(rawPath string) bool` 与 `MatchesSensitiveRootPath` 供 `internal/workers` 复用单一判定逻辑。
-- **工作区限定运行期硬底线豁免（`internal/workers/policy.go`、`agy_interactions.go`）**：
+- **工作区限定运行期硬底线豁免（`internal/workers/policy.go`、`agy_commands.go`）**：
   - `isHardRedlineTarget(canon, rawAbs, nodeHome, canonWS)`：`.ssh`、`.aws`、`.gnupg`、`.kube`、`.azure`、`.config/gcloud`、`.claude.json`、用户主目录本身、`nodeHome` 与系统目录永不豁免（含原位置与重定位真实目标双重比对）；仅当命中的用户主目录 harness 路径严格位于 `canonWS` 之内且 `canonWS` 自身通过 `IsAllowedHarnessWorktreePath` 时才放行。跨向同级 worktree 或 `.gemini/config` 仍触发 `HardRedline`。
   - `hasSensitiveCredentialRef(cmd, canonWS)`：对 `/.gemini/`、`/.codex/`、`/.claude/`、`/.dsh/` 逐处提取所属路径片段（支持带空格和单 `&` 文件夹名如 `Research & Development` 的引号路径与 `~`/`%USERPROFILE%`/`$env:USERPROFILE`/`$HOME` 展开），要求无 `..` 穿越且规范化后严格等于 `canonWS` 或以 `canonWS + "/"` 为前缀；`extractCommandPaths` 按外层 shell 可执行程序及脚本标志（如 `pwsh -Command`、`bash -c`、`cmd /c`）保留嵌入式脚本扫描并豁免 `go test -C` / `rg -e` 等普通路径参数；`extractTrackedCommandPaths` 按 `InteractionRequest.Workdir` 与逐语句 `cd`/`Set-Location` 状态评估相对路径（涵盖 Antigravity `AccessReadOnly` 的 `dir/file` 路径）。已知静态解析边界：复合条件链如 `cd A || cd B; ...` 与不同 shell 方言在 `(...)` 分组下的 `cwd` 作用域差异仍以保守静态规则处理。同命令中若混入其他凭据目录、同级 worktree 或穿越片段仍直接拒绝。非用户主目录下的仓库内置 worktree 仅在 `IsRepoHarnessWorktreePath` 确认当前工作区自身处于合法 `worktrees` 布局且非硬底线路径时放行其内部路径引用，普通仓库根保持原基线拦截。
 

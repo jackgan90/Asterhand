@@ -47,6 +47,6 @@
    - 端到端协作闭环：`$env:ASTERHAND_LIVE_AGY='1'; go test -v -count=1 -run '^TestAntigravityWorker(ModelDefaults|Service|Approval|QuestionAndCancel|Steer)Live$' ./internal/workers`
    - 详细协议实测数据与集成结果记录见[协议预检与实测记录](preflight.md)。
 
-**文件与函数规模。** 共用 ACP 会话核心保持在 [deepseek_adapter.go](../../../../internal/workers/deepseek_adapter.go)（999 物理行）与 [deepseek_protocol.go](../../../../internal/workers/deepseek_protocol.go)（511 物理行）；Antigravity 启动/模式/原生插话、权限与提问桥接、模型目录探测分别拆分为 [agy_adapter.go](../../../../internal/workers/agy_adapter.go)（755 行）、[agy_interactions.go](../../../../internal/workers/agy_interactions.go)（756 行）与 [agy_model_probe.go](../../../../internal/workers/agy_model_probe.go)（143 行）。本次改动的所有 Go 文件均不超过 1000 物理行，新增 Antigravity 生产函数均不超过 100 物理行。
+**文件与函数规模。** 进程生命周期、轮次和通信由[共用 ACP 会话](../../../executors/design.md#deepseek-与-antigravity-的-acp-会话)维护。Antigravity 分别维护[进程启动](../../../../internal/workers/agy_adapter.go)、[会话与模型配置](../../../../internal/workers/agy_config.go)、[同轮插话](../../../../internal/workers/agy_steer.go)、[权限处理](../../../../internal/workers/agy_interactions.go)、[命令分类](../../../../internal/workers/agy_commands.go)、[提问表单](../../../../internal/workers/agy_elicitation.go)、[模型目录探测](../../../../internal/workers/agy_model_probe.go)。长场景测试的保留理由见[适配器规模评估](../conversation-worker-maintainability/plan.md#规模与拆分评估)。
 
 **交付状态。** 本功能已完成实现、离线全仓工程验证、三轮独立代码审查修复收敛、本机 Windows（`agy 1.5.21`）全套 6 项实机集成验证及用户验收；非 Windows 平台受管进程启动仍为不支持状态。

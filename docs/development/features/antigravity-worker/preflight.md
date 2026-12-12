@@ -17,7 +17,7 @@
 
 ## Asterhand 端到端集成验证
 
-所有离线测试覆盖于 `internal/workers/agy_adapter_test.go`、`internal/workers/agy_round2_test.go`、`internal/workers/agy_model_probe_test.go`、`internal/automation/managed_worker_test.go`、`internal/app/automation_workers*_test.go` 与 `tests/workers-panel.test.mjs`。
+所有离线测试覆盖于 [ACP 会话](../../../../internal/workers/acp_session_test.go)、[ACP 流式更新](../../../../internal/workers/acp_updates_test.go)、[启动与恢复](../../../../internal/workers/agy_adapter_test.go)、[模型与模式](../../../../internal/workers/agy_config_test.go)、[权限与提问](../../../../internal/workers/agy_interactions_test.go)、[同轮插话](../../../../internal/workers/agy_steer_test.go)、`internal/workers/agy_model_probe_test.go`、`internal/automation/managed_worker_test.go`、`internal/app/automation_workers*_test.go` 与 `tests/workers-panel.test.mjs`。
 
 在已登录官方 `agy 1.5.21` 的 Windows 节点执行以下实机集成测试（全部 6 项均已通过，总耗时约 `149s`）：
 

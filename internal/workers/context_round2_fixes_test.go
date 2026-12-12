@@ -415,8 +415,8 @@ func TestR2P14ClaudeEmptyAssistantAndDeepSeekBlockedAndStaleProc(t *testing.T) {
 
 	// 2. DeepSeek: blockedCode != "" WITH valid matching stopReason="cancelled" MUST emit turn_accepted!
 	var dshAccepted atomic.Int32
-	ds := &deepseekSession{sessionID: "dsh_sid_block"}
-	act := &deepseekActiveTurn{
+	ds := &acpSession{sessionID: "dsh_sid_block"}
+	act := &acpActiveTurn{
 		turnID:        "dt1",
 		attemptTurnID: "turn_dsh_1",
 		sessionID:     "dsh_sid_block",
@@ -445,10 +445,10 @@ func TestR2P14ClaudeEmptyAssistantAndDeepSeekBlockedAndStaleProc(t *testing.T) {
 	staleProc := newPipeFakeProc()
 	liveProc := newPipeFakeProc()
 	var staleAccepted atomic.Int32
-	ds2 := &deepseekSession{
+	ds2 := &acpSession{
 		proc:      liveProc,
 		sessionID: "dsh_sid_live",
-		active: &deepseekActiveTurn{
+		active: &acpActiveTurn{
 			turnID:        "dt2",
 			attemptTurnID: "turn_dsh_2",
 			sessionID:     "dsh_sid_live",

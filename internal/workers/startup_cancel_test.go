@@ -274,7 +274,7 @@ func TestClaudeAndDeepSeekCancelBeforeStdinWriteWritesZeroFrames(t *testing.T) {
 
 	t.Run("deepseek", func(t *testing.T) {
 		proc := newSpyWorkerProc()
-		sess := &deepseekSession{
+		sess := &acpSession{
 			openSpec:  ThreadOpenSpec{WorkerID: "w_ds"},
 			proc:      proc,
 			sessionID: "dsh_sess_1",
@@ -424,7 +424,7 @@ func TestPreWriteClosedSessionAndMarshalFailureReturnErrPreStartFailed(t *testin
 	dsAd.spawn = func(string, []string, string, []string) (workerProcess, error) {
 		return nil, errors.New("respawn unavailable")
 	}
-	dsSess := &deepseekSession{
+	dsSess := &acpSession{
 		adapter: dsAd,
 		closed:  true,
 		pending: map[int64]chan rpcReply{},

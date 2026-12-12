@@ -171,7 +171,7 @@ func buildACPPermissionReply(opts []acpPermissionOption, dec InteractionDecision
 	}
 }
 
-func resolveACPPermission(s *deepseekSession, proc workerProcess, idVal any, sid string, active *deepseekActiveTurn, handler InteractionHandler, turnCtx context.Context, ireq InteractionRequest, opts []acpPermissionOption) {
+func resolveACPPermission(s *acpSession, proc workerProcess, idVal any, sid string, active *acpActiveTurn, handler InteractionHandler, turnCtx context.Context, ireq InteractionRequest, opts []acpPermissionOption) {
 	dec, err := handler(turnCtx, ireq)
 	if err != nil {
 		dec = InteractionDecision{Decision: DecisionCancelTurn, Message: err.Error()}
@@ -192,4 +192,12 @@ func resolveACPPermission(s *deepseekSession, proc workerProcess, idVal any, sid
 	if shouldCancel && sid != "" {
 		_ = s.sendTurnCancelOnce(proc, active, sid)
 	}
+}
+
+func (s *acpSession) handleServerRequest(proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
+	if s.adapter != nil && s.adapter.agy != nil {
+		s.handleAgyServerRequest(proc, rawID, method, params)
+		return
+	}
+	s.handleDeepSeekServerRequest(proc, rawID, method, params)
 }

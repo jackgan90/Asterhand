@@ -88,6 +88,14 @@ OpenClaw adapter 按实际授权生成 26 项工具白名单，涵盖文件、�
 - [存储入口](../../internal/workers/store.go)持有连接和锁。[Worker](../../internal/workers/store_workers.go)、[轮次](../../internal/workers/store_turns.go)、[结果正文](../../internal/workers/store_results.go)和[日志](../../internal/workers/store_logs.go)读写均使用同一个 `Store`。同时修改轮次与 Worker 的 `SaveTurnAndWorker` 保留单一事务，成功提交后再更新列表修订。
 - [适配器契约](../../internal/workers/adapter.go)描述原生轮次和事件。[最终回答选择](../../internal/workers/final_answer.go)由正常完成和对账流程共用，保持最终正文与中断前部分输出的区分。[操作身份](../../internal/workers/operation_identity.go)集中维护去重、旧记录匹配和收据摘要。
 
+### 原生进程与交互协议
+
+[进程接口](../../internal/workers/process.go)由 Worker 适配器和模型探测共用。普通启动和带准入回调的启动分别调用现有 [Windows](../../internal/workers/process_windows.go) 或[其他平台](../../internal/workers/process_other.go)实现。标准错误只保留缓冲区允许的尾部字节。进程的关闭、等待和重新启动仍由持有进程的会话或探测任务控制。
+
+Codex、ACP 会话和 Codex 模型探测共用 [RPC 回包类型](../../internal/workers/rpc_reply.go)，各自维护待处理请求并区分本地关闭和原生错误。[Codex](../../internal/workers/codex_interactions.go)与 [Claude](../../internal/workers/claude_interactions.go)分别负责原生交互格式。[ACP 权限处理](../../internal/workers/acp_interactions.go)为 DeepSeek 和 Antigravity 解析权限选项、构造回复并处理取消。[Antigravity](../../internal/workers/agy_interactions.go)保留特有的请求分类和提问表单转换。
+
+[人工决策](../../internal/workers/interactions.go)和[调用方回复](../../internal/workers/interaction_reply.go)共用[回答校验](../../internal/workers/interaction_validation.go)。按问题 ID 或题面匹配答案，单条自由文本最多补足一个尚未作答的问题。未显式声明必填规则的多问题请求沿用全部必答的兼容行为。
+
 ### Harness 接入与运行约束
 
 本节对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)、[ADR-008](adr/008-multi-harness-broker-and-native-adapters.md) 与 [ADR-010](adr/010-antigravity-worker.md)，明确新增 `internal/harnesses`、`internal/workers` 与 `internal/automation` 的单一权威交界：

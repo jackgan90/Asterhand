@@ -50,13 +50,6 @@ type codexSession struct {
 	closeErr              error
 }
 
-type rpcReply struct {
-	id         int64
-	result     json.RawMessage
-	err        error
-	localClose bool
-}
-
 type codexActiveTurn struct {
 	turnID           string
 	items            []NativeItem

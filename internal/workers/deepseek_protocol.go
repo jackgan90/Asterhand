@@ -509,3 +509,23 @@ func classifyDeepSeekToolKind(title string) string {
 		return "tool"
 	}
 }
+
+// Only DeepSeek uses this fallback when no interaction handler is available.
+func rejectDeepSeekLegacyPermission(s *deepseekSession, proc workerProcess, idVal any, sid string, active *deepseekActiveTurn, detail string) {
+	blockedMsg := "DeepSeek Harness requested interactive permission approval, which is not supported in this milestone"
+	if detail != "" {
+		blockedMsg = fmt.Sprintf("DeepSeek Harness requested interactive permission approval (%s), which is not supported in this milestone", truncateSummary(detail, 120))
+	}
+	s.mu.Lock()
+	if active != nil && active.blockedCode == "" {
+		active.blockedCode, active.blockedMsg = TurnBlockedApproval, blockedMsg
+	}
+	s.mu.Unlock()
+	if active != nil && active.onEvent != nil {
+		active.onEvent(AdapterEvent{Kind: "system", Summary: blockedMsg})
+	}
+	_ = s.writeJSONForProc(proc, map[string]any{"jsonrpc": "2.0", "id": idVal, "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+	if sid != "" {
+		go func() { _ = s.sendTurnCancelOnce(proc, active, sid) }()
+	}
+}

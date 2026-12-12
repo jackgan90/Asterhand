@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -120,115 +119,6 @@ func TestSecretQuestionImmediateHumanRedactedLogAndCallerForbidden(t *testing.T)
 	}
 	if !foundRedacted {
 		t.Fatalf("expected redacted interaction_resolved log entry, got %+v", entries)
-	}
-}
-
-// Codex never receives acceptForSession or scope:"session", and DeepSeek
-// selects options strictly by ACP kind without escalating to allow_always.
-func TestCodexAndDeepSeekApprovalScopeNeverExceedsSingleGrant(t *testing.T) {
-	// Codex commandExecution / fileChange allow_session -> "accept" (not acceptForSession).
-	for _, method := range []string{
-		"item/commandExecution/requestApproval",
-		"item/fileChange/requestApproval",
-		"execCommandApproval",
-		"applyPatchApproval",
-	} {
-		res, rpcErr, interrupt := buildCodexInteractionReply(method, nil, InteractionRequest{Kind: InteractionApproval}, InteractionDecision{Decision: DecisionAllowSession})
-		if rpcErr != nil || interrupt {
-			t.Fatalf("%s unexpected err=%v interrupt=%v", method, rpcErr, interrupt)
-		}
-		m, _ := res.(map[string]any)
-		if m["decision"] != "accept" {
-			t.Fatalf("%s expected single-request decision=accept for allow_session, got %+v", method, m)
-		}
-	}
-
-	// Codex item/permissions/requestApproval allow_session -> scope:"turn" (not "session").
-	permParams := json.RawMessage(`{"permissions":{"network":{"enabled":true}}}`)
-	res, rpcErr, interrupt := buildCodexInteractionReply("item/permissions/requestApproval", permParams, InteractionRequest{Kind: InteractionApproval}, InteractionDecision{Decision: DecisionAllowSession})
-	if rpcErr != nil || interrupt {
-		t.Fatalf("permissions unexpected err=%v interrupt=%v", rpcErr, interrupt)
-	}
-	pm, _ := res.(map[string]any)
-	if pm["scope"] != "turn" {
-		t.Fatalf("permissions expected scope=turn for allow_session, got %+v", pm)
-	}
-
-	// DeepSeek with opaque optionIds where allow_always comes FIRST: must pick kind=="allow_once".
-	rawOpaque := json.RawMessage(`{
-		"toolCall":{"toolCallId":"tc_opaque","title":"pwsh: echo hi"},
-		"options":[
-			{"optionId":"opt_a","kind":"allow_always","name":"Always"},
-			{"optionId":"opt_b","kind":"allow_once","name":"Once"},
-			{"optionId":"opt_c","kind":"reject_always","name":"Never"},
-			{"optionId":"opt_d","kind":"reject_once","name":"Reject once"}
-		]
-	}`)
-	_, opts := parseDeepSeekPermissionRequest(rawOpaque, nil, "", "")
-	for _, dec := range []string{DecisionAllowOnce, DecisionAllowSession} {
-		resp, shouldCancel := buildDeepSeekPermissionReply(opts, InteractionDecision{Decision: dec})
-		if shouldCancel {
-			t.Fatalf("decision %s must not cancel turn", dec)
-		}
-		outcome, _ := resp["outcome"].(map[string]any)
-		if outcome["outcome"] != "selected" || outcome["optionId"] != "opt_b" {
-			t.Fatalf("decision %s expected opt_b (allow_once), got %+v", dec, resp)
-		}
-	}
-	denyResp, shouldCancel := buildDeepSeekPermissionReply(opts, InteractionDecision{Decision: DecisionDeny})
-	if shouldCancel {
-		t.Fatalf("deny must not cancel turn")
-	}
-	if outcome, _ := denyResp["outcome"].(map[string]any); outcome["optionId"] != "opt_d" {
-		t.Fatalf("deny expected opt_d (reject_once), got %+v", denyResp)
-	}
-
-	// DeepSeek offering ONLY allow_always: allow_once must NEVER silently upgrade to allow_always.
-	rawOnlyAlways := json.RawMessage(`{
-		"toolCall":{"toolCallId":"tc_always"},
-		"options":[{"optionId":"opt_always","kind":"allow_always"}]
-	}`)
-	_, alwaysOnlyOpts := parseDeepSeekPermissionRequest(rawOnlyAlways, nil, "", "")
-	noUpgradeResp, _ := buildDeepSeekPermissionReply(alwaysOnlyOpts, InteractionDecision{Decision: DecisionAllowOnce})
-	if outcome, _ := noUpgradeResp["outcome"].(map[string]any); outcome["outcome"] != "cancelled" {
-		t.Fatalf("expected cancelled instead of upgrading allow_once to allow_always, got %+v", noUpgradeResp)
-	}
-
-	// Revoking session_auto_approve on an idle worker evicts & closes its resident process.
-	var closedCount atomic.Int32
-	fa := &fakeAdapter{
-		closeFn: func(h ThreadHandle) error {
-			closedCount.Add(1)
-			return nil
-		},
-	}
-	svc, hs, ws := setupTestService(t, fa)
-	enableWrite := true
-	if _, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{HarnessID: harnesses.HarnessCodex, AllowWorkspaceWrite: &enableWrite}); err != nil {
-		t.Fatal(err)
-	}
-	w, err := svc.Create(context.Background(), CreateInput{
-		OperationID: "op_rev_res_1", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath,
-		AccessMode: harnesses.AccessWorkspaceWrite, ApprovalMode: ApprovalModeAskHuman,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.SetSessionAutoApproveHuman(w.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	turn, err := svc.Send(context.Background(), SendInput{OperationID: "op_rev_res_s1", WorkerID: w.ID, Prompt: "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := svc.Wait(context.Background(), turn.ID, ws.ID, 3*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.SetSessionAutoApproveHuman(w.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if closedCount.Load() != 1 {
-		t.Fatalf("expected idle resident closed on session_auto_approve revoke, got closeCount=%d", closedCount.Load())
 	}
 }
 

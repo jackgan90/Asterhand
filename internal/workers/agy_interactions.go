@@ -71,9 +71,9 @@ func (s *deepseekSession) handleAgyPermissionRequest(proc workerProcess, idVal a
 	live := active != nil && !active.interrupted && (p.SessionID == "" || p.SessionID == sid)
 	s.mu.Unlock()
 
-	ireq, permOpts := parseDeepSeekPermissionRequest(params, fallbackRaw, detail, fallbackKind)
+	ireq, permOpts := parseACPPermissionRequest(params, fallbackRaw, detail, fallbackKind)
 	replyDecision := func(dec string) {
-		res, _ := buildDeepSeekPermissionReply(permOpts, InteractionDecision{Decision: dec})
+		res, _ := buildACPPermissionReply(permOpts, InteractionDecision{Decision: dec})
 		_ = s.writeJSONForProc(proc, map[string]any{"jsonrpc": "2.0", "id": idVal, "result": res})
 	}
 
@@ -123,7 +123,7 @@ func (s *deepseekSession) handleAgyPermissionRequest(proc workerProcess, idVal a
 		if turnCtx == nil {
 			turnCtx = context.Background()
 		}
-		go resolveDeepSeekPermission(s, proc, idVal, sid, active, handler, turnCtx, ireq, permOpts)
+		go resolveACPPermission(s, proc, idVal, sid, active, handler, turnCtx, ireq, permOpts)
 		return
 	}
 	replyDecision(DecisionDeny)
@@ -492,9 +492,9 @@ type agyElicitationSchema struct {
 }
 
 type agySchemaProperty struct {
-	Type        string `json:"type"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
+	Type        string   `json:"type"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
 	Enum        []string `json:"enum"`
 	OneOf       []struct {
 		Const string `json:"const"`

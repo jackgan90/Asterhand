@@ -303,7 +303,7 @@
 ## 规模与拆分评估
 
 - 遵循 [代码风格](../../code-style.md) 单文件 ≤ 1000 物理行、单函数 ≤ 100 物理行软约束；
-- 全部新增与修改的手写 Go / JS / CSS 文件均控制在 1000 行以内：其中 `cmd/asterhand-mcp` 与 `cmd/asterhand-cli` 为独立入口；`internal/workers` 按职责拆分为 `types.go`、`store.go`、`service.go`、`service_runner.go`、`service_query.go`、`interactions.go`、`adapter_interactions.go`、`policy.go`、`codex_adapter.go`/`codex_protocol.go`、`claude_adapter.go`/`claude_protocol.go`、`deepseek_adapter.go`/`deepseek_protocol.go`、`vcs.go`、`process_windows.go`；前端拆分独立模块 `web/harnesses-settings.mjs`、`web/workers-panel.mjs`、`web/workers-interactions.mjs`（拆出待处理审批/提问卡片、秘密输入遮蔽、倒计时与独立于轮询的 400ms 防误触控制器，避免 `workers-panel.mjs` 超过 1000 行）与独立样式 `web/workers.css`；
+- 全部新增与修改的手写 Go / JS / CSS 文件均控制在 1000 行以内：其中 `cmd/asterhand-mcp` 与 `cmd/asterhand-cli` 为独立入口；`internal/workers` 按职责拆分为 `types.go`、`store.go`、`service.go`、`service_runner.go`、`service_query.go`、`interactions.go`、`codex_interactions.go`、`claude_interactions.go`、`acp_interactions.go`、`interaction_validation.go`、`process.go`、`rpc_reply.go`、`policy.go`、`codex_adapter.go`/`codex_protocol.go`、`claude_adapter.go`/`claude_protocol.go`、`deepseek_adapter.go`/`deepseek_protocol.go`、`vcs.go`、`process_windows.go`；前端拆分独立模块 `web/harnesses-settings.mjs`、`web/workers-panel.mjs`、`web/workers-interactions.mjs`（拆出待处理审批/提问卡片、秘密输入遮蔽、倒计时与独立于轮询的 400ms 防误触控制器，避免 `workers-panel.mjs` 超过 1000 行）与独立样式 `web/workers.css`；
 - 仅生成的 `web/i18n-catalog.mjs`（由 `scripts/sync-i18n.mjs` 生成）与既有扁平双语词典 `internal/i18n/locales/zh-CN.json` / `en-US.json` 超过 1000 行；扁平词典拆分会增加单一词表校验与同步复杂度且降低检索可读性，按软约束保留现状。
 
 ---

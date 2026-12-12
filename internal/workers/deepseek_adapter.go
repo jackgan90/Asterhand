@@ -27,17 +27,17 @@ type deepseekSession struct {
 	startMu sync.Mutex
 	nextID  int64
 
-	mu             sync.Mutex
-	proc           workerProcess
-	stderr         *tailBuffer
-	sessionID      string
-	modelOptions   map[string]string // normalized key -> exact ACP option value
-	effortOptions  map[string]string // normalized key -> exact ACP option value
-	nativeCaptured bool              // true once initial ACP defaults were captured (or seeded)
-	nativeModel    string            // ACP session initial default model
-	nativeEffort   string            // ACP session initial default reasoning_effort
-	currentModel   string            // ACP session current active model
-	currentEffort  string            // ACP session current active reasoning_effort
+	mu                    sync.Mutex
+	proc                  workerProcess
+	stderr                *tailBuffer
+	sessionID             string
+	modelOptions          map[string]string // normalized key -> exact ACP option value
+	effortOptions         map[string]string // normalized key -> exact ACP option value
+	nativeCaptured        bool              // true once initial ACP defaults were captured (or seeded)
+	nativeModel           string            // ACP session initial default model
+	nativeEffort          string            // ACP session initial default reasoning_effort
+	currentModel          string            // ACP session current active model
+	currentEffort         string            // ACP session current active reasoning_effort
 	roleHint              string
 	roleInjected          bool
 	agyModels             map[string]string // legacy variant IDs advertised by the current session
@@ -797,11 +797,11 @@ func (s *deepseekSession) handleServerRequest(proc workerProcess, rawID json.Raw
 	}
 	s.mu.Unlock()
 	if handler != nil && active != nil {
-		ireq, permOpts := parseDeepSeekPermissionRequest(params, fallbackRaw, detail, fallbackKind)
+		ireq, permOpts := parseACPPermissionRequest(params, fallbackRaw, detail, fallbackKind)
 		if turnCtx == nil {
 			turnCtx = context.Background()
 		}
-		go resolveDeepSeekPermission(s, proc, idVal, sid, active, handler, turnCtx, ireq, permOpts)
+		go resolveACPPermission(s, proc, idVal, sid, active, handler, turnCtx, ireq, permOpts)
 		return
 	}
 	rejectDeepSeekLegacyPermission(s, proc, idVal, sid, active, detail)

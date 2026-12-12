@@ -162,11 +162,3 @@ type SteerAdapter interface {
 type TurnHistoryInspector interface {
 	SupportsTurnHistoryInspect() bool
 }
-
-type spawnWithAdmitFunc func(
-	executable string,
-	args []string,
-	workdir string,
-	env []string,
-	admit func(proc workerProcess, resume func() error) error,
-) (workerProcess, error)

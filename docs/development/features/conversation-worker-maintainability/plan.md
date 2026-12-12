@@ -23,6 +23,14 @@
 - 按[前端维护计划](../web-ui-maintainability/plan.md)沿用静态资源加载与 WebView2 白名单。按原顺序拆出业务样式，保留主题、窄屏和无障碍规则。按行为分组测试，抽出共享夹具，保留测试对滚动、禁用按钮和元素移除的不同模拟。
 - 纯前端拆分沿用已有业务操作和权限边界。同步[覆盖清单](../../../../contracts/automation-coverage.json)、[Web 嵌入清单](../../../../web/embed.go)和[快捷输入资源清单](../../../../internal/quickinput/surface_resources.go)。
 
+### 编程协作者适配器
+
+根据[执行器需求 EXEC-HARNESS-04、08、09、13](../../../executors/requirements.md)、[原生协议决策](../../../executors/adr/008-multi-harness-broker-and-native-adapters.md)与[Antigravity 接入决策](../../../executors/adr/010-antigravity-worker.md)，在现有 Go 包内分阶段整理。各阶段单独验证，沿用[执行器设计](../../../executors/design.md)中的原生能力、权限与恢复语义。
+
+1. 公共进程与交互协议。将受管进程接口、两种启动函数、标准错误尾部缓冲及 RPC 回包类型从具体适配器中移出。按 Codex、Claude 和 ACP 分开原生请求解析与回复构造。人工和调用方的回答继续使用同一套参数校验。保持进程启动与退出、交互决策和取消顺序。
+2. Claude 会话。后续分别整理会话生命周期、控制消息和事件转换，保留原生会话恢复和中断处理。
+3. ACP 会话。后续整理 DeepSeek 与 Antigravity 共享的通信和会话生命周期。各自保留启动参数、配置和插话能力差异。
+
 ## 规模与拆分评估
 
 标题实现和测试原为 1078、1289 行。文本算法可独立验证，历史翻页与模型调用拥有不同的触发方式。查询、存储和类型原为 998、997、806 行，服务测试为 937 行。按读写对象、生命周期与协议归属拆分，保持原有接收者、事务、同步顺序和测试断言。跨步骤的并发测试保留完整时序，共享的测试运行时由各用例分别实例化。
@@ -43,6 +51,12 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 - [轮次控制器](../../../../web/workers-timeline.mjs)的 `createTurnTimeline` 将查询序号、筛选、已加载页与展开集合保留在同一协作者实例内。视图与详情通过回调读取当前状态，切换筛选或关闭后统一丢弃过期响应。
 - [设置并发测试](../../../../tests/web-settings-concurrency.test.mjs)的三组用例依赖同一表单中请求返回、关闭重开与编辑的顺序。[审批防误触](../../../../tests/workers-approval.test.mjs)、[敏感问题卡片](../../../../tests/workers-questions.test.mjs)和[筛选切换](../../../../tests/workers-timeline.test.mjs)各有一个长用例，需要连续观察计时器、输入框或分页状态。[原生聊天工作流](../../../../internal/quickinput/surface_chat_windows_test.go)在同一窗口按操作顺序验证发送、切换与恢复。
 
+公共进程与交互协议拆分后，以下文件和原有长函数按职责评估。
+
+- [Claude 适配器](../../../../internal/workers/claude_adapter.go)从 964 行降至 911 行。`handleControlRequest` 的 106 行包含同一请求的响应和中断处理，留到 Claude 会话阶段与控制消息一起整理。[DeepSeek 适配器](../../../../internal/workers/deepseek_adapter.go)仍为 999 行，本阶段只同步公共 ACP 函数名和格式。`awaitPromptResponse` 的 129 行与 `handleSessionUpdate` 的 170 行涉及活动轮次和进程身份，留到 ACP 会话阶段统一整理。
+- [Codex 适配器](../../../../internal/workers/codex_adapter.go)的 `handleNotification` 为 111 行，[Codex 交互](../../../../internal/workers/codex_interactions.go)的 `parseCodexInteractionRequest` 为 132 行。两个函数分别按原生通知、请求的方法名分派，保留每个分支的字段回退和处理顺序。
+- [服务交互测试](../../../../internal/workers/interactions_test.go)从 947 行降至 900 行。策略矩阵沿用同一工作区夹具，计时、两阶段认领和插话测试保留连续的操作顺序。[交互并发测试](../../../../internal/workers/interaction_safety_test.go)和[协议测试](../../../../internal/workers/adapter_interactions_test.go)分别保留跨回调和会话撤销的完整场景。这些超过 100 行的测试依赖同一服务或授权状态，按原场景保留断言。
+
 ## 验证与验收
 
 [HTTP 路由测试](../../../../internal/app/workers_api_test.go)检查方法限制、未知路径和服务不可用时的响应，并用同一轮任务验证 Web 与自动化接口之间的中文提示词续读和归档状态。[MCP 文本测试](../../../../internal/automation/mcp_text_test.go)检查正文可见时保留原提示，正文超出限制时从当前页重试，结构化响应继续保留原游标。
@@ -51,6 +65,8 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 
 [Web 资源测试](../../../../internal/app/web_assets_test.go)从内嵌首页读取样式表和模块引用，验证实际响应的内容类型。Windows 交互桌面的原生聊天发送和面板测试见[测试指南](../../../../tests/README.md)。
 
+[进程测试](../../../../internal/workers/process_test.go)覆盖跨次写入、超长写入和按字节保留标准错误尾部。[回答校验测试](../../../../internal/workers/interaction_validation_test.go)覆盖问题 ID、题面、自由文本补答及必填兼容规则。结合[原生交互与启动取消测试](../multi-harness-broker/validation.md)，在具备 Go 竞态检测工具链的 Windows 环境执行 `go test -race -count=1 -run 'Test(TailBuffer|ValidateInputReplyAnswers|CodexClaudeDeepSeekInteractionPayloads|CodexAndDeepSeekApprovalScope|AgyPermission|AgyElicitation|ClaudeAdapterApproval|DeepSeekAdapterPermission|ClaudeAndDeepSeekCancel)' ./internal/workers`。
+
 在 Windows 开发环境执行 `go test ./...`、`go vet ./...`、`pwsh -NoProfile -File ./scripts/check-i18n.ps1` 与[前端全量回归](../../../../tests/README.md)。按[本地安装指南](../../../../scripts/README.md#本地一键安装)运行 `./scripts/install-local.ps1` 后验证以下可见行为。
 
 1. 新建空会话后历史列表不增加空记录。首次发送后可见占位标题，后台总结成功后更新，失败时保留已有标题。重新打开历史对话，标题与正文仍对应原会话。
@@ -58,3 +74,4 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 3. 核对 CLI、MCP 和 Web 的同一业务操作结果，检查响应裁剪后仍能按游标继续读取。真实模型和桌面交互需在已配置的安装节点验收。
 4. 快速切换协作者和筛选条件，加载更早轮次，展开正文和日志。刷新时保留已读位置，正在查看末尾的日志跟随新增内容。关闭历史列表后，迟到的分页响应不会将其重新打开。隐藏再显示聊天面板后，检查草稿和标题仍属于当前会话。
 5. 切换主题、收窄窗口，查看任务、设置、配对和本地命令界面。检查各样式表、Web 模块和聊天模块均可从内嵌资源加载。
+6. 在已配置的编程协作者上发起任务、回答提问并检查审批结果。取消运行中的任务后，确认状态更新且后续轮次仍可正常使用。在支持实时模型目录的适配器上刷新可用模型。

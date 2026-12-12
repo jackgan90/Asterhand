@@ -96,6 +96,14 @@ Codex、ACP 会话和 Codex 模型探测共用 [RPC 回包类型](../../internal
 
 [人工决策](../../internal/workers/interactions.go)和[调用方回复](../../internal/workers/interaction_reply.go)共用[回答校验](../../internal/workers/interaction_validation.go)。按问题 ID 或题面匹配答案，单条自由文本最多补足一个尚未作答的问题。未显式声明必填规则的多问题请求沿用全部必答的兼容行为。
 
+### Claude Code 会话
+
+[适配器](../../internal/workers/claude_adapter.go)持有会话、活动轮次和当前进程。切换模型或推理强度时，已有轮次或指定原生会话的请求沿用原会话恢复。进程退出时先核对进程身份，再唤醒等待控制回复的调用方并结束活动轮次。长角色提示文件由会话随进程更换和关闭清理。
+
+[消息读写](../../internal/workers/claude_transport.go)按行收发 JSON。写入时先检查帧大小，取得写锁后再检查进程、取消和写入前回调。[控制消息](../../internal/workers/claude_control.go)按请求 ID 匹配初始化和中断回复。原生工具请求沿用[交互转换](../../internal/workers/claude_interactions.go)，需要中断时先发送控制回复，再请求中断。
+
+[事件处理](../../internal/workers/claude_events.go)核对进程身份并分派消息。明确属于其他会话的正文和结果不更新当前轮次。仅在会话 ID 匹配且收到有效接纳证据时发送一次 `turn_accepted`。中间文本、最终回答与中断前的部分输出保持各自的用途。
+
 ### Harness 接入与运行约束
 
 本节对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)、[ADR-008](adr/008-multi-harness-broker-and-native-adapters.md) 与 [ADR-010](adr/010-antigravity-worker.md)，明确新增 `internal/harnesses`、`internal/workers` 与 `internal/automation` 的单一权威交界：

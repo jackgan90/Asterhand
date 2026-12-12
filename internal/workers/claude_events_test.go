@@ -1,0 +1,174 @@
+package workers
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackgan90/Asterhand/internal/harnesses"
+)
+
+func TestClaudeReplacedProcessCannotCompleteResumedTurn(t *testing.T) {
+	old, current := newPipeFakeProc(), newPipeFakeProc()
+	defer old.finish()
+	defer current.finish()
+	var events []string
+	turn := &claudeActiveTurn{
+		turnID: "current", attemptTurnID: "attempt", sessionID: "resumed",
+		done:    make(chan TurnOutcome, 1),
+		onEvent: func(ev AdapterEvent) { events = append(events, ev.Kind) },
+	}
+	s := &claudeSession{proc: current, sessionID: turn.sessionID, active: turn}
+
+	// A model change resumes the same session ID in a different process.
+	s.handleLine(old, `{"type":"assistant","session_id":"resumed","message":{"id":"old","content":[{"type":"text","text":"stale"}]}}`)
+	s.handleLine(old, `{"type":"result","session_id":"resumed","is_error":false,"result":"obsolete"}`)
+	s.onProcessExit(old, io.EOF)
+	if s.closed || s.active != turn || len(events) != 0 || len(turn.done) != 0 {
+		t.Fatalf("old process affected resumed turn: closed=%t events=%v", s.closed, events)
+	}
+
+	s.handleLine(current, `{"type":"result","session_id":"resumed","is_error":false,"result":"current reply"}`)
+	select {
+	case out := <-turn.done:
+		if out.State != TurnCompleted || out.NativeTurnID != turn.turnID || len(out.Items) != 1 || out.Items[0].Text != "current reply" {
+			t.Fatalf("unexpected resumed result: %+v", out)
+		}
+	default:
+		t.Fatal("resumed turn did not complete")
+	}
+	if len(events) != 2 || events[0] != "turn_accepted" || events[1] != "item" {
+		t.Fatalf("unexpected events: %v", events)
+	}
+}
+
+func TestClaudeAdapterStreamEventHeartbeatAndResumeAfterInterrupt(t *testing.T) {
+	var mu sync.Mutex
+	var spawnArgs [][]string
+
+	adapter := &ClaudeAdapter{
+		spawn: func(exe string, args []string, workdir string, env []string) (workerProcess, error) {
+			mu.Lock()
+			spawnArgs = append(spawnArgs, append([]string(nil), args...))
+			mu.Unlock()
+			p := newPipeFakeProc()
+			go func() {
+				defer p.finish()
+				sc := bufio.NewScanner(p.inR)
+				for sc.Scan() {
+					var msg map[string]any
+					if json.Unmarshal(sc.Bytes(), &msg) != nil {
+						continue
+					}
+					switch msg["type"] {
+					case "control_request":
+						reqID, _ := msg["request_id"].(string)
+						req, _ := msg["request"].(map[string]any)
+						writeJSONLine(p.outW, map[string]any{
+							"type":     "control_response",
+							"response": map[string]any{"subtype": "success", "request_id": reqID, "response": map[string]any{}},
+						})
+						if req["subtype"] == "interrupt" {
+							writeJSONLine(p.outW, map[string]any{
+								"type": "result", "subtype": "success", "is_error": false, "result": "",
+							})
+						}
+					case "user":
+						if len(spawnArgs) == 1 {
+							writeJSONLine(p.outW, map[string]any{
+								"type":  "stream_event",
+								"event": map[string]any{"type": "content_block_start", "content_block": map[string]any{"type": "tool_use", "name": "Write"}},
+							})
+							writeJSONLine(p.outW, map[string]any{
+								"type":  "stream_event",
+								"event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "input_json_delta", "partial_json": "{\"content\":\"abc\"}"}},
+							})
+						} else {
+							writeJSONLine(p.outW, map[string]any{
+								"type": "result", "subtype": "success", "is_error": false, "result": "RESUMED_OK",
+							})
+						}
+					}
+				}
+			}()
+			return p, nil
+		},
+	}
+
+	h, err := adapter.OpenThread(context.Background(), ThreadOpenSpec{
+		WorkerID: "wkr_hb", Executable: "claude.exe", WorkspaceRoot: t.TempDir(),
+		AccessMode: harnesses.AccessWorkspaceWrite, ReasoningEffort: "high",
+	})
+	if err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	defer func() { _ = adapter.CloseThread(h) }()
+
+	gotDelta := make(chan int, 2)
+	gotProg := make(chan string, 2)
+	nid, done1, err := adapter.StartTurn(context.Background(), h, TurnStartSpec{Prompt: "big write"}, func(ev AdapterEvent) {
+		if ev.Kind == "delta" && ev.Bytes > 0 {
+			select {
+			case gotDelta <- ev.Bytes:
+			default:
+			}
+		}
+		if ev.Kind == "progress" && ev.Summary != "" {
+			select {
+			case gotProg <- ev.Summary:
+			default:
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("StartTurn 1: %v", err)
+	}
+	select {
+	case b := <-gotDelta:
+		if b <= 0 {
+			t.Fatalf("expected positive stream_event bytes, got %d", b)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stream_event heartbeat")
+	}
+	select {
+	case prog := <-gotProg:
+		if prog != "Generating Write tool input..." {
+			t.Fatalf("expected Write progress summary, got %q", prog)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for content_block_start progress")
+	}
+	if err := adapter.InterruptTurn(context.Background(), h, nid); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+	out1 := <-done1
+	if out1.State != TurnInterrupted {
+		t.Fatalf("expected interrupted turn 1, got %s", out1.State)
+	}
+
+	// Turn 2 changes effort after interrupted Turn 1 -> MUST respawn with --resume (NOT --session-id!).
+	_, done2, err := adapter.StartTurn(context.Background(), h, TurnStartSpec{Prompt: "retry", ReasoningEffort: "low"}, nil)
+	if err != nil {
+		t.Fatalf("StartTurn 2: %v", err)
+	}
+	out2 := <-done2
+	ans2, _, _, _ := SelectFinalAnswer(out2.State, out2.Items)
+	if out2.State != TurnCompleted || ans2 != "RESUMED_OK" {
+		t.Fatalf("expected RESUMED_OK, got state=%s ans=%q", out2.State, ans2)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(spawnArgs) != 2 {
+		t.Fatalf("expected 2 spawns, got %d", len(spawnArgs))
+	}
+	joined2 := strings.Join(spawnArgs[1], " ")
+	if !strings.Contains(joined2, "--resume "+h.NativeSessionID) || strings.Contains(joined2, "--session-id") {
+		t.Fatalf("respawn after interrupted turn must use --resume (not --session-id): %s", joined2)
+	}
+}

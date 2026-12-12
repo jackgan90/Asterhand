@@ -247,7 +247,7 @@
   - `workers_reply` 新增可选参数 `defer_seconds`（30..300，支持多次续期，受单轮等待总上限约束，A 掉线超时自动兜底转人工）与 `note`（配合 `escalate_to_human: true` 作为 `escalation_note` 展示在桌面浮窗与 Web 提问卡片，辅助人类快速决策）；
   - Web「编程协作者」对已认领/延后中的提问提供原位逐秒刷新的倒计时（不重建 DOM、不打断输入焦点与中文 IME），并保留人类随时提前接管的能力（按 `request_id` 幂等仲裁，A 迟到回复收到 `conflict`）。
 - **三家 Go 适配器结构化拆分**：
-  - 将 `codex_adapter.go`、`claude_adapter.go`、`deepseek_adapter.go` 按“生命周期与会话传输（`*_adapter.go`）”和“纯协议参数/解析/摘要翻译（`*_protocol.go`）”各拆为 2 个高内聚文件，保持所有单文件远低于 1000 物理行且零行为变更。
+  - 将适配器会话生命周期与协议参数、解析、摘要转换分开维护。Claude Code 的会话、消息读写、控制请求与事件处理分工见[Claude Code 会话设计](../../../executors/design.md#claude-code-会话)。
 
 #### M4.2：Git Worktree 并行写隔离（`isolated_worktree` 访问模式，协作增强验收后推进）
 - 支持 `isolated_worktree` 访问模式（校验 Git 仓库、自动创建独立 worktree 目录与分支、按各自 worktree 根加写锁实现同仓库多 Worker 并行写、返回分支与 diff 摘要、不自动 merge/push，提供显式清理回收机制与依赖目录说明）。
@@ -303,7 +303,7 @@
 ## 规模与拆分评估
 
 - 遵循 [代码风格](../../code-style.md) 单文件 ≤ 1000 物理行、单函数 ≤ 100 物理行软约束；
-- 全部新增与修改的手写 Go / JS / CSS 文件均控制在 1000 行以内：其中 `cmd/asterhand-mcp` 与 `cmd/asterhand-cli` 为独立入口；`internal/workers` 按职责拆分为 `types.go`、`store.go`、`service.go`、`service_runner.go`、`service_query.go`、`interactions.go`、`codex_interactions.go`、`claude_interactions.go`、`acp_interactions.go`、`interaction_validation.go`、`process.go`、`rpc_reply.go`、`policy.go`、`codex_adapter.go`/`codex_protocol.go`、`claude_adapter.go`/`claude_protocol.go`、`deepseek_adapter.go`/`deepseek_protocol.go`、`vcs.go`、`process_windows.go`；前端拆分独立模块 `web/harnesses-settings.mjs`、`web/workers-panel.mjs`、`web/workers-interactions.mjs`（拆出待处理审批/提问卡片、秘密输入遮蔽、倒计时与独立于轮询的 400ms 防误触控制器，避免 `workers-panel.mjs` 超过 1000 行）与独立样式 `web/workers.css`；
+- 全部新增与修改的手写 Go / JS / CSS 文件均控制在 1000 行以内：其中 `cmd/asterhand-mcp` 与 `cmd/asterhand-cli` 为独立入口；`internal/workers` 按职责拆分为 `types.go`、`store.go`、`service.go`、`service_runner.go`、`service_query.go`、`interactions.go`、`codex_interactions.go`、`claude_interactions.go`、`acp_interactions.go`、`interaction_validation.go`、`process.go`、`rpc_reply.go`、`policy.go`、`codex_adapter.go`/`codex_protocol.go`、`claude_adapter.go`/`claude_protocol.go`/`claude_transport.go`/`claude_control.go`/`claude_events.go`、`deepseek_adapter.go`/`deepseek_protocol.go`、`vcs.go`、`process_windows.go`；前端拆分独立模块 `web/harnesses-settings.mjs`、`web/workers-panel.mjs`、`web/workers-interactions.mjs`（拆出待处理审批/提问卡片、秘密输入遮蔽、倒计时与独立于轮询的 400ms 防误触控制器，避免 `workers-panel.mjs` 超过 1000 行）与独立样式 `web/workers.css`；
 - 仅生成的 `web/i18n-catalog.mjs`（由 `scripts/sync-i18n.mjs` 生成）与既有扁平双语词典 `internal/i18n/locales/zh-CN.json` / `en-US.json` 超过 1000 行；扁平词典拆分会增加单一词表校验与同步复杂度且降低检索可读性，按软约束保留现状。
 
 ---

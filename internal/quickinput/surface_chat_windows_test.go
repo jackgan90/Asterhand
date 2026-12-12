@@ -19,16 +19,17 @@ import (
 )
 
 type surfaceChatFixture struct {
-	media        *chatmedia.Store
-	mu           sync.Mutex
-	conversation string
-	turn         *wire.Turn
-	submitted    chan wire.Request
-	release      chan struct{}
-	historyCalls int
-	createCalls  int
-	text         string
-	reject       bool
+	media         *chatmedia.Store
+	thumbnailGate chan struct{}
+	mu            sync.Mutex
+	conversation  string
+	turn          *wire.Turn
+	submitted     chan wire.Request
+	release       chan struct{}
+	historyCalls  int
+	createCalls   int
+	text          string
+	reject        bool
 }
 
 func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wire.Response, error) {
@@ -41,6 +42,13 @@ func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wi
 			response.Media = &v
 			return response, e
 		case "image_read":
+			if f.thumbnailGate != nil && request.Transfer.Variant == "thumbnail" && request.Transfer.Offset == 0 {
+				select {
+				case <-f.thumbnailGate:
+				case <-ctx.Done():
+					return response, ctx.Err()
+				}
+			}
 			v, e := f.media.Read(ctx, "", request.Conversation, *request.Transfer, nil)
 			response.Media = &v
 			return response, e
@@ -113,6 +121,7 @@ func runNativeChatPanel(t *testing.T, images bool) {
 	fixture := &surfaceChatFixture{conversation: model.ID(), submitted: make(chan wire.Request, 2), release: make(chan struct{})}
 	if images {
 		fixture.media = chatmedia.Open(t.TempDir())
+		fixture.thumbnailGate = make(chan struct{})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -300,6 +309,106 @@ func waitChatScript(t *testing.T, surface *nativeSurface, script string) {
 	t.Fatalf("chat condition not satisfied: %s", script)
 }
 
+func checkChannelTransition(t *testing.T, s *nativeSurface) {
+	t.Helper()
+	// Capture the pending state in the same JS task as the selection, before
+	// even a cached IPC response can arrive. Compare actual WebView2 layout.
+	result := evaluate(t, s, `(()=>{
+  const stage=document.querySelector('#image-stage'), pic=document.querySelector('#image-full');
+  const channel=document.querySelector('#image-channel'), spinner=document.querySelector('#image-loading');
+  const snapshot=()=>JSON.stringify([...channel.parentElement.children,document.querySelector('#image-feedback')].map(el=>{
+    const {x,y,width,height}=el.getBoundingClientRect();
+    return [x,y,width,height,el.textContent,getComputedStyle(el).opacity];
+  }));
+  stage.dispatchEvent(new WheelEvent('wheel',{deltaY:-1,cancelable:true}));
+  const before=snapshot(), transform=pic.style.transform, original=pic.src;
+  if (!transform || getComputedStyle(spinner).borderRadius!=='50%') return false;
+  window.__channelReady=()=>stage.getAttribute('aria-busy')==='false' && pic.complete &&
+    pic.naturalWidth===192 && pic.src!==original && getComputedStyle(spinner).display==='none' &&
+    transform===pic.style.transform && snapshot()===before;
+  for (const value of ['r','a']) {
+    channel.value=value;
+    channel.dispatchEvent(new Event('change'));
+    if (stage.getAttribute('aria-busy')!=='true' || getComputedStyle(spinner).display==='none' ||
+        pic.src!==original || stage.textContent.trim() || snapshot()!==before) return false;
+  }
+  document.querySelector('#image-attach-view').click();
+  return document.querySelector('#image-viewer').open;
+ })()`)
+	if result != "true" {
+		t.Fatal("channel switch lost the displayed frame, spinner or toolbar", result)
+	}
+	waitChatScript(t, s, `window.__channelReady()`)
+}
+
+func checkImageNavigation(t *testing.T, s *nativeSurface) {
+	t.Helper()
+	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-caption').textContent.endsWith('1 / 2') && document.querySelector('#image-stage').ariaBusy==='false'`)
+	result := evaluate(t, s, `(()=>{
+  const stage=document.querySelector('#image-stage'), bounds=stage.getBoundingClientRect();
+  const prev=document.querySelector('#image-prev'), next=document.querySelector('#image-next');
+  const centered=button=>{
+    const r=button.getBoundingClientRect();
+    return stage.contains(button) && r.width>0 && r.height>0 &&
+      Math.abs(r.top+r.height/2-bounds.top-bounds.height/2)<1;
+  };
+  if (!centered(prev) || !centered(next) || prev.getBoundingClientRect().left-bounds.left>16 ||
+      bounds.right-next.getBoundingClientRect().right>16) return false;
+  next.click();
+  return document.querySelector('#image-viewer').open;
+ })()`)
+	if result != "true" {
+		t.Fatal("gallery arrows must be centered at the edges of the preview", result)
+	}
+	waitChatScript(t, s, `document.querySelector('#image-caption').textContent.endsWith('2 / 2') && document.querySelector('#image-stage').ariaBusy==='false'`)
+	evaluate(t, s, `document.querySelector('#image-prev').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-caption').textContent.endsWith('1 / 2') && document.querySelector('#image-stage').ariaBusy==='false'`)
+	evaluate(t, s, `document.querySelector('#image-viewer').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));true`)
+	waitChatScript(t, s, `document.querySelector('#image-caption').textContent.endsWith('2 / 2')`)
+}
+
+func checkDraftImageAppend(t *testing.T, s *nativeSurface) {
+	t.Helper()
+	// Paste the same bytes again. Both attachments must have independent
+	// controls without detaching or reloading the first preview.
+	result := evaluate(t, s, `(()=>{
+  const bar=document.querySelector('#image-draft'), first=bar.querySelector('.draft-tile');
+  const image=first.querySelector('img'), select=bar.querySelector('select');
+  const snapshot=()=>{
+    const {x,y,width,height}=image.getBoundingClientRect();
+    return JSON.stringify([x,y,width,height,image.src,getComputedStyle(first.lastElementChild).opacity]);
+  };
+  const before=snapshot();
+  let reloaded=false;
+  const observer=new MutationObserver(records=>{
+    if (records.some(r=>r.target===image || [...r.removedNodes].some(n=>n===first || n===image))) reloaded=true;
+  });
+  observer.observe(bar,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});
+  const stable=()=>!reloaded && image===bar.querySelector('img') && select===bar.querySelector('select') &&
+    image.naturalWidth===192 && snapshot()===before;
+  window.__draftAppended=()=>{
+    const second=bar.querySelectorAll('.draft-tile')[1];
+    if (!second || second.hasAttribute('aria-busy') || second.querySelector('img')?.naturalWidth!==192 || !stable()) return false;
+    select.value='low';
+    select.dispatchEvent(new Event('change'));
+    if (!stable()) return false;
+    observer.disconnect();
+    first.lastElementChild.click();
+    return bar.querySelector('.draft-tile')===second && second.querySelector('span').textContent==='1';
+  };
+  window.__pasteDraftImage();
+  const loading=bar.querySelector('.draft-tile[aria-busy="true"]');
+  if (!stable() || !loading || getComputedStyle(loading,'::before').opacity!=='0') return {before,after:snapshot(),
+    first:image===bar.querySelector('img'),quality:select===bar.querySelector('select')};
+  return true;
+ })()`)
+	if result != "true" {
+		t.Fatal("paste moved or reloaded the existing thumbnail", result)
+	}
+	waitChatScript(t, s, `window.__draftAppended()`)
+}
+
 func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixture) {
 	t.Helper()
 	// Dispatch the browser's paste payload without modifying the Windows clipboard.
@@ -310,22 +419,43 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
   crypto.getRandomValues(pixels.data.subarray(0,60000));
   g.putImageData(pixels,0,0);
   canvas.toBlob(blob=>{
-   const d=new DataTransfer();d.items.add(new File([blob],"texture.png",{type:blob.type}));
-   document.getElementById("input").dispatchEvent(new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}));
+   window.__pasteDraftImage=()=>{
+    const d=new DataTransfer();d.items.add(new File([blob],"texture.png",{type:blob.type}));
+    document.getElementById("input").dispatchEvent(new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}));
+   };
+   window.__pasteDraftImage();
+   window.__firstSlot=document.querySelector('#image-draft .draft-tile');
+   window.__spinnerInitiallyHidden=getComputedStyle(window.__firstSlot,'::before').opacity==='0';
   });
   return true;
  })()`)
-	waitChatScript(t, s, `document.querySelector('#image-draft img')?.naturalWidth===192`)
+	// Hold the first thumbnail response, even after upload finishes. The same
+	// empty slot must show a delayed spinner, never the clipboard filename.
+	waitChatScript(t, s, `(()=>{
+  const tile=window.__firstSlot, img=tile?.querySelector('img');
+  if (!img || !window.__spinnerInitiallyHidden || !tile.isConnected) return false;
+  const spinner=getComputedStyle(tile,'::before');
+  return img.alt==='' && getComputedStyle(img).visibility==='hidden' &&
+    spinner.animationDelay.split(',')[0]==='0.2s' && spinner.opacity==='1';
+ })()`)
+	close(fixture.thumbnailGate)
+	waitChatScript(t, s, `window.__firstSlot.querySelector('img').naturalWidth===192 &&
+   getComputedStyle(window.__firstSlot.querySelector('img')).visibility==='visible' &&
+   getComputedStyle(window.__firstSlot,'::before').content==='none'`)
+	checkDraftImageAppend(t, s)
 	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();true`)
 	waitChatScript(t, s, `document.querySelector('#image-viewer').open&&document.querySelector('#image-full').naturalWidth===192`)
 	if result := evaluate(t, s, `[typeof showSaveFilePicker,typeof navigator.clipboard?.write,typeof ClipboardItem]`); result != `["function","function","function"]` {
 		t.Fatal("export APIs", result)
 	}
-	evaluate(t, s, `document.querySelector('#image-channel').value='a';document.querySelector('#image-channel').dispatchEvent(new Event('change'));true`)
-	waitChatScript(t, s, `document.querySelector('#image-full').naturalWidth===192&&!document.querySelector('#image-attach-view').disabled`)
+	if result := evaluate(t, s, `['image-prev','image-next'].every(id=>getComputedStyle(document.getElementById(id)).display==='none')`); result != "true" {
+		t.Fatal("single image shows arrows", result)
+	}
+	checkChannelTransition(t, s)
 	evaluate(t, s, `document.querySelector('#image-attach-view').click();true`)
-	waitChatScript(t, s, `!document.querySelector('#image-viewer').open&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('#chat-send').disabled`)
-	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();document.querySelector('#image-viewer').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
+	waitChatScript(t, s, `!document.querySelector('#image-viewer').open&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('#image-draft [aria-busy="true"]')&&!document.querySelector('#chat-send').disabled`)
+	checkImageNavigation(t, s)
+	evaluate(t, s, `document.querySelector('#image-viewer').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
 	waitChatScript(t, s, `!document.querySelector('#image-viewer').open`)
 	evaluate(t, s, `document.querySelector('#image-draft select').value='high';document.querySelector('#image-draft select').dispatchEvent(new Event('change'));document.querySelector('#chat-send').click();true`)
 	select {

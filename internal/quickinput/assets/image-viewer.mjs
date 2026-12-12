@@ -65,6 +65,8 @@ export function imageViewer(call,read,report,signal,attach) {
       select.value=String(view[field]??0);
       select.onchange=()=>{
         view[field]=field==='face'?select.value:Number(select.value);
+        if (field==='mip') configure(image);
+        feedback.textContent=t('quickinput.image.pixel');
         void display(index,true);
       };
       label.append(select);
@@ -77,13 +79,22 @@ export function imageViewer(call,read,report,signal,attach) {
     pic.style.transform = 'translate('+x+'px,'+y+'px) scale('+scale+')';
     zoom.textContent = Math.round(scale*100)+'%';
   }
-  function fit(native=false) {
+  function fit(native=false,source=pic) {
+    if (!source.naturalWidth) return;
     x=y=0;
-    scale = native ? 1 : Math.min(1,surface.clientWidth/pic.naturalWidth,surface.clientHeight/pic.naturalHeight);
+    scale = native ? 1 : Math.min(1,surface.clientWidth/source.naturalWidth,surface.clientHeight/source.naturalHeight);
     draw();
   }
+  function loading(active) {
+    surface.setAttribute('aria-busy',String(active));
+    for (const button of [attachView,copy]) {
+      if (active) button.setAttribute('aria-disabled','true');
+      else button.removeAttribute('aria-disabled');
+    }
+  }
   function reset() {
-    generation++;
+    zoom.textContent='';
+    pic.alt='';
     feedback.textContent='';
     current=null;
     attachView.disabled=true;
@@ -95,17 +106,23 @@ export function imageViewer(call,read,report,signal,attach) {
     pic.removeAttribute('src');
   }
   function close() {
+    generation++;
+    loading(false);
     reset();
     dialog.close();
     images=[];
   }
   async function display(i,change=false) {
-    reset();
-    const version = generation;
+    const version = ++generation;
+    if (!change) reset();
+    loading(true);
     index = (i+images.length)%images.length;
     const image = images[index];
-    if (!change) {channel.value='rgba';view={};}
-    configure(image);
+    if (!change) {
+      channel.value='rgba';
+      view={};
+      configure(image);
+    }
     function describe(meta) {
       if (meta!==image) {
         Object.assign(image,meta);
@@ -114,23 +131,45 @@ export function imageViewer(call,read,report,signal,attach) {
       caption.textContent = describeImage(image)+' · '+(index+1)+' / '+images.length;
       caption.title=caption.textContent;
     }
-    describe(image);
-    pic.alt = t('quickinput.image.processing');
-    zoom.textContent = '';
+    if (!change) describe(image);
+    let pendingURL;
     try {
       const blob = await read(call,conv,image.id,'preview',()=>version===generation,
-        {...view,channel:channel.value},meta=>{if(version===generation)describe(meta);});
+        {...view,channel:channel.value},meta=>{if(version===generation && !current)describe(meta);});
       if (!blob || version!==generation) return;
+
+      // Keep the displayed frame and its transform until the new pixels are ready.
+      const next = new Image();
+      pendingURL = URL.createObjectURL(blob);
+      next.src = pendingURL;
+      await next.decode();
+      if (version!==generation) return;
+      const sameSize = current && pic.naturalWidth===next.naturalWidth && pic.naturalHeight===next.naturalHeight;
+      const previousURL = url;
       current=blob;
+      url=pendingURL;
+      pendingURL=null;
+      pic.src=url;
+      pic.alt=image.name;
+      if (!sameSize) fit(false,next);
+      if (previousURL) URL.revokeObjectURL(previousURL);
       attachView.disabled=false;
       copy.disabled=false;
-      feedback.textContent=t('quickinput.image.pixel');
       save.disabled=false;
-      url = URL.createObjectURL(blob);
-      pic.onload = ()=>{if(version===generation) fit();};
-      pic.src = url;
-      pic.alt = image.name;
-    } catch(error) {if (version===generation) {pic.alt=t('err.chatimage.missing');report(error);}}
+      // A channel switch does not invalidate an existing source pixel reading.
+      if (!previousURL || feedback.textContent===t('quickinput.image.processing')) {
+        feedback.textContent=t('quickinput.image.pixel');
+      }
+    } catch(error) {
+      if (version===generation) {
+        reset();
+        pic.alt=t('err.chatimage.missing');
+        report(error);
+      }
+    } finally {
+      if (pendingURL) URL.revokeObjectURL(pendingURL);
+      if (version===generation) loading(false);
+    }
   }
   channel.onchange=()=>display(index,true);
   async function exportImage(button) {
@@ -150,13 +189,13 @@ export function imageViewer(call,read,report,signal,attach) {
     } finally {if(version===generation)button.disabled=false;}
   }
   attachView.onclick=()=>{
-    if (!current) return;
+    if (!current || surface.ariaBusy==='true') return;
     const name=images[index].name.replace(/\.[^.]+$/,'').slice(0,28)+'-'+channel.value+'.png';
     const file=new File([current],name,{type:'image/png'});
     close();
     void attach(file);
   };
-  copy.onclick=()=>exportImage(copy);
+  copy.onclick=()=>{if (surface.ariaBusy!=='true') return exportImage(copy);};
   save.onclick=()=>exportImage(save);
   const move = n=>{if (images.length>1) void display(index+n);};
   dialog.addEventListener('keydown',event=>{
@@ -167,8 +206,10 @@ export function imageViewer(call,read,report,signal,attach) {
   },{signal});
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();},{signal});
   document.getElementById('image-close').onclick=close;
-  document.getElementById('image-prev').onclick=()=>move(-1);
-  document.getElementById('image-next').onclick=()=>move(1);
+  const prevButton = document.getElementById('image-prev');
+  const nextButton = document.getElementById('image-next');
+  prevButton.onclick=()=>move(-1);
+  nextButton.onclick=()=>move(1);
   document.getElementById('image-fit').onclick=()=>fit();
   zoom.onclick=()=>fit(true);
   surface.onclick=event=>{if(event.target===surface)close();};
@@ -180,7 +221,7 @@ export function imageViewer(call,read,report,signal,attach) {
   };
   let origin;
   pic.onpointerup=async event=>{
-    if(!current || !origin || Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>3)return;
+    if(!current || surface.ariaBusy==='true' || !origin || Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>3)return;
     const rect=pic.getBoundingClientRect();
     const x=Math.floor((event.clientX-rect.left)*pic.naturalWidth/rect.width);
     const y=Math.floor((event.clientY-rect.top)*pic.naturalHeight/rect.height);
@@ -206,6 +247,7 @@ export function imageViewer(call,read,report,signal,attach) {
   return {
     open(conversation,gallery,image){
       conv=conversation;images=gallery.slice();
+      prevButton.hidden = nextButton.hidden = images.length < 2;
       dialog.showModal();
       void display(images.indexOf(image));
     },close,

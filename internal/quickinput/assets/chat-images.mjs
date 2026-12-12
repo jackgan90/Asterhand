@@ -68,8 +68,10 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
   const input = document.getElementById('input');
   const call = transferClient(client);
   const generate = document.getElementById('image-generate');
+  const count = document.getElementById('image-draft-count');
+  const select = document.getElementById('image-quality');
+  const tiles = new Map();
   const viewer = imageViewer(call,imageBlob,report,signal,file=>add([file]));
-  let generating=false;
   let quality = 'auto';
   let items = [], busy = false, revision = 0, initial = true;
   const thumb = async el => {
@@ -79,9 +81,14 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
       const blob = await imageBlob(call,el.dataset.conv,el.dataset.image,'thumbnail',()=>el.isConnected);
       if (!blob || !el.isConnected) return;
       const url = URL.createObjectURL(blob);
-      el.onload = el.onerror = () => URL.revokeObjectURL(url);
-      el.src = url;
-    } catch { el.alt = t('err.chatimage.missing'); }
+      try {
+        el.src = url;
+        await el.decode();
+      } finally { URL.revokeObjectURL(url); }
+    } catch {
+      el.removeAttribute('src');
+      el.alt = t('err.chatimage.missing');
+    }
   };
   const observer = new IntersectionObserver(entries=>{
     for (const entry of entries) if (entry.isIntersecting) {
@@ -94,51 +101,81 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     button.type = 'button';
     button.className = 'image-tile';
     const img = document.createElement('img');
-    img.alt = image.name;
+    // The filename belongs to the button, never to the empty image placeholder.
+    button.setAttribute('aria-label',image.name);
+    img.alt = '';
     const conv = draft ? '' : conversation();
     img.dataset.conv = conv;
     img.dataset.image = image.id;
     button.title = image.name + ' · ' + image.width + ' × ' + image.height;
     button.append(img);
-    button.onclick = ()=>viewer.open(conv,gallery,image);
-    observer.observe(img);
+    button.onclick = ()=>viewer.open(conv,draft ? items : gallery,image);
+    if (!draft) observer.observe(img);
     return button;
   }
+
+  // Keep the same slot from the first upload chunk through thumbnail decode.
+  function reserveTile(before,generating=false) {
+    const tile = document.createElement('div');
+    tile.className = 'draft-tile';
+    tile.setAttribute('aria-busy','true');
+    tile.setAttribute('role','progressbar');
+    tile.setAttribute('aria-label',generating ? t('quickinput.image.generating') : t('quickinput.image.processing'));
+    bar.insertBefore(tile,before);
+    return tile;
+  }
+
+  function appendTile(image,tile) {
+    const label = document.createElement('span');
+    const remove = document.createElement('button');
+    remove.type='button';
+    remove.textContent='×';
+    remove.onclick=()=>{
+      const index = items.indexOf(image);
+      if (index<0 || busy) return;
+      items.splice(index,1);
+      sync();
+    };
+    const preview = imageView(image,items,true);
+    tile.append(preview,label,remove);
+    const entry = {tile,label,remove};
+    // Let sync() queue the draft update before starting thumbnail reads.
+    queueMicrotask(async ()=>{
+      await thumb(preview.querySelector('img'));
+      tile.removeAttribute('aria-busy');
+      tile.removeAttribute('role');
+      tile.removeAttribute('aria-label');
+    });
+    tiles.set(image,entry);
+    return entry;
+  }
+
   function paint() {
-    for (const old of bar.querySelectorAll('img')) observer.unobserve(old);
-    bar.replaceChildren();
+    // Draft edits only append or remove items. Keep surviving images mounted
+    // so neither a pending upload nor a quality change reloads a thumbnail.
+    for (const [image,entry] of tiles) {
+      if (items.includes(image)) continue;
+      entry.tile.remove();
+      tiles.delete(image);
+    }
+    for (const [index,image] of items.entries()) {
+      // A restored draft can arrive while a new paste is connecting.
+      const {label,remove} = tiles.get(image) ?? appendTile(image,reserveTile(bar.children[index]));
+      const number = String(index+1);
+      if (label.textContent!==number) label.textContent=number;
+      const title = t('quickinput.image.remove');
+      if (remove.title!==title) remove.title=title;
+      remove.disabled=busy;
+    }
     generate.disabled=busy || items.length>=4;
     bar.hidden = !items.length && !busy;
-    for (const [index,image] of items.entries()) {
-      const tile = document.createElement('div');
-      tile.className = 'draft-tile';
-      const label = document.createElement('span');
-      label.textContent = String(index+1);
-      const remove = document.createElement('button');
-      remove.type='button';
-      remove.textContent='×';
-      remove.title=t('quickinput.image.remove');
-      remove.disabled=busy;
-      remove.onclick=()=>{items.splice(index,1); sync();};
-      tile.append(imageView(image,items,true),label,remove);
-      bar.append(tile);
-    }
-    if (items.length || busy) {
-      const status = document.createElement('span');
-      status.textContent = generating ? t('quickinput.image.generating') : busy ? t('quickinput.image.processing') : items.length + ' / 4';
-      bar.append(status);
-      if (items.length) {
-        const select=document.createElement('select');
-        select.setAttribute('aria-label', t('quickinput.image.quality'));
-        const labels={auto:t('quickinput.image.auto'),low:t('quickinput.image.low'),high:t('quickinput.image.high')};
-        for (const [value,label] of Object.entries(labels)) select.add(new Option(label,value));
-        select.value=quality;
-        select.onchange=()=>{ quality=select.value; sync(); };
-        bar.append(select);
-      }
-    }
+    count.hidden=select.hidden=!items.length;
+    const total=items.length+' / 4';
+    if (count.textContent!==total) count.textContent=total;
+    if (select.value!==quality) select.value=quality;
     changed();
   }
+  select.addEventListener('change',()=>{ quality=select.value; sync(); },{signal});
   function sync() {
     revision++;
     paint();
@@ -149,7 +186,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     if (!files.length && !prompt) return;
     if (busy || items.length+files.length+(prompt?1:0)>4 ||
         [...files,...items].reduce((n,f)=>n+f.size,0)>2*maxSize) return report(imageError('err.chatimage.limit'));
-    generating=Boolean(prompt);
+    const slots=Array.from({length:files.length+(prompt?1:0)},()=>reserveTile(count,Boolean(prompt)));
     busy=true;
     show();
     paint();
@@ -164,9 +201,18 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
       for (const file of files) batch.push(await uploadImage(call,file));
       if ([...items,...batch].reduce((n,f)=>n+f.size,0)>2*maxSize || items.length+batch.length>4) throw imageError('err.chatimage.limit');
       items.push(...batch);
-      sync();
-    } catch(error) { report(error); }
-    finally {generating=false;busy=false;paint();input.focus();}
+      batch.forEach((image,index)=>appendTile(image,slots[index]));
+    } catch(error) {
+      for (const slot of slots) slot.remove();
+      busy=false;
+      paint();
+      input.focus();
+      report(error);
+      return;
+    }
+    busy=false;
+    sync();
+    input.focus();
   }
   generate.addEventListener('click',()=>{
     const prompt=input.value.trim();

@@ -14,7 +14,14 @@
     <p data-i18n="quickinput.draft_dialog_prompt">当前有未发送草稿。保留当前会话，还是丢弃草稿并切换？</p>
     <button id="chat-draft-cancel" type="button" data-i18n="quickinput.draft_keep">保留当前</button><button id="chat-draft-discard" type="button" data-i18n="quickinput.draft_discard">丢弃草稿并切换</button>
   </section>
-  <div id="image-draft" hidden></div>
+  <div id="image-draft" hidden>
+    <span id="image-draft-count"></span>
+    <select id="image-quality" data-i18n-aria-label="quickinput.image.quality">
+      <option value="auto" data-i18n="quickinput.image.auto"></option>
+      <option value="low" data-i18n="quickinput.image.low"></option>
+      <option value="high" data-i18n="quickinput.image.high"></option>
+    </select>
+  </div>
   <input id="image-picker" type="file" multiple hidden accept=".png,.jpg,.jpeg,.bmp,.gif,.webp,.tga,.dds,.hdr,.rgbe,.exr">
   <textarea id="input" aria-label="快捷输入" data-i18n-aria-label="quickinput.input_aria" spellcheck="false" autocomplete="off" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false"></textarea>
   <section id="command-panel" hidden aria-label="本地快捷命令" data-i18n-aria-label="quickinput.commands_aria">
@@ -28,13 +35,16 @@
 <dialog id="image-viewer">
   <div class="image-tools"><strong id="image-caption"></strong><button type="button" id="image-close" data-i18n-aria-label="quickinput.image.close">×</button></div>
   <div id="image-views" class="image-tools"></div>
-  <div id="image-stage"><img id="image-full" draggable="false" alt=""></div>
+  <div id="image-stage">
+    <img id="image-full" draggable="false" alt="">
+    <button id="image-prev" class="image-nav" type="button" hidden data-i18n-aria-label="quickinput.image.prev" data-i18n-title="quickinput.image.prev"></button>
+    <button id="image-next" class="image-nav" type="button" hidden data-i18n-aria-label="quickinput.image.next" data-i18n-title="quickinput.image.next"></button>
+    <span id="image-loading" role="progressbar" data-i18n-aria-label="quickinput.image.processing"></span>
+  </div>
   <div class="image-tools">
     <select id="image-channel" data-i18n-aria-label="quickinput.image.channel"></select>
-    <button id="image-prev" type="button" data-i18n-aria-label="quickinput.image.prev"></button>
     <button id="image-zoom" type="button" data-i18n-title="quickinput.image.native"></button>
     <button id="image-fit" type="button" data-i18n="quickinput.image.fit"></button>
-    <button id="image-next" type="button" data-i18n-aria-label="quickinput.image.next"></button>
     <button id="image-attach-view" type="button" data-i18n="quickinput.image.attach_view"></button>
     <button id="image-copy" type="button" data-i18n="quickinput.image.copy"></button>
     <button id="image-save" type="button" data-i18n="quickinput.image.save"></button>

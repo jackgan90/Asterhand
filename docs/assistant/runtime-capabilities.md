@@ -205,6 +205,10 @@ Windows 工作区服务对修改调用从读取前像到发布结果持续持有
 
 第一阶段默认允许出站网络，单次脚本最长执行 `600` 秒（默认 `120` 秒）、同步转后台阈值最多 `30` 秒（默认 `10` 秒，单次 HTTP 轮询等待切片上限 `2.5` 秒）、每流（stdout/stderr）保留上限 `256 KiB`（支持 UTF-8 / UTF-16LE / 中文 Windows GB18030 流式解码），单轮次最多同时运行 `8` 个并发脚本会话（进程退出或被杀即立即归还名额，受单轮 `500` 次总工具调用预算约束），`<journal>/sandbox-temp` 共享 `256 MiB / 10,000` 项上限并由 `2s` 看门狗监护，全部与对话 `turn` 生命周期绑定。Windows 清理环境中默认注入 `GIT_SSL_BACKEND=openssl` 以保障 Git HTTPS 正常执行；系统 Schannel/SSPI 工具（原生 `curl.exe` 报 `SEC_E_NO_CREDENTIALS` / `0x8009030E`，或 PowerShell `Invoke-WebRequest` 报 `"The underlying connection was closed"`）由服务端识别并返回 `tls_hint: "windows_schannel_restricted"`，引导改用 Python/Node HTTPS。
 
+[前台等待](../../internal/workspace/exec_foreground.go)结束时，已退出的脚本直接返回结果。仍在运行的脚本转入[后台会话](../../internal/workspace/exec_background.go)时，先保存独立的活动记录，再增加后台计数并通知等待退出的协程。此后启动请求结束不影响脚本。[轮询](../../internal/workspace/exec_control.go)默认按会话游标增量读取，显式指定偏移量时可重读输出，保留原游标。
+
+进程退出可以释放本轮的并发名额。后台协程还要完成[工作区对账](../../internal/workspace/exec_quota.go)和终态记录处理，才会减少后台计数并唤醒调度器。[轮次清理](../../internal/workspace/exec_shutdown.go)同时检查审批、进程树和后台收尾状态，避免下一轮过早接管工作区。
+
 脚本结束后由服务端统一执行 `reconcileAfterExec`：推进 `publishGen` 并重算工作区磁盘占用与文件计数（忽略且记录非预期 reparse point 为 `unsafe_links_detected`）；若超出 `256 MiB` 或 `10,000` 项上限则锁存 `overQuota` 状态阻塞后续工具写入增长直至精简，且 `workspace_versions.restore` 在携带脚本前旧文件修订时必触发 `revision_conflict` 而不会静默覆盖脚本成果。
 
 多文件补丁可能部分完成；版本记录覆盖所有预计目标，记录每项实际状态，不承诺整批事务。异常中断不自动回滚；标记待核对，在确认原进程停止和文件状态前锁住修改入口。恢复也是新的显式操作：携带稳定操作身份、版本 ID 和当前文件修订，校验后备份当前版本，再写回前像或恢复“不存在”。外部改动造成摘要冲突即拒绝；恢复重复请求返回原收据，身份异内容冲突。恢复失败也保留逐项结果。

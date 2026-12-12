@@ -164,7 +164,7 @@
 
 ### 1. 分层实施步骤与模块划分（保持单文件 `< 1000` 行、单函数 `<= 100` 行）
 
-遵循代码风格与拆分原则，新增职责独立拆分至新文件，不堆砌进已接近上限的既有文件（`exec_service.go` 当前 `945` 行、`service.go` 当前 `764` 行）：
+审批规则、命令验证与交互等待各自维护，执行阶段沿用[工作区脚本的职责划分](../workspace-script-execution/plan.md#规模与拆分评估)。
 
 1. **沙箱后端提权能力**（`internal/platform/sandbox`）：
    - 扩展 `sandbox.go` / `SpawnSpec` 增加 `Escalated`、`ExternalDirs`、`JobName`、`DirectExe`、`DirectArgs` 及 `OpenSharedReadLocked`（`FILE_SHARE_READ` 只读共享防写锁）；
@@ -173,7 +173,7 @@
    - 新增 `internal/workspace/exec_policy.go`：封装 `ExecutionMode`（`standard` | `turbo`）、`TrustRule` 结构与规范化、`System Hard Deny -> User Deny -> User Ask -> Session/Persistent Allow -> Default Ask / Turbo Auto-Approve` 评估引擎、外部 `workdir` 建票前校验、精确可执行路径绑定、单次线性扫描用途裁剪及面向非技术用户的“按文件夹/具名程序自动收窄”逻辑；
    - 新增 `internal/workspace/exec_verify.go`：承担可验证代码目标识别（区分被执行/脚本目标与纯数据文件参数）、脚本静态安全预检（O(n) `pathguard` 扫描 `elevation_verb_denied` / `sensitive_path_denied`）、最高 `16 MiB` 脚本与 `64 MiB` 可执行文件 SHA-256 快照采集，以及统一 `verifyAndLockPreSpawn`（`FILE_SHARE_READ` 持有锁定直至子进程退出 + 完整 TOCTOU 复核）；
    - 新增 `internal/workspace/exec_approval.go`：管理 `approvalTicket` 状态机、`StartApproval`、单次原子认领 `WaitApproval`（`<= 2500ms` 切片轮询、`5 分钟`超时）、`ApproveToolCall`（仅原子提交决策并在 TOCTOU 校验通过后批量写入持久/会话规则）、`PendingApprovals` 有界查询及 `End` 票据回收；
-   - 最小限度接入 `exec_service.go`、`exec_manager.go`、`journal.go`（先过滤后排序）、`scheduler.go`、`call_io.go`、`transport.go`（新增 `"exec/approval_wait"` 路由及 `waitSlots` 配额）与 `types.go` / `service.go`。
+   - 接入 `exec_service.go`、`exec_manager.go`、`exec_result.go`、`journal.go`（先过滤后排序）、`scheduler.go`、`call_io.go`、`transport.go`（新增 `"exec/approval_wait"` 路由及 `waitSlots` 配额）与 `types.go` / `service.go`。
 3. **配置、会话闭合协议与 OpenClaw 插件集成**：
    - 更新 `internal/config/config.go`、`internal/config/selection.go` 与新增 `internal/config/local_tools.go` 持久化 `LocalToolPolicy.ExecutionMode`、`TrustRules` 与独立 `TrustRevision`（零 Gateway 重启热刷新）；
    - 更新 `internal/conversation/wire/protocol.go`、`activities.go`、`service.go`、`workspace.go` 及 `internal/executor/conversation_history.go`：新增 `wire` 闭合动作 `"approve_tool"`、`ToolActivity` 脱敏 `Approval` 字段（仅含可读类型/目标/大白话用途/命令预览/按钮适用性与状态）、活动状态 `"awaiting_approval"`/`"denied"` 及响应中的当前 `execution_mode`；
@@ -202,7 +202,7 @@
 
 依据[代码风格与规模约束](../../code-style.md)，检查本特性新增与修改文件的物理行数及函数规模：
 
-- **手写产品与测试文件均低于 1000 行**：核心新增及改动源码控制在 `exec_service.go`（`945` 行）、`exec_policy.go`（`937` 行）、`exec_verify.go`（`925` 行）、`exec_escalation_reaudit_windows_test.go`（`901` 行）、`pathguard.go`（`840` 行）、`exec_manager.go`（`810` 行）与 `web/style.css`（`810` 行）以内，均未触发千行拆分门槛。
+- **执行与审批的职责分隔**。策略和验证集中在 `exec_policy.go`、`exec_verify.go` 与 `pathguard.go`。审批通过后复用工作区脚本的前后台执行流程，由 `exec_result.go` 读取会话中的审批信息，随查询结果返回。
 - **生成代码与扁平词表例外**：
   - `web/i18n-catalog.mjs`（`1783` 行）与 `internal/quickinput/assets/i18n-catalog.mjs`（`1413` 行）是由 `scripts/sync-i18n.mjs` 确定性生成的只读模块，属生成代码分类排除项；
   - `internal/i18n/locales/zh-CN.json` 与 `internal/i18n/locales/en-US.json`（各 `1019` 行）为[国际化开发指南](../../i18n-guide.md)规定的单一权威扁平键值词表，受 `manifest.json -> <id>.json`、`//go:embed` 单文件加载及 `G1` 键对称守卫约束，拆分单个语种 JSON 会增加加载映射复杂度而无职责收益，暂保留单文件并与团队既有国际化规划一并维护。

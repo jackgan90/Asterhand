@@ -42,7 +42,7 @@
      3. 服务端启动前规范化路径守卫（覆盖 `workdir`、Windows `GetFinalPathNameByHandle` / 跨平台 `EvalSymlinks` 真实路径与悬空链接 `Readlink` 解析、长路径与祖先归一化、引号/空格/括号感知命令词元扫描与 `env` 值检查）：引用落入工作区与 `sandbox-temp` 之外的 Asterhand `Home`，或用户敏感凭据路径（`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.npmrc`、`~/.pypirc`、`~/.netrc`、`~/.git-credentials`、`~/.vault-token`、`~/.config/gh`、`~/.config/gcloud`、`%APPDATA%\GitHub CLI`、`~/Library/Keychains`、`~/.local/share/keyrings`）直接返回 `sensitive_path_denied`，并经工作区服务与 HTTP 控制桥原样透传错误码而不折叠为 `io_error`。
      4. **平台分层事实声明**：Windows 零 UAC（保留当前用户以便 `.pyenv`/`go`/`uv`/`npm` 免提权运行）提供**内核级工作区外禁写**与**启动前路径防误触卫兵**，不对同用户恶意脚本或同用户 DPAPI 宣称内核禁读；后续 macOS（Seatbelt `deny file-read*`）与 Linux（`bwrap --tmpfs` 遮蔽）将在第二阶段及多平台实机验证（含 Ubuntu 24.04+ AppArmor unprivileged userns 与 macOS SIP 测试）后提供内核级敏感目录禁读。
 4. **独立 `execManager`、后台持久状态与 `exec_active` 写屏障、`sandbox-temp` 配额与事后对账**：
-   - 以一等模块 `internal/workspace/exec_manager.go` 替代伪造调度条目 `exec-lease-*`：
+   - [会话管理器](../../../../internal/workspace/exec_manager.go)维护进程登记、并发名额和取消状态。后台活动、轮次收尾与配额检查按下列规则协作。
      - **持久后台会话操作记录（崩溃可核对且异步终态可追踪）**：启动脚本前预留额外 `MaxOperationBytes` 活动额度；若在 `yieldMs` 内结束则退还该预留并由原工具 `callID` 记账；`m.backend.Start` 与单次 `"exec/start"` HTTP 请求 `r.Context()` 解耦（使用 `context.Background()`，而前台等待切片仍遵循调用方 `ctx` 取消），确保 `yieldMs=0` 立即转入后台与 `yieldMs>0` 超时转入后台的会话能在同轮后续 HTTP 请求间持续运行；一旦超出 `yieldMs` 转入后台，先以 `Operation` 原型持久落盘 `<journal>/<sessionID>.json`（`Tool: "exec_command"`, `State: "started"`, `Phase: "running"`, 固定引用）再向插件返回 `{status: "running", sessionId}`。异步退出/超时/被杀时，由后台收尾器更新并持久化 `<journal>/<sessionID>.json`（`completed` / `cancelled` / `failed` + 详细原因如 `exit_code=<n>` / `timeout` / `workspace_limit` / `sandbox_temp_limit` / `unsafe_links_detected`；若对账或落盘失败则记 `unknown` 并设 `s.blocked = true`），保证即使模型未再轮询，活动记录与崩溃重启 `Open()`（自动把任何 `"started"` 转 `"unknown"` 并置 `s.blocked = true`）都能完整接管并交由 `workspace_operations.resolve` 核对。
      - **前台排他与后台 `exec_active` 写屏障**：前台 `exec_command` 在同步等待窗内（`<= min(timeoutMs, yieldMs)`）申请 `DomainFS("", Subtree, X)` + `DomainMemorySources("sources", Exact, X)`（`Modifying: true`），保证短命令与同批读写严格串行；转入后台完成 `End()` 释放 `DomainFS` 锁后，同轮 `read_file`/`list_dir`/`search_files`/`memory_search`/`memory_get`/`progress_card`/`process_control` 以及最多 `MaxExecSessionsPerTurn = 8` 个**并发在途** `exec_command` 均可并发放行而不自阻塞（普通读写控制工具不占用该名额，脚本退出或被 `process_control(kill)` 终止后立即归还名额，可继续顺序执行直至 500 次单轮总工具预算）；**同时 `scheduler.canGrantLocked` 实施 `exec_active` 写屏障**——只要 `execManager` 存在活动后台脚本，非脚本的受管文件写入（`e.plan.Modifying && e.tool != "exec_command"`，即 `write_file`/`edit_file`/`apply_file_patch`）排队等待 `waitReason = "exec_active"` 直至后台脚本退出或被杀（退出后 `sched.wake()` 唤醒），避免与运行中脚本抢占 `share=0` 句柄或污染 `reserveForCall` 前像。
      - `process_control` 仅声明 `DomainExec("control", Exact, S)`（`Modifying: false`），`poll` 走 `waitSlots`（`24` 槽）做 `<= 2500ms` 有界等待，`kill` 走 `"exec/kill"`（`controlSlots`，`12` 槽），`status`/`log`/`list` 走 `"exec/control"`（`ioSlots`，`12` 槽，`totalSlots = 48`）。
@@ -89,7 +89,7 @@
    - 新增 `internal/platform/sandbox/{sandbox.go,env.go,pathguard.go,output.go,acl_windows.go,sandbox_windows.go,sandbox_other.go,sandbox_windows_test.go}`。
 2. **工作区服务、NTFS 继承修复、`execManager` 与四级停止**：
    - 更新 `internal/workspace/files_windows.go` 修复 `heldFile.write()` 同卷移动后 `S_sandbox` DACL 继承；
-   - 更新 `internal/workspace/{types.go,descriptor.go,descriptor_registry.go,read.go,journal.go,scheduler.go,service.go,call_io.go,transport.go}` 并新增 `internal/workspace/{exec_manager.go,exec_service.go,exec_windows_test.go}`。
+   - 工具描述和调度器控制资源准入，[脚本入口](../../../../internal/workspace/exec_service.go)负责启动，[会话控制](../../../../internal/workspace/exec_control.go)处理轮询、查询和终止，[结果组装](../../../../internal/workspace/exec_result.go)处理输出、审批信息和终态分类。
 3. **OpenClaw 插件、Token 环境变量化、提示词、摘要与 i18n 守卫**：
    - 更新 `internal/executor/{conversation.go,conversation_config.go,conversation_workspace.go}` 与 `internal/executor/workspaceplugin/{openclaw.plugin.json,files.mjs,memory.mjs,tools.mjs}` 并新增 `internal/executor/workspaceplugin/exec.mjs`；
    - 更新 `internal/executor/chatbridge/tool-display.mjs`、`internal/prompt/default-chat.txt`、`internal/i18n/guard-rules.json` 及 `internal/i18n/locales/{zh-CN,en-US}.json`，执行 `sync-i18n.mjs` 与 `check-i18n.ps1`。
@@ -109,9 +109,15 @@
 
 ## 规模与拆分评估
 
-- 现有受影响生产文件 `internal/workspace/service.go`（基线 643 行 / 第一阶段后 761 物理行）、`internal/workspace/call_io.go`（基线 528 行 / 第一阶段后 580 物理行）、`internal/workspace/files_windows.go`（基线 427 行 / 第一阶段后 508 物理行）及新增独立模块 `exec_manager.go`（448 物理行）、`exec_service.go`（843 物理行）和 `internal/platform/{textcodec,userprocess,sandbox}`、`workspaceplugin/exec.mjs` 均满足单文件 `< 1000` 物理行、单函数 `<= 100` 行软约束。
+脚本从前台转到后台时，单次工具调用、后台活动与轮次的结束时点不同。按这些边界拆分，仍由同一个 `execManager` 管理会话，共用原有的锁和通知通道。
+
+- [前台等待](../../../../internal/workspace/exec_foreground.go)处理同步退出、取消和等待到期。[后台执行](../../../../internal/workspace/exec_background.go)负责持久登记、接管等待和终态写入。
+- [配额与对账](../../../../internal/workspace/exec_quota.go)负责活动预留、临时目录、运行期容量检查和退出后对账。[轮次停止与释放](../../../../internal/workspace/exec_shutdown.go)协调审批结束、进程退出和后台收尾。
+- Windows 测试按[前台及文件交互](../../../../internal/workspace/exec_windows_test.go)、[后台会话](../../../../internal/workspace/exec_background_windows_test.go)、[配额与停止](../../../../internal/workspace/exec_lifecycle_windows_test.go)组织。
 
 ## 验证与维护
+
+在 Windows 运行 `go test -count=1 -run 'Test(Exec|Detached|KillExec)' ./internal/workspace`。检查前台结果、转后台后请求结束、增量轮询、停止、超限和临时目录清理。进程已经退出但后台活动尚未收尾时，轮次应继续等待。
 
 - **仓库测试入口、复现方法和预期结果**：见[验证方案](validation.md)。
 - **当前平台与边界**：Windows 零 UAC 下仅内核限制工作区外写入，同用户读取与 DPAPI 受“与当前开发工具链同用户免提权运行”前提约束而不做内核禁读；macOS/Linux 在本阶段保持接口存根，尚未完成实机验证。

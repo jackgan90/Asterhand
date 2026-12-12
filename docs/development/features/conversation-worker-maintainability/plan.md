@@ -31,6 +31,12 @@
 2. Claude 会话。适配器保留进程启动与切换、轮次生命周期、退出清理。按行读写、双向控制请求、流式事件和终态转换分别维护。沿用同一会话实例和锁，保持写入前检查、控制回复与中断顺序、旧进程消息过滤、最终结果和原生会话恢复语义。
 3. ACP 会话。DeepSeek 与 Antigravity 共用会话生命周期、请求与回包匹配、轮次取消、流式更新和结果转换。两家分别维护启动参数、配置覆盖和原生交互，只有 Antigravity 暴露同轮插话。保留进程与会话身份检查、接纳条件和回调顺序，按行为组织协议测试。
 
+### 模型目录查询与探测
+
+沿用[执行器需求 EXEC-HARNESS-13](../../../executors/requirements.md)、[自动化需求 AUTO-HARNESS-08](../../../automation/requirements.md)和[模型列表查询计划](../harness-model-catalog/plan.md)。在同一 Worker 服务内分开查询入口、缓存、并发请求合并、探测执行和进程回收。保留现有适配器协议、工具参数、错误优先级、返回预算和授权检查。模型选择器、聊天工具、CLI 和 MCP 继续使用同一查询入口，不增加公共操作。
+
+重点验证普通查询与强制刷新的复用方向、多个等待者分别取消、授权变化和停机期间的进程清理。保持可执行文件解析与进程停止在服务锁外，保留锁内的策略复核和结果提交顺序。具体职责见[模型目录设计](../../../executors/design.md#模型目录查询与探测)。
+
 ## 规模与拆分评估
 
 标题实现和测试原为 1078、1289 行。文本算法可独立验证，历史翻页与模型调用拥有不同的触发方式。查询、存储和类型原为 998、997、806 行，服务测试为 937 行。按读写对象、生命周期与协议归属拆分，保持原有接收者、事务、同步顺序和测试断言。跨步骤的并发测试保留完整时序，共享的测试运行时由各用例分别实例化。
@@ -60,6 +66,14 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 - [Codex 适配器](../../../../internal/workers/codex_adapter.go)的 `handleNotification` 为 111 行，[Codex 交互](../../../../internal/workers/codex_interactions.go)的 `parseCodexInteractionRequest` 为 132 行。两个函数分别按原生通知、请求的方法名分派，保留每个分支的字段回退和处理顺序。
 - [服务交互测试](../../../../internal/workers/interactions_test.go)从 947 行降至 900 行。策略矩阵沿用同一工作区夹具，计时、两阶段认领和插话测试保留连续的操作顺序。[交互并发测试](../../../../internal/workers/interaction_safety_test.go)和[协议测试](../../../../internal/workers/adapter_interactions_test.go)分别保留跨回调和会话撤销的完整场景。这些超过 100 行的测试依赖同一服务或授权状态，按原场景保留断言。
 
+模型目录入口原为 915 行，既有回归测试文件为 882 行。缓存失效、查询等待与进程停止有不同的触发条件。按上述职责拆分后，模型目录的产品函数均不超过 100 行。查询复用与等待者计数仍在同一次加锁期间完成，探测进程恢复与缓存提交分别在原有授权检查范围内执行。
+
+以下超过 100 行的模型目录测试保留完整的执行顺序。
+
+- [协议测试](../../../../internal/workers/model_catalog_test.go)在同一进程上验证分页、输出顺序或异常响应。[结果预算测试](../../../../internal/workers/model_catalog_budget_test.go)对照多种边界输入，核对默认项、完整 ID 与序列化字节数。
+- [并发查询测试](../../../../internal/workers/model_catalog_flight_test.go)让普通查询和刷新同时等待并分别取消。[生命周期测试](../../../../internal/workers/model_catalog_lifecycle_test.go)复用同一套受管进程和策略变更夹具，比较撤权前后、超时与停机时的结果。
+- [Windows 进程测试](../../../../internal/workers/model_catalog_process_test.go)通过测试程序自身启动子进程，依次验证启动准入、管道阻塞、停止确认与服务关闭时的错误传递。
+
 ## 验证与验收
 
 [HTTP 路由测试](../../../../internal/app/workers_api_test.go)检查方法限制、未知路径和服务不可用时的响应，并用同一轮任务验证 Web 与自动化接口之间的中文提示词续读和归档状态。[MCP 文本测试](../../../../internal/automation/mcp_text_test.go)检查正文可见时保留原提示，正文超出限制时从当前页重试，结构化响应继续保留原游标。
@@ -74,6 +88,8 @@ Claude 专项可在同一工具链执行 `go test -race -count=1 -run '^Test(Cla
 
 ACP 专项可执行 `go test -race -shuffle=1212 -count=1 -run '^Test(Agy.*|ACP.*|.*DeepSeek.*|Antigravity(ModelProbeFailure|ProbeModelsOffline)|ParseAntigravityModelList)$' -skip Live ./internal/workers`。用[会话测试](../../../../internal/workers/acp_session_test.go)检查旧进程、乱序和重复回包，以及未知停止原因的不同错误码和部分输出。用[更新测试](../../../../internal/workers/acp_updates_test.go)核对两家对缺失会话 ID 的处理、接纳事件去重和锁外回调。[DeepSeek](../../../../internal/workers/deepseek_config_test.go)和 [Antigravity](../../../../internal/workers/agy_config_test.go)分别验证临时覆盖与默认值恢复。真实 CLI 验收条件见[多 Harness 验证指南](../multi-harness-broker/validation.md)与 [Antigravity 验证指南](../antigravity-worker/preflight.md)。
 
+模型目录专项在支持竞态检测的 Windows 环境执行 `go test -race -count=1 -run 'Test(.*ModelCatalog|.*ProbeModels|WindowsManagedProbe|CodexUnknownCursorLimit|CodexAndClaudeStrictSchema|ClaudeProbeWhitelist|ParseAntigravityModelList|AntigravityModelProbeFailure)' -skip Live ./internal/workers`。[缓存测试](../../../../internal/workers/model_catalog_cache_test.go)使用固定时间核对返回副本、有效期、按最近使用时间淘汰和授权版本变化。并发查询测试核对普通查询加入刷新后，先取消刷新调用方仍保留探测，最后一个调用方取消时结束探测且不缓存。结合[自动化入口测试](../../../../internal/app/automation_harnesses_models_test.go)核对 CLI 与 MCP 结果。
+
 在 Windows 开发环境执行 `go test ./...`、`go vet ./...`、`pwsh -NoProfile -File ./scripts/check-i18n.ps1` 与[前端全量回归](../../../../tests/README.md)。按[本地安装指南](../../../../scripts/README.md#本地一键安装)运行 `./scripts/install-local.ps1` 后验证以下可见行为。
 
 1. 新建空会话后历史列表不增加空记录。首次发送后可见占位标题，后台总结成功后更新，失败时保留已有标题。重新打开历史对话，标题与正文仍对应原会话。
@@ -84,3 +100,4 @@ ACP 专项可执行 `go test -race -shuffle=1212 -count=1 -run '^Test(Agy.*|ACP.
 6. 在已配置的编程协作者上发起任务、回答提问并检查审批结果。取消运行中的任务后，确认状态更新且后续轮次仍可正常使用。在支持实时模型目录的适配器上刷新可用模型。
 7. 使用 Claude Code 连续对话，在运行中插话或中断，再继续同一会话。在具备多个可用模型或推理强度的环境中切换配置，检查原会话可以恢复、流式进度正常且最终回答属于当前轮次。
 8. 分别使用 DeepSeek 和 Antigravity 连续对话，单轮切换模型或推理强度后省略配置，检查默认值恢复。运行中取消后继续发送，检查部分输出和新回答归属。使用 Antigravity 追加同轮提示，检查插话后只有一个最终结果。
+9. 在已配置的协作者上打开模型列表，重复查询并主动刷新。检查默认模型和可选推理强度，核对聊天工具及 `harnesses_models` 返回的同一视图。未提供模型目录的 Harness 仍允许省略模型使用原生默认值。

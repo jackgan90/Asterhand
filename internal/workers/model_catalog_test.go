@@ -4,11 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -371,50 +371,19 @@ func TestClaudeProbeWhitelistStripsAccountPIIAndMapsErrors(t *testing.T) {
 	}
 }
 
-func TestFitModelCatalogBudgetNeverTruncatesIDsAndClearsOversizedDefault(t *testing.T) {
-	hugeID := "huge-default-" + strings.Repeat("x", maxModelCatalogJSONBytes+1024)
-	cat := HarnessModelCatalog{
-		HarnessID:              harnesses.HarnessCodex,
-		Status:                 "ready",
-		DefaultModel:           hugeID,
-		DefaultModelSource:     "catalog_default",
-		DefaultReasoningEffort: "high",
-		Models: []HarnessModelInfo{
-			{ID: hugeID, IsDefault: true, Description: "oversized default"},
-			{ID: "gpt-safe-1", Description: strings.Repeat("d", 100)},
-			{ID: "gpt-safe-2", Hidden: true},
-		},
-		NextStep: "Use listed id.",
-	}
-	trimmed := fitModelCatalogBudget(cat)
-	b, _ := json.Marshal(trimmed)
-	if len(b) > maxModelCatalogJSONBytes {
-		t.Fatalf("trimmed catalog still exceeds 44 KiB: %d", len(b))
-	}
-	if !trimmed.Truncated {
-		t.Fatal("expected Truncated=true")
-	}
-	if trimmed.DefaultModel != "" || trimmed.DefaultModelSource != "" || trimmed.DefaultReasoningEffort != "" {
-		t.Fatalf("expected top-level default metadata cleared when oversized default entry is dropped: %+v", trimmed)
-	}
-	for _, m := range trimmed.Models {
-		if m.ID != "gpt-safe-1" && m.ID != "gpt-safe-2" {
-			t.Fatalf("unexpected or truncated id kept: %q", m.ID)
-		}
-	}
-}
+func TestCodexAndClaudeStrictSchemaAndStderrOrdering(t *testing.T) {
+	var acctPayload atomic.Value
+	acctPayload.Store(`{"requiresOpenaiAuth":false}`)
+	var initPayload atomic.Value
+	initPayload.Store(`{"userAgent":"probe/0.171.0"}`)
+	var listPayload atomic.Value
+	listPayload.Store(`{"data":[{"model":"gpt-6.2-sol","isDefault":true}],"nextCursor":null}`)
 
-func TestModelCatalogSingleflightAndCrossViewFIFO(t *testing.T) {
-	var launches atomic.Int32
-	gate := make(chan struct{})
 	codexAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
-		launches.Add(1)
 		proc := newFakeProbeProc(nil)
-		if admit != nil {
-			if err := admit(proc, func() error { return nil }); err != nil {
-				_ = proc.Kill()
-				return nil, err
-			}
+		if err := admit(proc, func() error { return nil }); err != nil {
+			_ = proc.Kill()
+			return nil, err
 		}
 		go func() {
 			defer proc.Kill()
@@ -429,295 +398,124 @@ func TestModelCatalogSingleflightAndCrossViewFIFO(t *testing.T) {
 				}
 				switch req.Method {
 				case "initialize":
-					<-gate
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"userAgent\":\"probe/0.171.0\"}}\n", *req.ID)
+					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":%s}\n", *req.ID, initPayload.Load().(string))
 				case "account/read":
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"requiresOpenaiAuth\":false}}\n", *req.ID)
+					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":%s}\n", *req.ID, acctPayload.Load().(string))
 				case "model/list":
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"data\":[{\"model\":\"gpt-6.2-sol\",\"isDefault\":true}],\"nextCursor\":null}}\n", *req.ID)
+					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":%s}\n", *req.ID, listPayload.Load().(string))
 				}
 			}
 		}()
 		return proc, nil
 	}
 
-	svc, _, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, nil)
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	errCh1 := make(chan error, 1)
-	errCh2 := make(chan error, 1)
-	errChHidden := make(chan error, 1)
-
-	go func() {
-		_, err := svc.ListHarnessModels(ctx1, HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-		errCh1 <- err
-	}()
-	go func() {
-		_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-		errCh2 <- err
-	}()
-	// Cross-view request (include_hidden=true) must queue on per-harness FIFO slot rather than failing capacity!
-	go func() {
-		_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, IncludeHidden: true})
-		errChHidden <- err
-	}()
-
-	time.Sleep(40 * time.Millisecond)
-	cancel1() // Cancelling caller 1 must not abort shared probe for caller 2 or queued hidden view!
-	if err := <-errCh1; err == nil {
-		t.Fatal("expected cancelled caller 1 to fail")
-	}
-	close(gate)
-	if err := <-errCh2; err != nil {
-		t.Fatalf("caller 2 failed after caller 1 cancel: %v", err)
-	}
-	if err := <-errChHidden; err != nil {
-		t.Fatalf("cross-view include_hidden failed instead of FIFO queuing: %v", err)
-	}
-	if got := launches.Load(); got != 2 {
-		t.Fatalf("expected 1 singleflight probe for visible + 1 queued probe for hidden = 2 launches, got %d", got)
-	}
-}
-
-func TestModelCatalogUnconfirmedStopNotCached(t *testing.T) {
-	codexAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
+	var claudeMode atomic.Value
+	claudeMode.Store("missing_req_id")
+	claudeAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
 		proc := newFakeProbeProc(nil)
-		proc.killErr = ErrProcessStopUnconfirmed
-		if admit != nil {
-			if err := admit(proc, func() error { return nil }); err != nil {
-				return nil, err
-			}
+		if err := admit(proc, func() error { return nil }); err != nil {
+			_ = proc.Kill()
+			return nil, err
 		}
 		go func() {
 			sc := bufio.NewScanner(proc.inR)
-			for sc.Scan() {
-				var req struct {
-					ID     *int64 `json:"id"`
-					Method string `json:"method"`
-				}
-				if json.Unmarshal(sc.Bytes(), &req) != nil || req.ID == nil {
-					continue
-				}
-				switch req.Method {
-				case "initialize":
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"userAgent\":\"probe/0.171.0\"}}\n", *req.ID)
-				case "account/read":
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"requiresOpenaiAuth\":false}}\n", *req.ID)
-				case "model/list":
-					_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"data\":[{\"model\":\"gpt-6.2-sol\",\"isDefault\":true}],\"nextCursor\":null}}\n", *req.ID)
-					return
+			if sc.Scan() {
+				switch claudeMode.Load().(string) {
+				case "missing_req_id":
+					_, _ = io.WriteString(proc.outW, `{"type":"control_response","response":{"subtype":"success","response":{"models":[{"value":"sonnet"}]}}}`+"\n")
+					_ = proc.outW.Close()
+				case "unknown_subtype":
+					_, _ = io.WriteString(proc.outW, `{"type":"control_response","response":{"subtype":"weird","request_id":"ctrl_probe_1","response":{"models":[{"value":"sonnet"}]}}}`+"\n")
+					_ = proc.outW.Close()
+				case "missing_models":
+					_, _ = io.WriteString(proc.outW, `{"type":"control_response","response":{"subtype":"success","request_id":"ctrl_probe_1","response":{"claude_code_version":"2.1.330"}}}`+"\n")
+					_ = proc.outW.Close()
+				case "delayed_stderr_login":
+					_ = proc.outW.Close()
+					time.Sleep(40 * time.Millisecond)
+					_, _ = io.WriteString(proc.errW, "Please run /login\n")
+					_ = proc.errW.Close()
 				}
 			}
+			_ = proc.Kill()
 		}()
 		return proc, nil
 	}
 
-	svc, _, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, nil)
-	_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-	if err == nil {
-		t.Fatal("expected error when Kill returns ErrProcessStopUnconfirmed")
+	svc, _, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, claudeAdmit)
+
+	// Populate valid Codex cache first.
+	cat, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
+	if err != nil || cat.DefaultModel != "gpt-6.2-sol" {
+		t.Fatalf("seed codex cache failed: %v", err)
 	}
-	svc.mu.Lock()
-	cacheLen := len(svc.modelCache)
-	svc.mu.Unlock()
-	if cacheLen != 0 {
-		t.Fatalf("unconfirmed stop must not cache result, cacheLen=%d", cacheLen)
+	// Missing account key in refresh -> must fail with probe_failed AND preserve existing cache!
+	acctPayload.Store(`{"requiresOpenaiAuth":true}`)
+	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+		t.Fatalf("expected probe_failed for missing account field, got %v", err)
+	}
+	cached, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
+	if err != nil || !cached.Cached || cached.DefaultModel != "gpt-6.2-sol" {
+		t.Fatalf("missing account parse error wrongly evicted valid cache: cat=%+v err=%v", cached, err)
+	}
+	// account:false -> probe_failed
+	acctPayload.Store(`{"requiresOpenaiAuth":true,"account":false}`)
+	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+		t.Fatalf("expected probe_failed for non-object account, got %v", err)
+	}
+	// Legacy id-only without confirmed dispatchable model field -> probe_failed.
+	acctPayload.Store(`{"requiresOpenaiAuth":false}`)
+	listPayload.Store(`{"data":[{"id":"native-only"}],"nextCursor":null}`)
+	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+		t.Fatalf("expected probe_failed when only id is present without model, got %v", err)
+	}
+	// Empty model ID -> probe_failed
+	listPayload.Store(`{"data":[{}],"nextCursor":null}`)
+	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+		t.Fatalf("expected probe_failed for empty model ID, got %v", err)
+	}
+	// Null initialize result -> probe_failed
+	initPayload.Store(`null`)
+	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+		t.Fatalf("expected probe_failed for null initialize result, got %v", err)
+	}
+
+	// Claude checks
+	for _, badMode := range []string{"missing_req_id", "unknown_subtype", "missing_models"} {
+		claudeMode.Store(badMode)
+		if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessClaudeCode, Refresh: true}); !isAutomationCode(err, "probe_failed") {
+			t.Fatalf("claude mode %s expected probe_failed, got %v", badMode, err)
+		}
+	}
+	claudeMode.Store("delayed_stderr_login")
+	claudeLogin, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessClaudeCode, Refresh: true})
+	if err != nil || claudeLogin.Status != "login_required" {
+		t.Fatalf("expected login_required even when stderr flushes after stdout EOF, got cat=%+v err=%v", claudeLogin, err)
+	}
+
+	// Early stdin close before Write completes after stderr /login -> login_required.
+	claudePreWriteAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
+		proc := newFakeProbeProc(nil)
+		if err := admit(proc, func() error { return nil }); err != nil {
+			_ = proc.Kill()
+			return nil, err
+		}
+		go func() {
+			_, _ = io.WriteString(proc.errW, "Please run /login\n")
+			_ = proc.errW.Close()
+			_ = proc.inR.Close()
+			_ = proc.outW.Close()
+		}()
+		return proc, nil
+	}
+	svcPreWrite, _, _, _ := setupModelCatalogHarnessEnv(t, nil, claudePreWriteAdmit)
+	preWriteCat, err := svcPreWrite.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessClaudeCode})
+	if err != nil || preWriteCat.Status != "login_required" {
+		t.Fatalf("expected login_required on early stdin close with stderr auth marker, got cat=%+v err=%v", preWriteCat, err)
 	}
 }
 
-func TestModelCatalogUpdatePolicyThreeWindows(t *testing.T) {
-	// Window 1: Revocation while child is suspended in AdmitResume -> child never resumes!
-	t.Run("suspended_revocation_blocks_resume", func(t *testing.T) {
-		enteredAdmit := make(chan struct{})
-		releaseAdmit := make(chan struct{})
-		var resumed atomic.Bool
-		codexAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
-			proc := newFakeProbeProc(nil)
-			close(enteredAdmit)
-			<-releaseAdmit
-			if err := admit(proc, func() error {
-				resumed.Store(true)
-				return nil
-			}); err != nil {
-				_ = proc.Kill()
-				return nil, err
-			}
-			return proc, nil
-		}
-		svc, hs, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, nil)
-		errCh := make(chan error, 1)
-		go func() {
-			_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-			errCh <- err
-		}()
-		<-enteredAdmit
-		fl := false
-		if _, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{HarnessID: harnesses.HarnessCodex, CollabWorkerEnabled: &fl}); err != nil {
-			t.Fatal(err)
-		}
-		close(releaseAdmit)
-		if err := <-errCh; err == nil {
-			t.Fatal("expected error when revoked while suspended")
-		}
-		if resumed.Load() {
-			t.Fatal("process resumed despite revocation in AdmitResume")
-		}
-	})
-
-	// Window 2: Hung stdin write unblocked quickly by BeginStop/Close async Kill!
-	t.Run("blocked_stdin_unblocked_by_shutdown", func(t *testing.T) {
-		if runtime.GOOS != "windows" {
-			t.Skip("managed process kill-on-close check runs on Windows")
-		}
-		writingStarted := make(chan struct{})
-		codexAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
-			proc := newFakeProbeProc(nil)
-			if err := admit(proc, func() error { return nil }); err != nil {
-				_ = proc.Kill()
-				return nil, err
-			}
-			// Never read proc.inR so proc.inW.Write blocks synchronously until Kill closes it!
-			close(writingStarted)
-			return proc, nil
-		}
-		svc, _, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, nil)
-		errCh := make(chan error, 1)
-		go func() {
-			_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-			errCh <- err
-		}()
-		<-writingStarted
-		time.Sleep(20 * time.Millisecond)
-
-		start := time.Now()
-		if !svc.BeginStop(true, nil) {
-			t.Fatal("BeginStop should succeed")
-		}
-		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if err := svc.Close(closeCtx); err != nil {
-			t.Fatalf("Close timed out or failed: %v", err)
-		}
-		if time.Since(start) > 2*time.Second {
-			t.Fatalf("shutdown took too long unblocking stdin write: %v", time.Since(start))
-		}
-		if err := <-errCh; err == nil {
-			t.Fatal("expected aborted probe error on shutdown")
-		}
-	})
-
-	// Window 3: Held OnRevokeWorker callback + rapid disable/re-enable while new-epoch probe IS actively running ->
-	// old-epoch probe discarded, and releasing the held revoke callback must NOT kill the actively running new-epoch probe or evict its cache!
-	t.Run("held_revoke_callback_and_rapid_reenable", func(t *testing.T) {
-		oldProbeStarted := make(chan struct{})
-		oldProbeCanReply := make(chan struct{})
-		newProbeInFlight := make(chan struct{})
-		newProbeCanReply := make(chan struct{})
-		var probeSeq atomic.Int32
-
-		codexAdmit := func(exe string, args []string, workdir string, env []string, admit func(workerProcess, func() error) error) (workerProcess, error) {
-			seq := probeSeq.Add(1)
-			proc := newFakeProbeProc(nil)
-			if err := admit(proc, func() error { return nil }); err != nil {
-				_ = proc.Kill()
-				return nil, err
-			}
-			go func() {
-				defer proc.Kill()
-				sc := bufio.NewScanner(proc.inR)
-				for sc.Scan() {
-					var req struct {
-						ID     *int64 `json:"id"`
-						Method string `json:"method"`
-					}
-					if json.Unmarshal(sc.Bytes(), &req) != nil || req.ID == nil {
-						continue
-					}
-					switch req.Method {
-					case "initialize":
-						if seq == 1 {
-							close(oldProbeStarted)
-							<-oldProbeCanReply
-						} else if seq == 2 {
-							close(newProbeInFlight)
-							<-newProbeCanReply
-						}
-						_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"userAgent\":\"probe/0.171.0\"}}\n", *req.ID)
-					case "account/read":
-						_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"requiresOpenaiAuth\":false}}\n", *req.ID)
-					case "model/list":
-						modelName := fmt.Sprintf("model-seq-%d", seq)
-						_, _ = fmt.Fprintf(proc.outW, "{\"id\":%d,\"result\":{\"data\":[{\"model\":%q,\"isDefault\":true}],\"nextCursor\":null}}\n", *req.ID, modelName)
-					}
-				}
-			}()
-			return proc, nil
-		}
-
-		svc, hs, _, _ := setupModelCatalogHarnessEnv(t, codexAdmit, nil)
-		revokeEntered := make(chan struct{})
-		revokeRelease := make(chan struct{})
-		origRevoke := hs.OnRevokeWorker
-		hs.OnRevokeWorker = func(id string) {
-			close(revokeEntered)
-			<-revokeRelease
-			origRevoke(id)
-		}
-
-		oldErrCh := make(chan error, 1)
-		go func() {
-			_, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-			oldErrCh <- err
-		}()
-		<-oldProbeStarted
-
-		// Disable (blocks inside held OnRevokeWorker callback), then rapidly re-enable from another goroutine.
-		fl := false
-		tr := true
-		disableDone := make(chan error, 1)
-		go func() {
-			_, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{HarnessID: harnesses.HarnessCodex, CollabWorkerEnabled: &fl})
-			disableDone <- err
-		}()
-		<-revokeEntered
-		if _, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{HarnessID: harnesses.HarnessCodex, CollabWorkerEnabled: &tr}); err != nil {
-			t.Fatalf("re-enable failed: %v", err)
-		}
-		// Let old probe finish & attempt publish BEFORE revoke callback releases.
-		close(oldProbeCanReply)
-		if err := <-oldErrCh; err == nil {
-			t.Fatal("expected late old-epoch probe to be rejected instead of publishing")
-		}
-
-		// Launch new-epoch probe AND pause it mid-flight, THEN release the delayed revoke callback!
-		newResCh := make(chan struct {
-			cat HarnessModelCatalog
-			err error
-		}, 1)
-		go func() {
-			c, e := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-			newResCh <- struct {
-				cat HarnessModelCatalog
-				err error
-			}{cat: c, err: e}
-		}()
-		<-newProbeInFlight
-		close(revokeRelease)
-		if dErr := <-disableDone; dErr != nil {
-			t.Fatal(dErr)
-		}
-		close(newProbeCanReply)
-		res := <-newResCh
-		if res.err != nil {
-			t.Fatalf("actively running new-epoch probe was wrongly killed by delayed revoke: %v", res.err)
-		}
-		if res.cat.DefaultModel != "model-seq-2" {
-			t.Fatalf("expected new-epoch model-seq-2, got %q", res.cat.DefaultModel)
-		}
-		// Calling RevokeWorkerHarness directly while enabled at current epoch must also keep new-epoch cache intact.
-		svc.RevokeWorkerHarness(harnesses.HarnessCodex)
-		cachedCat, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessCodex})
-		if err != nil || !cachedCat.Cached || cachedCat.DefaultModel != "model-seq-2" {
-			t.Fatalf("expected re-enabled epoch cache preserved across stale RevokeWorkerHarness, got cat=%+v err=%v", cachedCat, err)
-		}
-	})
+func isAutomationCode(err error, code string) bool {
+	var ae *automation.Error
+	return errors.As(err, &ae) && ae.Code == code
 }

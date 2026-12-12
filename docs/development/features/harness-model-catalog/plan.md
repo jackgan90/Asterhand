@@ -136,7 +136,7 @@
      - 未登录判定：仅在命中明确原生未登录信号（`not logged in`、`please run /login`、`authentication_error`、`unauthorized`）时映射 `status="login_required"`，其余初始化错误返回 `probe_failed`；
      - **哨兵与派发语义**：`value == "default"` 标 `is_default: true`、`is_default_alias: true`、`resolved_model` 为实际模型，`default_model_source="native_alias"`，`next_step` 说明新建 Worker 建议省略 `model`，向已有明确 `model` 的 Worker 派发临时覆盖请传具体模型（或 `resolved_model`）；其余条目 `id = value`（首推稳定别名）、`resolved_model = resolvedModel`、`aliases` 收录非空且不同于 `id` 的 `resolvedModel`（已实测可直接 `--model` 派发）；标 `reasoning_efforts_known: true` 与 `may_be_incomplete: true`。
 
-5. **缓存、并发槽位、撤权代际与停机中断阻塞 I/O（`internal/workers/model_catalog.go`、`service_lifecycle.go`）**：
+5. **缓存、并发名额、撤权与停机**。各阶段职责见[模型目录查询与探测](../../../executors/design.md#模型目录查询与探测)，停机入口见[服务生命周期](../../../../internal/workers/service_lifecycle.go)。
    - **纯受控探测（无生产会话被动学习）**：所有结果严格来自受控隔离探测（`source`: `"live_probe"` | `"cache"`）；
    - **内存缓存（v1 不落盘）**：TTL 5 分钟，LRU 上限 16 键；仅 `status == "ready"`、**进程停止已确认**（未触发 `ErrProcessStopUnconfirmed`）且发布前代际复核通过时才写入缓存；实探确认 `login_required`（且停机确认、代际一致）时驱逐同 Harness 旧 `ready` 缓存；外部同版本切换账号允许最多 5 分钟陈旧窗口，传 `refresh=true` 立即强制实探；
    - **单飞与跨视图并发契约**：
@@ -183,9 +183,9 @@
 - **实施步骤**：
   1. 先同步更新相关领域 `requirements.md` 与 `design.md`（按 [开发流程](../../workflow.md) 先规范后实现）；
   2. 在 `internal/harnesses/` 新增 `Capabilities.SupportsModelCatalog`、`workerEpochs`、`WorkerPolicySnapshot` 与 `WithWorkerPolicySnapshot`（兼保留 `WithWorkerPolicyAdmit`；`UpdatePolicy` 持久化成功后再提交内存状态与 `workerEpochs` 递增）；
-  3. 在 `internal/workers/` 扩展 `process_windows.go`（`spawnManagedProcessWithAdmit` + `AfterSuspended`/`AdmitResume` + 失败及停止确认清理）与 `process_other.go`，新增 `model_catalog.go`、`model_catalog_budget.go`、`codex_model_probe.go`、`claude_model_probe.go`，并接入 `types.go`、`service.go`、`service_lifecycle.go`；
+  3. 在 `internal/workers/` 通过 `process_windows.go` 与 `process_other.go` 接入受管进程启动与停止确认。由[模型目录查询入口](../../../../internal/workers/model_catalog.go)统一调度，各适配器维护自己的原生协议。
   4. 在 `internal/app/automation_harnesses.go`、`internal/automation/mcp.go`、`internal/automation/mcp_text.go`、`contracts/automation-coverage.json` 注册与登记 `harnesses_models`；
-  5. 编写确定性单测、回归及自动化测试（`internal/harnesses/service_test.go`、`internal/workers/model_catalog_test.go`、`internal/workers/model_catalog_regression_test.go`、`internal/workers/model_catalog_live_test.go`、`internal/automation/mcp_text_test.go`、`internal/app/automation_harnesses_models_test.go`）并执行本机真实 CLI 隔离验收。
+  5. 执行[模型目录专项测试](../conversation-worker-maintainability/plan.md#验证与验收)、[Harness 策略测试](../../../../internal/harnesses/service_test.go)、[MCP 文本测试](../../../../internal/automation/mcp_text_test.go)与[自动化入口测试](../../../../internal/app/automation_harnesses_models_test.go)。在有对应 CLI 的环境执行[本机隔离验收](../../../../internal/workers/model_catalog_live_test.go)。
 - **必须更新的领域文档及实质内容**：
   - [执行器需求](../../../executors/requirements.md)：新增 `EXEC-HARNESS-13`（`supports_model_catalog` 声明、Codex/Claude 只读实时探测契约、DeepSeek 首版诚实声明不支持的原因、`AdmitResume` 与阻塞 I/O 停机打断、不硬拦截透传）；
   - [执行器设计](../../../executors/design.md)：补充 `ModelCatalogAdapter`、Codex/Claude 探测协议与隔离边界、领域裁剪与上游截断区分、内存缓存/FIFO 槽/singleflight/`authEpoch` 与 Windows 清理顺序；
@@ -200,7 +200,7 @@
 
 ## 规模与拆分评估
 
-- **触及与新增文件规模控制**：所有改造及新增源文件均控制在 1000 物理行以内（`internal/workers/model_catalog.go`、拆分后的 `internal/workers/model_catalog_budget.go`、`codex_model_probe.go`、`claude_model_probe.go`、`process_windows.go`、`harnesses/service.go`、`automation/mcp_text.go` 等均保持单文件职责内聚、未触及 1000 行上限）；核心模型目录探测、并发准入与预算裁剪按职责独立拆文件并辅以小粒度函数，本期不触发既有超限文件拆分。
+- **文件与函数规模**。模型目录按查询、缓存、并发请求合并、探测执行、进程回收与结果预算划分。长场景测试保留依据见[规模与拆分评估](../conversation-worker-maintainability/plan.md#规模与拆分评估)。
 
 ---
 

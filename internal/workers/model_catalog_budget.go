@@ -6,6 +6,9 @@ import (
 )
 
 const (
+	maxModelCatalogJSONBytes = 44 << 10
+	maxModelDescBytes        = 240
+
 	modelTruncatedNextStepSuffix = " (Model list truncated to fit response budget.)"
 	modelTruncatedWarning        = "Model catalog response was trimmed to fit the 44 KiB payload budget; IDs were not truncated."
 	modelDefaultDroppedWarning   = "Default model entry exceeded payload budget and was omitted along with top-level default metadata."

@@ -223,6 +223,6 @@ App (Commands, Harnesses, Workers, Peers, Engine, Store, Config)
 - `internal/app/api.go` 的 `api` 为 110 行，工具桥沿用已有路由分发。此处仅明确本地信息视图的项目筛选参数。
 - `internal/workspace/call_prepare.go` 的 `BeginContext` 为 107 行。保留旧调用的准入与预留顺序，以单处守卫拒绝平台工具。封存调用的持久化发布与捕获准备分别实现。
 - `internal/workers/service.go` 的 `Send` 为 166 行，`internal/workers/interactions.go` 的 `handleTurnInteraction` 为 124 行。前者保持领域锁内的授权与持久化顺序，后者让交互登记、取消和通知共享现有生命周期。平台回复处置与回执有独立模块。
-- `internal/app/automation_workers.go` 的 `registerAutomationWorkers` 为 490 行，`workers_reply` 在原有注册位置使用调用方身份生成去重 ID。`internal/workers/model_catalog_regression_test.go` 的 `TestModelCatalogManualPathSwapLastCallerCancelAndErrorPrecedence` 为 121 行，通过已有的同一组时钟和探测夹具覆盖超时、撤销与提交的先后顺序。这两处沿用现有结构，改动仅涉及去重 ID 和超时错误断言。
+- [`workers_reply` 注册](../../../../internal/app/automation_workers_interaction.go)使用调用方身份生成去重 ID。[模型目录生命周期测试](../../../../internal/workers/model_catalog_lifecycle_test.go)的 `TestModelCatalogManualPathSwapLastCallerCancelAndErrorPrecedence` 为 121 行，通过同一组时钟和探测夹具覆盖超时、撤销与提交的先后顺序。
 - 双语词表保留统一目录结构，前端目录由 `node scripts/sync-i18n.mjs` 生成，并由 `pwsh -NoProfile -File ./scripts/check-i18n.ps1` 校验。
 - [共享参数向量](../../../../tests/platform-normalize-vectors.json)由 Go 和 Node 共同验证。运行工作区、应用、协作者和运行时 Go 测试并核对固定版 Gateway 的 `TestNativeWorkspacePlatformBridge`。真实模型、真实 Harness 登录、节点部署和人工验收需要各自的交付环境。

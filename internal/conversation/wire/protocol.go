@@ -138,6 +138,7 @@ type Request struct {
 
 type Response struct {
 	Media              *ImageResult       `json:"media,omitempty"`
+	DraftQuality       string             `json:"draft_quality,omitempty"`
 	DraftImages        []Image            `json:"draft_images,omitempty"`
 	Activities         *ToolActivityPage  `json:"activities,omitempty"`
 	ExecutionMode      string             `json:"execution_mode,omitempty"`

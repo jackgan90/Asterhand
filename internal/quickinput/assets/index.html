@@ -15,7 +15,7 @@
     <button id="chat-draft-cancel" type="button" data-i18n="quickinput.draft_keep">保留当前</button><button id="chat-draft-discard" type="button" data-i18n="quickinput.draft_discard">丢弃草稿并切换</button>
   </section>
   <div id="image-draft" hidden></div>
-  <input id="image-picker" type="file" multiple hidden accept=".png,.jpg,.jpeg,.bmp,.gif,.webp,.tga">
+  <input id="image-picker" type="file" multiple hidden accept=".png,.jpg,.jpeg,.bmp,.gif,.webp,.tga,.dds">
   <textarea id="input" aria-label="快捷输入" data-i18n-aria-label="quickinput.input_aria" spellcheck="false" autocomplete="off" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false"></textarea>
   <section id="command-panel" hidden aria-label="本地快捷命令" data-i18n-aria-label="quickinput.commands_aria">
     <div class="command-toolbar"><span data-i18n="quickinput.commands_hint">↑↓ 选择 · Enter 执行 · Esc 隐藏</span><span id="command-message" role="status" hidden></span><button id="command-settings" class="icon-button icon-gear" type="button" title="管理命令" aria-label="管理命令" data-i18n-title="quickinput.commands_manage" data-i18n-aria-label="quickinput.commands_manage"></button><button id="command-as-text" type="button" title="以代码块引用原文，发送给聊天" data-i18n-title="quickinput.commands_as_text_title" data-i18n="quickinput.commands_as_text">作为文本发送</button><button id="command-run" type="button" data-i18n="quickinput.commands_run">执行</button></div>
@@ -29,9 +29,13 @@
   <div class="image-tools"><strong id="image-caption"></strong><button type="button" id="image-close" data-i18n-aria-label="quickinput.image.close">×</button></div>
   <div id="image-stage"><img id="image-full" draggable="false" alt=""></div>
   <div class="image-tools">
+    <select id="image-channel" data-i18n-aria-label="quickinput.image.channel"></select>
     <button id="image-prev" type="button" data-i18n-aria-label="quickinput.image.prev"></button>
     <button id="image-zoom" type="button" data-i18n-title="quickinput.image.native"></button>
     <button id="image-fit" type="button" data-i18n="quickinput.image.fit"></button>
     <button id="image-next" type="button" data-i18n-aria-label="quickinput.image.next"></button>
+    <button id="image-copy" type="button" data-i18n="quickinput.image.copy"></button>
+    <button id="image-save" type="button" data-i18n="quickinput.image.save"></button>
   </div>
+  <output id="image-feedback" aria-live="polite"></output>
 </dialog></body></html>

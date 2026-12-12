@@ -191,6 +191,7 @@ func (s *Store) inspect(ctx context.Context, id, name, path string) (File, error
 		return File{}, err
 	}
 	meta := wire.Image{ID: id, Name: name, Format: kind, Width: im.Bounds().Dx(), Height: im.Bounds().Dy(), Size: len(data)}
+	describeTexture(&meta, data)
 	return File{Image: meta, Hash: model.Digest(data), Path: path}, nil
 }
 
@@ -346,13 +347,13 @@ func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransf
 	}
 	path := f.Path
 	if t.Variant != "original" {
-		path = filepath.Join(s.root, "cache", f.Hash+"-"+t.Variant+".png")
+		path = filepath.Join(s.root, "cache", f.Hash+"-"+t.Variant+"-"+t.Channel+".png")
 		if _, err = os.Stat(path); err != nil {
 			err = s.Decode(ctx, f, func(im image.Image) error {
 				if t.Variant == "thumbnail" {
 					im = Resize(im, 320)
 				}
-				data, err := PNG(im)
+				data, err := PNG(isolate(im, t.Channel))
 				if err != nil {
 					return err
 				}

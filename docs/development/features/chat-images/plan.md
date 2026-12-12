@@ -23,3 +23,8 @@
 - Go 库 [x/image v0.38.0](https://go.googlesource.com/image/+/refs/tags/v0.38.0)（BSD-3-Clause）负责 BMP、WebP 和缩放。版本及校验和见 [go.mod](../../../../go.mod)、[go.sum](../../../../go.sum)，安装包自动归集依赖许可证。
 - 验证运行 `go test ./internal/chatmedia ./internal/app ./internal/executor ./internal/conversation/... ./internal/quickinput/...` 和 `node --test tests/*.test.mjs`。真实 Gateway 使用[现有锁定运行时前置条件](../chat-media-tools/plan.md#验证与维护)，运行 `go test ./internal/executor -run TestNativeImageExchange -count=1`，本机模拟模型核对 PNG 字节及顺序、纯图片回复和重启。
 - 新增职责独立成文件。前端生成词表不计入手写规模。原有聊天面板的发送与会话切换流程留在各自函数中以避免破坏同一操作的排队和恢复顺序。
+
+### AST-CHAT-TEX 纹理查看
+
+- [DDS 解码](../../../../internal/chatmedia/texture.go)使用 [dds-go v1.0.0](https://github.com/kaiser-chris/dds-go/tree/v1.0.0)（MIT，Go 模块校验和见 go.sum），支持 BC1 至 BC7 和库可解码的非压缩 DDS。通道选择不改变原件或提交内容。当前适配器将低、自动和高质量映射到最长边 1024、1600、2048，再按请求体大小压缩。
+- [预览](../../../../internal/quickinput/assets/image-viewer.mjs)在用户手势内调用系统保存选择器和剪贴板。验收使用含透明区独立数据的纹理，检查通道、重建后质量选择、另存字节相同和复制后粘贴效果。`go test ./internal/chatmedia` 检查 BC1、BC3、BC5、BC7 及通道；`node --test tests/chat-images.test.mjs` 检查分块参数、用户选择文件后写入。

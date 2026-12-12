@@ -31,6 +31,9 @@ func decode(data []byte, name string) (image.Image, string, error) {
 	if len(data) > MaxBytes {
 		return nil, "", limit()
 	}
+	if bytes.HasPrefix(data, []byte("DDS ")) {
+		return decodeDDS(data)
+	}
 	if strings.EqualFold(filepath.Ext(name), ".tga") {
 		im, err := decodeTGA(data)
 		return im, "tga", err

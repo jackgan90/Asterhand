@@ -23,16 +23,17 @@ export async function uploadImage(call,file) {
   throw imageError('err.chatimage.invalid');
 }
 
-export async function imageBlob(call,conversation,id,variant,active = () => true) {
+export async function imageBlob(call,conversation,id,variant,active = () => true,view = {},metadata) {
   const chunks = [];
   let offset = 0;
   while (active()) {
     const {media} = await call('image_read', {
-      conversation_id:conversation,transfer:{id,variant,offset},
+      conversation_id:conversation,transfer:{...view,id,variant,offset},
     });
     const data = Uint8Array.from(atob(media.data),c => c.charCodeAt(0));
     if (!data.length || media.id !== id || media.next !== offset + data.length ||
         media.next > 128*1024*1024) throw imageError('err.chatimage.invalid');
+    if (offset===0 && media.image) metadata?.(media.image);
     chunks.push(data);
     if (media.done) return new Blob(chunks,{type:variant === 'original' ? 'application/octet-stream' : 'image/png'});
     offset = media.next;
@@ -67,6 +68,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
   const input = document.getElementById('input');
   const call = transferClient(client);
   const viewer = imageViewer(call,imageBlob,report,signal);
+  let quality = 'auto';
   let items = [], busy = false, revision = 0, initial = true;
   const thumb = async el => {
     if (!el.isConnected || el.dataset.started) return;
@@ -101,6 +103,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     return button;
   }
   function paint() {
+    for (const old of bar.querySelectorAll('img')) observer.unobserve(old);
     bar.replaceChildren();
     bar.hidden = !items.length && !busy;
     for (const [index,image] of items.entries()) {
@@ -121,13 +124,23 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
       const status = document.createElement('span');
       status.textContent = busy ? t('quickinput.image.processing') : items.length + ' / 4';
       bar.append(status);
+      if (items.length) {
+        const select=document.createElement('select');
+        select.setAttribute('aria-label', t('quickinput.image.quality'));
+        const labels={auto:t('quickinput.image.auto'),low:t('quickinput.image.low'),high:t('quickinput.image.high')};
+        for (const [value,label] of Object.entries(labels)) select.add(new Option(label,value));
+        select.value=quality;
+        select.onchange=()=>{ quality=select.value; sync(); };
+        bar.append(select);
+      }
     }
     changed();
   }
   function sync() {
     revision++;
     paint();
-    void call('image_draft',{image_ids:items.map(x=>x.id)}).catch(report);
+    if (!items.length) quality='auto';
+    void call('image_draft',{image_ids:items.map(x=>x.id),quality:items.length ? quality : ''}).catch(report);
   }
   async function add(files) {
     if (!files.length) return;
@@ -163,10 +176,11 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     get items(){return items.slice();},
     get revision(){return revision;},
     get busy(){return busy;},
-    restore(saved){
+    get quality(){return quality;},
+    restore(saved,savedQuality){
       if (!initial) return;
       initial=false;
-      if (saved?.length && !items.length) {items=saved.slice();show();paint();}
+      if (saved?.length && !items.length) {quality=savedQuality||'auto'; items=saved.slice();show();paint();}
     },
     clear(){items=[];sync();},
     submitted(sent) {

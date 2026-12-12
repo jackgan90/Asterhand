@@ -56,3 +56,22 @@ test('image-only outbox merges by turn and survives queue recreation',()=>{
   assert.equal(outbox.merge(persisted,'x').length,1);
   assert.equal(outbox.merge([],'x').length,0);
 });
+
+import {describeImage,saveOriginal} from '../internal/quickinput/assets/image-viewer.mjs';
+
+test('channel selection is stable across chunks and original export uses a chosen file',async()=>{
+  let metadata;
+  const blob=await imageBlob(async(_,{transfer})=>{
+    assert.equal(transfer.channel,'a');
+    return {media:{id:'i',image:{name:'n.dds',format:'dds',texture:'BC5',width:8,height:8,mips:4},
+      next:transfer.offset+1,done:transfer.offset===1,data:'QA=='}};
+  },'conv','i','preview',()=>true,{channel:'a'},m=>{metadata=m;});
+  assert.equal(blob.size,2);
+  assert.match(describeImage(metadata),/BC5.*8 × 8.*4 MIP/);
+  const order=[];
+  await saveOriginal(async ({suggestedName})=>{
+    order.push(suggestedName);
+    return {createWritable:()=>({write:b=>order.push(b),close:()=>order.push('closed')})};
+  },metadata,async()=>{order.push('read'); return 'source';});
+  assert.deepEqual(order,['n.dds','read','source','closed']);
+});

@@ -61,6 +61,7 @@ func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
 		}
 		s.mu.Lock()
 		s.imageDraft = imagesOf(files)
+		s.imageQuality = r.Quality
 		s.mu.Unlock()
 		return result, nil
 	}
@@ -88,6 +89,7 @@ func (s *Service) clearImageDraft(r Request) {
 	}
 	if slices.Equal(ids, r.ImageIDs) {
 		s.imageDraft = nil
+		s.imageQuality = ""
 	}
 }
 

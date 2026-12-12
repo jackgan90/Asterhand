@@ -234,3 +234,7 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 #image-add::before { content: "＋"; }
 #image-prev::before { content: "‹"; }
 #image-next::before { content: "›"; }
+
+.image-tools, #image-draft { flex-wrap: wrap; }
+.image-tools select, #image-draft select { color: inherit; background: var(--bg); border: 1px solid var(--line); padding: 3px 6px; border-radius: 6px; font: inherit; }
+#image-feedback:not(:empty) { padding: 0 10px 8px; color: var(--muted); text-align: center; }

@@ -222,7 +222,7 @@ export function chatPanel(bridge, editor) {
       const hello = await client.call('hello');
       ready = true;
       canSend = hello.can_send !== false;
-      images?.restore(hello.draft_images);
+      images?.restore(hello.draft_images,hello.draft_quality);
       const conversations = await client.call('list');
       if (queue.enabled) {
         const intent = hello.envelope.pending;
@@ -395,9 +395,10 @@ export function chatPanel(bridge, editor) {
     const expectedSelection = selection;
     if (external && creatingRequest) throw Object.assign(new Error('Creating conversation'), {code:'busy'});
     if (external && expectedConversation !== selected) throw editorConflict();
-    if (!external && editor.commandSubmit?.()) return;
+    if (!external && !images?.items.length && editor.commandSubmit?.()) return;
     const snapshot = editor.snapshot();
     const attachments = images?.items ?? [];
+    const quality = images?.quality;
     if (external && (images?.busy || attachments.length)) throw editorConflict();
     if (images?.busy || !snapshot || (!snapshot.text.trim() && !attachments.length) || sending || (!queue.enabled && (nodeBusy || unsettled(turn) || outbox.pending(selected))) || draftDecision) return;
     const operation = external ? externalID : crypto.randomUUID();
@@ -448,7 +449,7 @@ export function chatPanel(bridge, editor) {
       titles.trackTurnOp(operation);
       const response = await client.call(queue.enabled ? 'enqueue' : 'submit', {conversation_id: id, operation_id: operation,
         text: snapshot.text, draft_revision: snapshot.revision,
-        ...(attachments.length ? {image_ids:attachments.map(image=>image.id),quality:'auto'} : {})});
+        ...(attachments.length ? {image_ids:attachments.map(image=>image.id),quality} : {})});
       if (attachments.length && ['queued','accepted'].includes(response.turn?.delivery)) images.submitted(attachments);
       outbox.observe(response.turn);
       if (selected === id && selection === version) {

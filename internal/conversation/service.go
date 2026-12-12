@@ -16,6 +16,7 @@ import (
 type Service struct {
 	media                 *chatmedia.Store
 	imageDraft            []Image
+	imageQuality          string
 	queue                 []*queuedOperation
 	queuePaused           string
 	queueFailures         []*queuedOperation
@@ -165,6 +166,7 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		s.mu.Lock()
 		response.Queue = s.queueSnapshotLocked()
 		if request.Action == "hello" {
+			response.DraftQuality = s.imageQuality
 			response.DraftImages = append([]Image(nil), s.imageDraft...)
 		}
 		s.mu.Unlock()

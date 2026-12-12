@@ -5,15 +5,21 @@ const ImageChunk = 24 * 1024
 
 // Image is display metadata. Neither paths nor provider-specific locators cross IPC.
 type Image struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	Format string `json:"format"`
-	Size   int    `json:"size"`
+	Texture string `json:"texture,omitempty"`
+	Mips    int    `json:"mips,omitempty"`
+	Layers  int    `json:"layers,omitempty"`
+	Faces   int    `json:"faces,omitempty"`
+	Depth   int    `json:"depth,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Format  string `json:"format"`
+	Size    int    `json:"size"`
 }
 
 type ImageTransfer struct {
+	Channel string `json:"channel,omitempty"`
 	ID      string `json:"id,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Offset  int    `json:"offset,omitempty"`
@@ -32,6 +38,16 @@ type ImageResult struct {
 func (t ImageTransfer) Valid(upload bool) bool {
 	if t.Offset < 0 || t.Offset > 128<<20 || len(t.Name) > 200 || (t.ID != "" && !ValidID(t.ID)) {
 		return false
+	}
+	if t.Channel != "" {
+		if t.Variant != "preview" {
+			return false
+		}
+		switch t.Channel {
+		case "rgba", "rgb", "r", "g", "b", "a":
+		default:
+			return false
+		}
 	}
 	if upload {
 		return t.Variant == "" && len(t.Data) > 0 && len(t.Data) <= ImageChunk*4/3 && ((t.ID == "" && t.Offset == 0 && t.Name != "") || (t.ID != "" && t.Offset > 0 && t.Name == ""))

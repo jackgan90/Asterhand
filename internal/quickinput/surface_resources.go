@@ -15,7 +15,7 @@ var inputAssets embed.FS
 
 const surfaceOrigin = "https://quick-input.asterhand.invalid"
 const surfaceURL = surfaceOrigin + "/quick-input/index.html"
-const inputCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+const inputCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 var inputResourceTypes = resourceTypes()
 
@@ -33,7 +33,7 @@ func resourceTypes() map[string]string {
 	for _, name := range []string{"check", "cross", "alert", "logs", "stop", "gear", "more", "down"} {
 		allowed["icons/"+name+".svg"] = "image/svg+xml"
 	}
-	for _, name := range []string{"input.js", "i18n.mjs", "i18n-catalog.mjs", "input-model.mjs", "composer-layout.mjs", "webview2-bridge.mjs", "chat-client.mjs",
+	for _, name := range []string{"input.js", "i18n.mjs", "i18n-catalog.mjs", "input-model.mjs", "composer-layout.mjs", "webview2-bridge.mjs", "chat-client.mjs", "chat-images.mjs", "image-viewer.mjs",
 		"chat-model.mjs", "chat-renderer.mjs", "chat-history-view.mjs", "chat-history-list.mjs", "chat-title-refresh.mjs", "chat-ui.mjs", "chat-activities.mjs", "chat-tool-group.mjs", "chat-approval.mjs", "live-input.mjs", "chat-outbox.mjs", "chat-status.mjs", "chat-queue.mjs", "chat-connection.mjs", "notification.mjs", "worker-action.mjs",
 		"chat-markup.mjs", "chat-math.mjs", "chat-table.mjs", "command-client.mjs", "command-model.mjs", "command-results.mjs", "command-ui.mjs", "command-log.mjs", "command-run.mjs", "log-model.mjs", "legacy-log-decoder.mjs", "legacy-log-tables.mjs", "log-graph.mjs", "log-node.mjs", "log-reader.mjs", "log-pane.mjs"} {
 		allowed[name] = "application/javascript; charset=utf-8"

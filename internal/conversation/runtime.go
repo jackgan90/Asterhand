@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"github.com/jackgan90/Asterhand/internal/prompt"
+	"image"
 	"time"
 )
 
@@ -16,7 +17,15 @@ type Binding struct {
 	Lifecycle  string `json:"lifecycle"`
 }
 
+type PixelConsumer = func(image.Image) error
+type InputImage struct {
+	Image  Image
+	Decode func(context.Context, PixelConsumer) error
+}
+
 type Submission struct {
+	Images    []InputImage
+	Quality   string
 	ID        string
 	Text      string
 	StartedAt time.Time

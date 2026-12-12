@@ -125,7 +125,7 @@ const ISSUE_STATE_KEY = Object.freeze({
 });
 
 export function isVisibleTextBlock(block) {
-  return block?.type === 'text' && (Boolean(block.text) || Boolean(block.truncated));
+  return block?.type === 'image' || block?.type === 'text' && (Boolean(block.text) || Boolean(block.truncated));
 }
 
 export function isPendingApproval(tool) {
@@ -144,7 +144,7 @@ export function groupMessageBlocks(blocks = [], fallbackKey = 'inline') {
         segments.push(openGroup);
       }
       openGroup.tools.push(block.tool);
-    } else if (block?.type === 'text') {
+    } else if (block?.type === 'text' || block?.type === 'image') {
       openGroup = null;
       segments.push(block);
     }

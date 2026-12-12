@@ -8,6 +8,9 @@ import (
 )
 
 func requestDigest(request Request) string {
+	if len(request.ImageIDs) > 0 {
+		return attachmentDigest(request)
+	}
 	return model.Hash(struct {
 		Target       Target
 		Conversation string
@@ -52,6 +55,9 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	if err != nil {
 		return nil, false, err
 	}
+	if err = s.checkImages(request, descriptor); err != nil {
+		return nil, false, err
+	}
 	if !descriptor.CanSend {
 		if descriptor.SendErrorKey != "" {
 			return nil, false, FailKey("not_configured", descriptor.SendErrorKey, descriptor.SendErrorArgs)
@@ -83,7 +89,7 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	s.active = record
 	allowFallback := s.isFirstMessageCandidateLocked(item, request.Operation)
 	if item.Conversation.TitleSource != TitleSourceGenerated {
-		s.cachePendingOpTextLocked(request.Operation, request.Text, allowFallback)
+		s.cachePendingOpTextLocked(request.Operation, s.imageTitle(request), allowFallback)
 	}
 	item.LatestOperation, item.Conversation.UpdatedAt = request.Operation, now
 	if err = s.catalog.saveConversation(item); err != nil {
@@ -123,7 +129,7 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	// not cancel or replay it. The node owns the independent bounded deadline.
 	runCtx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
-	receipt, callErr := s.runtime.Submit(runCtx, record.Binding, Submission{ID: record.RuntimeRequest, Text: request.Text, StartedAt: record.Turn.StartedAt})
+	receipt, callErr := s.submitToRuntime(runCtx, record, request)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dispatching = false
@@ -149,7 +155,7 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 		candidate := s.peekPendingOpCandidateLocked(record.Turn.Operation)
 		fallbackText := ""
 		if candidate.allowFallback {
-			fallbackText = request.Text
+			fallbackText = s.imageTitle(request)
 		}
 		s.markConversationActivityLocked(record.Turn.Conversation, true, fallbackText)
 	} else if callErr != nil && PublicError(callErr).Code == "rejected" {

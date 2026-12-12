@@ -76,6 +76,10 @@ func (s *Service) readQueueItem(request Request, response Response) (Response, e
 		}
 		item := s.queueItemLocked(entry)
 		item.Text = entry.request.Text
+		if len(entry.request.ImageIDs) > 0 {
+			files, _ := s.media.Resolve(entry.request.ImageOwner, entry.request.ImageIDs)
+			item.Images = imagesOf(files)
+		}
 		response.QueueItem = &item
 		return response, nil
 	}
@@ -138,6 +142,9 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 	}
 	descriptor, err := s.runtime.Describe()
 	if err != nil {
+		return nil, err
+	}
+	if err = s.checkImages(request, descriptor); err != nil {
 		return nil, err
 	}
 	if !descriptor.CanSend {

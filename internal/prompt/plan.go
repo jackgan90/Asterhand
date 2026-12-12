@@ -83,6 +83,9 @@ type Plan struct {
 var defaultChat string
 
 func Default(mode Mode, model Model, capabilities Capabilities) Plan {
+	return WithGuidance(mode, model, capabilities, "")
+}
+func WithGuidance(mode Mode, model Model, capabilities Capabilities, guidance string) Plan {
 	facts, _ := json.Marshal(struct {
 		Model        Model        `json:"model"`
 		Capabilities Capabilities `json:"capabilities"`
@@ -92,6 +95,9 @@ func Default(mode Mode, model Model, capabilities Capabilities) Plan {
 		text += "\n当前会话没有可调用工具，无法读取或修改本机文件、运行命令、浏览网页、创建定时任务或向外部发送消息。只能基于用户提供的内容与已有知识进行文本回答。"
 	} else {
 		text += "\n仅使用当前实际暴露并获授权的工具；配置中没有列出的能力不要声称可用。"
+	}
+	if guidance != "" {
+		text += "\n" + guidance
 	}
 	sum := sha256.Sum256([]byte(text))
 	digest := hex.EncodeToString(sum[:])

@@ -86,6 +86,7 @@ func publicTurn(turn *conversation.Turn) any {
 }
 
 func (a *App) registerAutomationConversations(r *automation.Registry) {
+	a.registerChatImages(r)
 	for _, action := range []string{"connection", "connect"} {
 		automation.Register(r, automation.Definition{Name: "conversations_" + action, Description: "Inspect or explicitly establish the existing chat connection without a model request", Role: "read", Write: action == "connect"}, nil, func(p automation.Principal, v automation.ConversationTarget) error {
 			if len(p.Scopes["conversations"]) == 0 {
@@ -183,6 +184,10 @@ func (a *App) automationConversationCreate(ctx context.Context, call automation.
 func (a *App) automationConversationSend(ctx context.Context, call automation.Call, v automation.ConversationSend) (automation.Outcome, error) {
 	request := a.chatRequest("enqueue", v.Role)
 	request.Conversation, request.Operation, request.Text = v.ID, call.Identity.NativeID(), v.Text
+	if len(v.ImageIDs) != 0 {
+		request.ImageOwner = imageOwner(call.Principal, v.ID)
+	}
+	request.ImageIDs, request.Quality = v.ImageIDs, v.Quality
 	if v.Mode == "quoted_command" {
 		request.Text = automation.QuoteCommand(v.Text)
 	} else if v.Mode != "" && v.Mode != "message" {

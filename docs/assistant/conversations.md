@@ -208,3 +208,7 @@ Conversation、Turn 与 Task 分离。工具循环留给 harness，授权、执�
 ## 会话错误与展示本地化边界
 
 公共会话协议 `internal/conversation/wire` 的 `Error` 保持原有机器错误码（`busy`、`rejected`、`not_found`、`unavailable`、`invalid_request` 等）决定排队、草稿回填与终态分流，同时可选携带 `message_key`、`message_args` 与非空兜底 `message`。[chatbridge](../../internal/executor/chatbridge/main.mjs) 向 Go 父进程返回的公开错误附带稳定消息标识，由 Go 适配层填入可选标识字段并按当前有效语言生成兜底文本；快捷输入宿主按当前语言本地化展示，未知标识或自由文本错误回退 `message` 原文。模型系统提示词与工具契约面向 LLM，不进入 UI 翻译表。
+
+## 聊天附件
+
+[图片契约](adr/019-chat-image-contract.md)扩展提交和历史。文字可空但须有图片。编辑器先分块暂存，提交固定附件顺序、质量和身份。节点每张最多 80 MiB、每条合计 160 MiB、单边 8192 和 2500 万像素，最多并行解码两张。原件随历史保留。预览和模型输入可以重新生成。发送前和实际派发前均检查能力。UI 不取得本机文件路径或原生运行时地址，媒体数据独立分页。模型只收到自身适配器转换后的内容，默认不发送源文件元数据。

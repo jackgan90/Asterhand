@@ -66,6 +66,7 @@ func describeAutomationResults(r *automation.Registry) {
 		"page": automation.Schema[conversation.Page](), "fragment": automation.Schema[conversation.Fragment](), "queue": object, "queue_item": object,
 	})
 	set("conversations_connection conversations_connect conversations_get conversations_create conversations_send turns_get turns_wait turns_stop messages_list messages_get", chat)
+	set("conversations_image_upload conversations_image_read", automation.Schema[conversation.ImageResult]())
 	set("conversations_list", resultObject("next", "", "", map[string]any{"items": arrayOf(automation.Schema[conversation.Conversation]())}))
 	set("settings_get", resultObject("", "", "", map[string]any{"node": resultObject("revision name provider model", "name_default", "", nil), "desktop": automation.Schema[quickinput.Status](), "desktop_shortcut": automation.Schema[launch.ShortcutStatus](), "auto_start": automation.Schema[launch.AutoStartStatus](), "notifications": automation.Schema[notifications.Status]()}))
 	set("settings_patch models_select", map[string]any{"anyOf": []any{resultObject("revision name provider model", "name_default", "", nil), automation.Schema[quickinput.Status]()}})

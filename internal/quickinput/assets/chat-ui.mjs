@@ -1,3 +1,4 @@
+import {chatImages} from './chat-images.mjs';
 import {conversationClient} from './chat-client.mjs';
 import {ChatWindow, awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
 import {messageRenderer} from './chat-renderer.mjs';
@@ -31,6 +32,7 @@ export function chatPanel(bridge, editor) {
   let lastStatus = {kind: 'key', key: 'quickinput.chat_hint'};
   let pendingPreview = '', inNewDraft = false, canSend = true;
   let explicitTarget = false;
+  let lateMedia, checkedMedia = '';
 
   function updateConversationName() {
     const headerName = query('chat-conversation-name');
@@ -90,7 +92,7 @@ export function chatPanel(bridge, editor) {
     statusView.turn(turn, suffix, sending && turn?.operation_id !== sendingOperation);
   };
   const updateButtons = () => {
-    sendButton.disabled = !ready || sending || (!queue.enabled && (nodeBusy || unsettled(turn) || Boolean(outbox.pending(selected)))) || Boolean(draftDecision);
+    sendButton.disabled = !ready || sending || Boolean(images?.busy) || (!queue.enabled && (nodeBusy || unsettled(turn) || Boolean(outbox.pending(selected)))) || Boolean(draftDecision);
     const active = queue.enabled ? queue.state.active : turn;
     stopButton.hidden = active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active);
     stopButton.disabled = Boolean(stoppingOperation);
@@ -172,7 +174,9 @@ export function chatPanel(bridge, editor) {
     updateButtons();
     schedule();
   }
-  const render = messageRenderer(query('chat-messages'), {copy, expand: expandMessage, approve: (approvalID, decision) => approveTool(approvalID, decision)});
+  const images = chatImages(client, {conversation:()=>selected,show:()=>setExpanded(true),
+    report:error=>sayError(error),changed:updateButtons,connect:()=>ready ? Promise.resolve() : connect()});
+  const render = messageRenderer(query('chat-messages'), {imageView:images?.imageView,copy, expand: expandMessage, approve: (approvalID, decision) => approveTool(approvalID, decision)});
 
   const atBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
   const followsLatest = () => !readingOlder && atBottom();
@@ -218,6 +222,7 @@ export function chatPanel(bridge, editor) {
       const hello = await client.call('hello');
       ready = true;
       canSend = hello.can_send !== false;
+      images?.restore(hello.draft_images);
       const conversations = await client.call('list');
       if (queue.enabled) {
         const intent = hello.envelope.pending;
@@ -231,7 +236,7 @@ export function chatPanel(bridge, editor) {
       const explicitPending = hello.envelope.pending?.conversation_id || '';
       const explicitSelected = hello.envelope.selected || '';
       const cleared = hello.envelope.selection_cleared === true;
-      const draftText = editor.snapshot()?.text || '';
+      const draftText = editor.snapshot()?.text || images?.items.length || '';
       const firstEntry = conversations.conversations?.[0];
       if (explicitTarget) {
         if (!selected && inNewDraft) {
@@ -344,6 +349,16 @@ export function chatPanel(bridge, editor) {
       refreshHistory = false;
       readingOlder = older && !response.page?.reset;
       windowState.apply(response.page ?? {messages: []}, older);
+      // A runtime can commit reply attachments just after the turn settles.
+      if (!older && turn?.run === 'completed' && response.capabilities?.image_output &&
+          checkedMedia !== turn.id && !windowState.messages.some(m =>
+            m.role==='assistant' && m.turn_id===turn.id && m.blocks.some(b=>b.type==='image'))) {
+        checkedMedia = turn.id;
+        clearTimeout(lateMedia);
+        lateMedia=setTimeout(()=>{
+          if (visible && expanded && version===selection && !readingOlder && followsLatest()) void safely(()=>history());
+        },1400);
+      }
       if (response.page?.reset && !sending) sayKey('quickinput.ui.history_reset');
       else sayTurn();
       paint(readingOlder);
@@ -382,19 +397,21 @@ export function chatPanel(bridge, editor) {
     if (external && expectedConversation !== selected) throw editorConflict();
     if (!external && editor.commandSubmit?.()) return;
     const snapshot = editor.snapshot();
-    if (!snapshot || !snapshot.text.trim() || sending || (!queue.enabled && (nodeBusy || unsettled(turn) || outbox.pending(selected))) || draftDecision) return;
+    const attachments = images?.items ?? [];
+    if (external && (images?.busy || attachments.length)) throw editorConflict();
+    if (images?.busy || !snapshot || (!snapshot.text.trim() && !attachments.length) || sending || (!queue.enabled && (nodeBusy || unsettled(turn) || outbox.pending(selected))) || draftDecision) return;
     const operation = external ? externalID : crypto.randomUUID();
     if (!editor.stageSubmission(operation, snapshot)) return;
     sendingOperation = operation;
     sending = true;
     let dispatched = false;
-    if (!outbox.begin(operation, selected, snapshot.text)) {
+    if (!outbox.begin(operation, selected, snapshot.text, attachments)) {
       editor.restoreSubmission(operation);
       sendingOperation = ''; sending = false;
       sayKey('quickinput.ui.pending_queue_full');
       updateButtons(); return;
     }
-    const draftPreview = (!selected || !titles.meta?.title) ? fallbackTitlePreview(snapshot.text) : '';
+    const draftPreview = (!selected || !titles.meta?.title) ? fallbackTitlePreview(snapshot.text || attachments[0]?.name || '') : '';
     let targetConvID = selected;
     if (draftPreview && !selected) {
       pendingPreview = draftPreview;
@@ -430,7 +447,9 @@ export function chatPanel(bridge, editor) {
       outbox.dispatched(operation);
       titles.trackTurnOp(operation);
       const response = await client.call(queue.enabled ? 'enqueue' : 'submit', {conversation_id: id, operation_id: operation,
-        text: snapshot.text, draft_revision: snapshot.revision});
+        text: snapshot.text, draft_revision: snapshot.revision,
+        ...(attachments.length ? {image_ids:attachments.map(image=>image.id),quality:'auto'} : {})});
+      if (attachments.length && ['queued','accepted'].includes(response.turn?.delivery)) images.submitted(attachments);
       outbox.observe(response.turn);
       if (selected === id && selection === version) {
         turn = newerTurn(turn, response.turn);
@@ -576,8 +595,9 @@ export function chatPanel(bridge, editor) {
     if (sending) { sayKey('quickinput.ui.sending_wait_switch'); return; }
     const snapshot = editor.snapshot();
     if (!snapshot) { sayKey('quickinput.ui.ime_wait_switch'); return; }
-    if (!snapshot.text) { void safely(action); return; }
-    draftDecision = {action, revision: snapshot.revision};
+    if (images?.busy) return;
+    if (!snapshot.text && !images?.items.length) { void safely(action); return; }
+    draftDecision = {action, revision: snapshot.revision, images:images?.revision};
     query('chat-draft-decision').hidden = false;
     query('chat-draft-cancel').focus();
     updateButtons();
@@ -592,9 +612,10 @@ export function chatPanel(bridge, editor) {
     const decision = draftDecision, snapshot = editor.snapshot();
     dismissDecision();
     if (!decision) return;
-    if (!snapshot || snapshot.revision !== decision.revision || !editor.clearIfRevision(decision.revision)) {
+    if (!snapshot || images?.busy || images?.revision !== decision.images || snapshot.revision !== decision.revision || !editor.clearIfRevision(decision.revision)) {
       sayKey('quickinput.ui.draft_changed_reselect'); return;
     }
+    if (images?.items.length) images.clear();
     void safely(decision.action);
   });
   listen(sendButton, 'click', submit);
@@ -643,7 +664,7 @@ export function chatPanel(bridge, editor) {
       turboBadge.title = t('quickinput.turbo_badge_hint');
     }
     connection.relocalize();
-    render.relocalize();
+    render.relocalize(); images?.paint();
     historyList.relocalize();
     if (lastStatus?.kind === 'key') sayKey(lastStatus.key, lastStatus.args);
     else if (lastStatus?.kind === 'error') sayError(lastStatus.err, lastStatus.fallbackKey);
@@ -669,10 +690,10 @@ export function chatPanel(bridge, editor) {
     }
   });
   updateButtons();
-  function dispose() { clearTimeout(timer); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
+  function dispose() { clearTimeout(timer); clearTimeout(lateMedia); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
   listen(window, 'pagehide', dispose);
   return {relocalize, dispose,
-    liveTarget:()=>({conversation_id:selected,selection,ready:ready&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)}),
+    liveTarget:()=>({conversation_id:selected,selection,ready:ready&&!images?.busy&&!images?.items.length&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)}),
     submitLive:async (id, conversation)=>{const state=await submit(id,conversation);if(!state)throw Object.assign(new Error('busy'),{code:'busy'});return state;},
   };
 }

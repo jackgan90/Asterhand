@@ -21,8 +21,12 @@ func conversationPrompt(c config.Config) prompt.Plan {
 	if c.LocalTools.Enabled {
 		tools = nativeWorkspaceTools()
 	}
-	return prompt.Default(prompt.Append, prompt.Model{Provider: c.LLM.Provider, Name: c.LLM.Model},
-		prompt.Capabilities{Tools: tools, History: true, Streaming: true, Cancellation: true})
+	guidance := ""
+	if c.LocalTools.Enabled {
+		guidance = "For a requested image reply, attach an existing workspace PNG or JPEG on a standalone MEDIA:./relative-name.png line in the final response. Do not use an absolute path or Markdown link."
+	}
+	return prompt.WithGuidance(prompt.Append, prompt.Model{Provider: c.LLM.Provider, Name: c.LLM.Model},
+		prompt.Capabilities{Tools: tools, History: true, Streaming: true, Cancellation: true}, guidance)
 }
 
 // Policy files are derived installation artifacts in the protected chat runtime.

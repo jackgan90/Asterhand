@@ -6,13 +6,13 @@ import {t} from './i18n.mjs';
 export class ChatOutbox {
   constructor() { this.entries = new Map(); }
 
-  begin(operation, conversation, text) {
+  begin(operation, conversation, text, images = []) {
     while (this.entries.size >= 16) {
       const settled = [...this.entries].find(([,item]) => ['accepted','rejected'].includes(item.delivery));
       if (!settled) return false;
       this.entries.delete(settled[0]);
     }
-    this.entries.set(operation, {operation, conversation, text, timestamp: new Date().toISOString(),
+    this.entries.set(operation, {operation, conversation, text, images, timestamp: new Date().toISOString(),
       delivery: 'pending', run: 'pending'});
     return true;
   }
@@ -56,6 +56,7 @@ export class ChatOutbox {
     const entry = this.entries.get(item.operation_id);
     if (!entry || entry.conversation !== item.conversation_id) return;
     if (item.text !== undefined) entry.text = item.text;
+    if (item.images) entry.images = item.images;
     this.observe(item.turn);
     entry.queueState = item.state === 'settled' ? '' : item.state;
     entry.queued = ['queued','preparing'].includes(item.state);
@@ -71,7 +72,7 @@ export class ChatOutbox {
   reconcile(messages, conversation) {
     for (const entry of this.entries.values()) {
       if (entry.conversation !== conversation) continue;
-      if (messages.some(message => this.matches(entry, message))) entry.text = '';
+      if (messages.some(message => this.matches(entry, message))) { entry.text = ''; entry.images = []; }
     }
   }
 
@@ -99,9 +100,9 @@ export class ChatOutbox {
       const entry = entries.find(item => this.matches(item, message));
       return entry ? decorate(message, entry) : message;
     });
-    const previews = entries.filter(entry => entry.text && !messages.some(message => this.matches(entry, message)))
+    const previews = entries.filter(entry => (entry.text || entry.images?.length) && !messages.some(message => this.matches(entry, message)))
       .map(entry => decorate({id: 'pending-' + entry.operation, role: 'user', timestamp: entry.timestamp,
-        blocks: [{type: 'text', text: entry.text}]}, entry));
+        blocks: [...(entry.images ?? []).map(image => ({type:'image',image})), {type: 'text', text: entry.text}]}, entry));
     const live = result.findIndex(message => message.transient);
     result.splice(live < 0 ? result.length : live, 0, ...previews);
     // Display rows share the existing 200-row limit, including local previews.

@@ -27,6 +27,8 @@ type Target struct {
 }
 
 type Capabilities struct {
+	ImageInput      bool `json:"image_input,omitempty"`
+	ImageOutput     bool `json:"image_output,omitempty"`
 	History         bool `json:"history"`
 	Streaming       bool `json:"streaming"`
 	Cancellation    bool `json:"cancellation"`
@@ -80,6 +82,7 @@ type Turn struct {
 }
 
 type Block struct {
+	Image     *Image        `json:"image,omitempty"`
 	Type      string        `json:"type"`
 	Text      string        `json:"text,omitempty"`
 	ID        string        `json:"id,omitempty"`
@@ -116,20 +119,26 @@ type Fragment struct {
 // Request is a closed semantic protocol shared by local and future transports.
 // It contains no native RPC name, URL, credential, or filesystem path.
 type Request struct {
-	Action        string `json:"action"`
-	Target        Target `json:"target"`
-	Conversation  string `json:"conversation_id,omitempty"`
-	Operation     string `json:"operation_id,omitempty"`
-	Text          string `json:"text,omitempty"`
-	Message       string `json:"message_id,omitempty"`
-	Offset        int    `json:"offset,omitempty"`
-	Cursor        string `json:"cursor,omitempty"`
-	DraftRevision uint64 `json:"draft_revision,omitempty"`
-	ApprovalID    string `json:"approval_id,omitempty"`
-	Decision      string `json:"decision,omitempty"`
+	ImageIDs      []string       `json:"image_ids,omitempty"`
+	Quality       string         `json:"quality,omitempty"`
+	Transfer      *ImageTransfer `json:"transfer,omitempty"`
+	ImageOwner    string         `json:"-"`
+	Action        string         `json:"action"`
+	Target        Target         `json:"target"`
+	Conversation  string         `json:"conversation_id,omitempty"`
+	Operation     string         `json:"operation_id,omitempty"`
+	Text          string         `json:"text,omitempty"`
+	Message       string         `json:"message_id,omitempty"`
+	Offset        int            `json:"offset,omitempty"`
+	Cursor        string         `json:"cursor,omitempty"`
+	DraftRevision uint64         `json:"draft_revision,omitempty"`
+	ApprovalID    string         `json:"approval_id,omitempty"`
+	Decision      string         `json:"decision,omitempty"`
 }
 
 type Response struct {
+	Media              *ImageResult       `json:"media,omitempty"`
+	DraftImages        []Image            `json:"draft_images,omitempty"`
 	Activities         *ToolActivityPage  `json:"activities,omitempty"`
 	ExecutionMode      string             `json:"execution_mode,omitempty"`
 	Connection         string             `json:"connection,omitempty"`
@@ -230,6 +239,9 @@ func ValidID(id string) bool {
 }
 
 func (r Request) Validate() error {
+	if err := r.validateImages(); err != nil {
+		return err
+	}
 	if len(r.Cursor) > 2048 || r.Offset < 0 || r.Offset > 32*1024*1024 {
 		return FailKey("invalid_request", "err.conv.wire.invalid_page")
 	}
@@ -244,7 +256,7 @@ func (r Request) Validate() error {
 	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item"
 	if (needsConversation && !ValidID(r.Conversation)) ||
 		(r.Action == "select" && r.Conversation != "" && !ValidID(r.Conversation)) ||
-		(!needsConversation && r.Action != "select" && r.Conversation != "") ||
+		(!needsConversation && r.Action != "select" && r.Action != "image_read" && r.Conversation != "") ||
 		(needsOperation && !ValidID(r.Operation)) || (r.Operation != "" && !ValidID(r.Operation)) {
 		return FailKey("invalid_request", "err.conv.wire.invalid_ids")
 	}
@@ -257,7 +269,7 @@ func (r Request) Validate() error {
 		return FailKey("invalid_request", "err.conv.wire.extra_op_id")
 	}
 	switch r.Action {
-	case "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
+	case "image_upload", "image_read", "image_draft", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
 	case "approve_tool":
 		if !ValidID(r.ApprovalID) || (r.Decision != "allow_once" && r.Decision != "allow_session" && r.Decision != "allow_always" && r.Decision != "deny") {
 			return FailKey("invalid_request", "err.conv.wire.invalid_ids")
@@ -267,7 +279,7 @@ func (r Request) Validate() error {
 			return FailKey("invalid_request", "err.conv.wire.invalid_message_id")
 		}
 	case "submit", "enqueue":
-		if strings.TrimSpace(r.Text) == "" || len(r.Text) > MaxInputBytes || !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, '\r') {
+		if strings.TrimSpace(r.Text) == "" && len(r.ImageIDs) == 0 || len(r.Text) > MaxInputBytes || !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, '\r') {
 			return FailKey("invalid_text", "err.conv.wire.invalid_text")
 		}
 		if strings.HasPrefix(strings.TrimSpace(r.Text), "/") {

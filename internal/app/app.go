@@ -144,6 +144,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.updateDesktopAppearance(preferences)
 	a.chatRuntime = executor.NewConversationRuntime(c)
 	a.Chat = conversation.New(c.Get().NodeID, s, a.chatRuntime)
+	a.Chat.EnableImages(filepath.Join(c.Home, "conversations", "images"))
 	a.Input.SetConversationClient(conversation.Client{Target: a.Chat.Target(), Transport: a.Chat})
 	a.Chat.SetCompletionHandler(a.Input.ReplyCompleted)
 	a.Chat.SetApprovalHandler(a.Input.ReplyCompleted)

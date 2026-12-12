@@ -27,7 +27,7 @@ export function operationQueue(client, outbox) {
       const result = await client.call('queue');
       observe(result.queue);
       for (const item of items()) {
-        if (item.kind !== 'send' || outbox.entries.get(item.operation_id)?.text) continue;
+        if (item.kind !== 'send' || outbox.entries.get(item.operation_id)?.text || outbox.entries.get(item.operation_id)?.images?.length) continue;
         try {
           const reply = await client.call('queue_item', {conversation_id:item.conversation_id, operation_id:item.operation_id});
           if (items().some(entry => entry.operation_id === item.operation_id)) outbox.queued(reply.queue_item);

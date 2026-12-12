@@ -83,17 +83,30 @@ export function visibleMessage(native, budget = 8192, results = new Map()) {
     if (Number.isFinite(date.getTime())) message.timestamp = date.toISOString();
   }
   const sections = contentSections(native);
-  if (native.role === 'assistant' && sections.some(section => section.type === 'tool')) {
+  if (native.role === 'user') {
+    const media = native.__openclaw.media;
+    if (message.truncated && Array.isArray(media)) message.blocks[0].truncated = true;
+    if (Array.isArray(media)) {
+      const images = media.filter(v => v?.kind === 'image').slice(0,4);
+      if (images.length) message.blocks.unshift(...images.map(() => ({type: 'image'})));
+    }
+  }
+  if (native.role === 'assistant' && sections.some(section => section.type === 'tool' || section.type === 'image')) {
     message.blocks = sections.flatMap(section => section.type === 'tool' ? [toolBlock(section, turn, results)] :
+      section.type === 'image' ? [{type: 'image', image: section.image}] :
       section.text.trim() ? [{type: 'text', id: textSegmentID(message.id, section.index), text: section.text,
         truncated: native.__openclaw.truncated === true}] : []);
     delete message.truncated;
     return message;
   }
-  if (!original.trim()) return null;
+  if (!original.trim()) {
+    if (message.blocks.length === 1) return null;
+    message.blocks.pop();
+    return message;
+  }
   while (byteSize(message) > budget && text.length) {
     text = textPrefix(text, Math.max(0, Math.floor(encoder.encode(text).length * 0.75)));
-    message.blocks[0].text = text;
+    message.blocks.at(-1).text = text;
     message.truncated = true;
   }
   return message;

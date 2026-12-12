@@ -31,7 +31,15 @@ export function contentSections(native) {
   const sections = [];
   for (const [index, block] of (native?.content ?? []).entries()) {
     if (toolCall(block)) sections.push({type: 'tool', index, call: block});
-    else if (block?.type === 'text' && typeof block.text === 'string') {
+    else if (native.role === 'assistant' && block?.type === 'image' &&
+      /^artifact_managed_image_[a-f0-9-]{36}$/.test(block.artifactId)) {
+      sections.push({type: 'image', index, image: {
+        id: 'remote_' + block.artifactId.slice('artifact_managed_image_'.length),
+        name: String(block.alt || 'image').split(/[\\/]/).pop().slice(0,64),
+        width: Number(block.width)||0, height: Number(block.height)||0, size: Number(block.sizeBytes)||0,
+        format: String(block.mimeType ?? '').split('/').pop().slice(0,12),
+      }});
+    } else if (block?.type === 'text' && typeof block.text === 'string') {
       const previous = sections.at(-1);
       if (previous?.type === 'text') previous.text += block.text;
       else sections.push({type: 'text', index, text: block.text});
@@ -63,7 +71,7 @@ export function selectedMessageText(native, selection) {
   const sections = contentSections(native);
   if (selection.index === undefined) return sections.filter(section => section.type === 'text').map(section => section.text).join('');
   const section = sections.find(item => item.type === 'text' && item.index === selection.index);
-  if (!section || !sections.some(item => item.type === 'tool')) {
+  if (!section || !sections.some(item => item.type === 'tool' || item.type === 'image')) {
     throw failure('message_unavailable', 'err.chatbridge.invalid_message', 'Message text segment is unavailable.');
   }
   return section.text;

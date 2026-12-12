@@ -77,20 +77,24 @@ function fragmentControls(parent, state, id, expand, transient) {
   return relocalize;
 }
 
-function messageBody(message, copy, expand, math, getGroup) {
+function messageBody(message, copy, expand, math, getGroup, imageView) {
   const body = element('div', undefined, 'chat-message-body md-body');
   const groups = [], fragments = [];
-  const structured = message.blocks?.some(block => block.type === 'tool' || block.id);
+  const structured = message.blocks?.some(block => block.type === 'tool' || block.type === 'image' || block.id);
   if (!structured) body.append(markdown(messageText(message), copy, math));
   else for (const segment of groupMessageBlocks(message.blocks, message.ui_id ?? message.id)) {
     if (segment.type === 'tool-group') {
       const group = getGroup(segment.key);
       groups.push(group);
       body.append(group);
+    } else if (segment.type === 'image') {
+      const gallery = (message.blocks ?? []).filter(b => b.image).map(b => b.image);
+      if (segment.image && imageView) body.append(imageView(segment.image, gallery));
+      else body.append(element('span',t('err.chatimage.missing')));
     } else if (segment.type === 'text') {
       const section = element('div', undefined, 'chat-message-text');
       section.append(markdown(segment.text ?? '', copy, math));
-      fragments.push(fragmentControls(section, segment, segment.id ?? message.id, expand, message.transient));
+      fragments.push(fragmentControls(section, segment.id ? segment : message, segment.id ?? message.id, expand, message.transient));
       body.append(section);
     }
   }
@@ -132,11 +136,11 @@ function collectActiveTimelineState(entries, expandedGroups) {
   return {activeMessageKeys, activeStandaloneKeys, activeGroupKeys, activeToolIDs, activeApprovalIDs};
 }
 
-function buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup}) {
+function buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup, imageView}) {
   entry.node.classList.toggle('chat-user', message.role === 'user');
   let nextMathNodes = mathNodes - entry.mathNodes;
   const formulaBudget = math.message(MAX_WINDOW_MATH_NODES - nextMathNodes);
-  const {body, groups, fragments, structured} = messageBody(message, copy, expand, formulaBudget, getGroup);
+  const {body, groups, fragments, structured} = messageBody(message, copy, expand, formulaBudget, getGroup, imageView);
   entry.mathNodes = formulaBudget.nodes;
   nextMathNodes += entry.mathNodes;
   const author = element('div', undefined, 'chat-author');
@@ -209,7 +213,7 @@ function renderStandaloneEntry(timelineEntry, standaloneCache, getGroup) {
   return entry.node;
 }
 
-export function messageRenderer(container, {copy, expand, approve, now}) {
+export function messageRenderer(container, {copy, expand, approve, now, imageView}) {
   const caches = {
     cache: new Map(), standaloneCache: new Map(), groupCache: new Map(),
     toolCache: new Map(), approvalCache: new Map(), expandedGroups: new Set(),
@@ -256,7 +260,7 @@ export function messageRenderer(container, {copy, expand, approve, now}) {
         }
         if (entry.signature !== signature) {
           entry.signature = signature;
-          mathNodes = buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup});
+          mathNodes = buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup, imageView});
         }
         const inlineGroups = groupMessageBlocks(message.blocks ?? [], timelineEntry.key).filter(seg => seg.type === 'tool-group');
         entry.meta.groups.forEach((group, groupIndex) => group.update(inlineGroups[groupIndex].tools));

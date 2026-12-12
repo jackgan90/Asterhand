@@ -36,7 +36,11 @@ async function create(binding) {
 }
 
 async function submit(command) {
-  if (!validID(command.run) || typeof command.text !== 'string' || !command.text.trim() ||
+  const attachments = command.attachments ?? [];
+  command.text ??= '';
+  if (!Array.isArray(attachments) || attachments.length > 4 || attachments.some(a =>
+    !['image/png','image/jpeg'].includes(a?.mimeType) || typeof a.content !== 'string' || !a.content) ||
+    !validID(command.run) || typeof command.text !== 'string' || (!command.text.trim() && !attachments.length) ||
     Buffer.byteLength(command.text) > 16000 || command.text.includes('\r') || command.text.trimStart().startsWith('/')) {
     throw failure('rejected', 'err.chatbridge.invalid_or_admin_cmd', 'Chat text is invalid or contains an admin command. Draft preserved.');
   }
@@ -46,6 +50,7 @@ async function submit(command) {
   promptMonitor.begin(command.run, command.binding.session);
   const result = await gateway.rpc('chat.send', {
     sessionKey: sessionKey(command.binding), sessionId: command.binding.session, message: command.text,
+    ...(attachments.length ? {attachments} : {}),
     idempotencyKey: command.run, deliver: false, timeoutMs: 600000,
     expectedLeafEntryId: history.sessionInfo?.activeLeafEntryId ?? null,
   }, 30000).catch(error => { throw submissionError(error); });
@@ -168,7 +173,7 @@ async function dispatch(line) {
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
   input += chunk;
-  if (Buffer.byteLength(input) > 128 * 1024) process.exit(3);
+  if (input.length > 7 * 1024 * 1024) process.exit(3);
   for (;;) {
     const end = input.indexOf('\n');
     if (end < 0) break;

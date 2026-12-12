@@ -16,6 +16,7 @@ import (
 )
 
 type chatCommand struct {
+	Attachments      []clawAttachment     `json:"attachments,omitempty"`
 	Prompt           *prompt.Application  `json:"prompt,omitempty"`
 	PromptInstance   string               `json:"prompt_instance,omitempty"`
 	ID               string               `json:"id"`
@@ -40,17 +41,19 @@ type chatResult struct {
 }
 
 type chatProcess struct {
-	input    io.WriteCloser
-	output   io.ReadCloser
-	cleanup  func()
-	done     chan struct{}
-	exited   chan struct{}
-	settled  <-chan struct{}
-	mu       sync.Mutex
-	write    sync.Mutex
-	sequence uint64
-	pending  map[string]chan chatResult
-	finish   sync.Once
+	mediaPort  int
+	mediaToken string
+	input      io.WriteCloser
+	output     io.ReadCloser
+	cleanup    func()
+	done       chan struct{}
+	exited     chan struct{}
+	settled    <-chan struct{}
+	mu         sync.Mutex
+	write      sync.Mutex
+	sequence   uint64
+	pending    map[string]chan chatResult
+	finish     sync.Once
 }
 
 func launchChatProcess(cmd *exec.Cmd, diagnostics ...*chatDiagnostics) (*chatProcess, error) {
@@ -159,7 +162,11 @@ func (p *chatProcess) call(ctx context.Context, command chatCommand, result any)
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); delete(p.pending, command.ID); p.mu.Unlock() }()
 	data, err := json.Marshal(command)
-	if err != nil || len(data) >= 128*1024 {
+	limit := 128 * 1024
+	if command.Action == "submit" && len(command.Attachments) > 0 {
+		limit = 6 << 20
+	}
+	if err != nil || len(data) >= limit {
 		return conversation.FailKey("invalid_request", "err.conv.runtime.request_oversized")
 	}
 	err = p.writeCommand(ctx, append(data, '\n'))

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/chatmedia"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
@@ -13,35 +14,37 @@ import (
 // file tasks. The catalog persists identities; queued text lives only in RAM
 // until Runtime takes durable custody of the message body.
 type Service struct {
-	queue         []*queuedOperation
-	queuePaused   string
-	queueFailures []*queuedOperation
-	queueWake     chan struct{}
-	queueStarted  bool
-	queueRevision uint64
-	mu            sync.Mutex
-	observe       sync.Mutex
-	catalog       catalog
-	runtime       Runtime
-	active        *turnRecord
-	dispatching   bool
-	creating      map[string]bool
-	stopping         bool
-	configuring      bool
-	fault            error
-	ctx              context.Context
-	cancel           context.CancelFunc
-	wg               sync.WaitGroup
-	start            sync.Once
-	close            sync.Once
-	closeErr         error
-	onCompleted      func()
-	firstUserText        map[string]pendingOpCandidate
-	earliestHistoryUser  map[string]historyAnchor
-	titleInFlight        map[string]bool
-	titleAttemptedOp     map[string]string
-	titleSummaryQueue    []titleSummaryJob
-	titleSummaryQueued   map[string]int
+	media                 *chatmedia.Store
+	imageDraft            []Image
+	queue                 []*queuedOperation
+	queuePaused           string
+	queueFailures         []*queuedOperation
+	queueWake             chan struct{}
+	queueStarted          bool
+	queueRevision         uint64
+	mu                    sync.Mutex
+	observe               sync.Mutex
+	catalog               catalog
+	runtime               Runtime
+	active                *turnRecord
+	dispatching           bool
+	creating              map[string]bool
+	stopping              bool
+	configuring           bool
+	fault                 error
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	wg                    sync.WaitGroup
+	start                 sync.Once
+	close                 sync.Once
+	closeErr              error
+	onCompleted           func()
+	firstUserText         map[string]pendingOpCandidate
+	earliestHistoryUser   map[string]historyAnchor
+	titleInFlight         map[string]bool
+	titleAttemptedOp      map[string]string
+	titleSummaryQueue     []titleSummaryJob
+	titleSummaryQueued    map[string]int
 	titleBackfillInFlight map[string]bool
 	titleBackfillDone     map[string]bool
 	titleBackfillQueue    []titleBackfillJob
@@ -130,7 +133,9 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if request.Action == "connect" || request.Action == "connection" {
 		response.Connection = "unavailable"
 	}
-	defer func() { s.mu.Lock(); response.Queue = s.queueSnapshotLocked(); s.mu.Unlock() }()
+	if len(request.ImageIDs) > 0 {
+		request.ImageIDs = append([]string(nil), request.ImageIDs...)
+	}
 	if err := request.Validate(); err != nil {
 		return response, err
 	}
@@ -150,6 +155,20 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if stopping {
 		return response, FailKey("stopping", "err.conv.stopping_draft_kept")
 	}
+	if request.Action == "image_upload" || request.Action == "image_read" || request.Action == "image_draft" {
+		return s.transfer(ctx, request)
+	}
+	defer func() {
+		if response.Turn != nil && (response.Turn.Delivery == "queued" || response.Turn.Delivery == "accepted") {
+			s.clearImageDraft(request)
+		}
+		s.mu.Lock()
+		response.Queue = s.queueSnapshotLocked()
+		if request.Action == "hello" {
+			response.DraftImages = append([]Image(nil), s.imageDraft...)
+		}
+		s.mu.Unlock()
+	}()
 	descriptor, describeErr := s.runtime.Describe()
 	response.Capabilities, response.CanSend = descriptor.Capabilities, descriptor.CanSend
 	response.Prompt = descriptor.Prompt.Normalize()
@@ -265,6 +284,7 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 		}
 		page, err := s.runtime.History(ctx, item.Binding, request.Offset, request.Cursor)
 		if err == nil {
+			s.decorateImages(request.Conversation, &page)
 			updated := s.backfillHistoryConversation(item, page, request.Offset)
 			response.Conversation = &updated
 		}

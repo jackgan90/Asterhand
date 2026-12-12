@@ -1,0 +1,178 @@
+import {t} from './i18n.mjs';
+import {imageViewer} from './image-viewer.mjs';
+
+const chunkBytes = 24 * 1024;
+const maxSize = 80 * 1024 * 1024;
+const imageError = key => Object.assign(new Error(t(key)), {messageKey:key});
+
+export async function uploadImage(call,file) {
+  if (!file.size || file.size > maxSize) throw imageError('err.chatimage.limit');
+  let id, offset = 0;
+  while (offset < file.size) {
+    const end = Math.min(offset+chunkBytes,file.size);
+    const bytes = new Uint8Array(await file.slice(offset,end).arrayBuffer());
+    const data = btoa(String.fromCharCode(...bytes));
+    const {media} = await call('image_upload', {transfer:{
+      ...(id ? {id} : {name:file.name || 'image.png'}), offset,data,final:end === file.size,
+    }});
+    if (!media?.id || media.next !== end || (id && id !== media.id)) throw imageError('err.chatimage.invalid');
+    id = media.id;
+    offset = end;
+    if (offset === file.size && media.image) return media.image;
+  }
+  throw imageError('err.chatimage.invalid');
+}
+
+export async function imageBlob(call,conversation,id,variant,active = () => true) {
+  const chunks = [];
+  let offset = 0;
+  while (active()) {
+    const {media} = await call('image_read', {
+      conversation_id:conversation,transfer:{id,variant,offset},
+    });
+    const data = Uint8Array.from(atob(media.data),c => c.charCodeAt(0));
+    if (!data.length || media.id !== id || media.next !== offset + data.length ||
+        media.next > 128*1024*1024) throw imageError('err.chatimage.invalid');
+    chunks.push(data);
+    if (media.done) return new Blob(chunks,{type:variant === 'original' ? 'application/octet-stream' : 'image/png'});
+    offset = media.next;
+  }
+}
+
+// Share a bounded number of slots with non-media reads without blocking send/stop.
+function transferClient(client) {
+  let tail = Promise.resolve();
+  return (action,fields) => {
+    const send = async () => {
+      for (let i=0;;i++) {
+        try { return await client.call(action,fields); }
+        catch (error) {
+          if (i>=12 || (!error.notDispatched && error.code !== 'busy')) throw error;
+          await new Promise(resolve => setTimeout(resolve,60));
+        }
+      }
+    };
+    const request = tail.then(send);
+    tail = request.catch(()=>{});
+    return request;
+  };
+}
+
+export function chatImages(client,{conversation,show,changed,report,connect}) {
+  const bar = document.getElementById('image-draft');
+  const picker = document.getElementById('image-picker');
+  if (!bar || !picker || typeof IntersectionObserver === 'undefined') return null;
+  const listeners = new AbortController();
+  const signal = listeners.signal;
+  const input = document.getElementById('input');
+  const call = transferClient(client);
+  const viewer = imageViewer(call,imageBlob,report,signal);
+  let items = [], busy = false, revision = 0, initial = true;
+  const thumb = async el => {
+    if (!el.isConnected || el.dataset.started) return;
+    el.dataset.started = '1';
+    try {
+      const blob = await imageBlob(call,el.dataset.conv,el.dataset.image,'thumbnail',()=>el.isConnected);
+      if (!blob || !el.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      el.onload = el.onerror = () => URL.revokeObjectURL(url);
+      el.src = url;
+    } catch { el.alt = t('err.chatimage.missing'); }
+  };
+  const observer = new IntersectionObserver(entries=>{
+    for (const entry of entries) if (entry.isIntersecting) {
+      observer.unobserve(entry.target);
+      void thumb(entry.target);
+    }
+  });
+  function imageView(image,gallery,draft=false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'image-tile';
+    const img = document.createElement('img');
+    img.alt = image.name;
+    const conv = draft ? '' : conversation();
+    img.dataset.conv = conv;
+    img.dataset.image = image.id;
+    button.title = image.name + ' · ' + image.width + ' × ' + image.height;
+    button.append(img);
+    button.onclick = ()=>viewer.open(conv,gallery,image);
+    observer.observe(img);
+    return button;
+  }
+  function paint() {
+    bar.replaceChildren();
+    bar.hidden = !items.length && !busy;
+    for (const [index,image] of items.entries()) {
+      const tile = document.createElement('div');
+      tile.className = 'draft-tile';
+      const label = document.createElement('span');
+      label.textContent = String(index+1);
+      const remove = document.createElement('button');
+      remove.type='button';
+      remove.textContent='×';
+      remove.title=t('quickinput.image.remove');
+      remove.disabled=busy;
+      remove.onclick=()=>{items.splice(index,1); sync();};
+      tile.append(imageView(image,items,true),label,remove);
+      bar.append(tile);
+    }
+    if (items.length || busy) {
+      const status = document.createElement('span');
+      status.textContent = busy ? t('quickinput.image.processing') : items.length + ' / 4';
+      bar.append(status);
+    }
+    changed();
+  }
+  function sync() {
+    revision++;
+    paint();
+    void call('image_draft',{image_ids:items.map(x=>x.id)}).catch(report);
+  }
+  async function add(files) {
+    if (!files.length) return;
+    if (busy || items.length+files.length>4 ||
+        [...files,...items].reduce((n,f)=>n+f.size,0)>2*maxSize) return report(imageError('err.chatimage.limit'));
+    busy=true;
+    show();
+    paint();
+    try {
+      await connect();
+      const batch=[];
+      for (const file of files) batch.push(await uploadImage(call,file));
+      items.push(...batch);
+      sync();
+    } catch(error) { report(error); }
+    finally {busy=false;paint();input.focus();}
+  }
+  document.getElementById('image-add').addEventListener('click',()=>picker.click(),{signal});
+  picker.addEventListener('change',()=>{void add([...picker.files]);picker.value='';},{signal});
+  input.addEventListener('paste',event=>{
+    const files = [...(event.clipboardData?.files ?? [])];
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    void add(files);
+  },{capture:true,signal});
+  document.addEventListener('drop',event=>{
+    event.preventDefault();
+    void add([...(event.dataTransfer?.files ?? [])]);
+  },{signal});
+  return {
+    imageView,
+    get items(){return items.slice();},
+    get revision(){return revision;},
+    get busy(){return busy;},
+    restore(saved){
+      if (!initial) return;
+      initial=false;
+      if (saved?.length && !items.length) {items=saved.slice();show();paint();}
+    },
+    clear(){items=[];sync();},
+    submitted(sent) {
+      items=items.filter(item=>!sent.includes(item));
+      sync();
+    },
+    paint,dispose(){observer.disconnect();listeners.abort();viewer.close();},
+  };
+}

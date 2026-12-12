@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 	"github.com/jackgan90/Asterhand/packaging"
@@ -89,7 +90,7 @@ func (r *ConversationRuntime) Describe() (conversation.Descriptor, error) {
 		SendError:     status.Detail,
 		SendErrorKey:  status.MessageKey,
 		SendErrorArgs: status.MessageArgs,
-		Capabilities:  conversation.Capabilities{History: true, Streaming: true, Cancellation: true, DurableReceipts: true}}, nil
+		Capabilities:  conversation.Capabilities{History: true, Streaming: true, Cancellation: true, DurableReceipts: true, ImageInput: llm.SupportsImages(c.LLM.Model), ImageOutput: true}}, nil
 }
 
 func chatBindingID() string {
@@ -186,6 +187,7 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 		diagnostic.finish("launch_failed")
 		return nil, err
 	}
+	process.mediaPort, process.mediaToken = port, token
 	bootstrap := chatCommand{Action: "bootstrap", Entry: options.EntryPath, Port: port, Token: token,
 		Prompt: &plan.Application, PromptInstance: plan.Instance}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -272,6 +274,10 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 		}
 	}
 	var receipt conversation.Receipt
+	images, err := clawImages(ctx, submission)
+	if err != nil {
+		return receipt, err
+	}
 	if r.config.Get().LocalTools.Enabled {
 		files, fileErr := r.Workspace()
 		if fileErr == nil {
@@ -284,7 +290,7 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 			return receipt, pub
 		}
 	}
-	err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text}, &receipt)
+	err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text, Attachments: images}, &receipt)
 	if err != nil && conversation.PublicError(err).Code == "rejected" {
 		if files, fileErr := r.Workspace(); fileErr == nil {
 			_ = files.ReleaseTurn(submission.ID, true)

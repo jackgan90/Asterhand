@@ -6,7 +6,7 @@ const encoder = new TextEncoder();
 
 export const messageText = message => (message.blocks ?? []).filter(block => block.type === 'text').map(block => block.text).join('');
 export const bodyBytes = message => encoder.encode(messageText(message)).length +
-  (message.blocks ?? []).filter(block => block.type === 'tool').reduce((bytes, block) => bytes + encoder.encode(JSON.stringify(block)).length, 0);
+  (message.blocks ?? []).filter(block => block.type !== 'text').reduce((bytes, block) => bytes + encoder.encode(JSON.stringify(block)).length, 0);
 
 export class ChatWindow {
   constructor() { this.clear(); }
@@ -106,7 +106,7 @@ export class ChatWindow {
     if (message) {
       if (block) Object.assign(block, {text, truncated, fragmentStart: start, fragmentNext: next});
       else {
-        message.blocks = [{type: 'text', text}]; message.truncated = truncated;
+        message.blocks = [...message.blocks.filter(b=>b.type==='image'), {type: 'text', text}]; message.truncated = truncated;
         message.fragmentStart = start; message.fragmentNext = next;
       }
     }

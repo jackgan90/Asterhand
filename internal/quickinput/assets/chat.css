@@ -212,3 +212,25 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 .tool-approval-actions > button { font-size: 12px; padding: 4px 10px; }
 .tool-approval-primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .tool-approval-primary:hover:not(:disabled) { color: var(--bg); opacity: .92; }
+
+/* The viewer lives outside the scrolling timeline so polling cannot replace it. */
+#image-draft:not([hidden]) { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 18px 0; color: var(--muted); z-index: 1; }
+.image-tile { padding: 0; margin: 3px; display: inline-grid; vertical-align: middle; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; cursor: zoom-in; }
+.image-tile img { width: 160px; height: 114px; object-fit: contain; color: var(--muted); font-size: 12px; }
+.image-tile:not(:has(~ .image-tile)):first-child img { width: min(280px, 48vw); height: 184px; }
+.draft-tile { position: relative; }
+.draft-tile .image-tile img { width: 64px !important; height: 52px !important; }
+.draft-tile span, .draft-tile button + span + button { position: absolute; background: var(--bg); border-radius: 10px; font-size: 12px; padding: 0 5px; }
+.draft-tile span { left: 4px; bottom: 4px; }
+.draft-tile button + span + button { right: -3px; top: -3px; }
+#image-add { flex: none; padding: 2px 7px; font-size: 16px; }
+#image-viewer { position: fixed; inset: 0; margin: auto; width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; padding: 0; background: var(--bg); color: var(--fg); }
+#image-viewer[open] { display: flex; flex-direction: column; }
+.image-tools { padding: 8px 12px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+#image-caption { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#image-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #040709b3; overflow: hidden; }
+#image-full { max-width: none; max-height: none; flex: none; cursor: grab; touch-action: none; background: repeating-conic-gradient(#888 0 25%,#bbb 25% 50%) 0 / 16px 16px; }
+#image-full:active { cursor: grabbing; }
+#image-add::before { content: "＋"; }
+#image-prev::before { content: "‹"; }
+#image-next::before { content: "›"; }

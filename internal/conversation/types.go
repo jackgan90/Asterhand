@@ -5,6 +5,9 @@ package conversation
 import "github.com/jackgan90/Asterhand/internal/conversation/wire"
 
 // The isolated input host imports only wire and never links the catalog/runtime.
+type Image = wire.Image
+type ImageTransfer = wire.ImageTransfer
+type ImageResult = wire.ImageResult
 type Target = wire.Target
 type Capabilities = wire.Capabilities
 type Descriptor = wire.Descriptor

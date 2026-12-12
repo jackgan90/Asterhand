@@ -16,10 +16,12 @@ type ConversationList struct {
 	IncludeEmpty bool   `json:"include_empty,omitempty" description:"Include empty conversations that have no accepted or queued messages (default false)"`
 }
 type ConversationSend struct {
-	ID   string `json:"conversation_id"`
-	Role string `json:"role_id,omitempty"`
-	Text string `json:"text"`
-	Mode string `json:"mode,omitempty" description:"message (default) or quoted_command, matching the UI's Send as text action"`
+	ImageIDs []string `json:"image_ids,omitempty" description:"Up to four ordered image IDs from conversations_image_upload"`
+	Quality  string   `json:"quality,omitempty" description:"auto, low or high"`
+	ID       string   `json:"conversation_id"`
+	Role     string   `json:"role_id,omitempty"`
+	Text     string   `json:"text"`
+	Mode     string   `json:"mode,omitempty" description:"message (default) or quoted_command, matching the UI's Send as text action"`
 }
 type TurnInput struct {
 	Conversation string `json:"conversation_id"`

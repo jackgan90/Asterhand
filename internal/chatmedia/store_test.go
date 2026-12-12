@@ -1,0 +1,65 @@
+package chatmedia
+
+import (
+	"bytes"
+	"encoding/base64"
+	"image/color"
+	"image/png"
+	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+)
+
+func TestSnapshotRestartAndTGA(t *testing.T) {
+	root := t.TempDir()
+	s := Open(root)
+	b := make([]byte, 18)
+	b[2], b[12], b[14], b[16], b[17] = 10, 2, 2, 32, 8
+	b = append(b, 129, 1, 2, 3, 4, 129, 5, 6, 7, 8)
+	req := wire.ImageTransfer{Name: "sample.tga", Data: base64.StdEncoding.EncodeToString(b[:18])}
+	first, err := s.Upload(t.Context(), "alice", req)
+	if err != nil || first.Done {
+		t.Fatal(err)
+	}
+	req = wire.ImageTransfer{ID: first.ID, Offset: 18, Final: true, Data: base64.StdEncoding.EncodeToString(b[18:])}
+	if _, err = s.Upload(t.Context(), "other", req); err == nil {
+		t.Fatal("upload owner")
+	}
+	result, err := s.Upload(t.Context(), "alice", req)
+	if err != nil || result.Image.Format != "tga" {
+		t.Fatal(err)
+	}
+	files, err := s.Resolve("alice", []string{result.ID})
+	if err != nil || s.Pin("conv", "turn", files) != nil {
+		t.Fatal(err)
+	}
+	s = Open(root)
+	if s.History("conv", "turn")[0].ID != result.ID {
+		t.Fatal("lost reference")
+	}
+	get := wire.ImageTransfer{ID: result.ID, Variant: "preview"}
+	if _, err = s.Read(t.Context(), "alice", "different", get, nil); err == nil {
+		t.Fatal("wrong binding")
+	}
+	r, err := s.Read(t.Context(), "alice", "conv", get, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := base64.StdEncoding.DecodeString(r.Data)
+	im, err := png.Decode(bytes.NewReader(data))
+	if err != nil || color.NRGBAModel.Convert(im.At(1, 0)) != (color.NRGBA{7, 6, 5, 8}) {
+		t.Fatal("RLE, origin or alpha lost", err)
+	}
+	get.Variant = "original"
+	r, err = s.Read(t.Context(), "", "conv", get, nil)
+	if err != nil || r.Data != base64.StdEncoding.EncodeToString(b) {
+		t.Fatal("original changed")
+	}
+	if _, err = decodeTGA(b[:len(b)-1]); err == nil {
+		t.Fatal("partial RLE")
+	}
+	b[12], b[13] = 255, 255
+	if _, err = decodeTGA(b); err == nil {
+		t.Fatal("dimensions")
+	}
+}

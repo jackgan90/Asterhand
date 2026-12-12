@@ -90,3 +90,9 @@
 完整操作分类见[覆盖清单](coverage.md)，可复现测试和真实设备验收见[验证说明](../development/features/agent-automation/validation.md)。
 
 在「设置 → 编程智能体」为 Antigravity 开启被调用权限，并在本机官方 `agy` 完成登录。创建时选择 `harness_id="antigravity"`、绝对 `workspace_root` 与 `access_mode`（`read_only` / `workspace_write`），可写档位支持与 Claude Code 一致的 `approval_mode`（默认 `auto` 自动审批、`ask_human` 放行编辑与只读 git 其余进人工队列、`strict_deny` 遇审批立即中止）。若发起方已启用协作，还可传 `context_source={"mode":"caller_session"}`。保存返回的 `worker_id`，随后用 `workers_send` 派发任务、用 `workers_wait` 等待，再用 `workers_result` 读取答案；原生业务提问通过 `elicitation/create` 接入 `workers_reply` 与人工队列；在同一个 Worker 再次发送即可继续前一轮。`harnesses_models` 返回的模型 ID 含原生变体，省略 `model` 即沿用会话默认值；`memory_mode` 仅支持 `default`。进行中的任务可用 `workers_steer` 发送原生同轮补充说明（返回 `delivery_mode="native_rpc"`；若当前轮正阻塞在权限或提问等待中会返回错误而不中断原轮）。受管会话直接在真实工作区使用原生工具并默认继承宿主 `~/.gemini` 的第三方 MCP 与 skills（仅屏蔽递归回调 `asterhand`）。详见[Antigravity Worker](../development/features/antigravity-worker/plan.md)。
+
+## 聊天图片
+
+使用有 conversations 目标授权的客户端。以 edit 调用 `conversations_image_upload`，传入 `conversation_id` 和 `transfer`。首块含 `name` 和 `data`（每块最多 24576 个原始字节，单独 Base64 编码），后续块传返回的 `id` 和以 `next` 为值的 `offset`。末块加 `final: true`。每块具有独立操作 ID。获得 `image.id` 后，同一客户端以 execute 调用 `conversations_send`，指定同一会话、`text`（仅图时传空字符串）、`image_ids` 数组，最多四张。
+
+以 read 调用 `messages_list`，从 `blocks[].image` 获取附件。用 `conversations_image_read` 的 `conversation_id` 和 `transfer`（`id`、`offset`、`variant` 取 thumbnail、preview 或 original）分块读取。首块 offset 为零，逐块解码 data，按 next 继续至 done。重放原操作前按现有回执机制核对。

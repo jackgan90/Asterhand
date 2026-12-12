@@ -137,3 +137,7 @@
 `antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)
 
 持续会话的私有平台桥复用本表中既有命令、协作者和任务服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。公共 CLI/MCP 操作契约保持现有范围。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
+
+## 聊天图片
+
+选择、粘贴与拖放对应 conversations_image_upload，发送共用 conversations_send 的 image_ids，缩略图、预览和保存对应 conversations_image_read，按会话授权。CLI、MCP 均使用有序分块，失败只影响该操作。预览开关和缩放属于本地展示。

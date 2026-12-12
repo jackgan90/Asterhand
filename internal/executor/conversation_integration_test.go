@@ -263,6 +263,11 @@ func assertNativeChatConfiguration(t *testing.T, manager *config.Manager, runtim
 
 func startNativeChatFixture(t *testing.T, root, node, entry, endpoint string, key bool, modes ...prompt.Mode) *chatProcess {
 	t.Helper()
+	return startChatModel(t, root, node, entry, endpoint, key, false, modes...)
+}
+
+func startChatModel(t *testing.T, root, node, entry, endpoint string, key, vision bool, modes ...prompt.Mode) *chatProcess {
+	t.Helper()
 	for _, name := range []string{"state", "workspace", "bridge", "userprofile", "appdata", "localappdata", "temp"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
@@ -283,6 +288,9 @@ func startNativeChatFixture(t *testing.T, root, node, entry, endpoint string, ke
 	listener.Close()
 	provider := map[string]any{"baseUrl": endpoint + "/v1", "api": "openai-completions",
 		"models": []any{map[string]any{"id": "chat", "name": "Fixture", "contextWindow": 64000, "maxTokens": 8000}}}
+	if vision {
+		provider["models"].([]any)[0].(map[string]any)["input"] = []string{"text", "image"}
+	}
 	if key {
 		provider["apiKey"] = "fixture"
 	}
@@ -324,6 +332,7 @@ func startNativeChatFixture(t *testing.T, root, node, entry, endpoint string, ke
 		process.close()
 		t.Fatal(err)
 	}
+	process.mediaPort, process.mediaToken = port, token
 	return process
 }
 

@@ -25,6 +25,15 @@ func (s *Service) recordCommentary(rt *runningTurn, text string, now time.Time) 
 	return rt.commentarySeq
 }
 
+func (s *Service) turnCommentarySeq(rt *runningTurn) int64 {
+	if rt == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return rt.commentarySeq
+}
+
 func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string) {
 	if rt == nil {
 		return

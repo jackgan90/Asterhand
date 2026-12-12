@@ -11,12 +11,7 @@ import (
 func (s *Service) finalizeRevoked(rt *runningTurn, w *Worker, t *Turn, reason, nativeTurnID string) (bool, error) {
 	now := s.now().UTC()
 	afterVCS := CaptureVCSSnapshot(context.Background(), w.WorkspaceRoot)
-	var latestSeq int64
-	if rt != nil {
-		s.mu.Lock()
-		latestSeq = rt.commentarySeq
-		s.mu.Unlock()
-	}
+	latestSeq := s.turnCommentarySeq(rt)
 	s.archiveTurnCommentaries(rt, "")
 	checkTurn := requireNonTerminalTurn
 	if rt == nil {
@@ -114,12 +109,7 @@ func (s *Service) finalizeTurn(rt *runningTurn, w *Worker, t *Turn, state string
 		resultTruncated = trunc
 	}
 	afterVCS := CaptureVCSSnapshot(context.Background(), w.WorkspaceRoot)
-	var latestSeq int64
-	if rt != nil {
-		s.mu.Lock()
-		latestSeq = rt.commentarySeq
-		s.mu.Unlock()
-	}
+	latestSeq := s.turnCommentarySeq(rt)
 	archivedAnswer := ""
 	if state == TurnCompleted && avail {
 		archivedAnswer = answer
@@ -160,22 +150,26 @@ func (s *Service) enterReconciliationRetained(rt *runningTurn, w *Worker, t *Tur
 	return s.enterReconciliationInternal(rt, w, t, errCode, errMsg, true)
 }
 
+func (s *Service) retainTurnWriteLock(rt *runningTurn, w *Worker) (string, string) {
+	lockRoot, lockKey := w.WorkspaceRoot, w.WorktreeKey
+	if rt != nil {
+		if rt.workspaceRoot != "" {
+			lockRoot = rt.workspaceRoot
+		}
+		if rt.worktreeKey != "" {
+			lockKey = rt.worktreeKey
+		}
+		s.retainWriteLock(rt.turnID)
+	}
+	return lockRoot, lockKey
+}
+
 func (s *Service) enterReconciliationInternal(rt *runningTurn, w *Worker, t *Turn, errCode, errMsg string, retainLock bool) error {
 	now := s.now().UTC()
 	lockRoot := ""
 	lockKey := ""
 	if retainLock && w.AccessMode == harnesses.AccessWorkspaceWrite {
-		lockRoot = w.WorkspaceRoot
-		lockKey = w.WorktreeKey
-		if rt != nil {
-			if rt.workspaceRoot != "" {
-				lockRoot = rt.workspaceRoot
-			}
-			if rt.worktreeKey != "" {
-				lockKey = rt.worktreeKey
-			}
-			s.retainWriteLock(rt.turnID)
-		}
+		lockRoot, lockKey = s.retainTurnWriteLock(rt, w)
 	}
 	if err := s.ensureContextAcceptedPersisted(rt, w, t); err != nil {
 		s.recordPersistFailure(rt, w, t, errCode, errMsg, retainLock, lockRoot, lockKey, t.NativeTurnID, t.RevocationRequested, t.RevocationReason, err)

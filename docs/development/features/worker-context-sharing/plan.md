@@ -262,10 +262,10 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
 3. **新建 `internal/contexts` 包**：
    - `types.go`、`path_safety_windows.go`（父链固定 + `GENERIC_READ` + `reparse==0` + `NumberOfLinks==1` + 叶段 `leafEndOffset` 冻结与身份复验 + PF-15 Win32 SQLite DB/SHM 共享字节锁零写入私有镜像查询及启动期临时目录清扫）、`path_safety_other.go`、`locator.go`、`codex_reader.go`（物理 rollout ID DAG + `history_base` + 切窗穿透）、`claude_reader.go`（`parentUuid`/`logicalParentUuid` 主祖先链）、`antigravity_reader.go`、`redact.go`、`budget.go`（脱敏 + `xml.EscapeText` 编码后实测字节裁剪）及完备单测。
 4. **Worker 存储 v3、交付状态机与适配器接纳证据（`internal/workers`）**：
-   - `store.go`（单事务 Schema v3 迁移与历史冲突预检）、新文件 `store_contexts.go`（`worker_context_snapshots` 含 `UNIQUE(worker_id)`、16 MiB 配额、独立 TTL 清理与启动期 `status='dispatched'` 全量反查）；
-   - 新文件 `context_delivery.go`（`WorkerReader` 有界单查询、共用全已知字段编码计量 + 4 KiB 有界运行时包络预留预算校验、单请求拼装、候选 SID 延迟晋升、七断点、写后未确认统一裁决与 `workers_resolve` 三分支流转）；
+   - [快照表与迁移](../../../../internal/workers/store_contexts_schema.go)维护 v3 数据结构与索引。[快照存储](../../../../internal/workers/store_contexts.go)维护每个 Worker 一份快照、16 MiB 配额与独立 TTL。[恢复事务](../../../../internal/workers/store_contexts_recovery.go)在启动时反查尚未确认的发送。
+   - [上下文投递与恢复](../../../executors/design.md#跨-harness-上下文投递与恢复)涵盖来源读取、编码预算、首轮拼装、发送记录、接收确认、写入与停止结果的联合判定，以及人工核对。
    - `codex_adapter.go` / `claude_adapter.go` / `acp_turn.go`（写入与接纳检查见[适配器设计](../../../executors/design.md#原生进程与交互协议)）：抽出共用全已知字段（含 `model`/`effort`/`cwd`/`writableRoots`）JSON 编码计量器 `measureEncodedTurnPayloadBytes` 与写前完整线帧校验；统一在写业务帧前接入无阻塞 `BeforeWriteFrame()` 同步裁决点；Claude/DSH 补齐严格绑定 `(procInstanceID, nativeSessionID, attemptTurnID, sessionEpoch)` 的 `AdapterEvent{Kind: "turn_accepted"}`（含修补 DSH `session/update` 外层 `sessionId` 核验与合法 `stopReason` 校验）；
-   - `service.go`、`service_runner.go`、`service_reconcile.go`、`service_lifecycle.go`：接入 `Principal.CollabCallerEpoch` 透传、锁外提取、原子提交、单事务尝试登记与接纳晋升、断点 ③ 按写帧结果与进程树停止结果两正交维度单事务裁决（对齐 `EXEC-HARNESS-07` `enterReconciliation` / `enterReconciliationRetained`）、`watchLateStartResult` 终态与代际保护、启动期反查残余 `dispatched`、`workers_resolve` 三分支与驱逐 resident + 递增 `SessionEpoch`、及独立 TTL 清理。
+   - [轮次接纳与执行](../../../executors/design.md#worker-轮次接纳与执行)传递调用方授权代次，保留启动、停止和迟到回执的处理顺序。
 5. **公共操作封装与双通道投影（`internal/app`, `internal/automation`）**：
    - 新文件 `app/automation_workers_context.go` + 窄改动 `app/automation_workers.go`、`app/automation_workers_view_budget.go`、`app/automation_recovery.go`、`automation/mcp_text.go`：严格解码、按源 `WorkerID` 读授权、不可变收据投影与实时视图投影、MCP 文本摘要与行为回归测试。
 6. **Web 与 i18n**：新建 `web/workers-context.mjs` 渲染五态本地化徽标与元数据摘要，接入 `web/workers-panel.mjs` 与双语词表。
@@ -275,19 +275,18 @@ Windows x64 首版静态能力矩阵（依据[前置验证](preflight.md)）：
 
 ## 规模与拆分评估
 
-- **文件规模控制（严守 1000 物理行软上限）**：
-  - `internal/workers/service_runner.go`（901 行）：仅接入辅助调用（净增 < 30 行，约 930 行）；
-  - `internal/workers/store.go`（838 行）：仅接入 v3 迁移入口（净增 < 25 行），全部快照读写与配额 SQL 放入新文件 `internal/workers/store_contexts.go`；
-  - `internal/workers/service.go`（717 行）：提取编排放入 `context_delivery.go`（净增 < 35 行）；
-  - `internal/app/automation_workers.go`（787 行）：校验与投影辅助放独立文件 `automation_workers_context.go`（净增 < 30 行）；
-  - `web/workers-timeline.mjs`（974 行）：**零改动**，新建 `web/workers-context.mjs` 并由 `web/workers-panel.mjs`（487 行）调用；
-  - 新包 `internal/contexts/*` 每个文件控制在 150–450 行、新函数均控制在 100 行内。
-- **既有已超 100 行函数的处理说明**：
-  - `Service.Send`（122 行）、`awaitTurnStart`（104 行）、`awaitTurnExecution`（116 行）、`ReconcileTurn`（119 行）、`registerAutomationWorkers`（473 行）：均为既有核心调度/注册函数，本次仅各接入 2–8 行委托调用，所有新增规则沉入新文件中 `< 100` 行的独立函数；不顺手大重构，避免扩大回归面。
+原来的 `context_delivery.go`、`context_lifecycle.go`、`store_contexts.go`、`store_contexts_delivery.go` 分别为 973、803、939、849 行。按创建、来源读取、编码、投递、确认、失败和恢复拆分。存储层按同一事务必须一起更新的数据组织，保留快照、轮次与 Worker 的原子提交。服务层只在锁外执行耗时的提取，持久化前仍在原有锁内复核授权。
+
+[待补写记录和启动恢复](../../../../internal/workers/context_recovery.go)维护存储暂时不可用时的内存记录。迟到确认与普通回执共用投递事务，旧回执不得覆盖新一轮的会话或回答。测试重点包括重复回执、停止未确认时的写锁、快照过期与重启后的不确定状态。
 
 ---
 
 ## 验证与维护
+
+在 Windows 上运行 `go test -race -count=1 -run '^Test(ContextReceiptAfterStartupRecovery|ContextReaderLimitAndAnchor|Breakpoint3OrthogonalMatrixAndResolveBranches|R2P12RevocationDuringFinalize|Final3EnterReconciliation)' ./internal/workers`。[恢复与读取测试](../../../../internal/workers/context_recovery_test.go)检查两个边界。
+
+- 启动恢复时，尚未确认的投递保留不确定状态。其他会话代次的回执无效，同一代次的有效回执只能确认一次。重放创建请求应看到原来的快照和确认后的会话。
+- 来源读取跳过包含秘密输入的轮次。只读一轮时保留最近一轮，有更多名额时再保留最早可用的提示词，按时间顺序返回结果。
 
 - **工程验证命令**：
   - `go test -count=1 ./internal/contexts ./internal/harnesses ./internal/workers ./internal/app ./internal/automation ./internal/i18n`

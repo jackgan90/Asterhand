@@ -36,7 +36,13 @@ go test -race -v ./internal/workspace -count=1
 - `files_windows.go` 同卷重命名发布后文件正确继承 `S_sandbox` `Modify` ACE：由 `write_file` 创建并在 `workspace_versions.restore` 恢复的文件均可直接被同轮 `exec_command` 修改并由 `read_file` 读回；若模拟发布后 `SetSecurityInfo` 失败，对应操作转为 `unknown`（`blocked=true`）。
 - 同步 `exec_command` 与同批文件/记忆工具串行；经 HTTP `Transport`（`POST /` `"exec/start"`，含 `yield_ms = 0` 立即转入与 `yield_ms > 0` 等待超时转入）转入后台持久登记 `<journal>/es_*.json`（`"started"`）并返回 `{status: "running", sessionId}` 后，不受单次 HTTP `r.Context()` 结束取消影响而继续运行，并在同轮 HTTP `"exec/poll"` 正常返回终态；期间同轮 `read_file`、第二个 `exec_command`（最多 `8` 个并发在途会话；单轮顺序执行 `10+` 次短命令均正常放行，满 `8` 个并发时第 `9` 个返回 `exec_session_limit`，调用 `process_control(kill)` 终止其一后可立即复用空出槽位）与 `process_control`（`poll`/`log`/`kill`/`list`）均并发放行，`write_file` 排队等待 `waitReason = "exec_active"` 直至后台脚本退出后自动执行；即使不再调用 `process_control(poll)`，异步退出/超时终态也会持久化并出现在 `Activities`；若模拟在后台脚本未退出时崩溃并重启 `Open()`，遗留 `"started"` 会话转入 `"unknown"` + `blocked=true` 且可通过 `ResolveRequest` 核对解除；`*sandbox.Error`（如 `sensitive_path_denied`、`dangerous_env_denied`）通过 `Service.StartExec` 与 HTTP `Transport`（`POST /` `"exec/start"`）原样透传错误码而不折叠为 `io_error`。
 - `CancelTurn` 在 `search_files` 大目录扫描期间使其在远低于 5 秒扫描预算的毫秒级窗口内返回 `cancelled`；`CancelCall` 立即强杀对应前台脚本；`ReleaseTurn(turn, false)` 返回 `cleanup_pending` 且不误杀在途脚本；`ReleaseTurn(turn, true)` 在 `-race` 下无死锁完成进程树强杀与对账（即使强制注入收尾落盘错误也会标记 `blocked=true` 并释放 `s.turn`，不令 `Observe` 永久卡死）。
-- `sandbox-temp` 或 `workspace` 被脚本写超 `256 MiB / 10,000` 项上限时，`2s` 看门狗主动终结同一轮次内**全部**活动脚本会话并锁存 `overQuota`；脚本改动已有文件后携带旧修订调用 `workspace_versions.restore` 触发 `revision_conflict`，意外生成的 junction 被计入 `unsafe_links_detected` 并在可读列表/搜索中安全跳过。
+- `sandbox-temp` 或 `workspace` 被脚本写超 `256 MiB / 10,000` 项上限时，`2s` 看门狗主动终结同一轮次内**全部**活动脚本会话，工作区超限时锁存 `overQuota`；脚本改动已有文件后携带旧修订调用 `workspace_versions.restore` 触发 `revision_conflict`，意外生成的 junction 被计入 `unsafe_links_detected` 并在可读列表/搜索中安全跳过。
+
+#### 区分超限和主动取消
+
+Windows 进程会保留收到的第一个停止原因。[轮次停止](../../../../internal/workspace/exec_shutdown.go)先向已启动的进程传递明确原因，再取消启动上下文。否则上下文取消也会终止进程，后台活动可能误报为 `cancelled`。
+
+`go test -count=1 -run '^TestExec(TurnStopPreservesQuotaReason|SandboxTempQuotaWatchdog)$' ./internal/workspace` 同时覆盖[停止通知顺序](../../../../internal/workspace/exec_shutdown_test.go)和[Windows 临时目录超限](../../../../internal/workspace/exec_lifecycle_windows_test.go)。前者模拟通用取消立即生效，检查两种配额原因和待启动会话的取消。后者要求前台调用和后台活动都报告 `sandbox_temp_limit`，且后台活动在期限内进入失败终态。
 
 ### 3. OpenClaw SDK 离线预检、UI/i18n 守卫与本地 Gateway 原生集成
 

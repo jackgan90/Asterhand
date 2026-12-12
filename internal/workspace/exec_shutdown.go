@@ -42,14 +42,16 @@ func (m *execManager) InitiateTurnStop(turn, reason string) {
 		}
 	}
 	m.mu.Unlock()
+	// Windows keeps the first stop reason. Cancelling the launch context
+	// also calls Terminate("cancelled"), which can hide a quota failure.
+	for _, proc := range procs {
+		proc.Terminate(reason)
+	}
 	for _, fn := range cancelFns {
 		fn()
 	}
 	if wakeSched {
 		m.svc.sched.wake()
-	}
-	for _, proc := range procs {
-		proc.Terminate(reason)
 	}
 }
 

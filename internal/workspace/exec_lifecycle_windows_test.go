@@ -33,12 +33,16 @@ func TestExecSandboxTempQuotaWatchdog(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if op, err := s.Operation(bgID); err == nil && op.Phase == PhaseTerminal {
+	for {
+		op, err := s.Operation(bgID)
+		if err == nil && op.Phase == PhaseTerminal {
 			if op.State != "failed" || op.Detail != "sandbox_temp_limit" {
 				t.Fatalf("expected bg session killed with sandbox_temp_limit, got %+v", op)
 			}
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background session did not reach terminal phase: phase=%q, err=%v", op.Phase, err)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

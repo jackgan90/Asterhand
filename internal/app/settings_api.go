@@ -15,7 +15,8 @@ import (
 	"github.com/jackgan90/Asterhand/internal/network"
 )
 
-type nodeSettingsInput struct {
+// Keep the request anonymous so JSON type errors retain their original field paths.
+type nodeSettingsInput = struct {
 	Operation    string         `json:"operation_id,omitempty"`
 	Revision     string         `json:"expected_revision,omitempty"`
 	Name         string         `json:"name"`

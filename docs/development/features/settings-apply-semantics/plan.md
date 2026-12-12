@@ -44,7 +44,7 @@
 
 - **新增 `POST /api/settings/credential`**（[settings_credential.go](../../../../internal/app/settings_credential.go)、[api.go](../../../../internal/app/api.go)）：人工专用的密钥保存与删除接口；空密钥返回 `400`（`err.app.credential_empty`）；经过 `settingsAdmissionLocked` 检查任务锁、probe 与聊天配置锁；更新后使模型诊断失效并触发 `requestPeerSync` 与 `notifyRefresh`，返回最新 `has_key`、`revision`、`ready` 与 `capabilities`；在 [automation-coverage.json](../../../../contracts/automation-coverage.json) 登记为 `human`。
 - **收窄旧版任务锁**（[settings_service.go](../../../../internal/app/settings_service.go)）：新增 `nameOnlyChange`，仅修改设备名称与 `name_default` 时跳过旧版未结束 `job` 与 `probeRunning` 阻断；`stopping` 与模型/运行环境/凭据的 `Chat.BeginConfiguration()` 保持不变。
-- **`settings()` 检查顺序调整**（[api.go](../../../../internal/app/api.go)）：在 `POST /api/settings` 中先校验 `endpoint` 格式并通过 `applySettingsNames` 计算候选 `Config`（不产生创建目录或写凭据副作用），再调用 `settingsAdmissionLocked`，确保 `nameOnlyChange` 能准确识别 `root` 与 `endpoint` 的变更。
+- [节点设置处理器](../../../../internal/app/settings_api.go)在 `POST /api/settings` 中先由 `prepareNodeSettings` 校验 `endpoint` 格式并通过 `applySettingsNames` 计算候选 `Config`，再调用 `settingsAdmissionLocked`，确保 `nameOnlyChange` 能准确识别 `root` 与 `endpoint` 的变更。校验和准入完成前不创建目录或写入凭据。
 - **节点设置修订语义与非阻塞刷新**（[automation_settings.go](../../../../internal/app/automation_settings.go)、[node-settings.mjs](../../../../web/node-settings.mjs)）：节点设置修订号（`nodeSettingsRevision`）由名称、默认名标记、LLM、运行环境、访问地址、监听地址与项目目录的内容哈希决定，工具权限、诊断状态与凭据写入不再使设置页修订失效而误报冲突；即时保存成功后，名称、设备状态（`refreshPeers({waitPeers: false})`）与诊断刷新均为非阻塞触发，避免离线配对设备的探测（每台最长 10 秒）锁住后续设置操作。
 
 ## 模块拆分与自动化边界

@@ -114,7 +114,7 @@
        - 返回前按实际 `json.Marshal` 字节数控制 `HarnessModelCatalog` 体积 `<= 44 KiB`（绝不触发 `registry.go` 64 KiB 硬上限清空 `Data`）：
          - **硬不变量：本地裁剪绝不修改或截断已输出条目的 `id` 字符串**；
          - 裁剪顺序：① 清空或缩短长 `description` → ② 移除可选 `aliases` → ③ 按“默认条目优先 → 非隐藏条目优先 → 原顺序”保留头部条目并丢弃尾部条目，置 `truncated=true`；若包含默认条目在内的某单个超长条目即使剥离描述和别名后仍单独超预算，**须连同顶层 `default_model`、`default_model_source` 与 `default_reasoning_effort` 一并清空省略**，置 `truncated=true` + warning，确保整包始终 `<= 44 KiB` 且不引用已丢弃的超大字符串；
-       - `internal/automation/mcp_text.go`：沿用 `harnesses_*` 富文本分支，控制单条文本 `<= 48 KiB`，当请求 `include_hidden=true` 且条目 `hidden=true` 时清晰标注 `[hidden]`，超预算兜底摘要保留 `harness_id`、`status`、`default_model` 与可用头部模型 ID。
+       - [MCP 文本入口](../../../../internal/automation/mcp_text.go)沿用 `harnesses_*` 富文本分支，[文本大小控制](../../../../internal/automation/mcp_text_budget.go)将单条文本限制在 48 KiB 以内。[模型目录格式化](../../../../internal/automation/mcp_text_models.go)在请求 `include_hidden=true` 且条目 `hidden=true` 时标注 `[hidden]`，超预算时优先保留 `harness_id`、`status`、`default_model` 与可用头部模型 ID。
      - `internal/automation/mcp.go`：`ToolsetCollab` 系统引导补充在指定非默认模型前调用 `harnesses_models`。
 
 4. **两家（Codex & Claude Code）隔离只读探测与字段契约**：

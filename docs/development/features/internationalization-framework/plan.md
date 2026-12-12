@@ -133,7 +133,7 @@
   - 在 `config.Project` 中新增可选字段 `NameCustom bool`（`json:"name_custom,omitempty"`）。
   - **升级归一化与按 ID 保存保留规则**：
     - 配置加载归一化时：当 `Project.ID == "workspace"` 且 `!NameCustom` 时，若旧配置 `Name` 为空或等于历史内置常量 `"授权目录"`，保持 `NameCustom = false`，UI 按当前语言展示 `"工作目录"` / `"Workspace"`；若用户曾在配置文件或夹具中指定了其他非空 `Name`，归一化时置 `NameCustom = true` 并原样保留。
-    - [api.go](../../../../internal/app/api.go) 处理 `POST /api/settings` 重建 `Projects` 时：**按项目 `ID`（`"workspace"`）查找 `before.Projects`，若已存在则原样继承其 `Name` 与 `NameCustom`**（仅更新 `Root`），仅在首次新建内置 `"workspace"` 项目时写入默认 `Name: "授权目录"` 与 `NameCustom: false`，绝不覆盖迁移或配置中已有的自定义项目名。任务路由提示词继续使用 `Project.ID` 与实际路径。
+    - [节点设置处理器](../../../../internal/app/settings_api.go)处理 `POST /api/settings` 时，由 `applySettingsNames` 重建 `Projects`。**按项目 `ID`（`"workspace"`）查找 `before.Projects`，若已存在则原样继承其 `Name` 与 `NameCustom`**（仅更新 `Root`），仅在首次新建内置 `"workspace"` 项目时写入默认 `Name: "授权目录"` 与 `NameCustom: false`，绝不覆盖迁移或配置中已有的自定义项目名。任务路由提示词继续使用 `Project.ID` 与实际路径。
 
 ### 6. 分层静态国际化守卫与精确接线
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/chatmedia"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -18,6 +19,7 @@ import (
 )
 
 type surfaceChatFixture struct {
+	media        *chatmedia.Store
 	mu           sync.Mutex
 	conversation string
 	turn         *wire.Turn
@@ -31,8 +33,24 @@ type surfaceChatFixture struct {
 
 func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wire.Response, error) {
 	response := wire.Response{Target: wire.Target{Node: strings.Repeat("a", 32), Role: "default"}, CanSend: true}
+	if f.media != nil {
+		response.Capabilities.ImageInput = true
+		switch request.Action {
+		case "image_upload":
+			v, e := f.media.Upload(ctx, "", *request.Transfer)
+			response.Media = &v
+			return response, e
+		case "image_read":
+			v, e := f.media.Read(ctx, "", request.Conversation, *request.Transfer, nil)
+			response.Media = &v
+			return response, e
+		}
+	}
 	if request.Action == "submit" {
 		f.submitted <- request
+		if len(request.ImageIDs) > 0 {
+			return response, wire.FailKey("model_no_vision", "err.chatimage.vision")
+		}
 		select {
 		case <-f.release:
 		case <-ctx.Done():
@@ -76,7 +94,11 @@ func useChineseChatLocale(t *testing.T) {
 	t.Cleanup(func() { i18n.SetDefaultPreference(prevPref) })
 }
 
-func TestNativeChatPanelWorkflow(t *testing.T) {
+func TestNativeChatPanelWorkflow(t *testing.T) { runNativeChatPanel(t, false) }
+func TestNativeChatImageWorkflow(t *testing.T) { runNativeChatPanel(t, true) }
+
+func runNativeChatPanel(t *testing.T, images bool) {
+	t.Helper()
 	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
 		t.Skip("explicit native chat test required")
 	}
@@ -89,6 +111,9 @@ func TestNativeChatPanelWorkflow(t *testing.T) {
 	}
 	useChineseChatLocale(t)
 	fixture := &surfaceChatFixture{conversation: model.ID(), submitted: make(chan wire.Request, 2), release: make(chan struct{})}
+	if images {
+		fixture.media = chatmedia.Open(t.TempDir())
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	chat := &chatController{client: fixture, ctx: ctx, cancel: cancel, pending: map[string]*chatSubmission{}}
@@ -146,6 +171,16 @@ func TestNativeChatPanelWorkflow(t *testing.T) {
 		}
 	}()
 	defer cancel()
+	if images {
+		// This test dispatches DOM events and needs no system foreground focus.
+		// The original interactive workflow separately exercises activation.
+		if err := surface.dispatch(ctx, func() { surface.positionForShow(); surface.showContent(true) }); err != nil {
+			t.Fatal(err)
+		}
+		waitChatScript(t, surface, `!document.querySelector('#chat-send').disabled`)
+		checkImageViewer(t, surface, fixture)
+		return
+	}
 	surface.Toggle()
 	waitChatScript(t, surface, `!document.querySelector('#chat-send').disabled`)
 	waitChatScript(t, surface, `document.querySelector('#chat-conversation-name').textContent.startsWith('对话 ')`)
@@ -263,4 +298,45 @@ func waitChatScript(t *testing.T, surface *nativeSurface, script string) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("chat condition not satisfied: %s", script)
+}
+
+func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixture) {
+	t.Helper()
+	// Dispatch the browser's paste payload without modifying the Windows clipboard.
+	evaluate(t, s, `(()=>{
+  const canvas=document.createElement("canvas");
+  canvas.width=192;canvas.height=96;
+  const g=canvas.getContext('2d'),pixels=g.createImageData(192,96);
+  crypto.getRandomValues(pixels.data.subarray(0,60000));
+  g.putImageData(pixels,0,0);
+  canvas.toBlob(blob=>{
+   const d=new DataTransfer();d.items.add(new File([blob],"texture.png",{type:blob.type}));
+   document.getElementById("input").dispatchEvent(new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}));
+  });
+  return true;
+ })()`)
+	waitChatScript(t, s, `document.querySelector('#image-draft img')?.naturalWidth===192`)
+	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-viewer').open&&document.querySelector('#image-full').naturalWidth===192`)
+	if result := evaluate(t, s, `[typeof showSaveFilePicker,typeof navigator.clipboard?.write,typeof ClipboardItem]`); result != `["function","function","function"]` {
+		t.Fatal("export APIs", result)
+	}
+	evaluate(t, s, `document.querySelector('#image-channel').value='a';document.querySelector('#image-channel').dispatchEvent(new Event('change'));true`)
+	waitChatScript(t, s, `document.querySelector('#image-full').naturalWidth===192&&!document.querySelector('#image-attach-view').disabled`)
+	evaluate(t, s, `document.querySelector('#image-attach-view').click();true`)
+	waitChatScript(t, s, `!document.querySelector('#image-viewer').open&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('#chat-send').disabled`)
+	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();document.querySelector('#image-viewer').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
+	waitChatScript(t, s, `!document.querySelector('#image-viewer').open`)
+	evaluate(t, s, `document.querySelector('#image-draft select').value='high';document.querySelector('#image-draft select').dispatchEvent(new Event('change'));document.querySelector('#chat-send').click();true`)
+	select {
+	case req := <-fixture.submitted:
+		if req.Text != "" || req.Quality != "high" || len(req.ImageIDs) != 2 || req.ImageIDs[0] == req.ImageIDs[1] {
+			t.Fatal("image only submission", req)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("no image submission")
+	}
+	waitChatScript(t, s, `!document.querySelector('#chat-send').disabled&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('.chat-user')`)
+	evaluate(t, s, `for(let i=0;i<2;i++)document.querySelector('#image-draft .draft-tile button:not(.image-tile)').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-draft').hidden`)
 }

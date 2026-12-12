@@ -236,5 +236,10 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 #image-next::before { content: "›"; }
 
 .image-tools, #image-draft { flex-wrap: wrap; }
+#image-views:empty { display: none; }
+#image-views { padding-block: 0 6px; font-size: 12px; }
+#image-feedback { font-variant-numeric: tabular-nums; white-space: pre-wrap; }
+#image-generate { flex: none; }
+#image-full { image-rendering: pixelated; }
 .image-tools select, #image-draft select { color: inherit; background: var(--bg); border: 1px solid var(--line); padding: 3px 6px; border-radius: 6px; font: inherit; }
 #image-feedback:not(:empty) { padding: 0 10px 8px; color: var(--muted); text-align: center; }

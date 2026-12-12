@@ -57,7 +57,7 @@ test('image-only outbox merges by turn and survives queue recreation',()=>{
   assert.equal(outbox.merge([],'x').length,0);
 });
 
-import {describeImage,saveOriginal} from '../internal/quickinput/assets/image-viewer.mjs';
+import {describeImage,saveOriginal,textureOptions} from '../internal/quickinput/assets/image-viewer.mjs';
 
 test('channel selection is stable across chunks and original export uses a chosen file',async()=>{
   let metadata;
@@ -74,4 +74,14 @@ test('channel selection is stable across chunks and original export uses a chose
     return {createWritable:()=>({write:b=>order.push(b),close:()=>order.push('closed')})};
   },metadata,async()=>{order.push('read'); return 'source';});
   assert.deepEqual(order,['n.dds','read','source','closed']);
+});
+
+test('texture preview exposes only present cube faces and reduces depth per mip',()=>{
+  const options=textureOptions({mips:4,depth:16,faces:33,layers:2,hdr:true},2);
+  assert.deepEqual(options.mip,[0,1,2,3]);
+  assert.deepEqual(options.face,['+X','-Z']);
+  assert.deepEqual(options.layer,[0,1]);
+  assert.deepEqual(options.slice,[0,1,2,3]);
+  assert.equal(options.exposure[16],0);
+  assert.deepEqual(textureOptions({},0).exposure,[]);
 });

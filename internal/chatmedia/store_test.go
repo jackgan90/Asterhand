@@ -2,7 +2,9 @@ package chatmedia
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"image"
 	"image/color"
 	"image/png"
 	"testing"
@@ -61,5 +63,24 @@ func TestSnapshotRestartAndTGA(t *testing.T) {
 	b[12], b[13] = 255, 255
 	if _, err = decodeTGA(b); err == nil {
 		t.Fatal("dimensions")
+	}
+}
+
+func TestAssistantImageAvailableWithoutRuntimeAfterRead(t *testing.T) {
+	root := t.TempDir()
+	st := Open(root)
+	data, _ := PNG(image.NewNRGBA(image.Rect(0, 0, 3, 2)))
+	q := wire.ImageTransfer{ID: "remote_123456789012345", Variant: "thumbnail"}
+	if _, err := st.Read(t.Context(), "", "one", q, func(context.Context, string) ([]byte, error) { return data, nil }); err != nil {
+		t.Fatal(err)
+	}
+	st = Open(root)
+	q.Variant = "original"
+	r, err := st.Read(t.Context(), "", "one", q, nil)
+	if err != nil || r.Data != base64.StdEncoding.EncodeToString(data) {
+		t.Fatal("lost original", err)
+	}
+	if _, err = st.Read(t.Context(), "", "two", q, nil); err == nil {
+		t.Fatal("crossed conversations")
 	}
 }

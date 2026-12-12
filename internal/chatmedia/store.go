@@ -1,6 +1,7 @@
 package chatmedia
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -99,6 +100,19 @@ func (s *Store) Upload(ctx context.Context, owner string, t wire.ImageTransfer) 
 	if err != nil || len(data) == 0 {
 		return r, invalid()
 	}
+	return s.appendData(ctx, owner, t, data)
+}
+
+func (s *Store) StagePNG(ctx context.Context, owner string, data []byte) (wire.ImageResult, error) {
+	s.once.Do(s.initDirs)
+	if len(data) == 0 || len(data) > MaxBytes {
+		return wire.ImageResult{}, limit()
+	}
+	return s.appendData(ctx, owner, wire.ImageTransfer{Name: "generated.png", Final: true}, data)
+}
+
+func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransfer, data []byte) (wire.ImageResult, error) {
+	var r wire.ImageResult
 	s.mu.Lock()
 	s.clean()
 	id := t.ID
@@ -186,7 +200,13 @@ func (s *Store) inspect(ctx context.Context, id, name, path string) (File, error
 	if err != nil {
 		return File{}, invalid()
 	}
-	im, kind, err := decode(data, name)
+	var im image.Image
+	var kind string
+	if isFloatFormat(data) || bytes.HasPrefix(data, []byte("DDS ")) {
+		im, kind, err = rawTexture(data, wire.ImageTransfer{})
+	} else {
+		im, kind, err = decode(data, name)
+	}
 	if err != nil {
 		return File{}, err
 	}
@@ -231,26 +251,32 @@ type stored struct {
 	Hash  string
 }
 
+func (s *Store) persist(conv string, f *File) error {
+	path := s.object(f.Hash)
+	if err := os.Link(f.Path, path); err != nil && !os.IsExist(err) {
+		data, e := os.ReadFile(f.Path)
+		if e != nil || model.Digest(data) != f.Hash || os.WriteFile(path, data, 0600) != nil {
+			return invalid()
+		}
+	}
+	f.Path = path
+	b, _ := json.Marshal(stored{f.Image, f.Hash})
+	if err := os.WriteFile(s.ref(conv, f.Image.ID), b, 0600); err != nil {
+		return invalid()
+	}
+	return nil
+}
 func (s *Store) Pin(conv, turn string, files []File) error {
 	refs := make([]wire.Image, 0, len(files))
 	for i, f := range files {
-		path := s.object(f.Hash)
-		if err := os.Link(f.Path, path); err != nil && !os.IsExist(err) {
-			data, e := os.ReadFile(f.Path)
-			if e != nil || model.Digest(data) != f.Hash || os.WriteFile(path, data, 0600) != nil {
-				return invalid()
-			}
+		if err := s.persist(conv, &files[i]); err != nil {
+			return err
 		}
-		files[i].Path = path
 		s.mu.Lock()
 		if d := s.drafts[f.Image.ID]; d != nil {
 			d.pinned = true
 		}
 		s.mu.Unlock()
-		b, _ := json.Marshal(stored{f.Image, f.Hash})
-		if err := os.WriteFile(s.ref(conv, f.Image.ID), b, 0600); err != nil {
-			return invalid()
-		}
 		refs = append(refs, f.Image)
 	}
 	b, _ := json.Marshal(refs)
@@ -284,6 +310,9 @@ func (s *Store) file(owner, conv, id string) (File, error) {
 }
 
 func (s *Store) Decode(ctx context.Context, f File, fn func(image.Image) error) error {
+	return s.decodeView(ctx, f, wire.ImageTransfer{}, func(src image.Image) error { return fn(render(src, 0)) })
+}
+func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn func(image.Image) error) error {
 	if err := s.acquire(ctx); err != nil {
 		return err
 	}
@@ -292,7 +321,15 @@ func (s *Store) Decode(ctx context.Context, f File, fn func(image.Image) error) 
 	if err != nil || model.Digest(data) != f.Hash {
 		return invalid()
 	}
-	im, _, err := decode(data, f.Image.Name)
+	var im image.Image
+	if f.Image.Format == "dds" || f.Image.HDR {
+		im, _, err = rawTexture(data, t)
+	} else {
+		if t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "" {
+			return invalid()
+		}
+		im, _, err = decode(data, f.Image.Name)
+	}
 	if err != nil {
 		return err
 	}
@@ -305,11 +342,7 @@ type Import func(context.Context, string) ([]byte, error)
 func (s *Store) remote(ctx context.Context, conv, id string, fetch Import) (File, error) {
 	key := model.Hash([2]string{conv, id})
 	path := filepath.Join(s.root, "cache", key+".raw")
-	info := path + ".json"
-	var v stored
-	if b, err := os.ReadFile(info); err == nil && json.Unmarshal(b, &v) == nil {
-		return File{v.Image, v.Hash, path}, nil
-	}
+	defer os.Remove(path)
 	data, err := fetch(ctx, id)
 	if err != nil || len(data) > MaxBytes || os.WriteFile(path, data, 0600) != nil {
 		return File{}, invalid()
@@ -320,9 +353,8 @@ func (s *Store) remote(ctx context.Context, conv, id string, fetch Import) (File
 		return File{}, err
 	}
 	f.Image.Name = "image." + f.Image.Format
-	b, _ := json.Marshal(stored{f.Image, f.Hash})
-	if os.WriteFile(info, b, 0600) != nil {
-		return File{}, invalid()
+	if err = s.persist(conv, &f); err != nil {
+		return File{}, err
 	}
 	return f, nil
 }
@@ -335,21 +367,33 @@ func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransf
 	}
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()
-	var f File
-	var err error
-	if strings.HasPrefix(t.ID, "remote_") && conv != "" && fetch != nil {
+	f, err := s.file(owner, conv, t.ID)
+	if err != nil && strings.HasPrefix(t.ID, "remote_") && conv != "" && fetch != nil {
 		f, err = s.remote(ctx, conv, t.ID, fetch)
-	} else {
-		f, err = s.file(owner, conv, t.ID)
 	}
 	if err != nil {
 		return out, err
 	}
+	if t.Variant == "pixel" {
+		err = s.decodeView(ctx, f, t, func(src image.Image) error {
+			values, err := pixel(src, t.X, t.Y)
+			out = wire.ImageResult{ID: t.ID, Image: &f.Image, RGBA: values, Done: true}
+			return err
+		})
+		return out, err
+	}
+	if t.Exposure != 0 && !f.Image.HDR {
+		return out, invalid()
+	}
 	path := f.Path
 	if t.Variant != "original" {
-		path = filepath.Join(s.root, "cache", f.Hash+"-"+t.Variant+"-"+t.Channel+".png")
+		view := t
+		view.Offset = 0
+		path = filepath.Join(s.root, "cache", model.Hash([]any{f.Hash, view})+".png")
 		if _, err = os.Stat(path); err != nil {
-			err = s.Decode(ctx, f, func(im image.Image) error {
+			s.trimCache()
+			err = s.decodeView(ctx, f, t, func(im image.Image) error {
+				im = render(im, t.Exposure)
 				if t.Variant == "thumbnail" {
 					im = Resize(im, 320)
 				}

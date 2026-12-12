@@ -31,8 +31,12 @@ func decode(data []byte, name string) (image.Image, string, error) {
 	if len(data) > MaxBytes {
 		return nil, "", limit()
 	}
-	if bytes.HasPrefix(data, []byte("DDS ")) {
-		return decodeDDS(data)
+	if bytes.HasPrefix(data, []byte("DDS ")) || isFloatFormat(data) {
+		src, kind, err := rawTexture(data, wire.ImageTransfer{})
+		if err != nil {
+			return nil, "", err
+		}
+		return render(src, 0), kind, nil
 	}
 	if strings.EqualFold(filepath.Ext(name), ".tga") {
 		im, err := decodeTGA(data)

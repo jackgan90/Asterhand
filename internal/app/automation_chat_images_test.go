@@ -92,3 +92,53 @@ func TestAutomationChatImages(t *testing.T) {
 		t.Fatal("cross-conversation read")
 	}
 }
+
+type stubImageGenerator struct{ count int }
+
+func (g *stubImageGenerator) GeneratePNG(ctx context.Context, prompt string) ([]byte, error) {
+	g.count++
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func TestAutomationGenerateImages(t *testing.T) {
+	a := newNode(t, &fakeExecutor{}).app
+	a.Chat.Close()
+	a.Chat = conversation.New(a.Config.Get().NodeID, a.Store, &automationChatRuntime{})
+	a.Chat.EnableImages(t.TempDir())
+	c, err := a.Chat.Call(t.Context(), conversation.Request{Action: "create", Target: a.Chat.Target(), Operation: model.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := c.Conversation.ID
+	_, token := grantTestAutomation(t, a, []string{"read", "execute"}, map[string][]string{"conversations": {id}})
+	input := generateImageInput{id, "draw a mountain"}
+	name := "conversations_image_generate"
+	if denied := testAutomationCall(a, token, name, operations.NewID(time.Now()), input); denied.Error == nil {
+		t.Fatal("disabled")
+	}
+	gen := &stubImageGenerator{}
+	a.Chat.EnableImageGeneration(gen)
+	a.Chat.Start()
+	if denied := testAutomationCall(a, token, name, operations.NewID(time.Now()), generateImageInput{model.ID(), input.Prompt}); denied.Error == nil {
+		t.Fatal("scope")
+	}
+	op := operations.NewID(time.Now())
+	var result conversation.ImageResult
+	for range 2 {
+		r := testAutomationCall(a, token, name, op, input)
+		if r.Error != nil || json.Unmarshal(compactResult(r.Data), &result) != nil || result.Image == nil || result.Image.Width != 4 {
+			t.Fatal(r)
+		}
+	}
+	if gen.count != 1 {
+		t.Fatal(gen.count)
+	}
+	read := chatImageInput{id, conversation.ImageTransfer{ID: result.ID, Variant: "pixel", X: 3, Y: 2}}
+	if r := testAutomationCall(a, token, "conversations_image_read", "", read); r.Error != nil || !bytes.Contains(compactResult(r.Data), []byte("rgba")) {
+		t.Fatal(r)
+	}
+}

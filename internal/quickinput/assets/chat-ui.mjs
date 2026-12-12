@@ -222,7 +222,7 @@ export function chatPanel(bridge, editor) {
       const hello = await client.call('hello');
       ready = true;
       canSend = hello.can_send !== false;
-      images?.restore(hello.draft_images,hello.draft_quality);
+      images?.restore(hello.draft_images,hello.draft_quality,hello.generation_enabled);
       const conversations = await client.call('list');
       if (queue.enabled) {
         const intent = hello.envelope.pending;

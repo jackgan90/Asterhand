@@ -67,7 +67,9 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
   const signal = listeners.signal;
   const input = document.getElementById('input');
   const call = transferClient(client);
-  const viewer = imageViewer(call,imageBlob,report,signal);
+  const generate = document.getElementById('image-generate');
+  const viewer = imageViewer(call,imageBlob,report,signal,file=>add([file]));
+  let generating=false;
   let quality = 'auto';
   let items = [], busy = false, revision = 0, initial = true;
   const thumb = async el => {
@@ -105,6 +107,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
   function paint() {
     for (const old of bar.querySelectorAll('img')) observer.unobserve(old);
     bar.replaceChildren();
+    generate.disabled=busy || items.length>=4;
     bar.hidden = !items.length && !busy;
     for (const [index,image] of items.entries()) {
       const tile = document.createElement('div');
@@ -122,7 +125,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     }
     if (items.length || busy) {
       const status = document.createElement('span');
-      status.textContent = busy ? t('quickinput.image.processing') : items.length + ' / 4';
+      status.textContent = generating ? t('quickinput.image.generating') : busy ? t('quickinput.image.processing') : items.length + ' / 4';
       bar.append(status);
       if (items.length) {
         const select=document.createElement('select');
@@ -142,22 +145,34 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     if (!items.length) quality='auto';
     void call('image_draft',{image_ids:items.map(x=>x.id),quality:items.length ? quality : ''}).catch(report);
   }
-  async function add(files) {
-    if (!files.length) return;
-    if (busy || items.length+files.length>4 ||
+  async function add(files,prompt='') {
+    if (!files.length && !prompt) return;
+    if (busy || items.length+files.length+(prompt?1:0)>4 ||
         [...files,...items].reduce((n,f)=>n+f.size,0)>2*maxSize) return report(imageError('err.chatimage.limit'));
+    generating=Boolean(prompt);
     busy=true;
     show();
     paint();
     try {
       await connect();
       const batch=[];
+      if (prompt) {
+        const {media}=await client.call('image_generate',{image_prompt:prompt});
+        if (!media?.image) throw imageError('err.chatimage.generation_failed');
+        batch.push(media.image);
+      }
       for (const file of files) batch.push(await uploadImage(call,file));
+      if ([...items,...batch].reduce((n,f)=>n+f.size,0)>2*maxSize || items.length+batch.length>4) throw imageError('err.chatimage.limit');
       items.push(...batch);
       sync();
     } catch(error) { report(error); }
-    finally {busy=false;paint();input.focus();}
+    finally {generating=false;busy=false;paint();input.focus();}
   }
+  generate.addEventListener('click',()=>{
+    const prompt=input.value.trim();
+    if (!prompt || new TextEncoder().encode(prompt).length>4096) return report(imageError('err.chatimage.prompt'));
+    void add([],prompt);
+  },{signal});
   document.getElementById('image-add').addEventListener('click',()=>picker.click(),{signal});
   picker.addEventListener('change',()=>{void add([...picker.files]);picker.value='';},{signal});
   input.addEventListener('paste',event=>{
@@ -177,7 +192,8 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     get revision(){return revision;},
     get busy(){return busy;},
     get quality(){return quality;},
-    restore(saved,savedQuality){
+    restore(saved,savedQuality,generationEnabled){
+      generate.hidden=!generationEnabled;
       if (!initial) return;
       initial=false;
       if (saved?.length && !items.length) {quality=savedQuality||'auto'; items=saved.slice();show();paint();}

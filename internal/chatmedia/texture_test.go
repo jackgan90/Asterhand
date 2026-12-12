@@ -20,7 +20,7 @@ func TestDDSAndPackedChannels(t *testing.T) {
 		if err := dds.Encode(&buf, src, &dds.EncodeOptions{Format: format, MipLevels: dds.AllMipLevels}); err != nil {
 			t.Fatal(err)
 		}
-		got, kind, err := decodeDDS(buf.Bytes())
+		got, kind, err := rawTexture(buf.Bytes(), wire.ImageTransfer{})
 		if err != nil || kind != "dds" || got.Bounds() != src.Bounds() {
 			t.Fatalf("%v decode: %v", format, err)
 		}
@@ -29,7 +29,7 @@ func TestDDSAndPackedChannels(t *testing.T) {
 		if info.Mips != 4 || info.Texture != format.String() {
 			t.Fatal(info)
 		}
-		if _, _, err = decodeDDS(buf.Bytes()[:127]); err == nil {
+		if _, _, err = rawTexture(buf.Bytes()[:127], wire.ImageTransfer{}); err == nil {
 			t.Fatal("short header")
 		}
 	}

@@ -4,6 +4,8 @@ go 1.27.0
 
 require (
 	github.com/Microsoft/go-winio v0.6.2
+	github.com/kaiser-chris/dds-go v1.0.0
+	github.com/mrjoshuak/go-openexr v1.4.38
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/wailsapp/go-webview2 v1.0.23
 	golang.org/x/image v0.38.0
@@ -17,8 +19,9 @@ require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect
-	github.com/kaiser-chris/dds-go v1.0.0
+	github.com/klauspost/compress v1.18.2 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/mrjoshuak/go-jpeg2000 v1.5.6 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/segmentio/asm v1.1.3 // indirect

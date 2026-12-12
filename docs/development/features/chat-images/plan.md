@@ -28,3 +28,14 @@
 
 - [DDS 解码](../../../../internal/chatmedia/texture.go)使用 [dds-go v1.0.0](https://github.com/kaiser-chris/dds-go/tree/v1.0.0)（MIT，Go 模块校验和见 go.sum），支持 BC1 至 BC7 和库可解码的非压缩 DDS。通道选择不改变原件或提交内容。当前适配器将低、自动和高质量映射到最长边 1024、1600、2048，再按请求体大小压缩。
 - [预览](../../../../internal/quickinput/assets/image-viewer.mjs)在用户手势内调用系统保存选择器和剪贴板。验收使用含透明区独立数据的纹理，检查通道、重建后质量选择、另存字节相同和复制后粘贴效果。`go test ./internal/chatmedia` 检查 BC1、BC3、BC5、BC7 及通道；`node --test tests/chat-images.test.mjs` 检查分块参数、用户选择文件后写入。
+
+### AST-CHAT-HDR 浮点贴图和可选生图
+
+- [浮点解码](../../../../internal/chatmedia/hdr.go)支持单部件平面 EXR 的常规 R/G/B 或 Y 通道，可带 A。扫描线或分块读最高分辨率，最多十六通道，按像素和通道总量限制内存。深度样本、多部件、任意命名图层和带子采样的颜色通道不在支持范围。Radiance HDR 支持以 Y 为首轴的 RGBE 原始、传统及分通道游程编码。DDS 可选 Mip、数组元素、Cube 的现有面和深度切片，取样采用所选表面的源像素。8 位数据显示为 0–255，浮点显示线性值，曝光范围为上下 16 档。原始文件的浮点精度和其他表面通过另存原件保留。
+- 直接依赖 [go-openexr v1.4.38](https://github.com/mrjoshuak/go-openexr/tree/v1.4.38)，传递依赖 [go-jpeg2000 v1.5.6](https://github.com/mrjoshuak/go-jpeg2000/tree/v1.5.6)（均 Apache-2.0）和 [compress v1.18.2](https://github.com/klauspost/compress/tree/v1.18.2)（BSD-3-Clause）。使用 Go 模块校验和锁定版本，同安装包归集许可证。
+- 节点启动时读取 `ASTERHAND_IMAGE_GENERATOR`。默认关闭。使用 `sd-webui` 时需用户事先在本机启动带 `--api` 的 [Stable Diffusion WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API)。[适配器](../../../../internal/executor/sd_webui.go)固定向 `http://127.0.0.1:7860/sdapi/v1/txt2img` 发送提示词，使用该服务已加载的模型，20 步、单图，不转发历史或附件，不使用代理或重定向。最多等待 80 秒，接受不超过 24 MiB 的 JSON 和最长边 4096 的单张 PNG 或 JPEG。结果重新编码为 PNG 暂存。移除该环境变量并重启节点即可关闭。节点不下载模型、不启动第三方服务。助手返回既有图片无需开启此选项。
+- 验证运行 `go test ./...`、`go vet ./...`、`node --test tests/*.test.mjs`。EXR、RGBE 和 DDS 用已知像素的样例核对视图与取样。生图使用临时 HTTP 服务验证返回格式和拒绝重定向，自动化调用检查授权、默认关闭和操作去重。交互式 Windows 环境下设置 `ASTERHAND_CHAT_GATE=1` 并运行 `go test ./internal/quickinput -run TestNativeChatImageWorkflow -count=1`，验证 WebView2 粘贴事件、多块传输、查看、添加视图、仅图发送及拒绝保留。Gateway 验证使用四张不同图片检查模型请求顺序、助手输出和重启。实际系统剪贴板、另存文件选择、真实视觉和可选生图模型由本机验收覆盖。
+
+### 规模和职责
+
+生成的语言目录由脚本更新。查看器和输入附件模块的外层函数超过 100 行，以闭包维护单个窗口的 DOM、当前视图、草稿和取消状态，内部事件与传输函数分开验证。RGBE 解码的两种游程格式共用行缓冲区和方向处理，连续读写依赖上个像素，保留在同一个解码函数。原生窗口测试共用一次完整的宿主通信初始化，图片操作另设独立用例，常规聊天用例继续检查窗口激活和文字编辑。

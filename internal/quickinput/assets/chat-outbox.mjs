@@ -37,6 +37,10 @@ export class ChatOutbox {
   fail(operation, dispatched, error) {
     const entry = this.entries.get(operation);
     if (!entry || entry.delivery === 'accepted' || entry.delivery === 'rejected') return entry?.delivery;
+    if (error.code==='model_no_vision' && !error.response?.turn) {
+      this.entries.delete(operation);
+      return 'rejected';
+    }
     // An attempted write with no authoritative turn remains uncertain.
     entry.delivery = dispatched && !error.notDispatched && (!error.response || error.response.turn) ? 'unknown' : 'rejected';
     return entry.delivery;

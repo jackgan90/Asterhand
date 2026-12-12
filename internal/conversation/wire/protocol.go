@@ -119,6 +119,7 @@ type Fragment struct {
 // Request is a closed semantic protocol shared by local and future transports.
 // It contains no native RPC name, URL, credential, or filesystem path.
 type Request struct {
+	ImagePrompt   string         `json:"image_prompt,omitempty"`
 	ImageIDs      []string       `json:"image_ids,omitempty"`
 	Quality       string         `json:"quality,omitempty"`
 	Transfer      *ImageTransfer `json:"transfer,omitempty"`
@@ -137,6 +138,7 @@ type Request struct {
 }
 
 type Response struct {
+	GenerationEnabled  bool               `json:"generation_enabled,omitempty"`
 	Media              *ImageResult       `json:"media,omitempty"`
 	DraftQuality       string             `json:"draft_quality,omitempty"`
 	DraftImages        []Image            `json:"draft_images,omitempty"`
@@ -270,7 +272,7 @@ func (r Request) Validate() error {
 		return FailKey("invalid_request", "err.conv.wire.extra_op_id")
 	}
 	switch r.Action {
-	case "image_upload", "image_read", "image_draft", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
+	case "image_generate", "image_upload", "image_read", "image_draft", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
 	case "approve_tool":
 		if !ValidID(r.ApprovalID) || (r.Decision != "allow_once" && r.Decision != "allow_session" && r.Decision != "allow_always" && r.Decision != "deny") {
 			return FailKey("invalid_request", "err.conv.wire.invalid_ids")

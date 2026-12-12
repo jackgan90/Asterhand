@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"slices"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	dds "github.com/kaiser-chris/dds-go"
@@ -24,19 +25,62 @@ func texture(data []byte) (*dds.File, error) {
 	return f, nil
 }
 
-func decodeDDS(data []byte) (image.Image, string, error) {
+func isFloatFormat(data []byte) bool {
+	return bytes.HasPrefix(data, []byte{0x76, 0x2f, 0x31, 0x01}) || bytes.HasPrefix(data, []byte("#?RADIANCE")) || bytes.HasPrefix(data, []byte("#?RGBE"))
+}
+func rawTexture(data []byte, t wire.ImageTransfer) (image.Image, string, error) {
+	if isFloatFormat(data) {
+		if t.Face != "" || t.Mip != 0 || t.Layer != 0 || t.Slice != 0 {
+			return nil, "", invalid()
+		}
+		if data[0] == '#' {
+			im, err := decodeRGBE(data)
+			return im, "hdr", err
+		}
+		im, err := decodeEXR(data)
+		return im, "exr", err
+	}
 	f, err := texture(data)
 	if err != nil {
 		return nil, "", err
 	}
-	im, err := f.DecodeSlice(0, 0, 0)
+	idx := t.Layer
+	if f.Faces != 0 {
+		face := dds.Face(slices.Index([]string{"+X", "-X", "+Y", "-Y", "+Z", "-Z"}, t.Face))
+		if t.Face == "" {
+			for face = 0; face < 6 && !f.HasFace(face); face++ {
+			}
+		}
+		var ok bool
+		if idx, ok = f.FaceImage(t.Layer, face); !ok {
+			return nil, "", invalid()
+		}
+	} else if t.Face != "" {
+		return nil, "", invalid()
+	}
+	if f.Kind() == dds.KindFloat || f.Kind() == dds.KindHalf {
+		im, err := f.DecodeFloatSlice(idx, t.Mip, t.Slice)
+		if err != nil {
+			return nil, "", invalid()
+		}
+		return im, "dds", nil
+	}
+	im, err := f.DecodeSlice(idx, t.Mip, t.Slice)
 	if err != nil {
 		return nil, "", invalid()
 	}
 	return im, "dds", nil
 }
 
+func render(src image.Image, ev int) image.Image {
+	if floats, ok := src.(*dds.FloatImage); ok {
+		return toneMap(floats, ev)
+	}
+	return src
+}
+
 func describeTexture(meta *wire.Image, data []byte) {
+	meta.HDR = meta.Format == "exr" || meta.Format == "hdr"
 	if meta.Format != "dds" {
 		return
 	}
@@ -44,6 +88,7 @@ func describeTexture(meta *wire.Image, data []byte) {
 	if err != nil {
 		return
 	}
+	meta.HDR = f.Kind() == dds.KindFloat || f.Kind() == dds.KindHalf
 	meta.Texture = f.Format.String()
 	if f.Masked() {
 		meta.Texture = "RGB masks"

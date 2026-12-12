@@ -1,10 +1,16 @@
 package wire
 
+import (
+	"strings"
+	"unicode/utf8"
+)
+
 const MaxImages = 4
 const ImageChunk = 24 * 1024
 
 // Image is display metadata. Neither paths nor provider-specific locators cross IPC.
 type Image struct {
+	HDR     bool   `json:"hdr,omitempty"`
 	Texture string `json:"texture,omitempty"`
 	Mips    int    `json:"mips,omitempty"`
 	Layers  int    `json:"layers,omitempty"`
@@ -19,24 +25,53 @@ type Image struct {
 }
 
 type ImageTransfer struct {
-	Channel string `json:"channel,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Offset  int    `json:"offset,omitempty"`
-	Data    string `json:"data,omitempty"`
-	Final   bool   `json:"final,omitempty"`
-	Variant string `json:"variant,omitempty"`
+	Mip      int    `json:"mip,omitempty"`
+	Layer    int    `json:"layer,omitempty"`
+	Slice    int    `json:"slice,omitempty"`
+	Face     string `json:"face,omitempty"`
+	Exposure int    `json:"exposure,omitempty"`
+	X        int    `json:"x,omitempty"`
+	Y        int    `json:"y,omitempty"`
+	Channel  string `json:"channel,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+	Data     string `json:"data,omitempty"`
+	Final    bool   `json:"final,omitempty"`
+	Variant  string `json:"variant,omitempty"`
 }
 type ImageResult struct {
-	ID    string `json:"id"`
-	Next  int    `json:"next"`
-	Data  string `json:"data,omitempty"`
-	Done  bool   `json:"done"`
-	Image *Image `json:"image,omitempty"`
+	RGBA  []float64 `json:"rgba,omitempty"`
+	ID    string    `json:"id"`
+	Next  int       `json:"next"`
+	Data  string    `json:"data,omitempty"`
+	Done  bool      `json:"done"`
+	Image *Image    `json:"image,omitempty"`
 }
 
 func (t ImageTransfer) Valid(upload bool) bool {
 	if t.Offset < 0 || t.Offset > 128<<20 || len(t.Name) > 200 || (t.ID != "" && !ValidID(t.ID)) {
+		return false
+	}
+	if t.Mip < 0 || t.Mip >= 16 || t.Layer < 0 || t.Layer >= 2048 || t.Slice < 0 || t.Slice >= 2048 || t.Exposure < -16 || t.Exposure > 16 {
+		return false
+	}
+	switch t.Face {
+	case "", "+X", "-X", "+Y", "-Y", "+Z", "-Z":
+	default:
+		return false
+	}
+	if t.Variant != "preview" && t.Variant != "pixel" && (t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "") {
+		return false
+	}
+	if t.Variant == "pixel" {
+		if t.X < 0 || t.Y < 0 || t.X >= 8192 || t.Y >= 8192 || t.Offset != 0 {
+			return false
+		}
+	} else if t.X != 0 || t.Y != 0 {
+		return false
+	}
+	if t.Variant != "preview" && t.Exposure != 0 {
 		return false
 	}
 	if t.Channel != "" {
@@ -52,10 +87,17 @@ func (t ImageTransfer) Valid(upload bool) bool {
 	if upload {
 		return t.Variant == "" && len(t.Data) > 0 && len(t.Data) <= ImageChunk*4/3 && ((t.ID == "" && t.Offset == 0 && t.Name != "") || (t.ID != "" && t.Offset > 0 && t.Name == ""))
 	}
-	return t.ID != "" && t.Name == "" && t.Data == "" && !t.Final && (t.Variant == "thumbnail" || t.Variant == "preview" || t.Variant == "original")
+	return t.ID != "" && t.Name == "" && t.Data == "" && !t.Final && (t.Variant == "pixel" || t.Variant == "thumbnail" || t.Variant == "preview" || t.Variant == "original")
 }
 
 func (r Request) validateImages() error {
+	if r.Action == "image_generate" {
+		if len(r.ImagePrompt) > 4096 || strings.TrimSpace(r.ImagePrompt) == "" || !utf8.ValidString(r.ImagePrompt) {
+			return FailKey("invalid_prompt", "err.chatimage.prompt")
+		}
+	} else if r.ImagePrompt != "" {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
 	upload := r.Action == "image_upload"
 	if upload || r.Action == "image_read" {
 		if r.Transfer == nil || !r.Transfer.Valid(upload) {

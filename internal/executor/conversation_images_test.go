@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +48,17 @@ func TestClawImageEncoding(t *testing.T) {
 	}
 }
 
+func noisyInput(seed uint64) conversation.InputImage {
+	return conversation.InputImage{Image: conversation.Image{Format: "png"}, Decode: func(_ context.Context, fn conversation.PixelConsumer) error {
+		im := image.NewNRGBA(image.Rect(0, 0, 500, 500))
+		gen := rand.NewPCG(1, seed)
+		for i := range im.Pix {
+			im.Pix[i] = byte(gen.Uint64())
+		}
+		return fn(im)
+	}}
+}
+
 func TestNativeImageExchange(t *testing.T) {
 	if os.Getenv("ASTERHAND_CHAT_RUNTIME") != "1" {
 		t.Skip("requires locked native runtime")
@@ -54,7 +66,7 @@ func TestNativeImageExchange(t *testing.T) {
 	node, entry := resolvePinnedRuntimeForPreflight(t)
 	root := t.TempDir()
 	images, err := clawImages(t.Context(), conversation.Submission{Images: []conversation.InputImage{
-		testInputImage(color.NRGBA{R: 111, A: 123}), testInputImage(color.NRGBA{G: 89, A: 255})}})
+		testInputImage(color.NRGBA{R: 111, A: 123}), noisyInput(1), noisyInput(2), noisyInput(3)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,11 +78,20 @@ func TestNativeImageExchange(t *testing.T) {
 			return
 		}
 		for _, m := range request.Messages {
-			first := bytes.Index(m.Content, []byte(base64.StdEncoding.EncodeToString(images[0].Content)))
-			second := bytes.Index(m.Content, []byte(base64.StdEncoding.EncodeToString(images[1].Content)))
-			if m.Role == "user" && first >= 0 && second > first {
-				received.Store(true)
+			if m.Role != "user" || !bytes.Contains(m.Content, []byte(`"image_url"`)) {
+				continue
 			}
+			body := m.Content
+			for _, img := range images {
+				encoded := []byte(base64.StdEncoding.EncodeToString(img.Content))
+				index := bytes.Index(body, encoded)
+				if index < 0 {
+					t.Errorf("missing or reordered image %s, request bytes %d", img.Name, len(m.Content))
+					return
+				}
+				body = body[index+len(encoded):]
+			}
+			received.Store(true)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for i, delta := range []any{map[string]string{"role": "assistant", "content": "MEDIA:./result.png"}, map[string]string{}} {
@@ -116,7 +137,7 @@ func TestNativeImageExchange(t *testing.T) {
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		if len(page.Messages) != 2 || len(page.Messages[0].Blocks) != 2 || page.Messages[0].Turn == "" || page.Messages[0].Blocks[0].Type != "image" {
+		if len(page.Messages) != 2 || len(page.Messages[0].Blocks) != len(images) || page.Messages[0].Turn == "" || page.Messages[0].Blocks[0].Type != "image" {
 			t.Fatalf("missing input %+v", page)
 		}
 		out := page.Messages[1].Blocks[0].Image

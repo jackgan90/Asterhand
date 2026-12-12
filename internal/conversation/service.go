@@ -14,6 +14,8 @@ import (
 // file tasks. The catalog persists identities; queued text lives only in RAM
 // until Runtime takes durable custody of the message body.
 type Service struct {
+	generator             ImageGenerator
+	generating            sync.Mutex
 	media                 *chatmedia.Store
 	imageDraft            []Image
 	imageQuality          string
@@ -155,6 +157,10 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	}
 	if stopping {
 		return response, FailKey("stopping", "err.conv.stopping_draft_kept")
+	}
+	response.GenerationEnabled = s.generator != nil
+	if request.Action == "image_generate" {
+		return s.generate(ctx, request)
 	}
 	if request.Action == "image_upload" || request.Action == "image_read" || request.Action == "image_draft" {
 		return s.transfer(ctx, request)

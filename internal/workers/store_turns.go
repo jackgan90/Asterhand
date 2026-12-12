@@ -9,12 +9,6 @@ import (
 	"time"
 )
 
-// sqlExecer is satisfied by both *sql.DB and *sql.Tx so turn/worker upserts
-// share one statement definition across single writes and transactions.
-type sqlExecer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
 // activeTurnStates lists states whose duration is still growing.
 var activeTurnStates = []string{TurnPrepared, TurnRunning, TurnWaitingApproval, TurnWaitingInput}
 
@@ -57,20 +51,160 @@ func upsertTurnExec(ex sqlExecer, t Turn, body []byte) error {
 	return err
 }
 
-func upsertWorkerExec(ex sqlExecer, w Worker, body []byte) error {
-	opKey := dedupKey(w.OperationKey, w.OperationID)
-	_, err := ex.Exec(
-		`INSERT INTO workers(worker_id, workspace_id, alias, operation_id, state, body, updated_at)
-		 VALUES(?,?,?,?,?,?,?)
-		 ON CONFLICT(worker_id) DO UPDATE SET
-		   workspace_id=excluded.workspace_id,
-		   alias=excluded.alias,
-		   state=excluded.state,
-		   body=excluded.body,
-		   updated_at=excluded.updated_at`,
-		w.ID, w.WorkspaceID, w.Alias, opKey, w.State, body, w.UpdatedAt.UnixMilli(),
+func (s *Store) SaveTurn(t Turn) error {
+	b, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return ErrStoreClosed
+	}
+	return upsertTurnExec(s.db, t, b)
+}
+
+// SaveTurnAndWorker persists a turn update and an optional worker update in a
+// single SQLite transaction so turn state, write-lock retention, and worker
+// ownership never diverge on partial failures.
+func (s *Store) SaveTurnAndWorker(t Turn, w *Worker) error {
+	tb, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	var wb []byte
+	if w != nil {
+		wb, err = marshalWorkerBody(*w)
+		if err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return ErrStoreClosed
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upsertTurnExec(tx, t, tb); err != nil {
+		return err
+	}
+	if w != nil {
+		if err := upsertWorkerExec(tx, *w, wb); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if w != nil {
+		s.bumpWorkerRevLocked(w.WorkspaceID)
+	}
+	return nil
+}
+
+func (s *Store) GetTurn(turnID string) (Turn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return Turn{}, ErrStoreClosed
+	}
+	var (
+		seq int
+		b   []byte
 	)
-	return err
+	err := s.db.QueryRow("SELECT turn_seq, body FROM turns WHERE turn_id=?", turnID).Scan(&seq, &b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Turn{}, ErrNotFound
+	}
+	if err != nil {
+		return Turn{}, err
+	}
+	return decodeTurnRow(seq, b)
+}
+
+func (s *Store) TurnByOperationID(operationID string) (Turn, error) {
+	items, err := s.ListTurnsByOperationID(operationID, 1)
+	if err != nil {
+		return Turn{}, err
+	}
+	if len(items) == 0 {
+		return Turn{}, ErrNotFound
+	}
+	return items[0], nil
+}
+
+func (s *Store) ListTurnsByOperationID(operationID string, limit int) ([]Turn, error) {
+	if limit <= 0 {
+		limit = 2
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, ErrStoreClosed
+	}
+	rows, err := s.db.Query("SELECT body FROM turns WHERE operation_id=? LIMIT ?", operationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Turn
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		var t Turn
+		if err := json.Unmarshal(b, &t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListTurnsByWorker(workerID string, limit int) ([]Turn, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, ErrStoreClosed
+	}
+	return queryTurnRows(s.db, "SELECT turn_seq, body FROM turns WHERE worker_id=?"+turnTimelineOrder+" LIMIT ?", workerID, limit)
+}
+
+func (s *Store) ListNonTerminalTurns() ([]Turn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, ErrStoreClosed
+	}
+	rows, err := s.db.Query(
+		"SELECT body FROM turns WHERE state IN (?,?,?,?,?) ORDER BY updated_at ASC",
+		TurnPrepared, TurnRunning, TurnWaitingApproval, TurnWaitingInput, TurnReconcile,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Turn{}
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		var t Turn
+		if err := json.Unmarshal(b, &t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // decodeTurnRow restores a turn body and prefers the indexed turn_seq column

@@ -1,5 +1,7 @@
 # 开发路线图
 
+[会话标题与编程协作者模块维护](features/conversation-worker-maintainability/plan.md)按会话与 Worker 核心、HTTP 与自动化入口分别整理职责。变更后的手写文件达到 800 行时，按[职责评估决策](adr/003-file-size-review.md)检查拆分边界。
+
 [编程协作者 Markdown 表格与轻量富文本渲染](features/worker-markdown-tables/plan.md)（**已完成实现、工程验证与本机用户验收**）：将持续聊天的零依赖 GFM 管道表格与安全 Markdown 渲染能力抽离为 `web/` 共享内核（`markdown-markup.mjs`、`markdown-table.mjs`、`markdown-render.mjs`、`markdown.css`），统一接入 Web「编程协作者」的任务说明、结果正文与中断前部分输出，保持原有框高（`160px` / `340px`）与工作树快照纯文本不变，支持关闭 `$` 公式误解析、适配 32 KiB 分页续读与 64 KiB 顶栏表格/代码复制。
 
 [聊天 Markdown 表格渲染](features/chat-markdown-tables/plan.md)（**已完成实现、工程验证与本机用户验收**）：快捷输入持续聊天新增独立零依赖 `chat-table.mjs`，在保持无 `innerHTML` 安全边界与代码/公式词法保护的前提下渲染 GFM 管道表格，支持左/中/右对齐、单元格内白名单 `<br>` 换行与行内代码/公式、流式半截数据行稳定过渡、与代码块一致的顶栏与「复制表格」按钮、680 DIP 窄窗口最小列宽与局部横向滚动（不限高）、表级/消息级有界回退（富文本标记阈值调整为 `1024`）以及星核/霜蓝双主题与高对比度适配。

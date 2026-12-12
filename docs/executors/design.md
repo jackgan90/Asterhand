@@ -82,6 +82,14 @@ OpenClaw adapter 按实际授权生成 26 项工具白名单，涵盖文件、�
 
 ## 多 Coding Harness 本地中介与协作（Milestone 1—2 与四家适配器已交付；角色模板与 Milestone 4.2 规划中）
 
+### Worker 查询、结果与持久化职责
+
+- [查询入口](../../internal/workers/service_query.go)组装 Worker 和轮次视图。[等待逻辑](../../internal/workers/service_wait.go)在订阅后重读状态，返回时释放订阅。它读取[中间反馈](../../internal/workers/service_commentary.go)与[结果和日志](../../internal/workers/service_result.go)，再由[多轮次响应裁剪](../../internal/workers/wait_any_budget.go)分配预览和反馈的字节数。裁剪仅作用于响应副本，分页游标按实际交付的正文计算。
+- [存储入口](../../internal/workers/store.go)持有连接和锁。[Worker](../../internal/workers/store_workers.go)、[轮次](../../internal/workers/store_turns.go)、[结果正文](../../internal/workers/store_results.go)和[日志](../../internal/workers/store_logs.go)读写均使用同一个 `Store`。同时修改轮次与 Worker 的 `SaveTurnAndWorker` 保留单一事务，成功提交后再更新列表修订。
+- [适配器契约](../../internal/workers/adapter.go)描述原生轮次和事件。[最终回答选择](../../internal/workers/final_answer.go)由正常完成和对账流程共用，保持最终正文与中断前部分输出的区分。[操作身份](../../internal/workers/operation_identity.go)集中维护去重、旧记录匹配和收据摘要。
+
+### Harness 接入与运行约束
+
 本节对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)、[ADR-008](adr/008-multi-harness-broker-and-native-adapters.md) 与 [ADR-010](adr/010-antigravity-worker.md)，明确新增 `internal/harnesses`、`internal/workers` 与 `internal/automation` 的单一权威交界：
 
 - **职责边界**：`internal/harnesses` 唯一拥有只读发现、按 `(harness × version × platform × access_mode)` 验证的能力矩阵、三开关配置、免登记项目路径规范化/敏感目录黑名单（含 `ValidateWorkspacePath` 与 `IsAllowedHarnessWorktreePath` 对用户主目录下 5 类白名单 harness `worktrees` 容器内单个合法 `.git` worktree 及其子目录的窄范围放行）及外部注册期望/观察对账；`internal/workers` 唯一拥有按规范化路径派生的项目内 Worker 身份（`(workspace_id, alias)` 唯一）、单 Worker 活跃轮次门禁（并发返回 `worker_busy`）、原生会话/轮次三元组映射、解析后工作树根写互斥、工作区限定的硬底线豁免（`isHardRedlinePath`/`hasSensitiveCredentialRef` 仅豁免当前 Worker 自身 `canonWS` 内无 `..` 穿越的路径引用，对同级 worktree、`.ssh`/`.aws`/`.claude.json` 等及各配置子目录保持强拦截）、长结果与日志有界存储及空闲进程回收（服务层按核心写入口 `service.go`、启停与常驻进程生命周期 `service_lifecycle.go`、单轮执行驱动 `service_runner.go`、对账与原子事务提交 `service_reconcile.go`、只读查询与等待 `service_query.go` 高内聚组织）；`internal/automation` 统一负责受限主体、全路径闸门、收据与等待预算。两者不修改现有 `Executor.Execute` 任务协议或 OpenClaw 持续会话路径。

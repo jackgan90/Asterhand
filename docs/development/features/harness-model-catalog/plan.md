@@ -71,7 +71,7 @@
      - 在 `AfterSuspended(procHandle)` 先将 `procHandle` 绑定至 `managedProc`（确保底层拒绝恢复或出错时不会丢失句柄归属）；
      - 在 `AdmitResume(resumeFn)` 内持 `workers.Service.mu` 并嵌套调用 `s.harnesses.WithWorkerPolicyAdmit(harnessID, func(enabled bool, epoch uint64) error { ... })`：在**同时持有 `workers.Service.mu` 与 `harnesses.Service.mu.RLock()` 的原子临界区内**核对 `!s.stopping && !s.closed && probeCtx.Err() == nil && enabled && epoch == startEpoch`，登记该次探测的 `managedProc`（绑定其 `startEpoch`）并在持锁期间执行 `resumeFn()`（若 `resumeFn()` 失败立即摘除登记）；
      - `userprocess.SpawnAttachedJob` 返回任意错误时，确保显式关闭 `res.Process`（若非 0）、`job` 与全部管道句柄（`inW`、`outR`、`errR`），杜绝成功或失败路径上的句柄泄漏；
-   - 在 `internal/workers/types.go` 定义可选扩展接口 `ModelCatalogAdapter`：
+   - 在 [模型目录类型](../../../../internal/workers/model_catalog_types.go)中定义可选扩展接口 `ModelCatalogAdapter`：
      ```go
      type ModelCatalogAdapter interface {
          ProbeModels(ctx context.Context, spec ModelProbeSpec) (HarnessModelCatalog, error)

@@ -55,7 +55,7 @@
 | C05 | OpenClaw + DeepSeek 及本地 key 配置 | [助手](../assistant/requirements.md) |
 | C06 | 具体 coding harness 全后置，仅留接口 | [执行器](../executors/requirements.md) |
 | C07 | 按主要领域分层文档，feature 强制同步 | [开发治理](../development/requirements.md) |
-| C08 | 文件 1000 行、函数 100 行软限制；安全拆分先确认 | [代码风格](../development/code-style.md) |
+| C08 | 手写文件达到 800 行时评估职责，文件 1000 行、函数 100 行为软限制。超限文件可安全拆分时先确认 | [代码风格](../development/code-style.md) |
 | C09 | 单 Windows 快测、两 Windows 验收、低配 Linux、无 Mac | [测试平台](../testing/platforms.md) |
 | C10 | 先建立分层文档和工程规范，再按功能维护实现范围 | [项目结构与文档治理](../development/features/project-structure/plan.md) |
 | C11 | 跨 NAT 可选使用 Tailscale（按需安装，不阻塞纯本地使用与启动） | [节点设计](../node/design.md) |

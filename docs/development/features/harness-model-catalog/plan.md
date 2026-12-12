@@ -22,7 +22,7 @@
 
 ### 1. 无效模型名在当前项目中的实际行为（代码核对 + 本机锁定版本实测）
 
-当前代码链路中，`workers_create`（[internal/workers/service.go](../../../../internal/workers/service.go)）与 `workers_send` 仅对 `model` 做 `strings.TrimSpace` 透传，不做白名单校验，接纳后落库并在后台异步启动子进程（[internal/workers/service_runner.go](../../../../internal/workers/service_runner.go)）。在隔离临时工作区传入无效模型名实测三家当前锁定版本，**均不会静默回退到默认模型，全部以失败结束**：
+当前代码链路中，`workers_create`（[internal/workers/service.go](../../../../internal/workers/service.go)）与 [`workers_send`](../../../../internal/workers/service_send.go) 仅对 `model` 做 `strings.TrimSpace` 透传，不做白名单校验，接纳后落库并在后台异步启动子进程（[internal/workers/service_runner.go](../../../../internal/workers/service_runner.go)）。在隔离临时工作区传入无效模型名实测三家当前锁定版本，**均不会静默回退到默认模型，全部以失败结束**：
 
 | Harness（锁定版本） | 失败阶段 | 原生错误表现 | Asterhand 落盘结果 |
 |---|---|---|---|

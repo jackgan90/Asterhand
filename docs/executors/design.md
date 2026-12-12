@@ -132,6 +132,14 @@ Codex、ACP 会话和 Codex 模型探测共用 [RPC 回包类型](../../internal
 
 [结果预算](../../internal/workers/model_catalog_budget.go)在服务锁外将领域结果限制在 44 KiB JSON 内。输出的模型 ID 保持完整，超大默认项与顶层默认模型信息一起移除。上游 10 页或 256 条上限引起的截断用 `upstream_truncated` 表示，本地预算裁剪用 `truncated` 表示。
 
+### Worker 轮次接纳与执行
+
+[发送接纳](../../internal/workers/service_send.go)在服务锁内按操作身份去重，复核版本和授权，保存轮次、原提示词及 Worker 状态。提交成功后登记活动轮次和可写工作树锁。释放服务锁后，[轮次驱动](../../internal/workers/service_runner.go)才打开会话、准备首轮上下文并启动适配器。调用方的请求结束不取消已接纳的轮次。
+
+- [启动](../../internal/workers/service_start.go)在调用适配器前复查取消和授权。等待原生轮次 ID 时收到取消，仍需处理迟到的启动结果。明确未发送、已发送但未确认和进程停止未确认分别沿用各自的处理规则。
+- [执行等待](../../internal/workers/service_execution.go)处理完成、取消和超时。[事件处理](../../internal/workers/service_events.go)更新活跃时间、进度和中间反馈。等待审批或输入期间暂停超时判断，同时达到执行时长和无事件时长上限时优先报告执行时长超限。
+- [终态与对账](../../internal/workers/service_finalize.go)保留撤权、进程停止确认和上下文接收检查。停止未确认的可写轮次进入待核对状态，清理活动轮次时仍保留相应工作树写锁。
+
 ### Harness 接入与运行约束
 
 本节对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)、[ADR-008](adr/008-multi-harness-broker-and-native-adapters.md) 与 [ADR-010](adr/010-antigravity-worker.md)，明确新增 `internal/harnesses`、`internal/workers` 与 `internal/automation` 的单一权威交界：

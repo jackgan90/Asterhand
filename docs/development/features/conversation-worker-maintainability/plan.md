@@ -37,6 +37,10 @@
 
 重点验证普通查询与强制刷新的复用方向、多个等待者分别取消、授权变化和停机期间的进程清理。保持可执行文件解析与进程停止在服务锁外，保留锁内的策略复核和结果提交顺序。具体职责见[模型目录设计](../../../executors/design.md#模型目录查询与探测)。
 
+### 编程协作者轮次执行
+
+按[执行器需求 EXEC-HARNESS-05、07、09、14](../../../executors/requirements.md)，保留本机 Worker 的先落库后执行、等待、审批、取消和上下文接收语义。适配器协议与任务存储格式保持不变。轮次与协作者的锁顺序见[执行器设计](../../../executors/design.md#worker-轮次接纳与执行)。
+
 ## 规模与拆分评估
 
 标题实现和测试原为 1078、1289 行。文本算法可独立验证，历史翻页与模型调用拥有不同的触发方式。查询、存储和类型原为 998、997、806 行，服务测试为 937 行。按读写对象、生命周期与协议归属拆分，保持原有接收者、事务、同步顺序和测试断言。跨步骤的并发测试保留完整时序，共享的测试运行时由各用例分别实例化。
@@ -74,7 +78,11 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 - [并发查询测试](../../../../internal/workers/model_catalog_flight_test.go)让普通查询和刷新同时等待并分别取消。[生命周期测试](../../../../internal/workers/model_catalog_lifecycle_test.go)复用同一套受管进程和策略变更夹具，比较撤权前后、超时与停机时的结果。
 - [Windows 进程测试](../../../../internal/workers/model_catalog_process_test.go)通过测试程序自身启动子进程，依次验证启动准入、管道阻塞、停止确认与服务关闭时的错误传递。
 
+- [服务入口](../../../../internal/workers/service.go)与[轮次驱动](../../../../internal/workers/service_runner.go)原为 822、941 行。[发送接纳](../../../../internal/workers/service_send.go)分开策略复核、事务提交与运行中轮次登记，[取消与插话](../../../../internal/workers/service_control.go)保留原有操作入口。启动与执行两个等待循环分别保留一个 `select`，将各分支的处理移到独立函数，避免修改某个出口时影响其他出口。
+
 ## 验证与验收
+
+轮次回归在支持竞态检测的 Windows 环境执行 `go test -race -count=1 -run '^Test(TurnAdmission|TurnStop|CancelDuring|InFlightTurn|StallTimeout|WaitAnyLogs|PreStartError|WorkspaceWriteLocking|FinalizeTurn|LateReconcile)' ./internal/workers`。验证重复提交只执行一次、启动取消不会补发、停止未确认时保留写锁，正常结束和超时后仍能继续工作。
 
 [HTTP 路由测试](../../../../internal/app/workers_api_test.go)检查方法限制、未知路径和服务不可用时的响应，并用同一轮任务验证 Web 与自动化接口之间的中文提示词续读和归档状态。[MCP 文本测试](../../../../internal/automation/mcp_text_test.go)检查正文可见时保留原提示，正文超出限制时从当前页重试，结构化响应继续保留原游标。
 

@@ -50,12 +50,12 @@
 9. 退化为全工作区单锁串行执行（`mutation_09`）→ 强制双调用同时到达执行屏障的重叠测试明确失败。
 10. 未封存即放行准入或封存后忽略参数指纹漂移（`mutation_10`）→ 批次封存屏障与篡改拒绝测试明确检出。
 
-此外，`TestDeterministicRandomScheduleReplay` 使用固定种子集生成随机多工具批次与完成交错，与独立串行参考模型逐轮比对最终工作区树摘要、容量账本与操作状态；任意失败输出复现 seed。
+[`TestDeterministicRandomScheduleReplay`](../../../../internal/workspace/concurrency_mutation_windows_test.go) 用固定种子生成多工具批次。启动协程前按启动顺序为每次调用抽取延迟，使同一种子产生相同的输入、顺序和延迟。实际完成顺序由调度器决定。测试检查调用结果、遗留批次和最终文件内容，失败时输出种子和批次。
 
 ## 可复现命令
 
 ~~~powershell
-# 核心调度、9x9 矩阵、Windows 句柄竞争、并发配额、随机重放与 10 类变异检测
+# 核心调度、工具有序配对矩阵、Windows 句柄竞争、并发配额、随机重放与 10 类变异检测
 go test ./internal/workspace -count=1 -v
 
 # 离线公开 SDK 零冲突/归属预检 + 会话与公共自动化测试

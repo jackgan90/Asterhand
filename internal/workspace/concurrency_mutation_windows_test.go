@@ -278,10 +278,12 @@ func executeRandomReplaySpecs(t *testing.T, s *Service, rng *rand.Rand, specs []
 	errs := make(chan error, len(specs))
 	for _, idx := range perm {
 		sp := specs[idx]
+		// Draw delays in launch order so the seed fixes each call's delay.
+		delay := time.Duration(rng.Intn(5)) * time.Millisecond
 		wg.Add(1)
 		go func(spec randomBatchSpec) {
 			defer wg.Done()
-			time.Sleep(time.Duration(rng.Intn(5)) * time.Millisecond)
+			time.Sleep(delay)
 			_, err := s.Acquire(context.Background(), spec.id, spec.id)
 			if spec.expectErr != "" {
 				if Code(err) != spec.expectErr {

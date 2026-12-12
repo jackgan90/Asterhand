@@ -60,6 +60,12 @@
 
 通过 `9×9` 有序工具组合矩阵、独立真值表、固定 seed 随机序列重放、10 类必选故障/变异检测、Windows 外部竞争测试、离线 SDK 预检与锁定 OpenClaw Gateway 多工具批次集成测试。测试入口与结果见[验证方案](validation.md)。
 
+## 轮次与批次的实现边界
+
+同一工作区的轮次占用由[轮次管理](../../../../internal/workspace/turn_scope.go)负责。[登记与撤销](../../../../internal/workspace/batch_registration.go)按调用 ID 分配排队票号和活动预算。[批次封存](../../../../internal/workspace/batch_seal.go)根据最终参数准备资源声明并一次发布，等待与授权仍由[调度器](../../../../internal/workspace/scheduler.go)裁决。[诊断跟踪](../../../../internal/workspace/trace.go)单独管理事件和测试钩子。
+
+在 Windows 运行 `go test -count=1 ./internal/workspace -run 'Test(Batch|OrderedToolPairMatrix|ParallelExecutionOverlap|WriterFairness|SameBatch)'`。重复登记应返回原活动，整批无效应回收所有登记和预留，单项失败应保留同批有效调用。确认轮次能正常释放，再按[组合验证](validation.md)覆盖资源冲突、取消和公平性。
+
 ## 交付与验收边界
 
 - 不同普通文件的读取、修改及 `progress_card` 在执行区间真实重叠；同文件读写、重叠补丁和记忆源文件/索引冲突按批内顺序公平等待，不因正常竞争报 `busy`。

@@ -124,7 +124,7 @@ Go 用真实 HTTP/TLS 双实例验证改名不撤销模型就绪、单向地址�
 
 ## 本机工具测试层
 
-当前并发矩阵在 [`TestOrderedToolPairMatrix`](../../internal/workspace/concurrency_matrix_windows_test.go) 对 15 项工具的全部 `15×15` 有序配对分别检查同范围与互不相交范围，覆盖共享 Web、PDF 单路径读取、图片多路径读取与文件、记忆、进度、脚本的组合。实际 I/O 轨迹、确定性交错、固定种子重放与故意错误变异见[工作区并发验证](../development/features/workspace-tool-concurrency/validation.md)。
+[`TestOrderedToolPairMatrix`](../../internal/workspace/concurrency_matrix_windows_test.go) 遍历 `AssistantToolNames()` 返回的全部工具，对每个有序配对分别检查同范围和互不相交范围的资源冲突。[批次测试](../../internal/workspace/batch_registration_windows_test.go)另行检查重复登记的票号与预算、整批撤销、部分拒绝后的真实文件读取和轮次释放。实际 I/O 轨迹、确定性交错、固定种子重放与故意错误变异见[工作区并发验证](../development/features/workspace-tool-concurrency/validation.md)。
 
 [文件工具验证](../development/features/local-runtime-tools/validation.md)按真实 Windows 文件系统、锁定 Gateway、本地模型夹具、公共注册与 UI 分层。独立测试子进程制造外部写入竞争，文件前像与实际字节直接核对，junction 和硬链接使用真实文件系统。
 

@@ -80,6 +80,12 @@ OpenClaw adapter 按实际授权生成 26 项工具白名单，涵盖文件、�
 - **受限记忆枚举与代次同步**：记忆文件枚举限制在 `MEMORY.md`、`USER.md` 与 `memory/`，纳入 `memory_sources` 与 `memory_index` 资源域，使普通工作区修改可与 `memory_search` 并行，而同批先写记忆后搜索严格等待并命中最新索引代次。
 - **受限脚本进程调度、四级停止与事后对账**：前台 `exec_command` 在同步等待窗（`<= min(timeoutMs, yieldMs)`）内在 `DefaultRoot` 和 `HostReadRoot` 各持有 `DomainFS("", subtree, X)`，并持有 `DomainMemorySources("sources", exact, X)`，一旦超出 `yieldMs` 转入后台即持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager`（单轮最多 `8` 个并发会话）托管并释放两个根的 `DomainFS` 锁，放行同轮只读、控制与其他脚本会话，同时由调度器 `exec_active` 写屏障延迟并发受管文件修改直至脚本退出（`internal/workspace` 按命令策略评估 `exec_policy.go`、审批前快照与 TOCTOU 复验 `exec_verify.go`、无状态命令词法解析与执行目标提取 `exec_command_parse.go` 职责分层）；`process_control` 仅声明 `DomainExec("control", exact, S)` 实现后台轮询、日志与终止；取消（`CancelTurn` / `CancelCall`）、轮次收尾（`ReleaseTurn(turn, true)`）与进程退出（`RuntimeStopped`）在 `s.mu` 锁外并行终止进程树、有界排空、清理 `<journal>/sandbox-temp`（清除只读位）并执行 `reconcileAfterExec`（刷新 `publishGen`、巡检 `256 MiB / 10,000` 项上限并触发全轮超限终止、记录意外 reparse point 并保护已有文件恢复触发 `revision_conflict`）。
 
+### 轮次释放与批次调度的锁顺序
+
+工作区服务在[轮次开始和释放](../../internal/workspace/turn_scope.go)时协调工具、脚本与平台调用的清理。释放时先关闭新调用入口，等待执行结束，确认没有未结束的轮内调用后再对账并清除批次。等待进程退出期间不持有服务锁。
+
+[登记](../../internal/workspace/batch_registration.go)先持有服务锁，由调度器在自己的锁内检查队列、批次并分配票号。只有新增调用消耗次数和活动预留。[封存](../../internal/workspace/batch_seal.go)先检查批次、成员数量和重复 ID，在锁外准备工具资源声明，再按服务锁、调度器锁的顺序重新检查并发布。重复成员会撤销整批，单项参数超限只拒绝该项。失败活动在释放调度器锁后写入日志，避免磁盘写入阻塞其他调用的调度。
+
 ## 多 Coding Harness 本地中介与协作（Milestone 1—2 与四家适配器已交付；角色模板与 Milestone 4.2 规划中）
 
 ### Worker 查询、结果与持久化职责

@@ -90,7 +90,7 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go <go-executable> -OutputDi
 | [会话服务测试](../../../../internal/conversation/service_test.go) | 丢失接收响应、重复/冲突、重建服务、目录回写失败、发送前存储失败、未知历史后续核对、节点槽、配置保护、新 schema 拒绝与缺失能力 | LC06—10、LC13—17 的领域状态；存储故障不等同于真实磁盘耗尽 |
 | [父进程聊天测试](../../../../internal/quickinput/chat_test.go) | 首次响应前保存操作身份、旧宿主死亡、原草稿恢复、后续修订优先与乱序选择 | LC06—07 的桥接恢复 |
 | [创建和拒绝恢复](../../../../internal/conversation/creation_test.go)、[启动取消](../../../../internal/executor/conversation_test.go) | 旧 history 创建快照与并发 create/submit、明确拒绝后释放槽、取消等待启动与关闭中断启动所有者 | LC06、LC08—10 的竞态回归 |
-| [面板状态测试](../../../../tests/chat-ui.test.mjs)、[连接状态测试](../../../../tests/chat-gateway.test.mjs) | 草稿切换取消/过期确认、完成时保留旧页、200 条淘汰锚点、游标 reset、折叠懒加载；重连认证屏障、明确未写出/原生拒绝白名单与写后未知 | LC02、LC04—08、LC15、LC20；DOM fixture 补足确定时序，真实布局仍由桌面验证覆盖 |
+| [面板状态测试](../../../../tests/chat-ui.test.mjs)、[草稿切换](../../../../tests/chat-drafts.test.mjs)、[连接状态测试](../../../../tests/chat-gateway.test.mjs) | 草稿切换取消/过期确认、完成时保留旧页、200 条淘汰锚点、游标 reset、折叠懒加载；重连认证屏障、明确未写出/原生拒绝白名单与写后未知 | LC02、LC04—08、LC15、LC20；DOM fixture 补足确定时序，真实布局仍由桌面验证覆盖 |
 | [消息与客户端测试](../../../../tests/chat-model.test.mjs) | 10,000 条分页、200 条/2 MiB 窗口、Unicode 片段完整性、Go JSON 转义后字节上限、重复/乱序事件、迟到回执 | LC05、LC12、LC15、LC20 的有界展示和通信；不代替运行时大库性能 |
 | [原生运行时测试](../../../../internal/executor/conversation_integration_test.go) | 真实锁定 Gateway + 本地 HTTP 模型夹具：两轮上下文、重复提交、工具列表为空、长正文、重启无 key 读取；生产 DeepSeek 插件无 key 只读启动，安装路径变化不改逻辑绑定 | LC01、LC04—06、LC11、LC17—18 的原生接口；不构成 DeepSeek 计费 API 或完整安装升级验收 |
 | [真实聊天面板](../../../../internal/quickinput/surface_chat_windows_test.go) | Medium 权限 WebView2、生产 JS/CSP、封闭桥与 IPC、发送后继续编辑、脚本组合输入防误发、安全 Markdown、固定和密集长文本 | LC02、LC07、LC12、LC20 的自动化桌面覆盖；实体输入法与跨应用焦点仍需人工 |

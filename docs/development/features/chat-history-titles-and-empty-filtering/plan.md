@@ -31,7 +31,7 @@
 ## 文件与函数规模评估
 
 - 会话服务按[标题清洗与采样](../../../../internal/conversation/title_text.go)、[会话活动与列表](../../../../internal/conversation/conversation_activity.go)、[旧会话回填](../../../../internal/conversation/title_backfill.go)和[后台总结调度](../../../../internal/conversation/title.go)组织。运行时提供[路径 A 总结器](../../../../internal/executor/conversation_title.go)，界面使用[历史列表与标题栏视图](../../../../internal/quickinput/assets/chat-history-view.mjs)。
-- 函数规模：新增辅助函数保持单职责与浅嵌套；既有的 `chatPanel`（`chat-ui.mjs`）保持装配闭包结构，将列表渲染和标题计算委托给 `chat-history-view.mjs` 以避免自身膨胀。
+- `chatPanel` 保留选择和发送状态，[历史列表](../../../../internal/quickinput/assets/chat-history-list.mjs)管理打开、关闭和分页，[标题刷新](../../../../internal/quickinput/assets/chat-title-refresh.mjs)管理本地预览与后台重试。[标题与列表测试](../../../../tests/chat-title.test.mjs)覆盖迟到响应、切换与恢复。
 
 ## 验收条件与验证入口
 

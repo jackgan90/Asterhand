@@ -68,6 +68,14 @@ func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wi
 	return response, nil
 }
 
+// These fixtures assert Chinese labels. The host supplies its locale at startup.
+func useChineseChatLocale(t *testing.T) {
+	t.Helper()
+	prevPref := i18n.DefaultPreference()
+	i18n.SetDefaultPreference("zh-CN")
+	t.Cleanup(func() { i18n.SetDefaultPreference(prevPref) })
+}
+
 func TestNativeChatPanelWorkflow(t *testing.T) {
 	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
 		t.Skip("explicit native chat test required")
@@ -79,9 +87,7 @@ func TestNativeChatPanelWorkflow(t *testing.T) {
 	if err := checkInteractiveDesktop(); err != nil {
 		t.Fatal(err)
 	}
-	prevPref := i18n.DefaultPreference()
-	i18n.SetDefaultPreference("zh-CN")
-	t.Cleanup(func() { i18n.SetDefaultPreference(prevPref) })
+	useChineseChatLocale(t)
 	fixture := &surfaceChatFixture{conversation: model.ID(), submitted: make(chan wire.Request, 2), release: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

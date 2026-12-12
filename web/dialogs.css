@@ -1,0 +1,46 @@
+/* Dialogs */
+html:has(dialog[open]),
+body:has(dialog[open]) { overflow: hidden; }
+dialog {
+  width: min(640px, 94vw);
+  max-height: 90vh;
+  padding: 26px 28px 28px;
+  border: 1px solid var(--line-soft);
+  border-radius: 20px;
+  background: var(--surface-strong);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(24px);
+  overscroll-behavior: contain;
+}
+dialog[open] { animation: dialog-in 0.2s ease-out; }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.99); } }
+dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(6px); }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.dialog-head .eyebrow { margin-bottom: 4px; }
+.dialog-lead { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+#detail { width: min(760px, 94vw); }
+.detail-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.detail-summary > div { padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--field); }
+.detail-summary span { display: block; font-size: 12px; color: var(--faint); }
+.detail-summary strong { font-weight: 600; font-size: 14px; }
+.event { padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 12px; overflow-wrap: anywhere; }
+.event strong { font-weight: 600; color: var(--muted); }
+.event pre { margin: 6px 0 0; font: 11px/1.55 "Cascadia Code", Consolas, monospace; color: var(--faint); white-space: pre-wrap; }
+
+/* Disclosure */
+details.advanced { margin-top: 22px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+details.advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+details.advanced > summary::-webkit-details-marker { display: none; }
+details.advanced > summary::before { content: "›"; display: inline-block; font-size: 16px; line-height: 1; transition: transform 0.16s; }
+details.advanced[open] > summary::before { transform: rotate(90deg); }
+details.advanced > summary:hover { color: var(--fg); }

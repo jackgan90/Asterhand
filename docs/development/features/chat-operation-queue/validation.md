@@ -22,7 +22,7 @@ node scripts/verify-frontend-assets.mjs
 | 最大转义文本逐条恢复不超过 128 KiB IPC 帧 | [IPC 队列测试](../../../../internal/quickinput/hostipc/queue_test.go) |
 | 入队回执丢失、宿主重建和新编辑修订保护 | [宿主回执测试](../../../../internal/quickinput/chat_test.go) |
 | 队列修订单调、重建恢复正文、轮询间完成补读、不重放发送 | [队列视图测试](../../../../tests/chat-queue.test.mjs) |
-| 新建期间连续发送、共用气泡与等待提示、失败只显示异常、停止回复无全局暂停、切换不等待历史 | [面板交互测试](../../../../tests/chat-ui.test.mjs) |
+| 新建期间连续发送、共用气泡与等待提示、失败只显示异常、停止回复无全局暂停、切换不等待历史 | [发送队列](../../../../tests/chat-queue-ui.test.mjs)、[发送回执](../../../../tests/chat-send.test.mjs)、[草稿切换](../../../../tests/chat-drafts.test.mjs) |
 | 初始化、排队、派发和生成保持相同回复动画，隐藏与异常停止动画 | [回复状态测试](../../../../tests/chat-status.test.mjs) |
 
 ## 固定原生运行时

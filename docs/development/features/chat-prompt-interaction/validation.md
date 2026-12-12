@@ -28,7 +28,7 @@ go test ./internal/quickinput -run '^TestNativeChatPanelWorkflow$' -count=1 -v -
 | [通用提示词测试](../../../../internal/prompt/plan_test.go)、[会话提示词状态](../../../../internal/conversation/prompt_test.go) | 能力事实/模型事实与模板组装、版本变化、replace/append/unsupported、pending/applied/degraded、重启后已确认状态与终态未确认降级 |
 | [适配器测试](../../../../internal/executor/conversation_prompt_test.go)、[插件测试](../../../../tests/chat-prompt.test.mjs) | 独立受控策略文件、配置白名单与失效、实际输入确认、run/session/instance 隔离、策略被修改或只读观察查询失败时撤销当前确认，插件元数据最多保留 16 轮 |
 | [原生 Gateway](../../../../internal/executor/conversation_integration_test.go)、[模式测试](../../../../internal/executor/conversation_prompt_integration_test.go) | 实际出站原生系统提示词、SOUL/IDENTITY 与产品补充、最终零工具、两轮上下文、无 key 重启；不支持、策略失效和 append 都继续聊天；短正文与隐藏长字段不出现全文按钮 |
-| [UI 状态](../../../../tests/chat-ui.test.mjs)、[消息模型](../../../../tests/chat-model.test.mjs) | 冷连接/创建/延迟发送立即出现气泡并清空输入区，明确失败恢复未修改草稿、未知送达保持核对、新编辑优先于迟到确认/失败，稳定 DOM 身份、重复正文按 ID 区分、面板与气泡共用状态新旧规则，迟到历史不倒退终态或节点忙状态、历史合并与有界缓存 |
+| [UI 状态](../../../../tests/chat-ui.test.mjs)、[发送](../../../../tests/chat-send.test.mjs)、[草稿](../../../../tests/chat-drafts.test.mjs)、[消息模型](../../../../tests/chat-model.test.mjs) | 冷连接/创建/延迟发送立即出现气泡并清空输入区，明确失败恢复未修改草稿、未知送达保持核对、新编辑优先于迟到确认/失败，稳定 DOM 身份、重复正文按 ID 区分、面板与气泡共用状态新旧规则，迟到历史不倒退终态或节点忙状态、历史合并与有界缓存 |
 | [编辑器桥接](../../../../tests/quick-input-bridge.test.mjs) | 发送后可见草稿为空，主进程快照仍持有待确认正文；确认释放副本，失败按操作恢复，再次输入相同正文也递增修订，IME 与超限编辑保持原有保护 |
 | [按键测试](../../../../tests/quick-input.test.mjs)、[真实 WebView2](../../../../internal/quickinput/surface_chat_windows_test.go) | Enter/Ctrl+Enter 发送、Shift+Enter 默认换行、IME 组合/结束保护、长按防重发、Esc 隐藏；生产页面内合成按键与桥接工作流；收起态首次发送自动展开，回执未释放时输入区已为空且主进程恢复副本完整 |
 | [正文投影](../../../../tests/chat-model.test.mjs) | 非展示字段不冒充正文截断，多文本块与边界歧义按需探测，Unicode/长正文/超限保持分片及窗口预算 |

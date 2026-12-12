@@ -1,0 +1,124 @@
+.composer { border-radius: 20px; transition: border-color 0.2s, box-shadow 0.2s; }
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: var(--shadow), 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), 0 0 48px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.composer textarea {
+  min-height: 128px;
+  margin: 0;
+  padding: 22px 24px 10px;
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1.65;
+  caret-color: var(--accent);
+}
+.composer textarea:focus { box-shadow: none; }
+.composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px 14px 18px; }
+.composer-target { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--field);
+  font-size: 12px;
+  color: var(--faint);
+}
+.chip select {
+  width: auto;
+  max-width: 200px;
+  margin: 0;
+  padding: 5px 26px 5px 4px;
+  border: 0;
+  background-color: transparent;
+  background-position: right 8px center;
+  font-size: 13px;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+.chip select:focus { box-shadow: none; }
+.chip:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+#submit-task { padding: 9px 26px; }
+.composer-hint { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 24px 14px; font-size: 12px; color: var(--faint); }
+.composer-hint:has(span:empty + span:empty) { display: none; }
+#target-hint { overflow-wrap: anywhere; }
+#submit-status { color: var(--warn); }
+.section-title { display: flex; align-items: baseline; justify-content: space-between; margin: 40px 0 14px; }
+
+/* Task cards */
+.task {
+  margin: 12px 0;
+  padding: 18px 22px;
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  transition: border-color 0.16s;
+}
+.task:hover { border-color: var(--line); }
+.task-head { display: flex; justify-content: space-between; gap: 16px; }
+.task-title { font-weight: 600; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: fit-content;
+  padding: 3px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge[data-tone="ok"] { color: var(--ok); }
+.badge[data-tone="run"] { color: var(--accent); }
+.badge[data-tone="run"]::before { animation: pulse 1.6s ease-in-out infinite; }
+.badge[data-tone="wait"] { color: var(--warn); }
+.badge.error, .badge[data-tone="error"] { color: var(--danger); }
+@keyframes pulse { 50% { opacity: 0.25; } }
+.task .metadata { margin-top: 6px; }
+.result { margin: 12px 0 0; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.error-text { margin-top: 10px; font-size: 13px; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-soft);
+  border-left: 2px solid var(--accent);
+  border-radius: 4px 12px 12px 4px;
+  background: var(--field);
+  overflow-wrap: anywhere;
+}
+.artifact strong { font-size: 13px; color: var(--accent); }
+.artifact > div { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.artifact pre {
+  max-height: 220px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  font: 12px/1.6 "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+}
+.question { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.question strong { font-weight: 600; }
+.question form { display: flex; gap: 10px; margin-top: 10px; }
+.question input { flex: 1; margin: 0; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0 -12px; }
+.task-actions button { padding: 5px 12px; font-size: 13px; }
+.task-actions button.secondary { margin-left: 12px; }
+.empty {
+  padding: 56px 24px;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--faint);
+}
+.empty::before { content: "◈"; display: block; margin-bottom: 10px; font-size: 26px; color: color-mix(in srgb, var(--accent) 55%, transparent); }

@@ -17,6 +17,7 @@ func TestNativeChatSendIntent(t *testing.T) {
 		runChatGateAtMedium(t)
 		return
 	}
+	useChineseChatLocale(t)
 	s := backgroundExperienceSurface(t)
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "chat-send-intent.js"))
 	if err != nil {

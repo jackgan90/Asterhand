@@ -64,6 +64,7 @@ func TestNativeChatSendStability(t *testing.T) {
 		runChatGateAtMedium(t)
 		return
 	}
+	useChineseChatLocale(t)
 	s := backgroundExperienceSurface(t)
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "chat-send-stability.js"))
 	if err != nil {

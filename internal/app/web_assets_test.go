@@ -4,12 +4,43 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/testutil/webmodules"
 	"github.com/jackgan90/Asterhand/web"
 )
+
+func TestWebStylesheetsAreEmbeddedAndServed(t *testing.T) {
+	html, err := web.Files.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := regexp.MustCompile(`<link\s+rel="stylesheet"\s+href="([^"]+)"`).FindAllSubmatch(html, -1)
+	if len(links) == 0 {
+		t.Fatal("no stylesheet links in the embedded page")
+	}
+	a := &App{webAddress: "127.0.0.1:17432"}
+	for _, link := range links {
+		path := string(link[1])
+		t.Run(path, func(t *testing.T) {
+			want, err := web.Files.ReadFile(strings.TrimPrefix(path, "/"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			a.local(w, httptest.NewRequest(http.MethodGet, "http://"+a.webAddress+path, nil))
+			kind, _, err := mime.ParseMediaType(w.Header().Get("Content-Type"))
+			if w.Code != http.StatusOK || err != nil || kind != "text/css" {
+				t.Fatalf("stylesheet response: status=%d type=%q error=%v", w.Code, kind, err)
+			}
+			if len(want) == 0 || w.Body.String() != string(want) {
+				t.Fatal("stylesheet content differs from embedded resource or is empty")
+			}
+		})
+	}
+}
 
 func TestWebModulesUseExecutableMIMEWithNoSniff(t *testing.T) {
 	// Windows MIME associations can register .mjs as plain text. The served

@@ -161,7 +161,7 @@ Gateway 连接只取得 `operator.read` 与 `operator.write`。`sessions.compact
 
 成功的 `chat.send` 响应没有 `messageSeq` 时，适配器在本次 Submit 返回前按同一绑定与 `inputRunIds` 查询一次历史接收证据，复用 Observe 的持久收据/用户消息身份匹配规则。查询确认后直接返回 accepted，即使用户消息还没进入可见历史也不经过虚假的 unknown 展示。查询失败或缺少匹配证据仍返回待核对，保留恢复快照并由既有核对路径继续处理；不重发 `chat.send`，不凭 `status: started` 或运行身份推断持久接收。
 
-验证使用锁定 OpenClaw 与本地暂停响应的模型服务：[发送前回复专项](../../internal/executor/conversation_send_test.go)检查无正文阶段的可靠接收；[前端状态测试](../../tests/chat-ui.test.mjs)检查历史为空时气泡及等待提示保持稳定，并保留真实 unknown 的警告。
+验证使用锁定 OpenClaw 与本地暂停响应的模型服务：[发送前回复专项](../../internal/executor/conversation_send_test.go)检查无正文阶段的可靠接收；[发送与回执测试](../../tests/chat-send.test.mjs)检查历史为空时气泡及等待提示保持稳定，并保留真实 unknown 的警告。
 
 ## 后续扩展边界（不进入首版）
 

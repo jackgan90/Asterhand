@@ -25,7 +25,7 @@ node --test $uiTests.FullName
 | 终局拒绝与迟到请求 | [TLS 迟到提交测试](../../../../internal/app/delayed_admission_test.go)暂停第一次请求，发送方中断后重试得到拒绝，恢复配置并释放旧调用，断言无接收或文件副作用；[存储测试](../../../../internal/store/rejection_test.go)覆盖拒绝跨重启、摘要冲突、写入/提交失败和 schema 升级保护 |
 | Web 重新提交 | [拒绝恢复测试](../../../../tests/task-admission.test.mjs)覆盖完整匹配才释放 pending、草稿保留、新请求 ID、未知错误及 pagehide；[共享 fixture](../../../../tests/fixtures/task-rejection-requests.json)同时由 Go 与 JS 测试检查 route 归一化、字段省略和 Unicode/HTML 转义 |
 | 诊断与设置 | [诊断测试](../../../../internal/config/diagnostic_test.go)、[设置测试](../../../../internal/app/settings_readiness_test.go)：旧配置迁移、失败持久化、过期、元数据保留及有效配置失效 |
-| 前端与桌面 | [交互测试](../../../../tests/web-interactions.test.mjs)、[状态测试](../../../../tests/web-state.test.mjs)、[桌面状态测试](../../../../internal/desktop/status_test.go)：直接进入主页、保存不要求 probe、拒绝与未知文案分开、能力优先及旧节点 ready 兼容、托盘节点状态 |
+| 前端与桌面 | [交互测试](../../../../tests/web-interactions.test.mjs)、[模型设置](../../../../tests/web-node-settings.test.mjs)、[状态测试](../../../../tests/web-state.test.mjs)、[桌面状态测试](../../../../internal/desktop/status_test.go)：直接进入主页、保存不要求 probe、拒绝与未知文案分开、能力优先及旧节点 ready 兼容、托盘节点状态 |
 
 ## 锁定原生运行时
 

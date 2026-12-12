@@ -1,0 +1,69 @@
+/* Local commands */
+#local-commands { width: min(1280px, 96vw); max-width: 1280px; }
+.commands-management { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 28px; }
+.commands-sidebar { min-width: 0; }
+.commands-search-row { display: flex; align-items: stretch; gap: 8px; }
+.commands-search-row input { flex: 1; min-width: 0; margin-top: 0; }
+.commands-search-row .icon-btn { flex: 0 0 40px; width: 40px; height: auto; }
+#registered-commands { max-height: 520px; margin-top: 12px; overflow-y: auto; overscroll-behavior: contain; }
+.commands-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; font-size: 12px; }
+.commands-selection label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.commands-selection input, .registered-command-row > input { width: 16px; height: 16px; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--accent); }
+.registered-command-row { display: flex; align-items: center; gap: 8px; }
+.registered-command-row .registered-command { flex: 1; min-width: 0; }
+#commands-delete-results { max-height: 180px; overflow: auto; overscroll-behavior: contain; font-size: 12px; overflow-wrap: anywhere; }
+#registered-commands > p { padding: 24px 0; text-align: center; font-size: 13px; color: var(--faint); }
+.registered-command {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--fg);
+  text-align: left;
+  font-weight: 400;
+  box-shadow: none;
+}
+.registered-command:hover { border-color: var(--line); filter: none; box-shadow: none; }
+.registered-command[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.registered-command strong { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.registered-command strong > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.registered-command > span { font-size: 12px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.registered-command > span:empty { display: none; }
+/* Run status icons: color carries the state; the text lives in title/aria-label. */
+:root { --run-running: var(--accent); --run-succeeded: var(--ok); --run-failed: var(--danger); --run-interrupted: #f59e0b; --run-unknown: var(--faint); }
+:root[data-theme="frost"] { --run-interrupted: #b45309; }
+.run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--run-unknown); }
+[data-state="running"] { --run-color: var(--run-running); }
+[data-state="succeeded"] { --run-color: var(--run-succeeded); }
+[data-state="failed"] { --run-color: var(--run-failed); }
+[data-state="interrupted"] { --run-color: var(--run-interrupted); }
+[data-state="unknown"] { --run-color: var(--run-unknown); }
+.run-dot[data-state] { background: var(--run-color); }
+.run-dot[data-state="running"] { box-shadow: 0 0 8px var(--run-running); animation: pulse 1.6s ease-in-out infinite; }
+.command-run-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 12px 10px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--field); }
+.command-run-bar .spacer { flex: 1; }
+.command-run-bar button { padding: 6px 14px; font-size: 13px; }
+.run-state { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--run-color, var(--muted)); }
+.run-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.run-state[data-state="running"]::before { animation: pulse 1.6s ease-in-out infinite; }
+.command-editor { min-width: 0; }
+.inline-input { display: flex; gap: 8px; margin-top: 6px; }
+.inline-input input { flex: 1; min-width: 0; margin: 0; }
+.inline-input select { width: auto; min-width: 96px; margin: 0; }
+.toggle-row.compact { align-self: end; margin-top: 18px; padding: 10px 14px; gap: 14px; }
+.toggle-row.compact small { margin-top: 2px; }
+.toggle-row > span { font-size: 13px; color: var(--muted); }
+.command-editor .field-grid { align-items: start; }
+.command-options > .toggle-row { align-self: stretch; }
+.command-options > .toggle-row > span { align-self: start; }
+.command-argument { display: flex; gap: 8px; margin-top: 8px; }
+.command-argument input { flex: 1; min-width: 0; margin: 0; }
+.command-script-path { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.command-script-path input { flex: 1; min-width: 0; margin: 0; }
+#command-add-argument { margin: 6px 0 0 -12px; }
+#commands-status { margin-top: 16px; }

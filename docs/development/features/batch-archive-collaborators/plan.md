@@ -21,7 +21,7 @@ Web「编程协作者」面板顶部工具栏右侧在「显示已归档」旁�
 
 ## 规模评估
 
-新增与改动的手写生产文件均低于 1000 行；新增前端逻辑拆入独立模块 `web/workers-selection.mjs`，新增后端批量适配放入独立文件 `internal/app/workers_batch_close.go`，前端测试拆入 `tests/workers-selection.test.mjs` 与 `tests/workers-batch-archive.test.mjs`，避免向已超千行的 `tests/workers-panel.test.mjs` 继续追加。`workers-selection.mjs` 中 `workerSelection` 工厂与本地命令 `commandSelection` 一致，通过共享选择集合、未决操作身份映射与结果渲染状态保持在单模块内。
+新增与改动的手写生产文件均低于 1000 行；新增前端逻辑拆入独立模块 `web/workers-selection.mjs`，新增后端批量适配放入独立文件 `internal/app/workers_batch_close.go`，前端测试拆入 `tests/workers-selection.test.mjs` 与 `tests/workers-batch-archive.test.mjs`。`workers-selection.mjs` 中 `workerSelection` 工厂与本地命令 `commandSelection` 一致，通过共享选择集合、未决操作身份映射与结果渲染状态保持在单模块内。
 
 ## 状态
 

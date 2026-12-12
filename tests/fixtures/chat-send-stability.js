@@ -23,7 +23,9 @@
         response.page = {messages: transcriptReady ? [{id: 'native-user', role: 'user', turn_id: turn.id,
           blocks: [{type: 'text', text: '发送布局回归'}]}] : []};
       }
-      const reply = () => emit({kind: 'chat_result', id: value.id, reply: {response}});
+      // A draft alone cannot restore a conversation. This test sends to an existing one.
+      const reply = () => emit({kind: 'chat_result', id: value.id,
+        reply: request.action === 'hello' ? {response, selected: conversation} : {response}});
       if (request.action === 'submit') held = prompt => {
         turn = {id: 'fixture-turn-0001', operation_id: request.operation_id, conversation_id: conversation,
           delivery: 'accepted', run: 'running', persistence: 'pending', prompt};

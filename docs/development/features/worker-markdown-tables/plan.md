@@ -24,7 +24,7 @@
       - 维持原有显示框尺寸契约：`.worker-prompt-block` `max-height: 160px`、`.worker-answer-block` `max-height: 340px`，由外层块承载纵向滚动且不设置 `overscroll-behavior: contain`（滚到底后自然续滚 `.workers-detail`）；内部表格 `.md-table-wrap` 仅启用 `overflow-x: auto` 局部横滚，不设内部纵向限高，避免嵌套纵向滚动条。
       - 适配 `32 KiB` 分页续读（`loadRest`）：将协作者富文本退化阈值设为 `65536` UTF-16 码元与 `2048` 标记（保留单表 `24` 列 / `200` 行 / `1000` 单元格、单块累计 `1500` 单元格、单单元格 `<br>` `16` 个上限），避免首轮续读跨过 32 KiB 即退化为纯文本；超限时无损回退 `<pre class="md-plain-text">`，保留原文与文本长度语义。
       - 表格与代码块顶栏配备「复制表格 / Copy table」「复制代码 / Copy code」按钮，经 `browserActions().copy` 复制原始 GFM Markdown 或代码正文，遵守 `64 KiB` UTF-8 按钮复制上限；复制成功在按钮原地短暂反馈「已复制 / Copied」，超限或失败通过弹窗状态与通知提示用户手动选中 Ctrl+C。
-    - 在 [app.js](../../../../web/app.js)、[workers-panel.mjs](../../../../web/workers-panel.mjs) 与 [workers-timeline.mjs](../../../../web/workers-timeline.mjs) 透传 `copy` 与状态回调；保持 `bodySig` 缓存与 `scrollTop` 恢复机制，2 秒轮询刷新日志时不重建富文本与表格 DOM，语言切换即时更新顶栏按钮文案。
+    - 在 [app.js](../../../../web/app.js)、[workers-panel.mjs](../../../../web/workers-panel.mjs) 与 [workers-timeline.mjs](../../../../web/workers-timeline.mjs) 透传 `copy` 与状态回调。[轮次视图](../../../../web/workers-turn-view.mjs)保持 `bodySig` 缓存与 `scrollTop` 恢复机制，2 秒轮询刷新日志时不重建富文本与表格 DOM，语言切换即时更新顶栏按钮文案。
     - 在 [workers.css](../../../../web/workers.css) 收窄 `.worker-turn-detail > h4` 选择器避免覆盖正文内 Markdown 标题，增加 `.worker-rich-block` 容器样式；在 [markdown.css](../../../../web/markdown.css) 显式规范 `.md-code-bar button` / `.md-table-bar button` 样式以兼容主 Web 全局主按钮样式，完整覆盖星核/霜蓝双主题与 Windows `forced-colors` 高对比度模式。
     - 在 `internal/i18n/locales/zh-CN.json` 与 `en-US.json` 新增 `web.workers.*` 渲染与复制词条并执行 `node scripts/sync-i18n.mjs` 同步生成前端词表。
 - **明确非目标**：
@@ -67,7 +67,7 @@
 - **仓库测试入口与复现命令**：
   - 前端 Markdown、表格、编程协作者与国际化全量回归：
     ~~~powershell
-    node --test tests/workers-markdown.test.mjs tests/workers-timeline.test.mjs tests/workers-panel.test.mjs tests/chat-table.test.mjs tests/chat-math.test.mjs tests/chat-timeline.test.mjs tests/chat-tool-group.test.mjs tests/chat-approval.test.mjs tests/chat-ui.test.mjs tests/i18n-runtime.test.mjs tests/i18n-guard.test.mjs
+    node --test tests/workers-markdown.test.mjs tests/workers-timeline.test.mjs tests/workers-turn-detail.test.mjs tests/workers-timeline-render.test.mjs tests/workers-panel.test.mjs tests/chat-table.test.mjs tests/chat-math.test.mjs tests/chat-timeline.test.mjs tests/chat-tool-group.test.mjs tests/chat-approval.test.mjs tests/chat-ui.test.mjs tests/i18n-runtime.test.mjs tests/i18n-guard.test.mjs
     ~~~
   - 国际化全栈守卫：
     ~~~powershell

@@ -63,7 +63,7 @@
 
 - `web/i18n-catalog.mjs` 与 `internal/quickinput/assets/i18n-catalog.mjs` 均由 `scripts/sync-i18n.mjs` 确定性生成，不计入人工源文件 1000 行软约束。
 - 全部生产源码与静态资源文件（HTML、CSS、MJS、Go）均控制在 1000 物理行以内。
-- 测试文件 [web-interactions.test.mjs](../../../../tests/web-interactions.test.mjs) 当前超过 1000 物理行，因多项设置交互与端到端弹窗回归共享同一 `page` DOM 测试夹具而集中保留（新增并发测试已独立至 [settings-concurrency.test.mjs](../../../../tests/settings-concurrency.test.mjs)）；后续如经确认可按节点、凭据与旧版跨设备职责拆分。
+- [节点名称与模型](../../../../tests/web-node-settings.test.mjs)、[凭据](../../../../tests/web-credentials.test.mjs)、[旧版跨设备设置](../../../../tests/web-legacy-network.test.mjs)和[弹窗并发](../../../../tests/web-settings-concurrency.test.mjs)分别使用[共享页面夹具](../../../../tests/web-page-fixture.mjs)创建独立页面。另见[设置并发专项](../../../../tests/settings-concurrency.test.mjs)。
 
 ## 验收与验证
 

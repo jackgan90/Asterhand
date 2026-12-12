@@ -58,7 +58,7 @@
    - **就地展开**：点击行展开该轮详情，依次为任务说明（超过 160 px 高度时在块内滚动，超过 32 KiB 时提供“加载剩余内容”）、结果正文（同样支持续读）、工作树快照、执行日志（终态轮次默认折叠，运行中轮次默认展开）。默认展开正在运行的轮次，没有则展开最新一轮；可同时展开多轮。
    - **长程浏览**：首屏加载 20 轮，底部"加载更早的轮次"按游标追加；提供"全部 / 只看异常"切换。实时轮询与 `/api/stream` 事件只刷新已加载轮次和顶部新增轮次，不重置已展开状态和滚动位置。
    - 修正行内文本对齐（统一基线与等宽数字列），新增文案同步 `zh-CN` 与英文词表。
-   - 轮次渲染从 [workers-panel.mjs](../../../../web/workers-panel.mjs) 迁到新模块 `web/workers-timeline.mjs`，面板模块只负责 Worker 选择、轮询与数据装载。
+   - [面板](../../../../web/workers-panel.mjs)负责 Worker 选择、轮询与数据装载，[时间线](../../../../web/workers-timeline.mjs)协调轮次查询和分页，[轮次视图](../../../../web/workers-turn-view.mjs)维护列表与详情节点。
 
 ### 明确非目标
 
@@ -107,9 +107,8 @@
 
 ## 规模与拆分评估
 
-- 交付后相关文件行数：`internal/workers/service_query.go` 981 行（`Get` 与 `populateTurnActivity` 复用公共辅助函数，较改动前减少 10 行），`internal/workers/store.go` 838 行（轮次与 Worker 写入改为复用 `upsertTurnExec` / `upsertWorkerExec`），`internal/workers/store_retention.go` 484 行，新增 `store_turns.go` 545 行、`service_turns.go` 371 行、`internal/app/automation_workers_turns.go` 118 行；`internal/app/automation_workers.go` 783 行，`internal/app/workers_api.go` 293 行；前端 `web/workers-panel.mjs` 由 716 行降为 484 行，新增 `web/workers-timeline.mjs` 936 行，`tests/workers-panel.test.mjs` 906 行，新增 `tests/workers-timeline.test.mjs` 955 行。所有文件低于 1000 行。
-- 把轮次渲染从 `workers-panel.mjs` 迁到 `workers-timeline.mjs` 属于本功能的职责划分（面板负责 Worker 选择、轮询与数据装载，时间线负责轮次列表、展开详情与增量 DOM 更新）；`workers-panel.mjs` 未超限，不属于超限文件拆分。
-- 函数规模例外：`createTurnTimeline` 与既有 `workersPanel` 一样采用闭包控制器工厂，用于让轮次列表、查询纪元、展开状态与详情版本缓存共享私有状态；其内部各子函数（`renderItem`、`bodyContent`、`applyFirstPage`、`loadDetail` 等）均不超过 100 行。拆成多个模块需要把可变状态暴露为共享对象，可读性更差，因此保留。Go 新增生产函数均不超过 100 行；测试函数 `TestTurnTimelineSequencePagingPromptAndSummary` 与 `TestTurnTimelineAuditRegressions` 按端到端场景顺序断言，拆分会重复多轮数据库准备步骤，因此保留。
+- [协作者面板](../../../../web/workers-panel.mjs)控制选择和轮询，[时间线](../../../../web/workers-timeline.mjs)管理筛选、分页和展开状态。[视图](../../../../web/workers-turn-view.mjs)、[单轮详情](../../../../web/workers-turn-detail.mjs)和[日志](../../../../web/workers-turn-logs.mjs)分别维护节点复用、正文续读与增量追加。控制器闭包保留私有状态，规模评估见[会话与协作者模块维护](../conversation-worker-maintainability/plan.md#规模与拆分评估)。
+- `TestTurnTimelineSequencePagingPromptAndSummary` 与 `TestTurnTimelineAuditRegressions` 按端到端场景顺序断言，拆分会重复多轮数据库准备步骤，因此保留。
 
 ## 验证与维护
 
@@ -121,7 +120,7 @@
 - **新增测试与覆盖点**：
   - [turn_timeline_test.go](../../../../internal/workers/turn_timeline_test.go)：25 轮连续序号、按开始时间稳定排序（旧轮次迟到更新不跳位）、三页游标翻页无遗漏无重复、113 KiB 中文任务说明的预览与 UTF-8 对齐分页、非法游标与筛选报错、汇总时长口径（已结束、待对账统一冻结至 `updated_at`）与 `partial`（含无序号旧轮次被清理后的 `partial` 与单调递增 `NextTurnSeq`）、30 天摘要过期清理显式删除关联 `turn_prompts` 并释放详情预算、历史无序号轮次在异常筛选下的单次覆盖索引全局排名、VCS 超过 32 个变更文件与暂存/未暂存/未跟踪折叠目录及旧 `v1` 截断样本遗漏折叠目录的下限标识、旧 `v1` 库一次性迁移至 `v2` 并拒绝更高未知版本，以及单 Worker 500 轮时首页与三元组深页游标的查询计划均定位 `idx_turns_worker_started` 且无额外排序。
   - [automation_workers_turns_test.go](../../../../internal/app/automation_workers_turns_test.go) 与 [cli_wait_test.go](../../../../internal/automation/cli_wait_test.go)：`workers_turns` 公共操作翻页与 `next_step` 携带显式 `workspace_id`/`filter`、单条轮次携带 50 KiB 超长 `error_code` 时裁剪非身份字段并标注 `error_code_truncated` 以保持单页可读、MCP 文本超限兜底保留当前请求 `cursor` 且不放大 `limit`、换筛选复用游标返回 `invalid_cursor`、`workers_result(part="prompt")` 常规分页与超预算兜底均保留 `part="prompt"`、Web `/api/workers/logs` 预取失败轮次留存的 `partial` 部分输出并支持续读、`workers_get.summary`、MCP 文本投影，以及超预算时缩页并给出可续读游标。
-  - [workers-panel.test.mjs](../../../../tests/workers-panel.test.mjs) 与 [workers-timeline.test.mjs](../../../../tests/workers-timeline.test.mjs)：任务概要、编号行与任务说明、跨 Worker 切换失败重试与并发轮询零串页、关闭期间新增超 20 轮重开断档重置游标、完成轮次超过 100 条日志持续续读至末页后停轮询、筛选切换丢弃在途旧轮询与跨筛选旧行/游标、同筛选迟到初始首页不回退已加载旧页、增量日志刷新保留在途与已续读正文分页、正文续读与增量日志过期通知任意先后交叠（含迟到末页补齐全文与迟到中间页收起续读按钮）的状态合并、闭窗切换语言重开即时重本地化、空闲轮询 `wall_seconds` 跳秒保持关闭按钮焦点、0 轮 Worker 首轮立即完成时默认展开、失败轮次部分输出续读与长任务说明滚动位置保持、500 轮线性 ID 读取与 20 个大文本展开轮次无变化零 JSON 重序列化；原有原子切换、日志原位追加与交互队列测试继续通过。
+  - [面板轮询](../../../../tests/workers-panel.test.mjs)、[面板与轮次联动](../../../../tests/workers-panel-timeline.test.mjs)、[筛选与分页](../../../../tests/workers-timeline.test.mjs)、[详情与日志](../../../../tests/workers-turn-detail.test.mjs)、[渲染与性能](../../../../tests/workers-timeline-render.test.mjs)：任务概要、编号行与任务说明、跨 Worker 切换失败重试与并发轮询零串页、关闭期间新增超 20 轮重开断档重置游标、完成轮次超过 100 条日志持续续读至末页后停轮询、筛选切换丢弃在途旧轮询与跨筛选旧行/游标、同筛选迟到初始首页不回退已加载旧页、增量日志刷新保留在途与已续读正文分页、正文续读与增量日志过期通知任意先后交叠（含迟到末页补齐全文与迟到中间页收起续读按钮）的状态合并、闭窗切换语言重开即时重本地化、空闲轮询 `wall_seconds` 跳秒保持关闭按钮焦点、0 轮 Worker 首轮立即完成时默认展开、失败轮次部分输出续读与长任务说明滚动位置保持、500 轮线性 ID 读取与 20 个大文本展开轮次无变化零 JSON 重序列化；原有原子切换、日志原位追加与交互队列测试继续通过。
 - **工程验证结果**：在 Windows 本机以上述命令执行，`go vet` 通过；7 个 Go 包测试通过；Node 全部 315 个测试通过；前端资源校验与国际化守卫通过。500 轮查询测试的首页、深页与汇总合计耗时在亚毫秒级。
 - **前置环境和未覆盖平台**：仅覆盖 Windows 本机 Go 与 Node 测试。界面视觉效果（对齐、折叠、长列表滚动）以及真实 Claude Code、Codex、DeepSeek Harness 多轮协作的端到端表现，需在本地安装后由用户验收。
 - **当前能力边界与后续工作**：Markdown 渲染、协作记录导出、跨 Worker 工时统计和任务说明搜索作为后续独立功能评估。

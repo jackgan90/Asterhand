@@ -18,7 +18,7 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory ./out
 
 - [客户端测试](../../../../tests/api-client.test.mjs)：登录/会话、实例 CSRF 隔离、认证乱序时的 Cookie/CSRF 配对、失败认证释放队列、HTTP 状态、网络失败和写入不自动重发。
 - [生命周期测试](../../../../tests/app-lifecycle.test.mjs)：重复启动只保留一个流和节点计时器，停止后的回调、读取与错误失效。
-- [操作序列测试](../../../../tests/web-interactions.test.mjs)：未确认提交和回答复用 ID、编辑保护、确认取消、设置保存、页面离开/恢复及写入中断边界；[状态测试](../../../../tests/web-state.test.mjs)继续验证排序、去重和 busy。
+- [操作序列测试](../../../../tests/web-interactions.test.mjs)、[节点设置](../../../../tests/web-node-settings.test.mjs)、[设置并发](../../../../tests/web-settings-concurrency.test.mjs)：未确认提交和回答复用 ID、编辑保护、确认取消、设置保存、页面离开/恢复及写入中断边界；[状态测试](../../../../tests/web-state.test.mjs)继续验证排序、去重和 busy。
 - [桌面设置测试](../../../../tests/desktop-settings.test.mjs)：录制租约开始/取消/轮询的异步交错，以及保存在途时恢复、operation_id 对账/复用与旧完成不释放新事务互斥。
 - [桥测试](../../../../tests/quick-input-bridge.test.mjs)：ready/init、草稿修订、IME 快照顺序、主题、字节上限、隐藏及订阅释放；[文本测试](../../../../tests/quick-input.test.mjs)保留 Unicode 与选区边界。
 - [主 Web 资源测试](../../../../internal/app/web_assets_test.go)从 HTML 入口追踪静态 import 闭包，对每个内嵌模块检查 GET/HEAD、精确内容、JavaScript MIME 和 nosniff；[浮层资源测试](../../../../internal/quickinput/surface_assets_windows_test.go)检查实际闭包全部通过原生 GET 白名单，并拒绝未知路径、外源和写入。

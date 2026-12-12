@@ -7,6 +7,7 @@ import "embed"
 //go:embed command-selection.mjs
 //go:embed tool-settings.mjs web-search-settings.mjs
 //go:embed harnesses-settings.mjs
+//go:embed tasks.css dialogs.css settings.css local-commands.css responsive.css
 //go:embed markdown.css
 //go:embed markdown-markup.mjs
 //go:embed markdown-table.mjs
@@ -15,7 +16,8 @@ import "embed"
 //go:embed workers-panel.mjs
 //go:embed workers-selection.mjs
 //go:embed workers-context.mjs
-//go:embed workers-timeline.mjs
+//go:embed workers-timeline.mjs workers-timeline-format.mjs workers-summary.mjs
+//go:embed workers-turn-detail.mjs workers-turn-logs.mjs workers-turn-view.mjs
 //go:embed workers-interactions.mjs
 //go:embed workers.css
 //go:embed credential-settings.mjs

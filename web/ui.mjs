@@ -93,3 +93,16 @@ export function trapDialogWheel(dlg, listen) {
     }
   }, {passive: false});
 }
+
+export function removeChildNode(parent, child) {
+  if (!child) return;
+  if (typeof child.remove === "function") {
+    child.remove();
+    return;
+  }
+  const arr = parent?.children;
+  if (Array.isArray(arr)) {
+    const i = arr.indexOf(child);
+    if (i >= 0) arr.splice(i, 1);
+  }
+}

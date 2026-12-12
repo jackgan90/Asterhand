@@ -1,0 +1,36 @@
+@media (max-width: 860px) {
+  .topbar { gap: 10px; padding: 0 16px; }
+  .brand-sub, .connection { font-size: 12px; }
+  .brand-sub { display: none; }
+  main { grid-template-columns: 1fr; gap: 24px; padding: 24px 18px 40px; }
+  .sidebar { position: static; }
+  #nodes { display: flex; flex-wrap: wrap; gap: 10px; }
+  .node { margin: 0; flex: 1 1 200px; }
+  .sidebar > .eyebrow { display: none; }
+  .sidebar > button { width: auto; margin-top: 12px; }
+  .hero h1 { font-size: 26px; }
+  .composer-bar { flex-wrap: wrap; }
+  #submit-task { margin-left: auto; }
+  .connection { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .connection::before { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+  .top-actions button.quiet { padding: 7px 8px; }
+  .chip select { max-width: 130px; }
+  .task { padding: 16px; }
+  .task-head, .question form { flex-wrap: wrap; }
+  dialog { padding: 20px; }
+  .settings-dialog { padding: 0; }
+  .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: calc(90vh - 72px); }
+  .settings-tabs { flex-direction: row; overflow-x: auto; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+  .settings-panes { padding: 18px 20px 22px; }
+  .field-grid, .pair-grid, .commands-management { grid-template-columns: 1fr; }
+  #registered-commands { max-height: 180px; }
+  .keycap { width: auto; flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  button { border: 1px solid ButtonText; }
+  .hero h1 { color: CanvasText; background: none; }
+  .switch::before { background: ButtonText; }
+}

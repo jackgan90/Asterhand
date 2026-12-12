@@ -55,6 +55,14 @@ Remove-Item Env:\ASTERHAND_AUTOMATION_BINARY
 
 Web 全部 Node 回归：`$uiTests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File; node --test $uiTests.FullName`。包含同源会话/错误、生命周期、pending/回答 ID、输入保护、设置与桥消息交错，统一依赖验证自动发现这些测试。Go 从真实内嵌入口追踪全部静态 import；真实浏览器 fixture 的独立构建、登录/任务/配对/设置/重连与原生 WebView2 方法见[维护性验证](../docs/development/features/web-ui-maintainability/validation.md)。
 
+前端测试按交互场景分组，各用例单独创建环境。
+
+- [聊天夹具](chat-ui-fixture.mjs)供[面板与历史](chat-ui.test.mjs)、[草稿](chat-drafts.test.mjs)、[发送回执](chat-send.test.mjs)、[发送队列](chat-queue-ui.test.mjs)和[标题与会话列表](chat-title.test.mjs)使用。
+- [Web 页面夹具](web-page-fixture.mjs)供[任务操作](web-interactions.test.mjs)、[节点设置](web-node-settings.test.mjs)、[凭据](web-credentials.test.mjs)、[旧版跨设备设置](web-legacy-network.test.mjs)和[设置并发](web-settings-concurrency.test.mjs)使用。
+- [协作者夹具](workers-fixture.mjs)供[面板轮询](workers-panel.test.mjs)、[审批](workers-approval.test.mjs)、[提问](workers-questions.test.mjs)、[面板与时间线联动](workers-panel-timeline.test.mjs)、[筛选分页](workers-timeline.test.mjs)、[轮次详情](workers-turn-detail.test.mjs)和[时间线渲染](workers-timeline-render.test.mjs)使用。
+
+在装有 WebView2 的 Windows 交互桌面上，为测试进程设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test -count=1 -run '^TestNativeChat(SendStability|SendIntent|PanelWorkflow)$' ./internal/quickinput`。这些用例用模拟的聊天响应检查真实窗口中的发送、按键和会话切换。测试进程使用中文界面，发送稳定性用例在连接时明确返回已选会话。
+
 快捷输入新增 `node --test tests/quick-input.test.mjs tests/desktop-settings.test.mjs` 与 `pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory .\out\quick-input-validation -Desktop -Cycles 100`。普通 Go 回归覆盖事务、草稿与 API，JS 覆盖文本与录制异步会话边界，真实热键/WebView2 需显式 Desktop。用例、依赖和人工边界见[快捷输入验证](../docs/development/features/global-hotkey-quick-input/validation.md)。
 
 使用 Go 1.27.3 运行 `go test ./...` 和 `go vet ./...`。测试源在 internal、cmd、packaging 各包的 *_test.go；临时目录独立，普通测试无网络模型费用。

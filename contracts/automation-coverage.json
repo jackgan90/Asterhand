@@ -59,6 +59,11 @@
         "internal/app/automation_message_preview_test.go",
         "internal/executor/conversation_history_integration_test.go",
         "tests/chat-history.test.mjs",
+        "tests/chat-ui.test.mjs",
+        "tests/chat-queue-ui.test.mjs",
+        "tests/chat-drafts.test.mjs",
+        "tests/chat-send.test.mjs",
+        "tests/chat-title.test.mjs",
         "tests/chat-timeline.test.mjs"
       ],
       "operations": [
@@ -83,7 +88,8 @@
         "internal/tasks/tools_test.go",
         "internal/app/integration_test.go",
         "internal/app/interaction_test.go",
-        "internal/app/automation_tasks_test.go"
+        "internal/app/automation_tasks_test.go",
+        "tests/web-interactions.test.mjs"
       ],
       "operations": [
         "tasks_answer",
@@ -105,7 +111,10 @@
         "tests/desktop-settings.test.mjs",
         "tests/desktop-shortcut.test.mjs",
         "tests/desktop-autostart.test.mjs",
-        "tests/web-interactions.test.mjs"
+        "tests/web-node-settings.test.mjs",
+        "tests/web-credentials.test.mjs",
+        "tests/web-legacy-network.test.mjs",
+        "tests/web-settings-concurrency.test.mjs"
       ],
       "operations": [
         "desktop_open",
@@ -223,8 +232,13 @@
         "internal/automation/mcp_text_test.go",
         "internal/app/automation_harnesses_models_test.go",
         "tests/workers-panel.test.mjs",
+        "tests/workers-approval.test.mjs",
+        "tests/workers-questions.test.mjs",
+        "tests/workers-panel-timeline.test.mjs",
         "tests/workers-context.test.mjs",
         "tests/workers-timeline.test.mjs",
+        "tests/workers-turn-detail.test.mjs",
+        "tests/workers-timeline-render.test.mjs",
         "tests/workers-selection.test.mjs",
         "tests/workers-batch-archive.test.mjs",
         "internal/app/workers_batch_close_test.go"

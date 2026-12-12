@@ -50,6 +50,33 @@ try {
     Assert (([IO.File]::ReadAllText($sharedReceipt)) -eq 'shared runtime fixture') 'Publishing moved shared runtime files.'
     $checks.Add('contended-publish-preserves-shared-runtime-and-junction')
 
+    & {
+        $staging = Join-Path $OutputDirectory 'applications/.staging-test'
+        $published = Join-Path $OutputDirectory 'applications/published'
+        $heldFile = Join-Path $staging 'application.exe'
+        Write-Text $heldFile
+        $handle = [IO.File]::Open($heldFile, 'Open', 'Read', 'Read')
+        $waits = [Collections.Generic.List[int]]::new()
+        # Control when the real file handle closes without relying on wall-clock timing.
+        function Start-Sleep([int]$Milliseconds) {
+            $waits.Add($Milliseconds)
+            if ($releaseOnRetry) { $handle.Dispose() }
+        }
+        try {
+            $releaseOnRetry = $false
+            $failure = $null
+            try { Publish-LocalApplicationDirectory $staging $published }
+            catch { $failure = $_.Exception.GetBaseException() }
+            Assert ($null -ne $failure -and $failure.HResult -in @(0x80070005, 0x80070020, 0x80070021)) 'Persistent contention lost the rename error.'
+            Assert (($waits -join ',') -eq '100,200,400,800' -and -not (Test-Path -LiteralPath $published)) 'Cache rename exceeded its retry budget or partially published.'
+            $waits.Clear()
+            $releaseOnRetry = $true
+            Publish-LocalApplicationDirectory $staging $published
+            Assert ($waits.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $published 'application.exe')) -eq 'fixture') 'Cache rename did not recover on release.'
+        } finally { $handle.Dispose() }
+    }
+    $checks.Add('application-cache-rename-retries-transient-and-persistent-contention')
+
     $sourceRoot = Join-Path $OutputDirectory 'source'
     foreach ($directory in @('cmd','internal','web','plugins','packaging','scripts','tests')) { [IO.Directory]::CreateDirectory((Join-Path $sourceRoot $directory)) | Out-Null }
     foreach ($path in @('go.mod','go.sum','install.ps1','install.sh','install-local.cmd','LICENSE','docs/installation/quickstart.md','internal/prompt/default-chat.txt','web/app.js','cmd/main.go','plugins/tool.js')) { Write-Text (Join-Path $sourceRoot $path) }

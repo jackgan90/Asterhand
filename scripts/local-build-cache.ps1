@@ -729,6 +729,22 @@ function New-LocalApplicationReceipt([string]$Directory, [string]$Source, [strin
     Write-LocalRecord @{schema=1;kind='local-application';version=$identity.version;source_sha256=$Source;dependency_key=$DependencyKey;files=$files} (Join-Path $Directory 'local-build.json')
 }
 
+function Publish-LocalApplicationDirectory([string]$Source, [string]$Destination) {
+    # Match Publish-InstallDirectory in the standalone installer. An open child can cause access denied.
+    $delays = @(100, 200, 400, 800)
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult
+            if ($attempt -ge $delays.Count -or $code -notin @(0x80070005, 0x80070020, 0x80070021)) { throw }
+            Write-Host ("Retrying application cache rename in {0} ms (0x{1:X8}): {2}" -f $delays[$attempt], $code, $Source)
+            Start-Sleep -Milliseconds $delays[$attempt]
+        }
+    }
+}
+
 function Test-LocalApplicationKey([string]$Key) {
     return ($Key -match '^[a-fA-F0-9]{64}(?:[a-fA-F0-9]{64})?-[a-fA-F0-9]{64}$')
 }

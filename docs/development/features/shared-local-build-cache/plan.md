@@ -61,6 +61,7 @@
 
 ## 验收条件与验证方式
 
+- 应用缓存发布（INST-31、INST-36）：在 `test-fast-local-install.ps1` 中打开临时目录内的文件，验证重试期间释放句柄后可完成改名，持续占用时保留原始错误且不生成目标目录。
 - 默认共享缓存定位与边界：未传 `-CacheDir` 且未设 `ASTERHAND_LOCAL_CACHE_DIR` 时解析到 OS 默认路径；`-CacheDir` 优先于环境变量；拒绝根目录、用户主目录、祖先/托管子路径重解析点及与源码/`InstallDir`/`DataDir` 重叠。
 - 多 worktree 共享复用：两个独立源码目录指向同一共享缓存与安装目录，先后构建不同源码状态后各自独立生成应用缓存，切回前者直接命中应用缓存（零重新编译）；LRU 淘汰按受管键推导路径、抵抗恶意索引篡改、支持句柄占用重试与孤儿纳管。
 - 并行保护：共享缓存 `.run.lock` 阻止同缓存并发；`<InstallDir>\.local-install.lock` 阻止跨不同 `-CacheDir` 指向同一 `-InstallDir` 的激活与源码核对竞争。

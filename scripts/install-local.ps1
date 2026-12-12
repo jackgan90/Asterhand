@@ -173,7 +173,7 @@ try {
                     Invoke-BuildProcess 'Application assembly' (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile','-File',(Join-Path $PSScriptRoot 'build-application.ps1'),'-Go',$builderGo,'-Node',(Join-Path $runtime.directory 'node/node.exe'),'-OutputDirectory',$stagingApp,'-SourceDigest',$source)
                     New-LocalApplicationReceipt $stagingApp $source $runtime.key
                     if (Test-Path -LiteralPath $targetApp) { Remove-LocalCacheTree $targetApp $appsRoot }
-                    [IO.Directory]::Move($stagingApp, $targetApp)
+                    Publish-LocalApplicationDirectory $stagingApp $targetApp
                     $stagingApp = $null
                     Save-LocalApplication $workspace $targetApp
                 } finally {

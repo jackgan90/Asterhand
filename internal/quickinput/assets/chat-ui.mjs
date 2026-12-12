@@ -32,7 +32,7 @@ export function chatPanel(bridge, editor) {
   let lastStatus = {kind: 'key', key: 'quickinput.chat_hint'};
   let pendingPreview = '', inNewDraft = false, canSend = true;
   let explicitTarget = false;
-  let lateMedia, checkedMedia = '';
+  let lateMedia, mediaOperation = '';
 
   function updateConversationName() {
     const headerName = query('chat-conversation-name');
@@ -103,6 +103,10 @@ export function chatPanel(bridge, editor) {
     if (value.clear_sequence !== undefined) editor.clearIfRevision(value.clear_sequence);
     const response = value.response ?? {};
     queue.observe(response.queue);
+    const observed = response.turn ?? response.queue?.active;
+    if (observed?.conversation_id === selected && (awaitingReply(observed) || unsettled(observed))) {
+      mediaOperation = observed.operation_id;
+    }
     if (response.queue?.active?.operation_id) titles.trackTurnOp(response.queue.active.operation_id);
     for (const item of response.queue?.entries ?? []) {
       if (item.kind === 'send' && item.operation_id) titles.trackTurnOp(item.operation_id);
@@ -174,7 +178,7 @@ export function chatPanel(bridge, editor) {
     updateButtons();
     schedule();
   }
-  const images = chatImages(client, {conversation:()=>selected,show:()=>setExpanded(true),
+  const images = chatImages(client, {conversation:()=>selected,sending:()=>sending,show:()=>setExpanded(true),
     report:error=>sayError(error),changed:updateButtons,connect:()=>ready ? Promise.resolve() : connect()});
   const render = messageRenderer(query('chat-messages'), {imageView:images?.imageView,copy, expand: expandMessage, approve: (approvalID, decision) => approveTool(approvalID, decision)});
 
@@ -276,6 +280,7 @@ export function chatPanel(bridge, editor) {
     createOperation = '';
     titles.select('');
     turn = null;
+    mediaOperation = '';
     activityOffset = 0;
     activityOp = '';
     historyLoaded = false;
@@ -300,6 +305,7 @@ export function chatPanel(bridge, editor) {
     const version = selection;
     if (sendingOperation) outbox.bind(sendingOperation, id);
     turn = null;
+    mediaOperation = '';
     activityOffset = 0;
     activityOp = '';
     historyLoaded = false;
@@ -319,6 +325,27 @@ export function chatPanel(bridge, editor) {
     }
     if (selected === id && selection === version) titles.resumePendingTitleRefresh();
     schedule();
+  }
+
+  // A newly finished reply can acquire its media after the first history read.
+  // An already settled conversation needs no retry when the user opens it.
+  function checkLateImages(completed, version) {
+    const belongs = m => m.role === 'assistant' &&
+      (m.turn_id === completed.id || m.id === completed.assistant_message_id) &&
+      m.blocks.some(b => b.type === 'image');
+    if (windowState.messages.some(belongs)) return;
+    const current = () => visible && expanded && version === selection &&
+      turn?.id === completed.id && historyLoading === -1 && followsLatest();
+    clearTimeout(lateMedia);
+    lateMedia = setTimeout(async () => {
+      if (!current()) return;
+      try {
+        const response = await client.call('history', {conversation_id:selected});
+        if (!current() || response.turn?.id !== completed.id || response.page?.reset) return;
+        const replies = (response.page?.messages ?? []).filter(belongs);
+        if (windowState.mergeReplyImages(replies)) paint();
+      } catch { /* A best-effort media check must not replace the visible reply or status. */ }
+    }, 1400);
   }
 
   async function history(older = false) {
@@ -349,15 +376,9 @@ export function chatPanel(bridge, editor) {
       refreshHistory = false;
       readingOlder = older && !response.page?.reset;
       windowState.apply(response.page ?? {messages: []}, older);
-      // A runtime can commit reply attachments just after the turn settles.
-      if (!older && turn?.run === 'completed' && response.capabilities?.image_output &&
-          checkedMedia !== turn.id && !windowState.messages.some(m =>
-            m.role==='assistant' && m.turn_id===turn.id && m.blocks.some(b=>b.type==='image'))) {
-        checkedMedia = turn.id;
-        clearTimeout(lateMedia);
-        lateMedia=setTimeout(()=>{
-          if (visible && expanded && version===selection && !readingOlder && followsLatest()) void safely(()=>history());
-        },1400);
+      if (!older && turn?.run === 'completed' && mediaOperation && mediaOperation === turn.operation_id) {
+        mediaOperation = '';
+        if (response.capabilities?.image_output) checkLateImages(turn, version);
       }
       if (response.page?.reset && !sending) sayKey('quickinput.ui.history_reset');
       else sayTurn();
@@ -694,7 +715,11 @@ export function chatPanel(bridge, editor) {
   function dispose() { clearTimeout(timer); clearTimeout(lateMedia); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
   listen(window, 'pagehide', dispose);
   return {relocalize, dispose,
-    liveTarget:()=>({conversation_id:selected,selection,ready:ready&&!images?.busy&&!images?.items.length&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)}),
+    liveTarget:()=>{
+      const imagesBusy=Boolean(images?.busy || images?.items.length);
+      return {conversation_id:selected,selection,imagesBusy,imageRevision:images?.revision ?? 0,
+        ready:ready&&!imagesBusy&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)};
+    },
     submitLive:async (id, conversation)=>{const state=await submit(id,conversation);if(!state)throw Object.assign(new Error('busy'),{code:'busy'});return state;},
   };
 }

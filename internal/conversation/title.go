@@ -25,6 +25,9 @@ type titleSummaryJob struct {
 }
 
 type pendingOpCandidate struct {
+	// A local filename may stand in for an empty first message in the UI.
+	// Only text typed by the user can become the model's summary input.
+	localFallback string
 	text          string
 	allowFallback bool
 }
@@ -92,16 +95,21 @@ func popBoundedJob[T any](queue *[]T, index map[string]int, keyOf func(T) string
 	return job
 }
 
-func (s *Service) cachePendingOpTextLocked(operation, text string, allowFallback bool) {
-	clipped := clipSummaryText(text, maxSummaryInputRunes)
-	if operation == "" || clipped == "" {
+func (s *Service) cachePendingOpTextLocked(request Request, allowFallback bool) {
+	operation := request.Operation
+	clipped := clipSummaryText(request.Text, maxSummaryInputRunes)
+	if operation == "" || clipped == "" && len(request.ImageIDs) == 0 {
 		return
 	}
 	if _, exists := s.firstUserText[operation]; exists {
 		return
 	}
 	capMapSize(s.firstUserText, maxCachedTitleTexts)
-	s.firstUserText[operation] = pendingOpCandidate{text: clipped, allowFallback: allowFallback}
+	candidate := pendingOpCandidate{text: clipped, allowFallback: allowFallback}
+	if allowFallback {
+		candidate.localFallback = clipSummaryText(s.imageTitle(request), maxSummaryInputRunes)
+	}
+	s.firstUserText[operation] = candidate
 }
 
 func (s *Service) peekPendingOpCandidateLocked(operation string) pendingOpCandidate {

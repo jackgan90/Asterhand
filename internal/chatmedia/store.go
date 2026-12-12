@@ -27,6 +27,7 @@ type upload struct {
 	owner, name string
 	offset      int
 	pinned      bool
+	inspecting  bool
 	expires     time.Time
 	file        File
 }
@@ -36,6 +37,7 @@ type Store struct {
 	once      sync.Once
 	mu        sync.Mutex
 	drafts    map[string]*upload
+	live      map[string]bool
 	jobs      chan struct{}
 	previewMu sync.Mutex
 }
@@ -84,7 +86,22 @@ func (s *Store) drop(id string) {
 func (s *Store) clean() {
 	now := time.Now()
 	for id, u := range s.drafts {
-		if now.After(u.expires) {
+		if !s.live[id] && !u.inspecting && now.After(u.expires) {
+			s.drop(id)
+		}
+	}
+}
+
+// UpdateReferences receives a snapshot of the editor, queue and dispatching turn.
+// Only the desktop editor can abandon its own temporary files. Automation uploads
+// and reusable IDs backed by the archive keep their normal lifetime.
+func (s *Store) UpdateReferences(live map[string]bool, discard []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.live = live
+	for _, id := range discard {
+		u := s.drafts[id]
+		if u != nil && u.owner == "" && !u.pinned && !u.inspecting && !live[id] {
 			s.drop(id)
 		}
 	}
@@ -142,7 +159,7 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 		s.drafts[id] = &upload{owner: owner, name: name, expires: time.Now().Add(20 * time.Minute)}
 	}
 	u := s.drafts[id]
-	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.offset < 0 {
+	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting {
 		s.mu.Unlock()
 		return r, invalid()
 	}
@@ -176,7 +193,7 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 		s.mu.Unlock()
 		return r, nil
 	}
-	u.offset = -1
+	u.inspecting = true
 	s.mu.Unlock()
 	file, err := s.inspect(ctx, id, u.name, path)
 	s.mu.Lock()
@@ -185,6 +202,7 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 		s.drop(id)
 		return wire.ImageResult{}, err
 	}
+	u.inspecting = false
 	u.file = file
 	u.expires = time.Now().Add(24 * time.Hour)
 	r.Image = &file.Image
@@ -272,16 +290,19 @@ func (s *Store) Pin(conv, turn string, files []File) error {
 		if err := s.persist(conv, &files[i]); err != nil {
 			return err
 		}
-		s.mu.Lock()
-		if d := s.drafts[f.Image.ID]; d != nil {
-			d.pinned = true
-		}
-		s.mu.Unlock()
 		refs = append(refs, f.Image)
 	}
 	b, _ := json.Marshal(refs)
 	if os.WriteFile(s.manifest(conv, turn), b, 0600) != nil {
 		return invalid()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, file := range files {
+		if d := s.drafts[file.Image.ID]; d != nil && !d.pinned {
+			d.file, d.pinned = file, true
+			_ = os.Remove(s.pending(file.Image.ID))
+		}
 	}
 	return nil
 }
@@ -318,6 +339,10 @@ func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn
 	}
 	defer s.release()
 	data, err := os.ReadFile(f.Path)
+	// Pin can retire the pending link after a reader resolved this ID.
+	if os.IsNotExist(err) {
+		data, err = os.ReadFile(s.object(f.Hash))
+	}
 	if err != nil || model.Digest(data) != f.Hash {
 		return invalid()
 	}
@@ -377,7 +402,7 @@ func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransf
 	if t.Variant == "pixel" {
 		err = s.decodeView(ctx, f, t, func(src image.Image) error {
 			values, err := pixel(src, t.X, t.Y)
-			out = wire.ImageResult{ID: t.ID, Image: &f.Image, RGBA: values, Done: true}
+			out = wire.ImageResult{ID: t.ID, Image: &f.Image, RGBA: values, SampleFormat: sampleFormat(src), Done: true}
 			return err
 		})
 		return out, err
@@ -410,6 +435,9 @@ func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransf
 		}
 	}
 	file, err := os.Open(path)
+	if os.IsNotExist(err) && t.Variant == "original" {
+		file, err = os.Open(s.object(f.Hash))
+	}
 	if err != nil {
 		return out, invalid()
 	}

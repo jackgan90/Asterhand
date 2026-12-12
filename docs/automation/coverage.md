@@ -140,6 +140,6 @@
 
 ## 聊天图片
 
-选择、粘贴与拖放对应 conversations_image_upload，发送共用 conversations_send 的 image_ids，缩略图、预览和保存对应 conversations_image_read，按会话授权。CLI、MCP 均使用有序分块，失败只影响该操作。预览开关和缩放属于本地展示。
+选择、粘贴与拖放对应 conversations_image_upload，发送共用 conversations_send 的 image_ids，缩略图、预览和保存对应 conversations_image_read，按会话授权。CLI、MCP 均使用有序分块，失败只影响该操作。预览开关和缩放属于本地展示。人类聊天框的文字草稿接口在添加图片或已有附件时返回 `busy`，附件变更使旧修订失效。桌面内部的 `image_discard` 只回收失败批次中的临时上传。自动化客户端通过自己的分块上传和发送操作管理图片，桌面回收不涉及这些附件。
 
 聊天图片的子资源、通道、曝光及像素读取沿用 `conversations_image_read`。附加视图等价于读出 preview 并重新上传。显式生成由 `conversations_image_generate` 提供，使用会话目标的 execute 权限。

@@ -201,3 +201,51 @@ test('queue snapshots with a new assistant message still refresh the displayed t
     assert.equal(h.elements.get('chat-messages').children[0].dataset.messageId, 'second-tool-message');
   } finally { h.close(); }
 });
+
+function withImageOutput(h) {
+  h.override('history',(_,response)=>({
+    capabilities:{image_output:true},
+    page:{messages:[{...message(1),turn_id:response.turn.id,truncated:true,blocks:[{type:'text',text:'preview'}]}]},
+  }));
+  h.override('message',()=>({fragment:{text:'full body after expansion',has_more:false}}));
+}
+
+async function readFullText(h) {
+  const nodes=node=>[node,...node.children.flatMap(nodes)];
+  const body=h.elements.get('chat-messages');
+  const button=nodes(body).find(node=>node.tagName==='button' && node.textContent==='读取完整消息');
+  assert.ok(button,body.textContent);
+  await button.fire('click');await flush();
+  assert.match(body.textContent,/full body after expansion/);
+  return body;
+}
+
+test('opening a settled text conversation never schedules a gallery refresh',async()=>{
+  const h=harness(true);
+  try {
+    h.setRunning(false);withImageOutput(h);
+    await h.open();
+    const body=await readFullText(h);
+    await h.mediaTick();
+    assert.match(body.textContent,/full body after expansion/);
+    assert.equal(h.requests.filter(r=>r.action==='history').length,1);
+  } finally { h.close(); }
+});
+
+test('a just-completed turn can receive a late image without resetting expanded text',async()=>{
+  const h=harness();
+  try {
+    withImageOutput(h);
+    await h.open();
+    h.setRunning(false);await h.tick();
+    const body=await readFullText(h);
+    h.override('history',(_,response)=>({page:{messages:[
+      {...message(1),turn_id:response.turn.id,truncated:true,blocks:[{type:'text',text:'preview'}]},
+      {...message(2),turn_id:response.turn.id,blocks:[{type:'text',text:'late photo'},{type:'image'}]},
+    ]}}));
+    assert.ok(await h.mediaTick());
+    assert.match(body.textContent,/late photo/);
+    assert.match(body.textContent,/full body after expansion/);
+    assert.equal(await h.mediaTick(),false);
+  } finally { h.close(); }
+});

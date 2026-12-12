@@ -89,7 +89,7 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	s.active = record
 	allowFallback := s.isFirstMessageCandidateLocked(item, request.Operation)
 	if item.Conversation.TitleSource != TitleSourceGenerated {
-		s.cachePendingOpTextLocked(request.Operation, s.imageTitle(request), allowFallback)
+		s.cachePendingOpTextLocked(request, allowFallback)
 	}
 	item.LatestOperation, item.Conversation.UpdatedAt = request.Operation, now
 	if err = s.catalog.saveConversation(item); err != nil {
@@ -101,6 +101,10 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 		return record, false, err
 	}
 	s.dispatching = true
+	if len(request.ImageIDs) > 0 {
+		s.dispatchImages = request.ImageIDs
+		s.syncImageRefsLocked()
+	}
 	s.wg.Add(1)
 	return record, true, nil
 }
@@ -133,6 +137,10 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dispatching = false
+	if len(s.dispatchImages) > 0 {
+		s.dispatchImages = nil
+		s.syncImageRefsLocked()
+	}
 	if receipt.Prompt != nil {
 		record.Turn.Prompt = receipt.Prompt.Normalize()
 	}
@@ -153,11 +161,7 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	}
 	if receipt.Accepted {
 		candidate := s.peekPendingOpCandidateLocked(record.Turn.Operation)
-		fallbackText := ""
-		if candidate.allowFallback {
-			fallbackText = s.imageTitle(request)
-		}
-		s.markConversationActivityLocked(record.Turn.Conversation, true, fallbackText)
+		s.markConversationActivityLocked(record.Turn.Conversation, true, candidate.localFallback)
 	} else if callErr != nil && PublicError(callErr).Code == "rejected" {
 		s.dropPendingOpTextLocked(record.Turn.Operation)
 	} else {
@@ -242,11 +246,7 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	switch {
 	case record.Turn.Delivery == "accepted":
 		opCandidate = s.peekPendingOpCandidateLocked(record.Turn.Operation)
-		fallbackText := ""
-		if opCandidate.allowFallback {
-			fallbackText = opCandidate.text
-		}
-		s.markConversationActivityLocked(record.Turn.Conversation, true, fallbackText)
+		s.markConversationActivityLocked(record.Turn.Conversation, true, opCandidate.localFallback)
 		if !record.Unsettled {
 			s.dropPendingOpTextLocked(record.Turn.Operation)
 		}

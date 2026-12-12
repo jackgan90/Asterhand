@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
@@ -82,5 +84,42 @@ func TestAssistantImageAvailableWithoutRuntimeAfterRead(t *testing.T) {
 	}
 	if _, err = st.Read(t.Context(), "", "two", q, nil); err == nil {
 		t.Fatal("crossed conversations")
+	}
+}
+
+func TestPinReleasesDuplicateStagingFiles(t *testing.T) {
+	s := Open(t.TempDir())
+	data, err := PNG(image.NewNRGBA(image.Rect(0, 0, 1, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []string{"first", "second"} {
+		r, err := s.StagePNG(t.Context(), "", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{r.ID, r.ID}
+		files, err := s.Resolve("", ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := files[0]
+		if err := s.Pin("chat", turn, files); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(s.pending(r.ID)); !os.IsNotExist(err) {
+			t.Fatalf("leftover staging file: %v", err)
+		}
+		reused, err := s.Resolve("", ids)
+		if err != nil || reused[0].Path != s.object(files[0].Hash) {
+			t.Fatal("draft did not follow archive", err)
+		}
+		if err := s.Decode(t.Context(), stale, func(image.Image) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := os.ReadDir(filepath.Join(s.root, "objects"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
 	}
 }

@@ -41,8 +41,15 @@ func (s *Service) settleQueueFailureLocked(entry *queuedOperation) bool {
 	clear(s.queue[len(remaining):])
 	s.queue = remaining
 	if excess := len(s.queueFailures) - QueueMessageLimit; excess > 0 {
+		var discard []string
+		for _, entry := range s.queueFailures[:excess] {
+			discard = append(discard, entry.request.ImageIDs...)
+		}
 		clear(s.queueFailures[:excess])
 		s.queueFailures = s.queueFailures[excess:]
+		if len(discard) > 0 {
+			s.syncImageRefsLocked(discard...)
+		}
 	}
 	s.queuePaused = ""
 	s.wakeQueueLocked()

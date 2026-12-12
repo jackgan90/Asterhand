@@ -111,3 +111,44 @@ func TestDDSSubresources(t *testing.T) {
 		t.Fatal("bounds")
 	}
 }
+
+func TestTiledEXRAllTiles(t *testing.T) {
+	for _, width := range []int{7, 11} {
+		const height = 6
+		src := exr.NewRGBAImage(image.Rect(0, 0, width, height))
+		for y := range height {
+			for x := range width {
+				src.SetRGBA(x, y, float32(x+1), float32(y+1), .5, 1)
+			}
+		}
+		path := filepath.Join(t.TempDir(), "tiled.exr")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := exr.NewTiledRGBAOutputFile(file, width, height, 4, 4, false)
+		if err == nil {
+			err = w.WriteRGBA(src)
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeEXR(data)
+		if err != nil {
+			t.Errorf("width=%d: %v", width, err)
+			continue
+		}
+		for _, p := range []image.Point{{0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1}} {
+			if pixel := got.Float32(p.X, p.Y); pixel != [4]float32{float32(p.X + 1), float32(p.Y + 1), .5, 1} {
+				t.Errorf("width=%d pixel %v: %v", width, p, pixel)
+			}
+		}
+	}
+}

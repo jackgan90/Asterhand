@@ -40,6 +40,26 @@ export class ChatWindow {
     this.trim(older);
   }
 
+  // Merge only new reply attachments. Keep expanded fragments and the cursor
+  // belonging to the page that the reader is actually viewing.
+  mergeReplyImages(replies) {
+    let changed = false;
+    for (const reply of replies) {
+      const existing = this.messages.find(m => m.id === reply.id);
+      if (!existing) {
+        this.messages.push(reply);
+      } else {
+        if (existing.blocks.some(b => b.type === 'image')) continue;
+        for (const [i, block] of reply.blocks.entries()) {
+          if (block.type === 'image') existing.blocks.splice(i, 0, block);
+        }
+      }
+      changed = true;
+    }
+    if (changed) this.trim(false);
+    return changed;
+  }
+
   live(message) {
     const liveTools = this.messages.filter(item => item.transient === 'tool');
     this.messages = [...this.messages.filter(item => !item.transient), ...liveTools];

@@ -55,14 +55,20 @@ func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
 		}
 		v, err = s.media.Read(ctx, r.ImageOwner, r.Conversation, *r.Transfer, fetch)
 	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if r.Action == "image_discard" {
+			s.syncImageRefsLocked(r.ImageIDs...)
+			return result, nil
+		}
 		files, e := s.media.Resolve("", r.ImageIDs)
 		if e != nil {
 			return result, e
 		}
-		s.mu.Lock()
+		old := s.imageDraft
 		s.imageDraft = imagesOf(files)
 		s.imageQuality = r.Quality
-		s.mu.Unlock()
+		s.syncImageRefsLocked(imageIDs(old)...)
 		return result, nil
 	}
 	result.Media = &v
@@ -77,19 +83,46 @@ func imagesOf(files []chatmedia.File) []Image {
 	return result
 }
 
+func imageIDs(images []Image) []string {
+	ids := make([]string, len(images))
+	for i, v := range images {
+		ids[i] = v.ID
+	}
+	return ids
+}
+
+// Called under the admission lock so removing a tile never races queue ownership.
+func (s *Service) syncImageRefsLocked(discard ...string) {
+	if s.media == nil {
+		return
+	}
+	live := make(map[string]bool)
+	for _, v := range s.imageDraft {
+		live[v.ID] = true
+	}
+	for _, id := range s.dispatchImages {
+		live[id] = true
+	}
+	for _, entries := range [][]*queuedOperation{s.queue, s.queueFailures} {
+		for _, entry := range entries {
+			for _, id := range entry.request.ImageIDs {
+				live[id] = true
+			}
+		}
+	}
+	s.media.UpdateReferences(live, discard)
+}
+
 func (s *Service) clearImageDraft(r Request) {
 	if len(r.ImageIDs) == 0 || r.ImageOwner != "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]string, len(s.imageDraft))
-	for i, v := range s.imageDraft {
-		ids[i] = v.ID
-	}
-	if slices.Equal(ids, r.ImageIDs) {
+	if slices.Equal(imageIDs(s.imageDraft), r.ImageIDs) {
 		s.imageDraft = nil
 		s.imageQuality = ""
+		s.syncImageRefsLocked(r.ImageIDs...)
 	}
 }
 

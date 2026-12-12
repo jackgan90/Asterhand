@@ -55,10 +55,36 @@ func decode(data []byte, name string) (image.Image, string, error) {
 		return nil, "", limit()
 	}
 	im, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil || im.Bounds().Dx() != cfg.Width || im.Bounds().Dy() != cfg.Height {
+	canvas := image.Rect(0, 0, cfg.Width, cfg.Height)
+	if err != nil || !im.Bounds().In(canvas) || im.Bounds().Empty() {
+		return nil, "", invalid()
+	}
+	if kind == "gif" && im.Bounds() != canvas {
+		// gif.Decode returns only the first frame, in logical screen coordinates.
+		// A transparent palette leaves the uncovered canvas transparent too.
+		frame := im.(*image.Paletted)
+		out := image.NewNRGBA(canvas)
+		palette, _ := cfg.ColorModel.(color.Palette)
+		if len(data) > 11 && int(data[11]) < len(palette) && !hasTransparentColor(frame.Palette) {
+			bg := image.NewUniform(palette[data[11]]) // Logical screen background index.
+			draw.Draw(out, canvas, bg, image.Point{}, draw.Src)
+		}
+		draw.Draw(out, frame.Bounds(), frame, frame.Bounds().Min, draw.Src)
+		im = out
+	}
+	if im.Bounds() != canvas {
 		return nil, "", invalid()
 	}
 	return im, kind, nil
+}
+
+func hasTransparentColor(p color.Palette) bool {
+	for _, c := range p {
+		if _, _, _, a := c.RGBA(); a == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Decode the first image only. TGA lacks a reliable signature so both the

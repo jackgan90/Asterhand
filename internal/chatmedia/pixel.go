@@ -11,6 +11,16 @@ import (
 	dds "github.com/kaiser-chris/dds-go"
 )
 
+func sampleFormat(src image.Image) string {
+	switch src.(type) {
+	case *dds.FloatImage:
+		return "float"
+	case *image.NRGBA64, *image.RGBA64, *image.Gray16:
+		return "unorm16"
+	}
+	return "unorm8"
+}
+
 func pixel(src image.Image, x, y int) ([]float64, error) {
 	p := image.Pt(x, y)
 	if !p.In(src.Bounds()) {

@@ -128,11 +128,16 @@ func TestAutomationGenerateImages(t *testing.T) {
 	}
 	op := operations.NewID(time.Now())
 	var result conversation.ImageResult
-	for range 2 {
-		r := testAutomationCall(a, token, name, op, input)
-		if r.Error != nil || json.Unmarshal(compactResult(r.Data), &result) != nil || result.Image == nil || result.Image.Width != 4 {
-			t.Fatal(r)
-		}
+	r := testAutomationCall(a, token, name, op, input)
+	if r.Error != nil || json.Unmarshal(compactResult(r.Data), &result) != nil || result.Image == nil || result.Image.Width != 4 || result.ID == "" {
+		t.Fatal(r)
+	}
+	// Replaying a write returns the receipt summary, without the first response's data.
+	replay := testAutomationCall(a, token, name, op, input)
+	var summary map[string]string
+	if replay.Error != nil || replay.Receipt == nil || !replay.Receipt.Terminal() ||
+		json.Unmarshal(replay.Receipt.Result, &summary) != nil || summary["image_id"] != result.ID || summary["conversation_id"] != id {
+		t.Fatal(replay)
 	}
 	if gen.count != 1 {
 		t.Fatal(gen.count)

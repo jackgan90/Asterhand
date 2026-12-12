@@ -108,6 +108,7 @@ func TestNativeImageExchange(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	binding := conversation.Binding{Runtime: "openclaw", Generation: chatBindingID(), Key: model.ID()}
+	run := model.ID()
 	for pass := 0; pass < 2; pass++ {
 		p := startChatModel(t, root, node, entry, mock.URL, true, true)
 		defer p.close()
@@ -118,7 +119,7 @@ func TestNativeImageExchange(t *testing.T) {
 			if err = p.call(ctx, chatCommand{Action: "create", Binding: binding}, &binding); err != nil {
 				t.Fatal(err)
 			}
-			run, started := model.ID(), time.Now().UnixMilli()
+			started := time.Now().UnixMilli()
 			if err = p.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: run, Attachments: images}, &conversation.Receipt{}); err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +138,7 @@ func TestNativeImageExchange(t *testing.T) {
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		if len(page.Messages) != 2 || len(page.Messages[0].Blocks) != len(images) || page.Messages[0].Turn == "" || page.Messages[0].Blocks[0].Type != "image" {
+		if len(page.Messages) != 2 || len(page.Messages[0].Blocks) != len(images) || page.Messages[0].Turn != run || page.Messages[0].Blocks[0].Type != "image" {
 			t.Fatalf("missing input %+v", page)
 		}
 		out := page.Messages[1].Blocks[0].Image

@@ -31,7 +31,9 @@ export function contentSections(native) {
   const sections = [];
   for (const [index, block] of (native?.content ?? []).entries()) {
     if (toolCall(block)) sections.push({type: 'tool', index, call: block});
-    else if (native.role === 'assistant' && block?.type === 'image' &&
+    else if (native.role === 'assistant' && block?.type === 'attachment_error' && block.attachment?.kind === 'image') {
+      sections.push({type: 'image', index});
+    } else if (native.role === 'assistant' && block?.type === 'image' &&
       /^artifact_managed_image_[a-f0-9-]{36}$/.test(block.artifactId)) {
       sections.push({type: 'image', index, image: {
         id: 'remote_' + block.artifactId.slice('artifact_managed_image_'.length),

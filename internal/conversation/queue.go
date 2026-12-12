@@ -187,6 +187,9 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 		s.queue = append(s.queue, &queuedOperation{item: QueueItem{Operation: model.ID(), Conversation: request.Conversation, Kind: "create", State: "queued"}})
 	}
 	s.queue = append(s.queue, &queuedOperation{request: request, turn: turn, item: QueueItem{Operation: request.Operation, Conversation: request.Conversation, Kind: "send", State: "queued"}})
+	if len(request.ImageIDs) > 0 {
+		s.syncImageRefsLocked()
+	}
 	s.wakeQueueLocked()
 	return &turn, nil
 }

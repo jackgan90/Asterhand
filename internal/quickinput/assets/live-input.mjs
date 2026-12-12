@@ -8,8 +8,9 @@ export function connectLiveInput(bridge, editor, chat) {
       conversation_id: chat.liveTarget().conversation_id
     }),
     targetVersion: () => chat.liveTarget().selection,
-    busy: () => !editor.liveState(),
-    version: () => editor.liveState()?.revision,
+    // Text-only automation cannot inspect or replace an attachment draft.
+    busy: () => chat.liveTarget().imagesBusy || !editor.liveState(),
+    version: () => [editor.liveState()?.revision, chat.liveTarget().imageRevision],
     read: () => ({text: editor.liveState().text, mode: 'message'}),
     apply(value) {
       if (value.mode && value.mode !== 'message') {

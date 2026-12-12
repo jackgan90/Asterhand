@@ -41,12 +41,13 @@ type ImageTransfer struct {
 	Variant  string `json:"variant,omitempty"`
 }
 type ImageResult struct {
-	RGBA  []float64 `json:"rgba,omitempty"`
-	ID    string    `json:"id"`
-	Next  int       `json:"next"`
-	Data  string    `json:"data,omitempty"`
-	Done  bool      `json:"done"`
-	Image *Image    `json:"image,omitempty"`
+	SampleFormat string    `json:"sample_format,omitempty"`
+	RGBA         []float64 `json:"rgba,omitempty"`
+	ID           string    `json:"id"`
+	Next         int       `json:"next"`
+	Data         string    `json:"data,omitempty"`
+	Done         bool      `json:"done"`
+	Image        *Image    `json:"image,omitempty"`
 }
 
 func (t ImageTransfer) Valid(upload bool) bool {
@@ -106,8 +107,11 @@ func (r Request) validateImages() error {
 	} else if r.Transfer != nil {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
+	if r.Action == "image_discard" && (len(r.ImageIDs) == 0 || r.Quality != "" || r.ImageOwner != "") {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
 	if len(r.ImageIDs) > 0 || r.Quality != "" {
-		if r.Action != "submit" && r.Action != "enqueue" && r.Action != "image_draft" || len(r.ImageIDs) > MaxImages || len(r.ImageIDs) == 0 || r.Quality != "" && r.Quality != "auto" && r.Quality != "low" && r.Quality != "high" {
+		if r.Action != "submit" && r.Action != "enqueue" && r.Action != "image_draft" && r.Action != "image_discard" || len(r.ImageIDs) > MaxImages || len(r.ImageIDs) == 0 || r.Quality != "" && r.Quality != "auto" && r.Quality != "low" && r.Quality != "high" {
 			return FailKey("invalid_image", "err.chatimage.limit")
 		}
 		for _, id := range r.ImageIDs {

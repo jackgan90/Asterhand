@@ -46,7 +46,7 @@
     },
     {
       "id": "chat",
-      "ui": "会话、按发生顺序排列的文本与工具消息、历史分页、普通发送、连接与指定回复停止",
+      "ui": "会话、按发生顺序排列的文本与工具消息、图片收发与预览、历史分页、普通发送、连接与指定回复停止",
       "tests": [
         "internal/conversation/queue_test.go",
         "internal/conversation/title_test.go",
@@ -58,6 +58,9 @@
         "internal/app/automation_conversations_test.go",
         "internal/app/automation_message_preview_test.go",
         "internal/app/automation_chat_images_test.go",
+        "internal/conversation/images_test.go",
+        "internal/quickinput/surface_chat_windows_test.go",
+        "tests/live-editors.test.mjs",
         "tests/chat-images.test.mjs",
         "internal/executor/conversation_history_integration_test.go",
         "tests/chat-history.test.mjs",
@@ -356,6 +359,7 @@
       "create": "chat",
       "enqueue": "chat",
       "hello": "chat",
+      "image_discard": "chat",
       "image_draft": "chat",
       "image_generate": "chat",
       "image_read": "chat",

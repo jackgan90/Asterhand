@@ -58,6 +58,14 @@ func rawTexture(data []byte, t wire.ImageTransfer) (image.Image, string, error) 
 	} else if t.Face != "" {
 		return nil, "", invalid()
 	}
+	// Sample high-precision normalized values before the display conversion.
+	if t.Variant == "pixel" && (f.Kind() == dds.KindUnorm16 || f.Kind() == dds.KindSnorm) {
+		im, err := f.DecodeNativeSlice(idx, t.Mip, t.Slice)
+		if err != nil {
+			return nil, "", invalid()
+		}
+		return im, "dds", nil
+	}
 	if f.Kind() == dds.KindFloat || f.Kind() == dds.KindHalf {
 		im, err := f.DecodeFloatSlice(idx, t.Mip, t.Slice)
 		if err != nil {
@@ -99,6 +107,13 @@ func describeTexture(meta *wire.Image, data []byte) {
 	meta.Depth = f.Depth
 }
 
+func straightColor(c color.Color) color.NRGBA {
+	if v, ok := c.(color.NRGBA64); ok {
+		return color.NRGBA{R: uint8(v.R >> 8), G: uint8(v.G >> 8), B: uint8(v.B >> 8), A: uint8(v.A >> 8)}
+	}
+	return color.NRGBAModel.Convert(c).(color.NRGBA)
+}
+
 // NRGBA is required here. Premultiplied RGBA would erase RGB in a fully
 // transparent region, including independent information in packed textures.
 func isolate(src image.Image, channel string) image.Image {
@@ -109,7 +124,7 @@ func isolate(src image.Image, channel string) image.Image {
 	dst := image.NewNRGBA(b)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			c := color.NRGBAModel.Convert(src.At(x, y)).(color.NRGBA)
+			c := straightColor(src.At(x, y))
 			if channel != "rgb" {
 				v := c.R
 				switch channel {

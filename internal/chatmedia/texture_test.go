@@ -2,8 +2,10 @@ package chatmedia
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
@@ -42,6 +44,30 @@ func TestDDSAndPackedChannels(t *testing.T) {
 	for _, r := range []wire.ImageTransfer{{ID: "image", Variant: "original", Channel: "g"}, {ID: "image", Variant: "preview", Channel: "invalid"}} {
 		if r.Valid(false) {
 			t.Fatal(r)
+		}
+	}
+}
+
+func TestHighPrecisionDDSSampling(t *testing.T) {
+	for format, scale := range map[dds.Format]float64{dds.R16Unorm: 65535, dds.R10G10B10A2Unorm: 1023} {
+		var buf bytes.Buffer
+		err := dds.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 1, 1)), &dds.EncodeOptions{Format: format, MipLevels: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := buf.Bytes()
+		size := 2
+		if scale == 1023 {
+			size = 4
+		}
+		binary.LittleEndian.PutUint16(source[len(source)-size:], 1)
+		im, _, err := rawTexture(source, wire.ImageTransfer{Variant: "pixel"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rgba, err := pixel(im, 0, 0)
+		if err != nil || math.Abs(rgba[0]-1/scale) > 0.5/65535 {
+			t.Errorf("%v: %+v, %v", format, rgba, err)
 		}
 	}
 }

@@ -66,7 +66,7 @@ func decodeEXR(data []byte) (*dds.FloatImage, error) {
 			return nil, invalid()
 		}
 		r.SetFrameBuffer(fb)
-		err = r.ReadTiles(0, r.NumXTilesAtLevel(0)-1, 0, r.NumYTilesAtLevel(0)-1)
+		err = r.ReadTiles(0, 0, r.NumXTilesAtLevel(0)-1, r.NumYTilesAtLevel(0)-1)
 	} else {
 		r, e := exr.NewScanlineReader(f)
 		if e != nil {

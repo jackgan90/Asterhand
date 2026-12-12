@@ -232,8 +232,12 @@ export function imageViewer(call,read,report,signal,attach) {
       const {media}=await call('image_read',{conversation_id:conv,transfer:{
         ...part,id:images[index].id,variant:'pixel',x,y,
       }});
-      if(version===generation&&seq===sampleID)feedback.textContent='('+x+', '+y+') · RGBA  '+
-        media.rgba.map(v=>media.image.hdr?Number(v.toPrecision(6)):Math.round(v*255)).join('   ');
+      if(version===generation&&seq===sampleID) {
+        const precise=media.sample_format==='float'||media.sample_format==='unorm16'||media.image.hdr;
+        const label=media.sample_format==='unorm16'?'RGBA [0–1]':'RGBA';
+        feedback.textContent='('+x+', '+y+') · '+label+'  '+
+          media.rgba.map(v=>precise?Number(v.toPrecision(6)):Math.round(v*255)).join('   ');
+      }
     } catch {if(version===generation&&seq===sampleID)feedback.textContent=t('err.chatimage.missing');}
   };
   pic.onpointerdown=event=>{

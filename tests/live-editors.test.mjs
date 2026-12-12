@@ -26,18 +26,29 @@ test('quick input reads unfinished text before chat is connected and commits wit
   let listener,response,text='unfinished chat',sends=0;
   const bridge={subscribe(fn){listener=fn;return()=>{};}};
   const editor={liveState:()=>({text,revision:1}),replaceLive:v=>{text=v;},post:(_,m)=>{response=m.editor_reply;}};
-  connectLiveInput(bridge,editor,{liveTarget:()=>({conversation_id:'local-chat',ready:false}),submitLive:async()=>{sends++;return 'queued';}});
+  const target={conversation_id:'local-chat',ready:false,imageRevision:0,imagesBusy:false};
+  connectLiveInput(bridge,editor,{liveTarget:()=>target,submitLive:async()=>{sends++;return 'queued';}});
   t.after(()=>{window.dispatchEvent(new Event('pagehide'));Object.assign(globalThis,previous);});
   listener({kind:'init'});
-  async function ask(action,extra={}){
+  async function ask(action,extra={},error){
     const request={id:crypto.randomUUID(),action,...extra};response=null;
     listener({kind:'editor_request',node_id:'local-node',request});
     for(let i=0;!response&&i<100;i++)await new Promise(resolve=>setImmediate(resolve));
-    assert.ok(response);assert.equal(response.error,undefined);return response.data;
+    assert.ok(response);assert.equal(response.error,error);return response.data;
   }
   const [row]=await ask('list'), before=await ask('get',{editor:row.draft_id});
   assert.equal(before.content.text,'unfinished chat');
-  const edit=await ask('update',{editor:row.draft_id,expected_revision:before.revision,content:{text:'edited',mode:'message'}});
+  const stale={editor:row.draft_id,expected_revision:before.revision,content:{text:'stale caption'}};
+  target.imagesBusy=true;
+  await ask('update',stale,'busy');
+  target.imageRevision++;
+  await ask('commit',stale,'busy');
+  target.imagesBusy=false;
+  target.imageRevision++;
+  await ask('update',stale,'conflict');
+  assert.equal(text,'unfinished chat');assert.equal(sends,0);
+  const current=await ask('get',{editor:row.draft_id});
+  const edit=await ask('update',{editor:row.draft_id,expected_revision:current.revision,content:{text:'edited',mode:'message'}});
   assert.equal(text,'edited');assert.equal(sends,0);
   assert.equal((await ask('commit',{editor:row.draft_id,expected_revision:edit.revision,operation_id:'test-commit'})).state,'queued');
   assert.equal(sends,1);

@@ -198,3 +198,15 @@ test('shared turn ordering preserves a completed turn and accepts the next opera
   const next={...completed,operation_id:'next',run:'running',updated_at:'2026-10-27T01:00:04Z'};
   assert.equal(newerTurn(completed,next),next);
 });
+
+test('late image in the same reply preserves its expanded fragment and paging cursor',()=>{
+  const view=new ChatWindow();
+  view.apply({messages:[message('reply','preview')],cursor:'original',next_offset:50,has_more:true});
+  view.replace('reply','full text',true,30,70);
+  const reply={...message('reply'),blocks:[{type:'image',image:{id:'asset'}},{type:'text',text:'preview'}]};
+  assert.equal(view.mergeReplyImages([reply]),true);
+  assert.equal(view.mergeReplyImages([reply]),false);
+  assert.deepEqual(view.messages[0].blocks,[reply.blocks[0],{type:'text',text:'full text'}]);
+  assert.equal(view.fragmentNext('reply'),70);
+  assert.deepEqual([view.cursor,view.next,view.hasMore],['original',50,true]);
+});

@@ -85,3 +85,14 @@ test('texture preview exposes only present cube faces and reduces depth per mip'
   assert.equal(options.exposure[16],0);
   assert.deepEqual(textureOptions({},0).exposure,[]);
 });
+
+test('failed managed image delivery keeps a placeholder without runtime details',()=>{
+  const id='ac48ff09-8be8-415d-9450-93ad2a4736ce';
+  const failure={type:'attachment_error',attachment:{kind:'image',code:'delivery-failed',label:'private.png'}};
+  const project=content=>visibleMessage({role:'assistant',__openclaw:{id},content});
+  assert.deepEqual(project([failure])?.blocks,[{type:'image'}]);
+  const mixed=project([{type:'text',text:'first'},failure,{type:'text',text:'last'}]);
+  assert.deepEqual(mixed.blocks.map(b=>b.type),['text','image','text']);
+  assert.ok(!JSON.stringify(mixed).includes('private'));
+  assert.equal(project([{...failure,attachment:{kind:'audio'}}]),null);
+});

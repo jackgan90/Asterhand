@@ -93,7 +93,7 @@ export function visibleMessage(native, budget = 8192, results = new Map()) {
   }
   if (native.role === 'assistant' && sections.some(section => section.type === 'tool' || section.type === 'image')) {
     message.blocks = sections.flatMap(section => section.type === 'tool' ? [toolBlock(section, turn, results)] :
-      section.type === 'image' ? [{type: 'image', image: section.image}] :
+      section.type === 'image' ? [section.image ? {type: 'image', image: section.image} : {type: 'image'}] :
       section.text.trim() ? [{type: 'text', id: textSegmentID(message.id, section.index), text: section.text,
         truncated: native.__openclaw.truncated === true}] : []);
     delete message.truncated;

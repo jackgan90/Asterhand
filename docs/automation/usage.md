@@ -93,12 +93,14 @@
 
 ## 聊天图片
 
+快捷输入的文字草稿接口只处理纯文字。添加图片期间或草稿已有图片时，读取、修改和提交该草稿会返回 `busy`。图片移除后需要重新读取修订，再修改正文。
+
 使用有 conversations 目标授权的客户端。以 edit 调用 `conversations_image_upload`，传入 `conversation_id` 和 `transfer`。首块含 `name` 和 `data`（每块最多 24576 个原始字节，单独 Base64 编码），后续块传返回的 `id` 和以 `next` 为值的 `offset`。末块加 `final: true`。每块具有独立操作 ID。获得 `image.id` 后，同一客户端以 execute 调用 `conversations_send`，指定同一会话、`text`（仅图时传空字符串）、`image_ids` 数组，最多四张。
 
 以 read 调用 `messages_list`，从 `blocks[].image` 获取附件。用 `conversations_image_read` 的 `conversation_id` 和 `transfer`（`id`、`offset`、`variant` 取 thumbnail、preview 或 original）分块读取。首块 offset 为零，逐块解码 data，按 next 继续至 done。重放原操作前按现有回执机制核对。
 
 `conversations_send` 可选 `quality` 值为 `auto`、`low`、`high`，表示给模型的图像质量偏好。读取 preview 时可附加 `transfer.channel` 为 rgba、rgb、r、g、b、a，各块保持相同。复制视图等价于读取该 PNG，另存原件使用 original。
 
-读取 DDS 的 `transfer` 可传从零开始的 `mip`、`layer`、`slice` 和 `face`（+X、-X、+Y、-Y、+Z、-Z）。预览浮点图可指定整数 `exposure`（-16 至 16）。使用 `variant: "pixel"` 并传入左上角起算的 `x`、`y` 读取所选表面的源像素，返回 `rgba` 四个数，普通图像归一化到 0 至 1，浮点保留原值。取样时省略显示通道、曝光和偏移量。
+读取 DDS 的 `transfer` 可传从零开始的 `mip`、`layer`、`slice` 和 `face`（+X、-X、+Y、-Y、+Z、-Z）。预览浮点图可指定整数 `exposure`（-16 至 16）。使用 `variant: "pixel"` 并传入左上角起算的 `x`、`y` 读取所选表面的源像素，返回 `rgba` 四个数，返回的 `sample_format` 表示取样精度。`unorm8`、`unorm16` 归一化到 0 至 1，`float` 保留浮点或有符号归一化数据的范围。取样时省略显示通道、曝光和偏移量。
 
-在[本机生图服务](../development/features/chat-images/plan.md#ast-chat-hdr-浮点贴图和可选生图)已启用时，用 execute 调用 `conversations_image_generate`，传 `conversation_id` 和 `prompt`（最多 4096 个 UTF-8 字节）。返回一张尚未发送的附件，仍需调用 `conversations_send` 才会进入模型对话。超时后先查原操作回执。
+在[本机生图服务](../development/features/chat-images/plan.md#ast-chat-hdr-浮点贴图和可选生图)已启用时，用 execute 调用 `conversations_image_generate`，传 `conversation_id` 和 `prompt`（最多 4096 个 UTF-8 字节）。返回一张尚未发送的附件，仍需调用 `conversations_send` 才会进入模型对话。自动化客户端的请求超时为 40 秒，本机生成服务的请求可持续 80 秒。客户端超时后，节点会继续处理已接收的操作。先用原操作 ID 查询回执，成功后用结果摘要中的 `image_id` 读取或发送图片，避免重复生成。

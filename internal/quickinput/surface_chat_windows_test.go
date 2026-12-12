@@ -21,6 +21,7 @@ import (
 type surfaceChatFixture struct {
 	media         *chatmedia.Store
 	thumbnailGate chan struct{}
+	discarded     chan []string
 	mu            sync.Mutex
 	conversation  string
 	turn          *wire.Turn
@@ -41,6 +42,10 @@ func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wi
 			v, e := f.media.Upload(ctx, "", *request.Transfer)
 			response.Media = &v
 			return response, e
+		case "image_discard":
+			f.media.UpdateReferences(nil, request.ImageIDs)
+			f.discarded <- request.ImageIDs
+			return response, nil
 		case "image_read":
 			if f.thumbnailGate != nil && request.Transfer.Variant == "thumbnail" && request.Transfer.Offset == 0 {
 				select {
@@ -122,6 +127,7 @@ func runNativeChatPanel(t *testing.T, images bool) {
 	if images {
 		fixture.media = chatmedia.Open(t.TempDir())
 		fixture.thumbnailGate = make(chan struct{})
+		fixture.discarded = make(chan []string, 1)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -419,8 +425,9 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
   crypto.getRandomValues(pixels.data.subarray(0,60000));
   g.putImageData(pixels,0,0);
   canvas.toBlob(blob=>{
-   window.__pasteDraftImage=()=>{
+   window.__pasteDraftImage=(brokenBatch=false)=>{
     const d=new DataTransfer();d.items.add(new File([blob],"texture.png",{type:blob.type}));
+    if(brokenBatch)d.items.add(new File(["invalid"],"broken.png",{type:blob.type}));
     document.getElementById("input").dispatchEvent(new ClipboardEvent("paste",{clipboardData:d,bubbles:true,cancelable:true}));
    };
    window.__pasteDraftImage();
@@ -468,5 +475,20 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
 	}
 	waitChatScript(t, s, `!document.querySelector('#chat-send').disabled&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('.chat-user')`)
 	evaluate(t, s, `for(let i=0;i<2;i++)document.querySelector('#image-draft .draft-tile button:not(.image-tile)').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-draft').hidden`)
+
+	// The second file fails decoding after the first one has fully uploaded.
+	evaluate(t, s, `window.__pasteDraftImage(true);true`)
+	select {
+	case ids := <-fixture.discarded:
+		if len(ids) != 1 {
+			t.Fatal("expected only the completed upload to be discarded", ids)
+		}
+		if _, err := fixture.media.Resolve("", ids); err == nil {
+			t.Fatal("failed paste kept its completed file")
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("failed paste did not discard the partial batch")
+	}
 	waitChatScript(t, s, `document.querySelector('#image-draft').hidden`)
 }

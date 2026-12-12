@@ -51,6 +51,9 @@ func (s *Service) nextQueued() *queuedOperation {
 		if record.Turn.Delivery == "accepted" {
 			s.queue[0] = nil
 			s.queue = s.queue[1:]
+			if len(entry.request.ImageIDs) > 0 {
+				s.syncImageRefsLocked()
+			}
 			if s.queuePaused == "unknown" {
 				s.queuePaused = ""
 			}
@@ -127,6 +130,9 @@ func (s *Service) executeQueued(entry *queuedOperation) {
 	if turn != nil && turn.Delivery == "accepted" {
 		s.queue[0] = nil
 		s.queue = s.queue[1:]
+		if len(entry.request.ImageIDs) > 0 {
+			s.syncImageRefsLocked()
+		}
 	} else if turn != nil && turn.Delivery == "unknown" {
 		entry.item.State = "unknown"
 		s.queuePaused = "unknown"

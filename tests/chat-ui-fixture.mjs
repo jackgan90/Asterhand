@@ -103,6 +103,11 @@ export function harness(queued = false) {
     get confirmations(){return confirmations;},setDraft(value){draft=value;revision++;},setRunning(value){running=value;},setTotal(value){total=value;},setReset(value){reset=value;},
     async open(){bridge.emit({kind:'focus'});await flush();await elements.get('chat-expand').fire('click');await flush();},
     async tick(){const entry=[...timers].find(([,value])=>value.ms===500);assert.ok(entry,'expected scheduled reconciliation');timers.delete(entry[0]);await entry[1].fn();await flush();},
+    async mediaTick(){
+      const entry=[...timers].find(([,value])=>value.ms===1400);
+      if (!entry) return false;
+      timers.delete(entry[0]);await entry[1].fn();await flush();return true;
+    },
     async connectionTick(){const entry=[...timers].find(([,value])=>value.ms===1000);assert.ok(entry,'expected connection poll');timers.delete(entry[0]);await entry[1].fn();await flush();},
     async titleTick(){const entry=[...timers].find(([,value])=>value.ms>=1500);assert.ok(entry,'expected scheduled title refresh');timers.delete(entry[0]);await entry[1].fn();await flush();},
     async backfillTick(){const entry=[...timers].find(([,value])=>[300,1200,2500].includes(value.ms));assert.ok(entry,'expected scheduled backfill title refresh');timers.delete(entry[0]);await entry[1].fn();await flush();},

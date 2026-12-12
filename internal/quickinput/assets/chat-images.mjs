@@ -5,7 +5,7 @@ const chunkBytes = 24 * 1024;
 const maxSize = 80 * 1024 * 1024;
 const imageError = key => Object.assign(new Error(t(key)), {messageKey:key});
 
-export async function uploadImage(call,file) {
+export async function uploadImage(call,file,staged) {
   if (!file.size || file.size > maxSize) throw imageError('err.chatimage.limit');
   let id, offset = 0;
   while (offset < file.size) {
@@ -16,6 +16,7 @@ export async function uploadImage(call,file) {
       ...(id ? {id} : {name:file.name || 'image.png'}), offset,data,final:end === file.size,
     }});
     if (!media?.id || media.next !== end || (id && id !== media.id)) throw imageError('err.chatimage.invalid');
+    if (!id) staged?.push(media.id);
     id = media.id;
     offset = end;
     if (offset === file.size && media.image) return media.image;
@@ -59,7 +60,7 @@ function transferClient(client) {
   };
 }
 
-export function chatImages(client,{conversation,show,changed,report,connect}) {
+export function chatImages(client,{conversation,show,changed,report,connect,sending}) {
   const bar = document.getElementById('image-draft');
   const picker = document.getElementById('image-picker');
   if (!bar || !picker || typeof IntersectionObserver === 'undefined') return null;
@@ -132,7 +133,7 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     remove.textContent='×';
     remove.onclick=()=>{
       const index = items.indexOf(image);
-      if (index<0 || busy) return;
+      if (index<0 || busy || sending()) return;
       items.splice(index,1);
       sync();
     };
@@ -190,19 +191,23 @@ export function chatImages(client,{conversation,show,changed,report,connect}) {
     busy=true;
     show();
     paint();
+    const staged=[];
     try {
       await connect();
       const batch=[];
       if (prompt) {
         const {media}=await client.call('image_generate',{image_prompt:prompt});
         if (!media?.image) throw imageError('err.chatimage.generation_failed');
+        staged.push(media.image.id);
         batch.push(media.image);
       }
-      for (const file of files) batch.push(await uploadImage(call,file));
+      for (const file of files) batch.push(await uploadImage(call,file,staged));
       if ([...items,...batch].reduce((n,f)=>n+f.size,0)>2*maxSize || items.length+batch.length>4) throw imageError('err.chatimage.limit');
       items.push(...batch);
       batch.forEach((image,index)=>appendTile(image,slots[index]));
     } catch(error) {
+      // A later file may fail after earlier uploads or a partial chunk succeeded.
+      if (staged.length) void call('image_discard',{image_ids:staged}).catch(()=>{});
       for (const slot of slots) slot.remove();
       busy=false;
       paint();

@@ -19,6 +19,7 @@ type Service struct {
 	media                 *chatmedia.Store
 	imageDraft            []Image
 	imageQuality          string
+	dispatchImages        []string
 	queue                 []*queuedOperation
 	queuePaused           string
 	queueFailures         []*queuedOperation
@@ -162,7 +163,7 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if request.Action == "image_generate" {
 		return s.generate(ctx, request)
 	}
-	if request.Action == "image_upload" || request.Action == "image_read" || request.Action == "image_draft" {
+	if request.Action == "image_upload" || request.Action == "image_read" || request.Action == "image_draft" || request.Action == "image_discard" {
 		return s.transfer(ctx, request)
 	}
 	defer func() {

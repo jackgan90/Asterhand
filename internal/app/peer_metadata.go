@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	peerProbeTimeout        = 10 * time.Second
-	peerMetadataSendTimeout = 15 * time.Second
+	peerReadTimeout         = 15 * time.Second
+	peerMetadataSendTimeout = 25 * time.Second
 )
 
 type peerMetadata struct {
@@ -68,7 +68,7 @@ func (a *App) syncPeers(ctx context.Context) {
 		}
 		callCtx, cancel := context.WithTimeout(ctx, peerMetadataSendTimeout)
 		// Unsupported older peers keep their current state; the next cycle retries.
-		_ = peer.Call(callCtx, p, "POST", "/v1/metadata", peerMetadata{NodeID: c.NodeID, Endpoint: c.Endpoint}, nil)
+		_ = a.Peers.NotifyMetadata(callCtx, p, peerMetadata{NodeID: c.NodeID, Endpoint: c.Endpoint})
 		cancel()
 	}
 }
@@ -92,7 +92,7 @@ func (a *App) receiveMetadata(w http.ResponseWriter, r *http.Request, p model.Pe
 		a.fail(w, r, 400, i18n.Err("err.app.metadata_loopback_forbidden"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), peerProbeTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), peerReadTimeout)
 	defer cancel()
 	if _, err := a.Peers.Refresh(ctx, p.ID, input.Endpoint); err != nil {
 		a.fail(w, r, 409, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -112,7 +113,7 @@ func (m *Manager) verifyUpdate(ctx context.Context, p, candidate model.Peer) (Ob
 	if !network.AllowsCandidate(ctx, listener, candidate.Endpoint) {
 		return Observation{}, i18n.Err("err.peer.invalid_node_identity")
 	}
-	info, err := observe(ctx, candidate)
+	info, err := m.observe(ctx, candidate, p.Endpoint)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -122,7 +123,7 @@ func (m *Manager) verifyUpdate(ctx context.Context, p, candidate model.Peer) (Ob
 			return Observation{}, i18n.Err("err.peer.invalid_node_identity")
 		}
 		candidate.Endpoint = advertised
-		info, err = observe(ctx, candidate)
+		info, err = m.observe(ctx, candidate, p.Endpoint)
 		if err != nil {
 			return Observation{}, err
 		}
@@ -163,9 +164,18 @@ func (m *Manager) verifyUpdate(ctx context.Context, p, candidate model.Peer) (Ob
 	return observed, nil
 }
 
-func observe(ctx context.Context, p model.Peer) (Info, error) {
+func (m *Manager) NotifyMetadata(ctx context.Context, p model.Peer, input any) error {
+	return m.pairedJSON(ctx, p, http.MethodPost, "/v1/metadata", input, nil)
+}
+
+func (m *Manager) observe(ctx context.Context, p model.Peer, currentEndpoint string) (Info, error) {
 	var info Info
-	if err := Call(ctx, p, "GET", "/v1/info", nil, &info); err != nil {
+	request := m.pairedJSON
+	if p.Endpoint != currentEndpoint {
+		// Probe a changed address without replacing the trusted connection pool.
+		request = Call
+	}
+	if err := request(ctx, p, http.MethodGet, "/v1/info", nil, &info); err != nil {
 		return Info{}, err
 	}
 	if info.NodeID != p.ID || info.Protocol != ProtocolVersion || strings.TrimSpace(info.Name) == "" || len(info.Name) > 80 || len(info.Endpoint) > 2048 || info.Execute && !info.Chat {

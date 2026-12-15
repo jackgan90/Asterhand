@@ -63,25 +63,33 @@ type tailStatus struct {
 	TailscaleIPs []string
 	Self         *struct{ TailscaleIPs []string }
 	Peer         map[string]struct {
-		HostName, DNSName string
-		Online            bool
-		TailscaleIPs      []string
+		HostName, DNSName, OS string
+		Online                bool
+		TailscaleIPs          []string
 	}
 }
 
-func (raw *tailStatus) devices() []Device {
+func (raw *tailStatus) devices() ([]Device, map[string]bool) {
 	if raw.BackendState != "Running" {
-		return nil
+		return nil, nil
 	}
 	rows := []Device{}
-	seen := map[netip.Addr]bool{}
+	allowed := make(map[string]bool, len(raw.Peer))
 	for _, p := range raw.Peer {
 		for _, ip := range p.TailscaleIPs {
 			addr, err := netip.ParseAddr(ip)
-			if err != nil || !tailnet.Contains(addr) || seen[addr] {
+			if err != nil || !tailnet.Contains(addr) {
 				continue
 			}
-			seen[addr] = true
+			endpoint := "https://" + net.JoinHostPort(ip, "17433")
+			if allowed[endpoint] {
+				continue
+			}
+			allowed[endpoint] = true
+			// OS is a display hint only. Never use it to authorize an address.
+			if strings.EqualFold(p.OS, "ios") || strings.EqualFold(p.OS, "android") {
+				break
+			}
 			name := strings.TrimSuffix(p.DNSName, ".")
 			if name == "" {
 				name = p.HostName
@@ -89,7 +97,7 @@ func (raw *tailStatus) devices() []Device {
 					name = ip
 				}
 			}
-			rows = append(rows, Device{Name: name, Endpoint: "https://" + net.JoinHostPort(ip, "17433"), Online: p.Online})
+			rows = append(rows, Device{Name: name, Endpoint: endpoint, Online: p.Online})
 			break
 		}
 	}
@@ -102,5 +110,5 @@ func (raw *tailStatus) devices() []Device {
 		}
 		return rows[i].Name < rows[j].Name
 	})
-	return rows
+	return rows, allowed
 }

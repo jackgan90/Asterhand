@@ -91,7 +91,7 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 			if a.Config.Get().PeerListen == "" {
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), peerProbeTimeout)
+			ctx, cancel := context.WithTimeout(r.Context(), peerReadTimeout)
 			observed, err := a.Peers.Refresh(ctx, p.ID, "")
 			cancel()
 			if err == nil {

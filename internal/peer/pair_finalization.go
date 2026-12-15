@@ -9,7 +9,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
@@ -64,17 +63,27 @@ func (m *Manager) beginFinalization(p *pendingPair) error {
 }
 
 func (m *Manager) confirm(ctx context.Context, p *pendingPair, view PairView, reject bool) (PairView, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	timeout := pairExchangeTimeout
+	if reject {
+		timeout = 10 * time.Second // best-effort notification after local cancellation
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	target := p.target
 	target.OutboundToken = ""
-	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, target.Endpoint) {
-		return view, i18n.Err("err.peer.invalid_node_identity")
+	if err := m.checkPairCandidate(ctx, target.Endpoint); err != nil {
+		return view, err
 	}
+	// Reuse the pinned connection only for this prepare/commit exchange.
+	c, err := client(target)
+	if err != nil {
+		return view, err
+	}
+	defer c.CloseIdleConnections()
 	d := PairDecision{ID: view.ID, Proof: p.proof, Reject: reject, From: m.Self().ID}
 	var ready bool
 	if !view.Finalizing {
-		err := Call(ctx, target, "POST", "/v2/pair/confirm", d, &ready)
+		err = callJSON(ctx, c, target, "POST", "/v2/pair/confirm", d, &ready)
 		if reject {
 			return PairView{}, nil
 		}
@@ -98,7 +107,7 @@ func (m *Manager) confirm(ctx context.Context, p *pendingPair, view PairView, re
 	}
 	d.Commit = true
 	d.CheckOnly = !time.Now().Before(view.Expires)
-	err := Call(ctx, target, "POST", "/v2/pair/confirm", d, &ready)
+	err = callJSON(ctx, c, target, "POST", "/v2/pair/confirm", d, &ready)
 	m.pair.mu.Lock()
 	defer m.pair.mu.Unlock()
 	if m.pair.current != p {

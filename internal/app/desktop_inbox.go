@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -11,20 +10,54 @@ import (
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
-// A tray snapshot holds no titles, command previews or message text. A user
-// opening the inbox always makes a fresh, authorized read of the conversation.
+const (
+	maxTrayReads = 4
+	// Allow a full poll across a slow relay, but never serve an old
+	// navigation hint indefinitely after sleep or a stalled refresh.
+	approvalHintLifetime = 30 * time.Second
+)
+
+// Only navigation metadata is retained, never command previews or messages.
+// The mutex protects snapshots shared by the watcher and desktop router. No
+// network, store or UI calls run under it.
+type desktopInbox struct {
+	mu    sync.Mutex
+	peers map[string]*trayPeer
+}
+
 type trayPeer struct {
-	retry     replyRetry
-	unread    int
-	approvals []string
-	latest    string
-	seq       int64
-	resultAt  time.Time
+	mail, review trayRead
+	unread       int
+	approvals    []wire.PendingApproval
+	hintsUntil   time.Time
+	decisions    uint64
+	latest       string
+	seq          int64
+	resultAt     time.Time
+}
+
+type trayRead struct {
+	retry  replyRetry
+	active bool
+}
+
+type trayQuery struct {
+	node, pair string
+	state      *trayPeer
+	read       *trayRead
+	decisions  uint64
+}
+
+type trayReply struct {
+	query     trayQuery
+	inbox     *wire.Inbox
+	approvals []wire.PendingApproval
+	err       error
 }
 
 type trayChanges struct{ changed, result, approval bool }
 
-func (s *trayPeer) observe(box *wire.Inbox, approvals []wire.PendingApproval, now time.Time) trayChanges {
+func (s *trayPeer) observe(box *wire.Inbox) trayChanges {
 	var change trayChanges
 	var id string
 	var seq int64
@@ -43,101 +76,108 @@ func (s *trayPeer) observe(box *wire.Inbox, approvals []wire.PendingApproval, no
 	}
 	change.changed = id != s.latest || seq != s.seq || s.unread != box.UnreadCount
 	s.latest, s.seq, s.unread = id, seq, box.UnreadCount
-	next := make([]string, 0, len(approvals))
-	for _, item := range approvals {
-		next = append(next, item.Approval)
-		if !slices.Contains(s.approvals, item.Approval) {
-			change.approval = true
-		}
-	}
-	change.changed = change.changed || !slices.Equal(next, s.approvals)
-	s.approvals = next
-	s.retry = replyRetry{next: now.Add(5 * time.Second)}
 	return change
 }
 
+func (s *trayPeer) observeApprovals(next []wire.PendingApproval) trayChanges {
+	change := trayChanges{changed: !slices.Equal(next, s.approvals)}
+	for _, item := range next {
+		if !slices.ContainsFunc(s.approvals, func(old wire.PendingApproval) bool { return old.Approval == item.Approval }) {
+			change.approval = true
+			break
+		}
+	}
+	s.approvals = next
+	return change
+}
+
+func (d *desktopInbox) hints(peers []model.Peer, now time.Time) []wire.PendingApproval {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var items []wire.PendingApproval
+	// Always follow the live pairing list and its stable keyboard order.
+	for _, p := range peers {
+		if !p.Revoked && p.PairID != "" {
+			if s := d.peers[p.ID+"."+p.PairID]; s != nil && now.Before(s.hintsUntil) {
+				items = append(items, s.approvals...)
+			}
+		}
+	}
+	return items
+}
+
+func (d *desktopInbox) discardApproval(p model.Peer, id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s := d.peers[p.ID+"."+p.PairID]; s != nil {
+		s.decisions++
+		s.approvals = slices.DeleteFunc(s.approvals, func(item wire.PendingApproval) bool { return item.Approval == id })
+	}
+}
+
+// Local updates and finished reads are published immediately, even if other
+// devices are offline. No ticking goroutine waits for a remote response.
 func (a *App) watchDesktopInbox(ctx context.Context) {
 	defer a.wg.Done()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	states := map[string]*trayPeer{}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	// Each worker owns one slot until its single reply is consumed. All
+	// outstanding replies fit even if shutdown has stopped the reader.
+	replies := make(chan trayReply, maxTrayReads)
+	var local trayPeer
+	active := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
-			if !a.Input.WatchingInbox() {
+		case reply := <-replies:
+			active--
+			if !a.Input.WatchingInbox() || a.Config.Get().PeerListen == "" {
+				a.inbox.reset()
 				continue
 			}
-			a.refreshDesktopInbox(ctx, now, states)
+			change := a.inbox.apply(reply, time.Now())
+			if change.changed {
+				a.publishTray(local.unread, change)
+			}
+		case <-ticker.C:
+			if !a.Input.WatchingInbox() {
+				a.inbox.reset()
+				continue
+			}
+			var change trayChanges
+			if response, err := a.Chat.Call(ctx, wire.Request{Action: "inbox", Target: a.Chat.Target()}); err == nil && response.Inbox != nil {
+				change = local.observe(response.Inbox)
+			}
+			var peers []model.Peer
+			if a.Config.Get().PeerListen != "" && a.Store.List("peer", &peers) != nil {
+				peers = nil
+			}
+			queries, removed := a.inbox.schedule(peers, time.Now(), maxTrayReads-active)
+			change.changed = change.changed || removed
+			a.publishTray(local.unread, change)
+			for _, q := range queries {
+				active++
+				wg.Go(func() { replies <- a.refreshTrayPeer(ctx, q) })
+			}
 		}
 	}
 }
 
-func (a *App) refreshDesktopInbox(ctx context.Context, now time.Time, states map[string]*trayPeer) {
-	var peers []model.Peer
-	if a.Config.Get().PeerListen != "" && a.Store.List("peer", &peers) != nil {
-		return
-	}
-	local := a.Chat.Target()
-	live := map[string]bool{local.Node: true}
-	state := states[local.Node]
-	if state == nil {
-		state = &trayPeer{}
-		states[local.Node] = state
-	}
-	var changes trayChanges
-	if response, err := a.Chat.Call(ctx, wire.Request{Action: "inbox", Target: local}); err == nil && response.Inbox != nil {
-		changes = state.observe(response.Inbox, nil, now)
-	}
-	// Only live pairings. Limit simultaneous connections and keep a failed
-	// target on its own backoff, without delaying a local tray update.
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
-	updates := make(chan trayChanges, len(peers))
-	for _, p := range peers {
-		if p.PairID == "" || p.Revoked {
-			continue
-		}
-		key := p.ID + "." + p.PairID
-		live[key] = true
-		entry := states[key]
-		if entry == nil {
-			entry = &trayPeer{}
-			states[key] = entry
-		}
-		if now.Before(entry.retry.next) {
-			continue
-		}
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			wg.Wait()
-			return
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			updates <- a.refreshTrayPeer(ctx, now, p, entry)
-		}()
-	}
-	wg.Wait()
-	close(updates)
-	for change := range updates {
-		changes.changed = changes.changed || change.changed
-		changes.approval = changes.approval || change.approval
-		changes.result = changes.result || change.result
-	}
-	total := 0
-	for key, entry := range states {
-		if !live[key] {
-			delete(states, key)
-			changes.changed = true
-			continue
-		}
+func (d *desktopInbox) reset() {
+	d.mu.Lock()
+	d.peers = nil
+	d.mu.Unlock()
+}
+
+func (a *App) publishTray(total int, changes trayChanges) {
+	a.inbox.mu.Lock()
+	for _, entry := range a.inbox.peers {
 		total += entry.unread
 	}
+	a.inbox.mu.Unlock()
 	a.Input.UpdateInbox(total, changes.result)
 	if changes.approval {
 		a.Input.ApprovalPending()
@@ -146,29 +186,85 @@ func (a *App) refreshDesktopInbox(ctx context.Context, now time.Time, states map
 	}
 }
 
-func (a *App) refreshTrayPeer(ctx context.Context, now time.Time, record model.Peer, state *trayPeer) trayChanges {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	p, err := a.Peers.Get(record.ID)
-	if err == nil && !p.Revoked && p.PairID == record.PairID {
-		response, err := a.callPeerChat(ctx, p, nodeChatRequest(p.ID, "inbox", "", ""))
-		if err == nil && response.Inbox != nil {
-			approvals, err := a.peerPendingApprovals(ctx, p)
-			if err != nil {
-				previous := state.approvals
-				next := state.observe(response.Inbox, nil, now)
-				state.approvals = previous
-				return next
-			}
-			return state.observe(response.Inbox, approvals, now)
+func (d *desktopInbox) schedule(peers []model.Peer, now time.Time, available int) ([]trayQuery, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	live := make(map[string]*trayPeer)
+	var due []trayQuery
+	var expired bool
+	for _, p := range peers {
+		if p.PairID == "" || p.Revoked {
+			continue
 		}
-		var denied *wire.Error
-		if errors.As(err, &denied) && denied.Code == "forbidden" {
-			state.approvals = nil
+		key := p.ID + "." + p.PairID
+		s := d.peers[key]
+		if s == nil {
+			s = &trayPeer{}
+		}
+		if len(s.approvals) > 0 && !now.Before(s.hintsUntil) {
+			s.approvals = nil
+			expired = true
+		}
+		live[key] = s
+		delete(d.peers, key)
+		for _, read := range []*trayRead{&s.mail, &s.review} {
+			if !read.active && !now.Before(read.retry.next) {
+				due = append(due, trayQuery{p.ID, p.PairID, s, read, s.decisions})
+			}
 		}
 	}
-	state.retry = state.retry.later(now)
-	changed := state.unread > 0
-	state.unread = 0
-	return trayChanges{changed: changed}
+	removed := len(d.peers) > 0
+	d.peers = live
+	// Serve overdue devices before the next cycle of faster peers.
+	slices.SortStableFunc(due, func(a, b trayQuery) int { return a.read.retry.next.Compare(b.read.retry.next) })
+	due = due[:min(available, len(due))]
+	for _, q := range due {
+		q.read.active = true
+	}
+	return due, removed || expired
+}
+
+func (d *desktopInbox) apply(reply trayReply, now time.Time) trayChanges {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	q := reply.query
+	s := d.peers[q.node+"."+q.pair]
+	if s != q.state {
+		return trayChanges{}
+	}
+	q.read.active = false
+	if q.read == &s.review && q.decisions != s.decisions {
+		return trayChanges{}
+	}
+	if reply.err != nil || q.read == &s.mail && reply.inbox == nil {
+		q.read.retry = q.read.retry.later(now)
+		if q.read == &s.review {
+			return s.observeApprovals(nil)
+		}
+		changed := s.unread != 0
+		s.unread = 0
+		return trayChanges{changed: changed}
+	}
+	q.read.retry = replyRetry{next: now.Add(5 * time.Second)}
+	if q.read == &s.review {
+		s.hintsUntil = now.Add(approvalHintLifetime)
+		return s.observeApprovals(reply.approvals)
+	}
+	return s.observe(reply.inbox)
+}
+
+func (a *App) refreshTrayPeer(ctx context.Context, q trayQuery) trayReply {
+	ctx, cancel := context.WithTimeout(ctx, peerReadTimeout)
+	defer cancel()
+	reply := trayReply{query: q}
+	p, err := a.Peers.Get(q.node)
+	if err != nil || p.Revoked || p.PairID != q.pair {
+		reply.err = deniedChat()
+	} else if q.read == &q.state.review {
+		reply.approvals, reply.err = a.peerPendingApprovals(ctx, p)
+	} else {
+		response, err := a.callPeerChat(ctx, p, nodeChatRequest(p.ID, "inbox", "", ""))
+		reply.inbox, reply.err = response.Inbox, err
+	}
+	return reply
 }

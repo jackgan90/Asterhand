@@ -66,6 +66,8 @@ Windows 快捷输入使用同版本的独立 GUI 宿主 AsterhandInputHost.exe�
 
 ## 发布与安装边界
 
+Windows 防火墙程序规则绑定版本目录中的可执行文件。安装完成时提示使用这条规则的用户在程序路径变化后重新运行安装目录下的 `configure-firewall.ps1`，包括已经单独安装 Tailscale 的用户。安装器不自动改写防火墙。
+
 仓库根目录 install.ps1 是独立固定引导入口，默认解析 GitHub Latest 稳定 Release；Version 指定应用版本，ReleaseTag 指定精确标签。解析只执行一次，随后从固定标签下载 release-manifest.json 和完整平台包，检查摘要、大小、版本及 bundle-check，补齐 Microsoft VC++ x64 运行库并加载声明的原生模块；Tailscale 默认跳过，仅在显式传入 `-InstallTailscale` 时按清单校验安装缺失的 Tailscale。成功后激活固定 AsterhandLauncher.exe、start.ps1 和 installation.json，并按用户选择处理快捷方式；默认不启动节点，不登录 Tailscale、不读取模型凭据。setup/start 属于安装后的节点配置入口。doctor/repair 继续由 Go 实现。
 
 README 提供 `irm <官方固定入口> -ErrorAction Stop | iex` 一行命令，下载失败立即停止，成功后在内存执行同一 install.ps1，不创建临时脚本文件或改变执行策略。指定版本等参数时用 ScriptBlock.Create 编译同一下载内容，再通过调用运算符传参，保留交互提示与安装契约。

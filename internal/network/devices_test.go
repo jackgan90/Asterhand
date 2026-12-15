@@ -12,16 +12,21 @@ import (
 func TestVisibleDevicesFromTailnetOnly(t *testing.T) {
 	var status tailStatus
 	err := json.Unmarshal([]byte(`{"BackendState":"Running","Peer":{
-  "b":{"HostName":"b","Online":false,"TailscaleIPs":["100.127.255.254"]},
+  "b":{"HostName":"b","OS":"macOS","Online":false,"TailscaleIPs":["100.127.255.254"]},
+  "mobile":{"OS":"iOS","Online":false,"TailscaleIPs":["100.64.0.3"]},
+  "tablet":{"OS":"ANDROID","Online":true,"TailscaleIPs":["100.64.0.4"]},
   "a":{"DNSName":"a.tail.","Online":true,"TailscaleIPs":["fd7a:115c:a1e0::1","100.64.0.2"]},
   "c":{"HostName":"c","Online":true,"TailscaleIPs":["10.0.0.4","100.63.255.255","100.128.0.1","127.0.0.1"]}
  }}`), &status)
-	rows := status.devices()
+	rows, allowed := status.devices()
 	if err != nil || len(rows) != 2 || rows[0].Name != "a.tail" || rows[0].Endpoint != "https://100.64.0.2:17433" || rows[1].Online {
 		t.Fatalf("unexpected peer list: %v %v", rows, err)
 	}
+	if len(allowed) != 4 || !allowed["https://100.64.0.3:17433"] || !allowed["https://100.64.0.4:17433"] {
+		t.Fatal("the display filter changed tailnet membership")
+	}
 	status.BackendState = "NeedsLogin"
-	if status.devices() != nil {
+	if rows, allowed := status.devices(); rows != nil || allowed != nil {
 		t.Fatal("accepted inactive network")
 	}
 }

@@ -46,6 +46,7 @@ type App struct {
 	Peers              *peer.Manager
 	diagnosticExecutor executor.Executor
 	Input              *quickinput.Controller
+	inbox              desktopInbox
 	Shortcut           *launch.ShortcutManager
 	AutoStart          *launch.AutoStartManager
 	Chat               *conversation.Service

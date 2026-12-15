@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/network"
+	"github.com/jackgan90/Asterhand/internal/peer"
 )
 
 const (
@@ -46,12 +47,13 @@ func (a *App) peerRetryBounds() (time.Duration, time.Duration) {
 }
 
 func (a *App) newPeerServer(remote net.Listener) (*http.Server, net.Listener) {
+	// net/http also uses the shortest header/read/write timeout for TLS.
 	srv := &http.Server{
 		Handler:           a.requests.wrap(a.remote),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
+		ReadHeaderTimeout: peer.TLSHandshakeTimeout,
+		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       30 * time.Second,
+		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
 	tlsListener := tls.NewListener(remote, &tls.Config{

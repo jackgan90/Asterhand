@@ -112,7 +112,7 @@ func (a *App) startPeerReplies(ctx context.Context) {
 				if _, busy := a.chatLaunching.Load(link.ID); busy || now.Before(retries[pair].next) || now.Before(retries[link.ID].next) {
 					continue
 				}
-				request, cancel := context.WithTimeout(ctx, 6*time.Second)
+				request, cancel := context.WithTimeout(ctx, peerReadTimeout)
 				outcome := a.fetchPeerReplies(request, link)
 				cancel()
 				switch outcome {

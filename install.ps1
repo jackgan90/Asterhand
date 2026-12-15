@@ -959,12 +959,11 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
     } finally { Exit-InstallStartupLock $startupLock }
     Write-Host "Installed Asterhand $Version. Data and credentials are preserved in $DataDir."
     Write-Host "Startup entry: $InstallDir\start.ps1"
-    if ($InstallTailscale) {
-        Write-Host 'If peer connectivity is blocked, configure the narrow Tailscale-only firewall rule:'
-        Write-Host "  & '$InstallDir\configure-firewall.ps1'"
-    } else {
+    if (-not $InstallTailscale) {
         Write-Host 'Tailscale is optional and was not installed. Pass -InstallTailscale if you later need cross-NAT networking.'
     }
+    Write-Host 'If incoming connections are blocked, configure the Tailscale-only firewall rule. Reapply it when an upgrade changes the executable path.'
+    Write-Host "  & '$InstallDir\configure-firewall.ps1'"
     Write-Host 'Installation complete. Use the desktop icon or start.ps1 when you are ready to configure this node.'
     Write-Host 'Model credentials, workspace authorization, and optional cross-device networking are separate setup steps.'
 } finally {

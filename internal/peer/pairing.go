@@ -26,7 +26,11 @@ import (
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
-const pairTTL = 3 * time.Minute
+const (
+	pairTTL = 3 * time.Minute
+	// Bound a two-step exchange separately from the user's comparison window.
+	pairExchangeTimeout = 45 * time.Second
+)
 
 type PairIdentity struct {
 	ID       string `json:"id"`
@@ -149,18 +153,33 @@ func candidate(ctx context.Context, address string) (model.Peer, error) {
 	if net.ParseIP(u.Hostname()) == nil || u.Port() == "" {
 		return model.Peer{}, i18n.Err("err.peer.invalid_node_identity")
 	}
+	ctx, cancel := context.WithTimeout(ctx, TLSHandshakeTimeout)
+	defer cancel()
 	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: x509.NewCertPool()}}
 	conn, err := d.DialContext(ctx, "tcp", u.Host)
 	if conn != nil {
 		conn.Close()
 	}
 	var verify *tls.CertificateVerificationError
-	if !errors.As(err, &verify) || len(verify.UnverifiedCertificates) != 1 {
+	if err != nil && !errors.As(err, &verify) {
+		return model.Peer{}, err
+	}
+	if verify == nil || len(verify.UnverifiedCertificates) != 1 {
 		return model.Peer{}, i18n.Err("err.peer.invalid_cert")
 	}
 	cert := verify.UnverifiedCertificates[0]
 	id, err := identity(cert)
 	return model.Peer{ID: id, Endpoint: address, Certificate: certificateText(cert)}, err
+}
+
+func (m *Manager) checkPairCandidate(ctx context.Context, address string) error {
+	if network.AllowsCandidate(ctx, m.Config.Get().PeerListen, address) {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return i18n.Err("err.peer.invalid_node_identity")
 }
 
 func (m *Manager) Begin(ctx context.Context, address string) (PairView, error) {
@@ -183,10 +202,10 @@ func (m *Manager) Begin(ctx context.Context, address string) (PairView, error) {
 			m.pair.starting = nil
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, pairExchangeTimeout)
 	defer cancel()
-	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, address) {
-		return PairView{}, i18n.Err("err.peer.invalid_node_identity")
+	if err := m.checkPairCandidate(ctx, address); err != nil {
+		return PairView{}, err
 	}
 	target, err := candidate(ctx, address)
 	if err != nil {
@@ -211,10 +230,15 @@ func (m *Manager) Begin(ctx context.Context, address string) (PairView, error) {
 		return PairView{}, err
 	}
 	defer res.Body.Close()
-	var reply PairIdentity
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&reply) != nil ||
-		reply.ID != target.ID || reply.Endpoint != address {
+	if res.StatusCode != http.StatusOK {
 		return m.incomingView(address)
+	}
+	var reply PairIdentity
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&reply); err != nil {
+		return PairView{}, err
+	}
+	if reply.ID != target.ID || reply.Endpoint != address {
+		return PairView{}, i18n.Err("err.peer.invalid_node_identity")
 	}
 	return m.compare(res.TLS, hello, reply, true, time.Time{})
 }

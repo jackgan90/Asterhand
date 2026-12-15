@@ -43,6 +43,11 @@ func (router desktopChatRouter) Call(ctx context.Context, r conversation.Request
 		return conversation.Response{}, deniedChat()
 	}
 	items, err := a.queryPeerApprovals(ctx, p, r)
+	if r.Action == "approve_tool" {
+		// A lost decision reply is ambiguous. Drop the old navigation hint
+		// until a fresh authorized poll confirms the ticket is still open.
+		a.inbox.discardApproval(p, r.ApprovalID)
+	}
 	return conversation.Response{Target: r.Target, PendingApprovals: items}, err
 }
 
@@ -61,7 +66,12 @@ func (a *App) remoteApprovalHints(ctx context.Context) []wire.PendingApproval {
 	if err := a.Store.List("peer", &peers); err != nil || len(peers) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	if a.Input != nil && a.Input.WatchingInbox() {
+		return a.inbox.hints(peers, time.Now())
+	}
+	// Without a tray notifier there is no background reader or wake-up.
+	// Keep the explicit query available, including on a cold connection.
+	ctx, cancel := context.WithTimeout(ctx, peerReadTimeout)
 	defer cancel()
 	// An offline peer must not block all other decisions. Keep the join
 	// order stable so that keyboard focus remains on the same approval.

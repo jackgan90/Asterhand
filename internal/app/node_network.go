@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -138,10 +141,37 @@ func (a *App) pairAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, 409, pairRequestError(err))
 		return
 	}
 	send(w, 200, result)
+}
+
+// The shared peer client includes the endpoint and raw transport error in
+// connect_failed. Keep any specific rejection inside it, but never forward
+// the transport's diagnostic arguments to the pairing dialog.
+func pairRequestError(err error) error {
+	var connect *i18n.KeyedError
+	failed := errors.As(err, &connect) && connect.Key == "err.peer.connect_failed"
+	if failed {
+		err = connect.Cause
+	}
+	if _, _, ok := i18n.ErrorDetails(err); ok {
+		return err
+	}
+	var cert *tls.CertificateVerificationError
+	var header tls.RecordHeaderError
+	var networkErr net.Error
+	isNetwork := errors.As(err, &networkErr)
+	switch {
+	case errors.As(err, &cert):
+		return i18n.Err("err.peer.invalid_cert")
+	case errors.Is(err, context.DeadlineExceeded) || isNetwork && networkErr.Timeout():
+		return i18n.Err("err.peer.pair_timeout")
+	case failed || isNetwork || errors.As(err, &header) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return i18n.Err("err.peer.pair_unreachable")
+	}
+	return err
 }
 
 func (a *App) networkSwitch(w http.ResponseWriter, r *http.Request) {

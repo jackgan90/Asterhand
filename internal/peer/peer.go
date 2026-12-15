@@ -120,6 +120,10 @@ func (m *Manager) List() ([]model.Peer, error) {
 	}
 	return peers, nil
 }
+
+// TLSHandshakeTimeout allows for cold connections over a Tailscale relay.
+const TLSHandshakeTimeout = 20 * time.Second
+
 func client(p model.Peer) (*http.Client, error) {
 	if err := endpoint(p.Endpoint); err != nil {
 		return nil, err
@@ -132,12 +136,19 @@ func client(p model.Peer) (*http.Client, error) {
 	if block == nil {
 		return nil, i18n.Err("err.peer.invalid_cert")
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: p.ID, VerifyConnection: func(state tls.ConnectionState) error {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: p.ID, VerifyConnection: func(state tls.ConnectionState) error {
 		if len(state.PeerCertificates) == 0 || !bytes.Equal(block.Bytes, state.PeerCertificates[0].Raw) {
 			return i18n.Err("err.peer.identity_changed")
 		}
 		return nil
-	}}, MaxIdleConns: 2, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
+	}}
+	transport := &http.Transport{
+		TLSClientConfig:       tlsConfig,
+		TLSHandshakeTimeout:   TLSHandshakeTimeout,
+		MaxIdleConns:          2,
+		IdleConnTimeout:       time.Minute,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}
 	return &http.Client{Transport: transport, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return i18n.Err("err.peer.redirect_forbidden") }}, nil
 }
 func Call(ctx context.Context, p model.Peer, method, path string, input, output any) error {
@@ -208,11 +219,11 @@ func (m *Manager) clientsFor(p model.Peer) (*peerClients, error) {
 }
 
 func (m *Manager) CallChat(ctx context.Context, p model.Peer, input, output any) error {
-	return m.chatJSON(ctx, p, "/v2/chat", input, output)
+	return m.pairedJSON(ctx, p, http.MethodPost, "/v2/chat", input, output)
 }
 
 func (m *Manager) CallApproval(ctx context.Context, p model.Peer, input, output any) error {
-	return m.chatJSON(ctx, p, "/v2/chat/approvals", input, output)
+	return m.pairedJSON(ctx, p, http.MethodPost, "/v2/chat/approvals", input, output)
 }
 
 // WithApprovalAccess serializes the final authorization and local ticket
@@ -233,15 +244,15 @@ func (m *Manager) WithApprovalAccess(authenticated model.Peer, fn func(model.Pee
 }
 
 func (m *Manager) CallReplies(ctx context.Context, p model.Peer, input, output any) error {
-	return m.chatJSON(ctx, p, "/v2/chat/replies", input, output)
+	return m.pairedJSON(ctx, p, http.MethodPost, "/v2/chat/replies", input, output)
 }
 
-func (m *Manager) chatJSON(ctx context.Context, p model.Peer, path string, input, output any) error {
+func (m *Manager) pairedJSON(ctx context.Context, p model.Peer, method, path string, input, output any) error {
 	c, err := m.clientsFor(p)
 	if err != nil {
 		return err
 	}
-	return callJSON(ctx, c.regular, p, http.MethodPost, path, input, output)
+	return callJSON(ctx, c.regular, p, method, path, input, output)
 }
 
 func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path string, input, output any) error {

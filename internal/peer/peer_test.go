@@ -1,7 +1,9 @@
 package peer
 
 import (
+	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,10 +16,24 @@ import (
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
+func TestPairProbeHonorsCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const address = "https://127.0.0.1:17433"
+	if _, err := candidate(ctx, address); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled probe reported as certificate failure", err)
+	}
+	m := manager(t)
+	m.OpenWindow()
+	if _, err := m.Begin(ctx, address); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled start reported as identity failure", err)
+	}
+}
+
 func TestPeerChatImageReadsReuseOnlyCurrentPairConnection(t *testing.T) {
 	m := manager(t)
 	var calls atomic.Int32
-	remotes := make(chan string, 3)
+	remotes := make(chan string, 4)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		remotes <- r.RemoteAddr
@@ -29,17 +45,20 @@ func TestPeerChatImageReadsReuseOnlyCurrentPairConnection(t *testing.T) {
 	p := model.Peer{ID: m.Config.Get().NodeID, Endpoint: server.URL, Certificate: m.Certificate, PairID: model.ID()}
 	for i := range 3 {
 		if i == 2 {
+			if err := m.NotifyMetadata(t.Context(), p, struct{}{}); err != nil {
+				t.Fatal(err)
+			}
 			p.PairID = model.ID()
 		}
 		if err := m.CallChat(t.Context(), p, map[string]string{"action": "image_read"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != 3 {
+	if calls.Load() != 4 {
 		t.Fatal("each read must reach the peer")
 	}
 	first := <-remotes
-	if first != <-remotes || first == <-remotes {
+	if first != <-remotes || first != <-remotes || first == <-remotes {
 		t.Fatal("expected connection reuse only within a pairing")
 	}
 }

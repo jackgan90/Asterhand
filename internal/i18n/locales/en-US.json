@@ -119,6 +119,8 @@
   "quickinput.result.ref": "In reply to turn {id}",
   "err.peer.pair_window": "The other device hasn’t opened “Pair New Device” or the pairing request has expired. Open “Pair New Device” on both devices and try again.",
   "err.peer.pair_busy": "Finish or cancel the pending pairing first.",
+  "err.peer.pair_timeout": "The other device did not respond in time. Check the network connection on both devices, open “Pair New Device” on both, and try again.",
+  "err.peer.pair_unreachable": "Could not reach the other device. Make sure both devices have device networking enabled and check the network connection and firewall settings.",
   "err.peer.chat_denied": "The target has not allowed chat or pairing has expired.",
   "status.availability.probe_tools_missing": "Repair the missing or unreadable diagnostic plugin. Chat is still available.",
   "err.devnodes.group_lock": "Could not lock the development group. Check that its directory is writable and try again.",

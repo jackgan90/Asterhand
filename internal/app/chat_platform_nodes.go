@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
-	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
@@ -63,7 +62,7 @@ func (a *App) chatNodeRows(ctx context.Context, c config.Config, before int64, l
 			rows = append(rows, chatNodeRow{id: p.ID, rowID: record.RowID})
 		}
 	}
-	refreshCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	refreshCtx, cancel := context.WithTimeout(ctx, peerReadTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
 	for i := range rows {

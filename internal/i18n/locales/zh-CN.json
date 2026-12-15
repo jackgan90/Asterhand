@@ -119,6 +119,8 @@
   "quickinput.result.ref": "回复轮次 {id}",
   "err.peer.pair_window": "对方未打开“配对新设备”，或配对请求已过期。请在两端打开“配对新设备”后重试。",
   "err.peer.pair_busy": "请先完成当前配对或将它取消。",
+  "err.peer.pair_timeout": "等待对方响应超时。请检查两台设备的网络连接，确认双方都已打开“配对新设备”后重试。",
+  "err.peer.pair_unreachable": "无法连接到对方设备。请确认双方已启用设备互联，并检查网络连接和防火墙设置。",
   "err.peer.chat_denied": "对方没有允许此节点聊天，或配对已失效。",
   "status.availability.probe_tools_missing": "诊断工具插件未安装或不可读取，请修复安装。聊天仍可使用。",
   "err.devnodes.group_lock": "无法锁定测试组。请检查组目录是否可写后重试。",

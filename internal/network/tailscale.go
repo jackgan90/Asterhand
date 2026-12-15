@@ -162,10 +162,6 @@ func loadStatus() snapshot {
 	if s.IPv4 == "" {
 		return snapshot{status: statusWithKey(s, "status.tailscale.no_address")}
 	}
-	devices := raw.devices()
-	allowed := make(map[string]bool, len(devices))
-	for _, device := range devices {
-		allowed[device.Endpoint] = true
-	}
+	devices, allowed := raw.devices()
 	return snapshot{status: statusWithKey(s, "status.tailscale.connected"), devices: devices, allowed: allowed}
 }

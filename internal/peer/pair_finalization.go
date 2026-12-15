@@ -75,7 +75,7 @@ func (m *Manager) confirm(ctx context.Context, p *pendingPair, view PairView, re
 		return view, err
 	}
 	// Reuse the pinned connection only for this prepare/commit exchange.
-	c, err := client(target)
+	c, err := pairClient(target)
 	if err != nil {
 		return view, err
 	}

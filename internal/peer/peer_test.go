@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -236,5 +237,78 @@ func TestPairCommitReplayOnlyAcknowledgesTheOriginalActivePair(t *testing.T) {
 	}
 	if ok, err := m.Finish(d); ok || err == nil {
 		t.Fatal("replayed a revoked pairing")
+	}
+}
+
+func TestPeerTLSUsesCompactCurvesForTailscaleMTU(t *testing.T) {
+	want := []tls.CurveID{tls.X25519, tls.CurveP256}
+	got := PeerCurvePreferences()
+	if !slices.Equal(got, want) {
+		t.Fatalf("PeerCurvePreferences() = %v, want %v", got, want)
+	}
+	got[0] = tls.CurveP521
+	if !slices.Equal(PeerCurvePreferences(), want) {
+		t.Fatal("PeerCurvePreferences must return a fresh copy")
+	}
+
+	m := manager(t)
+	var negotiated atomic.Uint32
+	offered := make(chan []tls.CurveID, 4)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil {
+			negotiated.Store(uint32(r.TLS.CurveID))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{m.TLS},
+		MinVersion:   tls.VersionTLS13,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			offered <- slices.Clone(hello.SupportedCurves)
+			return nil, nil
+		},
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	if _, err := candidate(t.Context(), server.URL); err != nil {
+		t.Fatal("candidate probe failed:", err)
+	}
+	if curves := <-offered; !slices.Equal(curves, want) {
+		t.Fatalf("candidate ClientHello curves = %v, want %v", curves, want)
+	}
+
+	p := model.Peer{ID: m.Config.Get().NodeID, Endpoint: server.URL, Certificate: m.Certificate}
+	regular, err := client(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer regular.CloseIdleConnections()
+	pair, err := pairClient(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pair.CloseIdleConnections()
+
+	for name, c := range map[string]*http.Client{"regular": regular, "pair": pair} {
+		cfg := c.Transport.(*http.Transport).TLSClientConfig
+		if cfg.MinVersion != tls.VersionTLS13 || !slices.Equal(cfg.CurvePreferences, want) {
+			t.Fatalf("%s TLS config: min=%#x curves=%v", name, cfg.MinVersion, cfg.CurvePreferences)
+		}
+	}
+	if regular.Timeout != 25*time.Second || pair.Timeout != pairExchangeTimeout {
+		t.Fatalf("timeouts regular=%s pair=%s want 25s/%s", regular.Timeout, pair.Timeout, pairExchangeTimeout)
+	}
+
+	resp, err := pair.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if curves := <-offered; !slices.Equal(curves, want) {
+		t.Fatalf("pairClient ClientHello curves = %v, want %v", curves, want)
+	}
+	if tls.CurveID(negotiated.Load()) != tls.X25519 {
+		t.Fatalf("negotiated curve = %v, want %v", tls.CurveID(negotiated.Load()), tls.X25519)
 	}
 }

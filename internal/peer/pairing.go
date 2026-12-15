@@ -155,7 +155,7 @@ func candidate(ctx context.Context, address string) (model.Peer, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, TLSHandshakeTimeout)
 	defer cancel()
-	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: x509.NewCertPool()}}
+	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: PeerCurvePreferences(), RootCAs: x509.NewCertPool()}}
 	conn, err := d.DialContext(ctx, "tcp", u.Host)
 	if conn != nil {
 		conn.Close()
@@ -214,7 +214,7 @@ func (m *Manager) Begin(ctx context.Context, address string) (PairView, error) {
 	if target.ID == m.Self().ID {
 		return PairView{}, i18n.Err("err.peer.self_pair")
 	}
-	c, err := client(target)
+	c, err := pairClient(target)
 	if err != nil {
 		return PairView{}, err
 	}

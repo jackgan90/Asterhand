@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/tls"
 	"net"
 	"net/http"
 	"sync"
@@ -52,8 +53,12 @@ func TestPairAcrossSlowTLSConnections(t *testing.T) {
 	}
 	srv, wrapped := b.app.newPeerServer(&delayedPairListener{Listener: ln})
 	confirmations := make(chan string, 2)
+	curves := make(chan tls.CurveID, 4)
 	handler := srv.Handler
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && (r.URL.Path == "/v2/pair/start" || r.URL.Path == "/v2/pair/confirm") {
+			curves <- r.TLS.CurveID
+		}
 		if r.URL.Path == "/v2/pair/confirm" {
 			confirmations <- r.RemoteAddr
 		}
@@ -85,9 +90,43 @@ func TestPairAcrossSlowTLSConnections(t *testing.T) {
 	if len(confirmations) != 2 || <-confirmations != <-confirmations {
 		t.Fatal("prepare and commit did not use the same TLS connection")
 	}
+	if len(curves) != 3 {
+		t.Fatalf("recorded %d pairing TLS curves, want 3", len(curves))
+	}
+	for range 3 {
+		if curve := <-curves; curve != tls.X25519 {
+			t.Fatalf("pairing negotiated curve %v, want %v", curve, tls.X25519)
+		}
+	}
 	for _, nodes := range [][2]*testNode{{a, b}, {b, a}} {
 		if p, err := nodes[0].app.Peers.Get(nodes[1].cfg.Get().NodeID); err != nil || !p.Chat || p.Execute {
 			t.Fatal("unexpected trust after pairing", err)
 		}
+	}
+}
+
+func TestPeerListenerNegotiatesCompactCurveForDefaultTLSClient(t *testing.T) {
+	t.Parallel()
+	b := newNode(t, &fakeExecutor{})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, wrapped := b.app.newPeerServer(ln)
+	go srv.Serve(wrapped)
+	t.Cleanup(func() { srv.Close() })
+
+	conn, err := (&tls.Dialer{
+		Config: &tls.Config{
+			MinVersion:         tls.VersionTLS13,
+			InsecureSkipVerify: true,
+		},
+	}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if curve := conn.(*tls.Conn).ConnectionState().CurveID; curve != tls.X25519 {
+		t.Fatalf("server negotiated curve %v with default Go client, want %v", curve, tls.X25519)
 	}
 }

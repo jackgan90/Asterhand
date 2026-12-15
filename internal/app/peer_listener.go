@@ -57,9 +57,10 @@ func (a *App) newPeerServer(remote net.Listener) (*http.Server, net.Listener) {
 		MaxHeaderBytes:    16 * 1024,
 	}
 	tlsListener := tls.NewListener(remote, &tls.Config{
-		Certificates: []tls.Certificate{a.Peers.TLS},
-		MinVersion:   tls.VersionTLS13,
-		ClientAuth:   tls.RequestClientCert,
+		Certificates:     []tls.Certificate{a.Peers.TLS},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: peer.PeerCurvePreferences(),
+		ClientAuth:       tls.RequestClientCert,
 	})
 	return srv, tlsListener
 }

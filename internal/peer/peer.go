@@ -124,6 +124,12 @@ func (m *Manager) List() ([]model.Peer, error) {
 // TLSHandshakeTimeout allows for cold connections over a Tailscale relay.
 const TLSHandshakeTimeout = 20 * time.Second
 
+// PeerCurvePreferences keeps TLS 1.3 key shares within Tailscale's 1280-byte
+// MTU so cold handshakes over high-latency DERP relays avoid fragmentation.
+func PeerCurvePreferences() []tls.CurveID {
+	return []tls.CurveID{tls.X25519, tls.CurveP256}
+}
+
 func client(p model.Peer) (*http.Client, error) {
 	if err := endpoint(p.Endpoint); err != nil {
 		return nil, err
@@ -136,12 +142,18 @@ func client(p model.Peer) (*http.Client, error) {
 	if block == nil {
 		return nil, i18n.Err("err.peer.invalid_cert")
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: p.ID, VerifyConnection: func(state tls.ConnectionState) error {
-		if len(state.PeerCertificates) == 0 || !bytes.Equal(block.Bytes, state.PeerCertificates[0].Raw) {
-			return i18n.Err("err.peer.identity_changed")
-		}
-		return nil
-	}}
+	tlsConfig := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: PeerCurvePreferences(),
+		RootCAs:          roots,
+		ServerName:       p.ID,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 || !bytes.Equal(block.Bytes, state.PeerCertificates[0].Raw) {
+				return i18n.Err("err.peer.identity_changed")
+			}
+			return nil
+		},
+	}
 	transport := &http.Transport{
 		TLSClientConfig:       tlsConfig,
 		TLSHandshakeTimeout:   TLSHandshakeTimeout,
@@ -150,6 +162,17 @@ func client(p model.Peer) (*http.Client, error) {
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
 	return &http.Client{Transport: transport, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return i18n.Err("err.peer.redirect_forbidden") }}, nil
+}
+
+// pairClient aligns the single-request deadline with pairExchangeTimeout so
+// cold relay handshakes are not cut short by the shorter steady-state budget.
+func pairClient(p model.Peer) (*http.Client, error) {
+	c, err := client(p)
+	if err != nil {
+		return nil, err
+	}
+	c.Timeout = pairExchangeTimeout
+	return c, nil
 }
 func Call(ctx context.Context, p model.Peer, method, path string, input, output any) error {
 	c, err := client(p)

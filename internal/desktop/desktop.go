@@ -13,12 +13,13 @@ type State struct {
 }
 
 type Options struct {
-	State        func() State
-	OpenWeb      func() error
-	LogDirectory string
-	Stop         func(confirmed bool) bool
-	CleanupDone  <-chan struct{}
-	Input        *quickinput.Controller
+	State               func() State
+	OpenWeb             func() error
+	LogDirectory        string
+	Stop                func(confirmed bool) bool
+	CleanupDone         <-chan struct{}
+	Input               *quickinput.Controller
+	HasPendingApprovals func() bool
 }
 
 func (o Options) locale() string {

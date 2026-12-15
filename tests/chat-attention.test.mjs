@@ -142,9 +142,72 @@ test('tray action checks current tickets before jumping, protecting unsent text'
     h.bridge.emit({kind:'review_approvals'});
     await flush();
     assert.equal(h.panel.liveTarget().conversation_id, A);
-    assert.equal(h.elements.get('chat-approvals').hidden, false);
-    assert.equal(h.elements.get('chat-approvals').children.some(el => el.tagName === 'button'), false);
+    assertNoApprovals(h);
     assert.equal(h.editor.snapshot().text, 'keep this');
+  } finally { h.close(); }
+});
+
+function assertNoApprovals(h) {
+  const button = h.elements.get('chat-approvals-button');
+  const list = h.elements.get('chat-approvals');
+  assert.equal(button.hidden, true);
+  assert.equal(button.textContent, '');
+  assert.equal(button.attributes['aria-expanded'], 'false');
+  assert.equal(list.hidden, true);
+  assert.equal(list.children.length, 0);
+}
+
+test('an open approval list closes at zero and stays closed when new tickets arrive', async () => {
+  const h = panel();
+  try {
+    let pending = [ticket, {...ticket, target:remote, approval_id:'approval-00000004'}];
+    h.override('pending_approvals', () => ({pending_approvals:pending}));
+    await h.open();
+    h.bridge.emit({kind:'review_approvals'});
+    await flush();
+    const list = h.elements.get('chat-approvals');
+    const button = h.elements.get('chat-approvals-button');
+    assert.equal(list.hidden, false);
+    assert.equal(list.children.length, 2);
+    assert.equal(button.attributes['aria-expanded'], 'true');
+    pending = [ticket];
+    await h.resultTick(2500);
+    assert.equal(list.children.length, 1);
+    assert.equal(h.panel.liveTarget().conversation_id, A);
+    pending = [];
+    await h.resultTick(2500);
+    assertNoApprovals(h);
+    pending = [ticket];
+    h.bridge.emit({kind:'chat_changed'});
+    await h.resultTick(100);
+    assert.equal(button.hidden, false);
+    assert.equal(list.hidden, true);
+    h.bridge.emit({kind:'visibility',visible:false});
+    pending = [];
+    h.bridge.emit({kind:'visibility',visible:true});
+    assertNoApprovals(h);
+    await h.resultTick(180);
+    assertNoApprovals(h);
+  } finally { h.close(); }
+});
+
+test('a failed tray read shows retry feedback without a zero count and closes on an empty reply', async () => {
+  const h = panel();
+  try {
+    let offline = true;
+    h.override('pending_approvals', () => offline ? {error:{code:'unavailable'}} : {});
+    await h.open();
+    h.bridge.emit({kind:'review_approvals'});
+    await flush();
+    const list = h.elements.get('chat-approvals');
+    assert.equal(h.elements.get('chat-approvals-button').hidden, true);
+    assert.equal(list.hidden, false);
+    assert.equal(list.children.length, 1);
+    assert.equal(list.children[0].tagName, 'span');
+    offline = false;
+    await h.resultTick(2500);
+    assertNoApprovals(h);
+    assert.equal(h.panel.liveTarget().conversation_id, A);
   } finally { h.close(); }
 });
 

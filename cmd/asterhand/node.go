@@ -97,9 +97,10 @@ func startTray(c *config.Manager, a *app.App, cleanupDone chan struct{}) (*deskt
 			}
 			return openBrowser(address)
 		},
-		LogDirectory: c.Home,
-		Stop:         a.RequestStop,
-		CleanupDone:  cleanupDone,
-		Input:        a.Input,
+		LogDirectory:        c.Home,
+		Stop:                a.RequestStop,
+		CleanupDone:         cleanupDone,
+		Input:               a.Input,
+		HasPendingApprovals: a.HasPendingApprovals,
 	})
 }

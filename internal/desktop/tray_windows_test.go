@@ -9,7 +9,34 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
+
+func TestTrayApprovalMenuFollowsPendingItems(t *testing.T) {
+	input := quickinput.New(t.TempDir())
+	t.Cleanup(input.Close)
+	input.UpdateInbox(1, false)
+	var pending bool
+	tray := &Tray{options: Options{
+		Input: input, State: func() State { return State{} },
+		HasPendingApprovals: func() bool { return pending },
+	}}
+	getMenuState := user32.NewProc("GetMenuState")
+	for _, pending = range []bool{false, true, false} {
+		menu, _, err := createPopupMenu.Call()
+		if menu == 0 {
+			t.Fatal(err)
+		}
+		tray.populateMenu(menu)
+		approval, _, _ := getMenuState.Call(menu, menuApprovals, 0)
+		unread, _, _ := getMenuState.Call(menu, menuInbox, 0)
+		destroyMenu.Call(menu)
+		if (uint32(approval) != 0xffffffff) != pending || uint32(unread) == 0xffffffff {
+			t.Fatalf("pending=%v, approval item=%x, unread item=%x", pending, approval, unread)
+		}
+	}
+}
 
 func TestNativeIconFramesAndWin64Layouts(t *testing.T) {
 	if unsafe.Sizeof(uintptr(0)) == 8 {

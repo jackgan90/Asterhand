@@ -91,6 +91,26 @@ func (s *trayPeer) observeApprovals(next []wire.PendingApproval) trayChanges {
 	return change
 }
 
+// HasPendingApprovals uses only local state. The desktop watcher maintains
+// the paired devices' hints even when the chat window is hidden.
+func (a *App) HasPendingApprovals() bool {
+	if a.Chat.HasPendingApprovals() {
+		return true
+	}
+	if a.Config.Get().PeerListen == "" {
+		return false
+	}
+	a.inbox.mu.Lock()
+	defer a.inbox.mu.Unlock()
+	now := time.Now()
+	for _, s := range a.inbox.peers {
+		if len(s.approvals) > 0 && now.Before(s.hintsUntil) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *desktopInbox) hints(peers []model.Peer, now time.Time) []wire.PendingApproval {
 	d.mu.Lock()
 	defer d.mu.Unlock()

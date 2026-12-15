@@ -64,6 +64,14 @@ func (r *ConversationRuntime) BeginPlatformShutdown() {
 	}
 }
 
+// CurrentWorkspace lets the desktop check for pending approvals without
+// opening a workspace or applying configuration on the tray thread.
+func (r *ConversationRuntime) CurrentWorkspace() *workspace.Service {
+	r.workspaceMu.Lock()
+	defer r.workspaceMu.Unlock()
+	return r.workspace
+}
+
 func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
 	r.workspaceMu.Lock()
 	c := r.config.Get()

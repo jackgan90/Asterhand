@@ -24,7 +24,6 @@
   "desktop.tray.unread_chats": "Unread conversations ({count})",
   "desktop.tray.conversations": "Open conversations",
   "quickinput.approvals.count": "Approvals ({count})",
-  "quickinput.approvals.empty": "No pending approvals",
   "quickinput.approvals.retry": "Unable to load approvals. Retrying…",
   "quickinput.approvals.remote": "Run on {node}",
   "quickinput.approval.remote_note": "Approval applies only to this action, using the Windows account on {node}.",

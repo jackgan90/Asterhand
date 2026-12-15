@@ -24,7 +24,6 @@
   "desktop.tray.unread_chats": "未读会话（{count}）",
   "desktop.tray.conversations": "打开会话",
   "quickinput.approvals.count": "待审批 ({count})",
-  "quickinput.approvals.empty": "暂无待审批的操作",
   "quickinput.approvals.retry": "暂时无法读取待审批操作，正在重试…",
   "quickinput.approvals.remote": "在 {node} 上执行",
   "quickinput.approval.remote_note": "仅批准本次操作，将使用 {node} 上的 Windows 账户权限执行。",

@@ -187,7 +187,9 @@ func trayWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 	case wmTray:
 		t.handleIconEvent(uint32(lParam & 0xffff))
 	case wmChatApproval:
-		t.showChatAlert(false)
+		if t.hasPendingApprovals() {
+			t.showChatAlert(false)
+		}
 	case wmTimer:
 		t.updateIcon()
 	case wmSettingChange, wmDPIChanged:

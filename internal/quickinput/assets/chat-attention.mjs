@@ -7,15 +7,15 @@ function approvalList(button, panel, nodeName, choose, client) {
     if (!button || !panel) return;
     if (!force && previous.items === items && previous.opened === opened && previous.failed === failed) return;
     previous = {items, opened, failed};
-    button.hidden = !opened && !items.length;
-    button.textContent = t('quickinput.approvals.count', {count:items.length});
-    button.setAttribute('aria-expanded', String(opened));
+    button.hidden = !items.length;
+    button.textContent = items.length ? t('quickinput.approvals.count', {count:items.length}) : '';
+    button.setAttribute('aria-expanded', String(opened && !button.hidden));
     panel.hidden = !opened;
     panel.replaceChildren();
     if (!opened) return;
-    if (failed || !items.length) {
+    if (failed) {
       const hint = document.createElement('span');
-      hint.textContent = t(failed ? 'quickinput.approvals.retry' : 'quickinput.approvals.empty');
+      hint.textContent = t('quickinput.approvals.retry');
       panel.append(hint);
       return;
     }
@@ -76,10 +76,11 @@ export function chatAttention({client, bridge, jump, changed, nodeName, expand, 
         onItems?.(items);
       }
       failed = false;
+      if (!items.length) opened = false;
       if (review) {
         review = false;
         if (items.length === 1) choose(items[0]);
-        else opened = true;
+        else opened = items.length > 1;
       }
       paint();
       await cards.show(current, items);
@@ -99,6 +100,7 @@ export function chatAttention({client, bridge, jump, changed, nodeName, expand, 
   }
 
   function toggle() {
+    if (!items.length) return;
     opened = !opened;
     review = false;
     paint();
@@ -111,12 +113,16 @@ export function chatAttention({client, bridge, jump, changed, nodeName, expand, 
     void read(view);
   }});
   const relocalize = onLocaleChange(() => { paint(true); cards.relocalize(); });
-  function pause() {
+  function pause(clearItems = true) {
     clearTimeout(timer);
     clearTimeout(view?.refresh);
     review = false;
     view = undefined;
     opened = false;
+    if (clearItems && items.length) {
+      items = [];
+      onItems?.(items);
+    }
     cards.clear();
     paint();
   }
@@ -124,7 +130,7 @@ export function chatAttention({client, bridge, jump, changed, nodeName, expand, 
     refresh:() => { if (view) void read(view); },
     show(id, generation) {
       if (disposed || view && view.id === id && view.generation === generation) return;
-      if (view) pause();
+      if (view) pause(false);
       view = {id, generation};
       schedule(review ? 0 : 180);
     },

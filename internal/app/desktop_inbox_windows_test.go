@@ -12,12 +12,18 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+	"github.com/jackgan90/Asterhand/internal/workspace"
 )
+
+func (r *pendingApprovalRuntime) CurrentWorkspace() *workspace.Service { return r.files }
 
 // Exercise a real pair, TLS transport and desktop watcher. Hold the inbox
 // beyond the former 3 s cutoff, and hold approval hints even longer.
 func TestTraySlowPeerDoesNotDelayOtherDesktopReads(t *testing.T) {
 	a, b, decision := setupPeerApproval(t, "user")
+	if !b.HasPendingApprovals() || a.HasPendingApprovals() {
+		t.Fatal("only the executing device has a local approval before polling")
+	}
 	p, err := a.Peers.Get(decision.Target.Node)
 	if err != nil {
 		t.Fatal(err)
@@ -81,8 +87,14 @@ func TestTraySlowPeerDoesNotDelayOtherDesktopReads(t *testing.T) {
 		items, err := desktop.Call(t.Context(), list)
 		return err == nil && len(items.PendingApprovals) == 1 && items.PendingApprovals[0].Approval == decision.ApprovalID && items.PendingApprovals[0].Details == nil
 	})
+	if !a.HasPendingApprovals() {
+		t.Fatal("missing paired approval in tray")
+	}
 	if _, err := desktop.Call(t.Context(), decision); err != nil {
 		t.Fatal(err)
+	}
+	if a.HasPendingApprovals() || b.HasPendingApprovals() {
+		t.Fatal("tray still offers a resolved approval")
 	}
 	if result, err := desktop.Call(t.Context(), list); err != nil || len(result.PendingApprovals) != 0 {
 		t.Fatal("resolved ticket remained visible", err)

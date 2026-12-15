@@ -37,8 +37,13 @@ func (t *Tray) openWorkspace(unread bool) {
 	}()
 }
 
+func (t *Tray) hasPendingApprovals() bool {
+	return t.options.HasPendingApprovals != nil && t.options.HasPendingApprovals()
+}
+
 func (t *Tray) openApprovals() {
-	if t.options.Input == nil || t.options.State().Stopping {
+	// A ticket can disappear while the menu or a notification is visible.
+	if t.options.Input == nil || t.options.State().Stopping || !t.hasPendingApprovals() {
 		return
 	}
 	go func() {
@@ -58,17 +63,7 @@ func menuItem(menu, flags, id uintptr, text string) {
 	appendMenu.Call(menu, flags, id, uintptr(unsafe.Pointer(textPointer(text))))
 }
 
-func (t *Tray) showMenu() {
-	if t.menuActive {
-		return
-	}
-	t.menuActive = true
-	defer func() { t.menuActive = false }()
-	menu, _, _ := createPopupMenu.Call()
-	if menu == 0 {
-		return
-	}
-	defer destroyMenu.Call(menu)
+func (t *Tray) populateMenu(menu uintptr) {
 	loc := t.options.locale()
 	state := t.options.State()
 	menuItem(menu, 1, 0, i18n.T(loc, "desktop.tray.title_with_name", map[string]string{"name": strings.ReplaceAll(state.Name, "&", "&&")}))
@@ -90,7 +85,9 @@ func (t *Tray) showMenu() {
 		if label := t.unreadLabel(); label != "" {
 			menuItem(menu, inputFlags, menuInbox, label)
 		}
-		menuItem(menu, inputFlags, menuApprovals, i18n.T(loc, "desktop.tray.review_approvals"))
+		if t.hasPendingApprovals() {
+			menuItem(menu, inputFlags, menuApprovals, i18n.T(loc, "desktop.tray.review_approvals"))
+		}
 		if input.Error != "" {
 			menuItem(menu, 1, 0, i18n.T(loc, "desktop.tray.quickinput_needs_attention"))
 		}
@@ -98,6 +95,20 @@ func (t *Tray) showMenu() {
 	menuItem(menu, 0, menuLogs, i18n.T(loc, "desktop.tray.open_logs"))
 	menuItem(menu, 0x800, 0, "")
 	menuItem(menu, flags, menuExit, i18n.T(loc, "desktop.tray.exit"))
+}
+
+func (t *Tray) showMenu() {
+	if t.menuActive {
+		return
+	}
+	t.menuActive = true
+	defer func() { t.menuActive = false }()
+	menu, _, _ := createPopupMenu.Call()
+	if menu == 0 {
+		return
+	}
+	defer destroyMenu.Call(menu)
+	t.populateMenu(menu)
 	var cursor point
 	getCursorPosition.Call(uintptr(unsafe.Pointer(&cursor)))
 	hwnd := t.window.Load()

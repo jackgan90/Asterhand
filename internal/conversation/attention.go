@@ -3,6 +3,7 @@ package conversation
 import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
 // SetChangeHandler connects the visible desktop view to changes made outside
@@ -53,6 +54,23 @@ func withAccess(version string, conv *Conversation) string {
 func (s *Service) pendingApprovals() []wire.PendingApproval {
 	items, _ := s.reviewApprovals(Request{}, "", nil)
 	return items
+}
+
+// HasPendingApprovals checks the same active turn as the desktop list. The
+// tray only needs a presence check and must not start a runtime or read disk.
+func (s *Service) HasPendingApprovals() bool {
+	provider, ok := s.runtime.(interface{ CurrentWorkspace() *workspace.Service })
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	if s.active == nil || s.stopping || s.fault != nil {
+		s.mu.Unlock()
+		return false
+	}
+	conversation, request := s.active.Turn.Conversation, s.active.RuntimeRequest
+	s.mu.Unlock()
+	return len(provider.CurrentWorkspace().PendingApprovals(conversation, request)) > 0
 }
 
 // ReviewPeerApprovals is used only by the human approval endpoint after

@@ -60,6 +60,7 @@ func (a *App) newPeerServer(remote net.Listener) (*http.Server, net.Listener) {
 		Certificates:     []tls.Certificate{a.Peers.TLS},
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: peer.PeerCurvePreferences(),
+		NextProtos:       []string{"h2", "http/1.1"},
 		ClientAuth:       tls.RequestClientCert,
 	})
 	return srv, tlsListener

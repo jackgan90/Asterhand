@@ -11,7 +11,43 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 )
+
+const (
+	defaultClientTimeout = 40 * time.Second
+	defaultWriteTimeout  = 45 * time.Second
+)
+
+// operationWriteTimeout aligns long-running media operations with the desktop
+// chat transport budget while keeping default control/read deadlines tight.
+func operationWriteTimeout(operation string, arguments json.RawMessage) time.Duration {
+	switch operation {
+	case "node_chat_send", "conversations_send":
+		var payload struct {
+			ImageIDs []string `json:"image_ids"`
+		}
+		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && len(payload.ImageIDs) > 0 {
+			return wire.ChatTimeout("enqueue", len(payload.ImageIDs)) + 15*time.Second
+		}
+	case "node_chat_read":
+		var payload struct {
+			Action string `json:"action"`
+		}
+		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && payload.Action == "image_read" {
+			return wire.ChatTimeout("image_read", 0)
+		}
+	}
+	return defaultWriteTimeout
+}
+
+func operationClientTimeout(operation string, arguments json.RawMessage) time.Duration {
+	if d := operationWriteTimeout(operation, arguments); d > defaultWriteTimeout {
+		return d + 5*time.Second
+	}
+	return defaultClientTimeout
+}
 
 type Server struct {
 	Registry *Registry
@@ -35,7 +71,7 @@ func (s *Server) Start(ctx context.Context, pipe string, certificate tls.Certifi
 	if handler == nil {
 		handler = s
 	}
-	s.server = &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	s.server = &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: defaultWriteTimeout, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	go func() {
 		_ = s.server.Serve(tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}))
 	}()
@@ -88,6 +124,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(Response{Version: APIVersion, Error: PublicError(err)})
 		return
+	}
+	if deadline := operationWriteTimeout(request.Operation, request.Arguments); deadline > defaultWriteTimeout {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deadline))
 	}
 	_ = json.NewEncoder(w).Encode(s.Registry.Dispatch(req.Context(), token, request))
 }

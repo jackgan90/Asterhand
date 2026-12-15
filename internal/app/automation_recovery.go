@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,6 +15,10 @@ import (
 // Positive domain evidence repairs an interrupted journal publication. Absence
 // of a receipt is never interpreted as permission to execute again.
 func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operations.Receipt, error) {
+	return a.reconcileAutomationOperationContext(context.Background(), receipt)
+}
+
+func (a *App) reconcileAutomationOperationContext(ctx context.Context, receipt operations.Receipt) (operations.Receipt, error) {
 	if receipt.Terminal() {
 		return receipt, nil
 	}
@@ -21,7 +26,7 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 	var completedState *operations.State
 	switch receipt.Name {
 	case "node_chat_send":
-		if ref := a.recoverNodeChat(receipt); ref != nil {
+		if ref := a.recoverNodeChatContext(ctx, receipt); ref != nil {
 			summary = ref
 		}
 	case "drafts_commit":

@@ -15,6 +15,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -156,7 +157,9 @@ func client(p model.Peer) (*http.Client, error) {
 	}
 	transport := &http.Transport{
 		TLSClientConfig:       tlsConfig,
+		ForceAttemptHTTP2:     true,
 		TLSHandshakeTimeout:   TLSHandshakeTimeout,
+		MaxConnsPerHost:       4,
 		MaxIdleConns:          2,
 		IdleConnTimeout:       time.Minute,
 		ResponseHeaderTimeout: 20 * time.Second,
@@ -194,6 +197,50 @@ type peerClients struct {
 	key             [3]string
 	regular, upload *http.Client
 	last            time.Time
+
+	// Coalesce cold TLS/HTTP2 handshakes (including reconnects after peer
+	// restart) without blocking HTTP/1.1 peers on slow response bodies: hold a
+	// peer's header gate until the request finishes TLS/ALPN, registers any new
+	// HTTP/2 connection in the pool, and writes headers.
+	gateMu sync.Mutex
+	gate   chan struct{}
+}
+
+func (c *peerClients) enterHeaderGate(ctx context.Context) (context.Context, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return ctx, func() {}, err
+	}
+	for {
+		c.gateMu.Lock()
+		wait := c.gate
+		if wait == nil {
+			done := make(chan struct{})
+			c.gate = done
+			c.gateMu.Unlock()
+
+			var once sync.Once
+			release := func() {
+				once.Do(func() {
+					c.gateMu.Lock()
+					if c.gate == done {
+						c.gate = nil
+					}
+					close(done)
+					c.gateMu.Unlock()
+				})
+			}
+			traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				WroteHeaders: release,
+			})
+			return traced, release, nil
+		}
+		c.gateMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx, func() {}, ctx.Err()
+		}
+	}
 }
 
 func (t *chatTransport) forget(id string) {
@@ -275,7 +322,18 @@ func (m *Manager) pairedJSON(ctx context.Context, p model.Peer, method, path str
 	if err != nil {
 		return err
 	}
-	return callJSON(ctx, c.regular, p, method, path, input, output)
+	callCtx := ctx
+	if c.regular.Timeout > 0 {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, c.regular.Timeout)
+		defer cancel()
+	}
+	reqCtx, release, err := c.enterHeaderGate(callCtx)
+	if err != nil {
+		return i18n.Wrap("err.peer.connect_failed", map[string]string{"endpoint": p.Endpoint}, err)
+	}
+	defer release()
+	return callJSON(reqCtx, c.regular, p, method, path, input, output)
 }
 
 func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path string, input, output any) error {

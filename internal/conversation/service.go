@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/chatmedia"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
@@ -298,6 +299,28 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	response.Conversation = &item.Conversation
 	if request.Operation != "" {
 		record, err := s.catalog.turn(request.Operation)
+		if err != nil {
+			if (request.Action == "reconcile" || request.Action == "cancel") && isMissing(err) {
+				if queued, source, ok, promoted := s.queuedTurn(request.Conversation, request.Operation); ok {
+					if request.Action == "cancel" && request.Source != "" && source != request.Source {
+						return response, FailKey("forbidden", "err.peer.chat_denied")
+					}
+					response.Turn = &queued
+					if !promoted {
+						if request.Action == "cancel" {
+							return response, FailKey("not_ready", "err.conv.nothing_to_stop")
+						}
+						if snap, snapErr := s.conversationSnapshot(request.Conversation); snapErr == nil {
+							response.Conversation = &snap
+						}
+						response.Activities = &wire.ToolActivityPage{}
+						return response, nil
+					}
+					record.Turn, record.Source = queued, source
+					err = nil
+				}
+			}
+		}
 		if err != nil || record.Turn.Conversation != request.Conversation {
 			return response, FailKey("not_found", "err.conv.op_wrong_conversation")
 		}

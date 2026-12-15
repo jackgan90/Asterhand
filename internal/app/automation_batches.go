@@ -176,6 +176,10 @@ func (a *App) automationBatchGet(ctx context.Context, call automation.Call, v au
 	}
 	items := []any{}
 	end := min(start+4, len(batch.Items))
+	// Share one bounded remote-recovery budget across the page so multiple
+	// unknown peer receipts cannot stack past the 40s/45s automation timeout.
+	reconcileCtx, cancelReconcile := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelReconcile()
 	for _, item := range batch.Items[start:end] {
 		current, e := a.Store.Lookup(call.Principal.ID, r.Node, item.ID)
 		if e == nil {
@@ -191,7 +195,7 @@ func (a *App) automationBatchGet(ctx context.Context, call automation.Call, v au
 				items = append(items, map[string]string{"operation_id": item.ID, "state": "forbidden"})
 				continue
 			}
-			current, e = a.reconcileAutomationOperation(current)
+			current, e = a.reconcileAutomationOperationContext(reconcileCtx, current)
 			if e == nil && call.Authorize != nil {
 				latest, authErr := call.Authorize()
 				if authErr != nil {
@@ -236,6 +240,8 @@ func pageOffset(after string, total int) (int, error) {
 	return value, nil
 }
 
+var multiReadBudget = 25 * time.Second
+
 func (a *App) automationMultiRead(ctx context.Context, call automation.Call, v automation.MultiRead) (automation.Outcome, error) {
 	if len(v.Items) < 1 || len(v.Items) > 100 {
 		return automation.Outcome{}, automation.Fail("invalid_parameters", "read_many accepts 1-100 items")
@@ -250,15 +256,23 @@ func (a *App) automationMultiRead(ctx context.Context, call automation.Call, v a
 		return automation.Outcome{}, err
 	}
 	items := []any{}
+	readCtx, cancelRead := context.WithTimeout(ctx, multiReadBudget)
+	defer cancelRead()
 	used, end := 2048, start
 	for end < len(v.Items) {
+		if len(items) > 0 && readCtx.Err() != nil {
+			break
+		}
 		item := v.Items[end]
 		_, e := a.Automation.Registry.PrepareItem(call.Principal, item, false)
 		response := automation.Response{Version: automation.APIVersion, Node: call.Identity.Node, Instance: a.Automation.Registry.Instance}
 		if e != nil {
 			response.Error = automation.PublicError(e)
 		} else {
-			response = call.Run(ctx, automation.Request{Version: automation.APIVersion, Node: call.Identity.Node, Operation: item.Operation, Arguments: item.Arguments}, nil)
+			response = call.Run(readCtx, automation.Request{Version: automation.APIVersion, Node: call.Identity.Node, Operation: item.Operation, Arguments: item.Arguments}, nil)
+			if response.Error != nil && len(items) > 0 && readCtx.Err() != nil && ctx.Err() == nil {
+				break
+			}
 		}
 		b, _ := json.Marshal(response)
 		if len(b) > automation.MaxResponse-4096 {

@@ -357,3 +357,46 @@ func TestStoppedUnknownReceiptReleasesFIFOWithoutFabricatingRejection(t *testing
 		t.Fatal("removed unknown operation replayed")
 	}
 }
+
+func TestReconcileFindsQueuedTurnBeforePromotion(t *testing.T) {
+	s, r, _ := queueFixture(t)
+	r.dispatchGate = make(chan struct{})
+	id := createFixture(t, s)
+
+	first := queuedRequest(id, "first in flight")
+	queueCallOK(t, s, first)
+	waitQueueSend(t, r)
+
+	second := queuedRequest(id, "second queued behind first")
+	second.Source = "peer-a.pair-1"
+	enq := queueCallOK(t, s, second)
+	if enq.Turn == nil || enq.Turn.Delivery != "queued" {
+		t.Fatalf("expected queued second turn, got %+v", enq.Turn)
+	}
+
+	// Reconciling the queued operation immediately must return the queued turn
+	// rather than failing with 404 err.conv.op_wrong_conversation.
+	rec := queueCallOK(t, s, Request{Action: "reconcile", Conversation: id, Operation: second.Operation})
+	if rec.Turn == nil || rec.Turn.Operation != second.Operation || rec.Turn.Delivery != "queued" || rec.Activities == nil {
+		t.Fatalf("reconcile on queued turn returned unexpected response: %+v", rec)
+	}
+
+	// Cancelling the queued turn from the owning source returns not_ready rather
+	// than err.conv.op_wrong_conversation; another peer source is denied.
+	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation, Source: "peer-a.pair-1"}); PublicError(err).Code != "not_ready" || PublicError(err).MessageKey != "err.conv.nothing_to_stop" {
+		t.Fatalf("expected not_ready/err.conv.nothing_to_stop on queued cancel, got %v", err)
+	}
+	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation, Source: "peer-b.pair-2"}); PublicError(err).Code != "forbidden" || PublicError(err).MessageKey != "err.peer.chat_denied" {
+		t.Fatalf("expected forbidden/err.peer.chat_denied for foreign queued cancel, got %v", err)
+	}
+
+	// A mismatched conversation ID must still fail with err.conv.op_wrong_conversation.
+	otherID := createFixture(t, s)
+	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "reconcile", Conversation: otherID, Operation: second.Operation}); PublicError(err).MessageKey != "err.conv.op_wrong_conversation" {
+		t.Fatalf("expected err.conv.op_wrong_conversation for wrong conversation, got %v", err)
+	}
+	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: otherID, Operation: second.Operation, Source: "peer-a.pair-1"}); PublicError(err).MessageKey != "err.conv.op_wrong_conversation" {
+		t.Fatalf("expected err.conv.op_wrong_conversation for wrong conversation cancel, got %v", err)
+	}
+	close(r.dispatchGate)
+}

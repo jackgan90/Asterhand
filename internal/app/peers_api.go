@@ -65,6 +65,7 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reqLocale := a.requestLocale(r)
+	cachedOnly := r.URL.Query().Get("cached") == "1"
 	result := make([]map[string]any, len(peers))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
@@ -73,6 +74,15 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		row := map[string]any{"revision": p.Revision, "allow_chat": p.Chat, "allow_execute": p.Execute, "allow_approve": p.Approve, "id": p.ID, "name": p.Name, "endpoint": p.Endpoint, "revoked": p.Revoked, "online": false}
 		result[idx] = row
 		if p.Revoked {
+			continue
+		}
+		if cached, ok := a.Peers.CachedInfo(p); ok {
+			row["info"], row["checked"] = cached.Info, cached.Checked
+		}
+		if cachedOnly || a.Config.Get().PeerListen == "" {
+			if cachedOnly {
+				row["cached"] = true
+			}
 			continue
 		}
 		select {
@@ -85,12 +95,6 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			if cached, ok := a.Peers.CachedInfo(p); ok {
-				row["info"], row["checked"] = cached.Info, cached.Checked
-			}
-			if a.Config.Get().PeerListen == "" {
-				return
-			}
 			ctx, cancel := context.WithTimeout(r.Context(), peerReadTimeout)
 			observed, err := a.Peers.Refresh(ctx, p.ID, "")
 			cancel()

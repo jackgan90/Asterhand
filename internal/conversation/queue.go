@@ -92,6 +92,24 @@ func (s *Service) queueImages(r Request) []Image {
 	return imagesOf(files)
 }
 
+func (s *Service) queuedTurn(conversationID, operation string) (Turn, string, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range append(append([]*queuedOperation{}, s.queue...), s.queueFailures...) {
+		if entry.item.Operation == operation && entry.item.Conversation == conversationID && entry.item.Kind == "send" {
+			return entry.turn, entry.request.Source, true, false
+		}
+	}
+	if record, err := s.catalog.turn(operation); err == nil && record.Turn.Conversation == conversationID {
+		return record.Turn, record.Source, true, true
+	}
+	var intent queueIntent
+	if err := s.catalog.store.Get("chat-intent", operation, &intent); err == nil && intent.Turn.Conversation == conversationID {
+		return intent.Turn, intent.Source, true, false
+	}
+	return Turn{}, "", false, false
+}
+
 func (s *Service) readQueueItem(request Request, response Response) (Response, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

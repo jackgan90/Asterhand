@@ -130,6 +130,96 @@ func TestMultiReadIsBoundedAndNeverAcceptsWrites(t *testing.T) {
 	}
 }
 
+func TestMultiReadStopsCleanlyWithNextCursorWhenBudgetExpires(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	p, _ := grantTestAutomation(t, a, []string{"read"}, map[string][]string{"node": {"*"}})
+	prev := multiReadBudget
+	multiReadBudget = 80 * time.Millisecond
+	t.Cleanup(func() { multiReadBudget = prev })
+
+	v := automation.MultiRead{Items: []automation.BatchItem{
+		{Operation: "node_version", Arguments: json.RawMessage(`{}`)},
+		{Operation: "node_version", Arguments: json.RawMessage(`{}`)},
+		{Operation: "node_version", Arguments: json.RawMessage(`{}`)},
+	}}
+	type pageResult struct {
+		Items []struct {
+			Index    int                `json:"index"`
+			Response automation.Response `json:"response"`
+		} `json:"items"`
+		Next string `json:"next"`
+	}
+
+	// Case 1: item 0 succeeds, item 1 exhausts the page budget -> stop cleanly
+	// without emitting a spurious timeout for item 1 or running item 2, and
+	// resume from item 1 via the returned next cursor.
+	calls := 0
+	call := automation.Call{
+		Principal: p,
+		Identity:  operations.Identity{Node: a.Config.Get().NodeID},
+		Run: func(runCtx context.Context, req automation.Request, _ func() error) automation.Response {
+			calls++
+			if calls == 2 {
+				<-runCtx.Done()
+				return automation.Response{Error: automation.Fail("wait_timeout", "page budget expired")}
+			}
+			return automation.Response{Data: map[string]int{"call": calls}}
+		},
+	}
+	out, err := a.automationMultiRead(t.Context(), call, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page1 pageResult
+	if err := json.Unmarshal(compactResult(out.Data), &page1); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(page1.Items) != 1 || page1.Items[0].Index != 0 || page1.Items[0].Response.Error != nil || page1.Next == "" {
+		t.Fatalf("expected clean budget cut after item 0 with next cursor, calls=%d page=%+v", calls, page1)
+	}
+
+	v2 := v
+	v2.Cursor = page1.Next
+	call.Run = func(_ context.Context, _ automation.Request, _ func() error) automation.Response {
+		return automation.Response{Data: map[string]bool{"ok": true}}
+	}
+	out2, err := a.automationMultiRead(t.Context(), call, v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page2 pageResult
+	if err := json.Unmarshal(compactResult(out2.Data), &page2); err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Items) != 2 || page2.Items[0].Index != 1 || page2.Items[1].Index != 2 || page2.Next != "" {
+		t.Fatalf("expected resume from index 1..2 with empty next, got %+v", page2)
+	}
+
+	// Case 2: item 0 itself exhausts the page budget -> still make forward
+	// progress by returning item 0, do not run item 1 on the expired context.
+	firstCalls := 0
+	call.Run = func(runCtx context.Context, _ automation.Request, _ func() error) automation.Response {
+		firstCalls++
+		if firstCalls == 1 {
+			<-runCtx.Done()
+			return automation.Response{Error: automation.Fail("wait_timeout", "first item timed out")}
+		}
+		return automation.Response{Data: map[string]bool{"ok": true}}
+	}
+	out3, err := a.automationMultiRead(t.Context(), call, automation.MultiRead{Items: v.Items[:2]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page3 pageResult
+	if err := json.Unmarshal(compactResult(out3.Data), &page3); err != nil {
+		t.Fatal(err)
+	}
+	if firstCalls != 1 || len(page3.Items) != 1 || page3.Items[0].Index != 0 || page3.Items[0].Response.Error == nil || page3.Next == "" {
+		t.Fatalf("expected forward progress on item 0 without poisoning item 1, calls=%d page=%+v", firstCalls, page3)
+	}
+}
+
 func TestDiagnosticAdmissionSurvivesLostJournalFinish(t *testing.T) {
 	f := &fakeExecutor{}
 	n := newNode(t, f)

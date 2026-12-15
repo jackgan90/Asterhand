@@ -151,7 +151,7 @@ func (a *App) registerAutomationCore(r *automation.Registry) {
 			if err = authorizeReceipt(r, call.Principal, receipt); err != nil {
 				return automation.Outcome{}, err
 			}
-			receipt, err = a.reconcileAutomationOperation(receipt)
+			receipt, err = a.reconcileAutomationOperationContext(ctx, receipt)
 			if err != nil {
 				return automation.Outcome{}, err
 			}

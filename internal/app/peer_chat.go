@@ -46,7 +46,10 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 		return result, err
 	}
 	resp.Target = r.Target
-	if a.Config.Get().PeerListen == "" || !peerAction(r) && !outgoingImageDraft(r) {
+	if a.Config.Get().PeerListen == "" {
+		return resp, conversation.FailKey("forbidden", "err.app.peer_listen_disabled")
+	}
+	if !peerAction(r) && !outgoingImageDraft(r) {
 		return resp, deniedChat()
 	}
 	p, err := a.Peers.Get(r.Target.Node)

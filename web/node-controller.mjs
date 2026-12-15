@@ -21,14 +21,15 @@ function remotePermission(peer) {
 }
 
 export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged}) {
-  let info, peers = [], selected = "", afterPair = "", refreshGeneration = 0;
-  let switching = false, saving = false, lastList;
+  let info, peers = [], selected = "", afterPair = "", snapshotGeneration = 0, mutationVersion = 0;
+  let switching = false, saving = false, lastList, liveProbe = null, hasPeerSnapshot = false;
   const pairing = nodePairing({
     post, session, listen, notice,
     networkInfo:() => info,
     enable:() => switchNetwork(true),
     paired:result => {
       afterPair = result.endpoint;
+      mutationVersion++;
       void guarded(() => refreshPeers());
     },
   });
@@ -115,24 +116,106 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     }
   }
 
+  function selectAfterPair(list) {
+    if (!afterPair) return;
+    const match = list.find(p => !p.revoked && p.endpoint === afterPair);
+    if (match) {
+      selected = match.id;
+      afterPair = "";
+    }
+  }
+
+  function peerStateSignature(list) {
+    return JSON.stringify(list.map(p => [
+      p.id, p.revision || "", Boolean(p.revoked), Boolean(p.allow_chat), Boolean(p.allow_execute), Boolean(p.allow_approve),
+    ]));
+  }
+
+  function applyCachedPeers(cached) {
+    const changed = hasPeerSnapshot && peerStateSignature(peers) !== peerStateSignature(cached);
+    hasPeerSnapshot = true;
+    if (changed) {
+      mutationVersion++;
+      if (liveProbe) liveProbe.rerun = true;
+    }
+    const previous = new Map(peers.map(p => [p.id, p]));
+    const disabled = info?.peer_listen_state === "disabled";
+    peers = cached.map(p => {
+      const prev = previous.get(p.id);
+      if (!prev || prev.revoked || p.revoked || disabled || prev.revision !== p.revision) return p;
+      return {
+        ...p,
+        online: prev.online,
+        error: prev.error,
+        error_key: prev.error_key,
+        error_args: prev.error_args,
+      };
+    });
+    selectAfterPair(peers);
+    paint();
+  }
+
+  function applyLivePeers(nextPeers, startedVersion) {
+    hasPeerSnapshot = true;
+    if (mutationVersion === startedVersion) {
+      peers = nextPeers;
+    } else {
+      // A local permission change, revoke, incoming pair, or network switch
+      // happened while this probe was in flight (in this tab or another tab).
+      // Merge only remote-observed status fields for matching revisions so
+      // newer local writes are never overwritten or resurrected.
+      const observed = new Map(nextPeers.map(p => [p.id, p]));
+      peers = peers.map(p => {
+        const fresh = observed.get(p.id);
+        if (!fresh || p.revoked || fresh.revoked || fresh.revision !== p.revision) return p;
+        return {
+          ...p,
+          name: fresh.name,
+          endpoint: fresh.endpoint,
+          online: fresh.online,
+          info: fresh.info,
+          checked: fresh.checked,
+          error: fresh.error,
+          error_key: fresh.error_key,
+          error_args: fresh.error_args,
+        };
+      });
+    }
+    selectAfterPair(peers);
+    paint();
+  }
+
+  function startLiveProbe(scope) {
+    if (liveProbe && liveProbe.scope === scope) {
+      if (mutationVersion !== liveProbe.version) liveProbe.rerun = true;
+      return liveProbe.promise;
+    }
+    const probe = {scope, version: mutationVersion, rerun: false};
+    probe.promise = api("/api/peers").then(nextPeers => {
+      if (!scope?.active || liveProbe !== probe || !Array.isArray(nextPeers)) return;
+      applyLivePeers(nextPeers, probe.version);
+    }).finally(() => {
+      const shouldRerun = probe.rerun && scope?.active;
+      if (liveProbe === probe) liveProbe = null;
+      if (shouldRerun) void startLiveProbe(scope).catch(() => {});
+    });
+    liveProbe = probe;
+    return probe.promise;
+  }
+
   async function refreshPeers({waitPeers = true} = {}) {
-    const scope = session(), generation = ++refreshGeneration;
+    const scope = session(), generation = ++snapshotGeneration;
     const nextInfo = await api("/api/info");
-    if (!scope?.active || generation !== refreshGeneration) return;
+    if (!scope?.active || generation !== snapshotGeneration) return;
     info = nextInfo;
     infoChanged?.();
     paint();
-    const read = api("/api/peers").then(nextPeers => {
-      if (!scope?.active || generation !== refreshGeneration) return;
-      peers = nextPeers;
-      if (afterPair) {
-        selected = peers.find(p => !p.revoked && p.endpoint === afterPair)?.id || selected;
-        afterPair = "";
-      }
-      paint();
-    });
-    if (waitPeers) await read;
-    else void read.catch(() => {});
+    const cached = await api("/api/peers?cached=1").catch(() => null);
+    if (!scope?.active || generation !== snapshotGeneration) return;
+    if (Array.isArray(cached)) applyCachedPeers(cached);
+    const live = startLiveProbe(scope);
+    if (waitPeers) await live;
+    else void live.catch(() => {});
   }
 
   async function switchNetwork(enabled) {
@@ -143,7 +226,8 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     try {
       const result = await post("/api/network/switch", {enabled});
       if (!scope.active) return;
-      refreshGeneration++;
+      snapshotGeneration++;
+      mutationVersion++;
       info = result;
       infoChanged?.();
       void guarded(() => refreshPeers());
@@ -184,7 +268,8 @@ export function nodeController({api, post, session, guarded, notice, actions, li
             allow_approve:updated.allow_approve} : p);
       }
       if (!scope.active) return;
-      refreshGeneration++;
+      snapshotGeneration++;
+      mutationVersion++;
       if (revoke) peers = peers.filter(p => p.id !== peer.id);
       else notice(t("web.settings.saved_mark"));
     } catch (error) {
@@ -208,7 +293,10 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     selection:() => ({info, peers}),
     resume:pairing.resume,
     stop() {
-      refreshGeneration++;
+      snapshotGeneration++;
+      mutationVersion++;
+      liveProbe = null;
+      hasPeerSnapshot = false;
       switching = saving = false;
       pairing.stop();
     },

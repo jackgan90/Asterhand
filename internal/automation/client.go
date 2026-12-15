@@ -62,7 +62,7 @@ func newTokenClient(profile Profile, secret string) (*Client, error) {
 			}
 			return secured, nil
 		}}
-	return &Client{Profile: profile, token: secret, http: &http.Client{Transport: transport, Timeout: 40 * time.Second,
+	return &Client{Profile: profile, token: secret, http: &http.Client{Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -180,7 +180,9 @@ func (c *Client) remoteCall(ctx context.Context, operation, id string, arguments
 	if err != nil {
 		return Response{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://asterhand.local/v1/call", bytes.NewReader(b))
+	callCtx, cancel := context.WithTimeout(ctx, operationClientTimeout(operation, arguments))
+	defer cancel()
+	req, err := http.NewRequestWithContext(callCtx, "POST", "https://asterhand.local/v1/call", bytes.NewReader(b))
 	if err != nil {
 		return Response{}, err
 	}
@@ -223,7 +225,9 @@ func (c *Client) FetchDefinitions(ctx context.Context) (string, []Definition, er
 	if c.callerID != "" && tok == "" {
 		return "", nil, Fail("forbidden", "Managed caller credential is missing or revoked")
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://asterhand.local/v1/definitions", nil)
+	callCtx, cancel := context.WithTimeout(ctx, defaultClientTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(callCtx, "GET", "https://asterhand.local/v1/definitions", nil)
 	if err != nil {
 		return "", nil, err
 	}

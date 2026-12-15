@@ -258,3 +258,148 @@ test("old tool grants stay local until the owner opts into remote decisions", as
     });
   }
 });
+
+test("pairing renders newly paired peer immediately from cached snapshot and slow live probe survives overlapping refreshes", async t => {
+  const peer = {...target, id:"other", revision:"before", allow_chat:true, allow_execute:false};
+  let cachedPeers = [];
+  let liveCount = 0;
+  let liveDeferred = deferred();
+  const state = {current:{}, info:local};
+  const ui = await page(t, (path, body, options) => {
+    if (path === "/api/info") return state.info;
+    if (path === "/api/pair/window") return {until:pending.expires};
+    if (path === "/api/pair/candidates") return [target];
+    if (path === "/api/pair") return state.current = {...pending};
+    if (path === "/api/pair/decision") return state.current = {...state.current, approved:true};
+    if (path === "/api/pair/status") return state.current;
+    if (path === "/api/peers?cached=1") return cachedPeers;
+    if (path === "/api/peers") {
+      if (options.method === "DELETE") { cachedPeers = []; return {saved:true}; }
+      liveCount++;
+      return liveDeferred.promise;
+    }
+  });
+
+  // Resolve initial empty live probe so pairing starts from a clean idle state.
+  liveDeferred.resolve([]);
+  await tick();
+  liveCount = 0;
+  liveDeferred = deferred();
+
+  // Complete pairing while the live /api/peers probe hangs on a slow relay.
+  ui.select("#pair-open").fire("click");
+  await tick();
+  descendants(ui.select("#pair-candidates")).find(item => item.tagName === "BUTTON").fire("click");
+  await tick();
+  ui.select("#pair-confirm").fire("click");
+  await tick();
+  cachedPeers = [{...peer, online:false, cached:true}];
+  state.current = {...state.current, paired:true};
+  await ui.clock.fire(1200);
+  await tick();
+
+  // Peer must already be visible and selected from /api/peers?cached=1 while live probe is pending.
+  assert.equal(ui.select("#nodes").children.length, 2);
+  assert.equal(ui.select("#node-title").textContent, "B");
+  assert.equal(liveCount, 1);
+
+  // Overlapping SSE refresh and 20s periodic timer must not drop or duplicate the in-flight live probe.
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  const firstTimer = ui.clock.fire(20000);
+  await tick();
+  assert.equal(liveCount, 1);
+
+  // When the single live probe finally returns, B updates to online instead of being discarded.
+  liveDeferred.resolve([{...peer, online:true}]);
+  await firstTimer;
+  await tick();
+  assert.match(ui.select("#node-summary").textContent, /在线|Online/);
+
+  // Revoking while a new slow live probe is in flight must not resurrect the revoked peer.
+  liveDeferred = deferred();
+  const secondTimer = ui.clock.fire(20000);
+  await tick();
+  assert.equal(liveCount, 2);
+  const originalConfirm = globalThis.confirm;
+  t.after(() => { globalThis.confirm = originalConfirm; });
+  globalThis.confirm = () => true;
+  ui.select("#peer-revoke").fire("click");
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 1);
+  liveDeferred.resolve([{...peer, online:true}]);
+  await secondTimer;
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 1);
+});
+
+test("stale live probe never reverts cross-tab permission downgrade, revoke, or new pair received via SSE", async t => {
+  const peer = {...target, id:"other", revision:"r1", allow_chat:true, allow_execute:true, allow_approve:true};
+  let cachedPeers = [{...peer, online:false, cached:true}];
+  const liveProbes = [];
+  const ui = await page(t, path => {
+    if (path === "/api/info") return local;
+    if (path === "/api/peers?cached=1") return cachedPeers;
+    if (path === "/api/peers") {
+      const next = deferred();
+      liveProbes.push(next);
+      return next.promise;
+    }
+  });
+
+  // Finish initial live probe so peer is online with execute enabled.
+  assert.equal(liveProbes.length, 1);
+  liveProbes[0].resolve([{...peer, online:true}]);
+  await tick();
+  ui.select("#nodes").children[1].fire("click");
+  assert.equal(ui.select("#peer-access").value, "execute");
+
+  // 1) Cross-tab permission downgrade while a slow live probe is in flight.
+  const tDowngrade = ui.clock.fire(20000);
+  await tick();
+  assert.equal(liveProbes.length, 2);
+  cachedPeers = [{...peer, revision:"r2", allow_execute:false, allow_approve:false, online:false, cached:true}];
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  await tick();
+  assert.equal(ui.select("#peer-access").value, "chat");
+  liveProbes[1].resolve([{...peer, revision:"r1", allow_execute:true, allow_approve:true, online:true}]);
+  await tDowngrade;
+  await tick();
+  assert.equal(ui.select("#peer-access").value, "chat", "stale probe must not revert cross-tab downgrade");
+  assert.equal(liveProbes.length, 3, "mutation discovered via SSE must trigger one fresh follow-up probe");
+  liveProbes[2].resolve([{...peer, revision:"r2", allow_execute:false, allow_approve:false, online:true}]);
+  await tick();
+
+  // 2) Cross-tab revoke while a slow live probe is in flight.
+  const tRevoke = ui.clock.fire(20000);
+  await tick();
+  assert.equal(liveProbes.length, 4);
+  cachedPeers = [];
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 1);
+  liveProbes[3].resolve([{...peer, revision:"r2", allow_execute:false, online:true}]);
+  await tRevoke;
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 1, "stale probe must not resurrect cross-tab revoked peer");
+  if (liveProbes[4]) {
+    liveProbes[4].resolve([]);
+    await tick();
+  }
+
+  // 3) Cross-tab new pair while a slow live probe is in flight.
+  const tNewPair = ui.clock.fire(20000);
+  await tick();
+  const staleIdx = liveProbes.length - 1;
+  const freshPeer = {...target, id:"peer-new", name:"NewNode", revision:"r1", allow_chat:true, allow_execute:false};
+  cachedPeers = [{...freshPeer, online:false, cached:true}];
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 2);
+  liveProbes[staleIdx].resolve([]);
+  await tNewPair;
+  await tick();
+  assert.equal(ui.select("#nodes").children.length, 2, "stale probe must not erase cross-tab newly paired peer");
+  assert.ok(liveProbes.length > staleIdx + 1, "new pair discovered via SSE must trigger a follow-up probe");
+  liveProbes.at(-1).resolve([{...freshPeer, online:true}]);
+  await tick();
+});

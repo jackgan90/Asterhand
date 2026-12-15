@@ -290,11 +290,18 @@ func (a *App) automationNodeChatStop(ctx context.Context, call automation.Call, 
 }
 
 func (a *App) recoverNodeChat(receipt operations.Receipt) *nodeChatReceipt {
+	return a.recoverNodeChatContext(context.Background(), receipt)
+}
+
+func (a *App) recoverNodeChatContext(ctx context.Context, receipt operations.Receipt) *nodeChatReceipt {
 	var ref nodeChatReceipt
 	if json.Unmarshal(receipt.Result, &ref) != nil || ref.Target != receipt.Target || ref.Target == a.Config.Get().NodeID || ref.Operation != receipt.NativeID() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, peerReadTimeout)
 	defer cancel()
 	reply, err := (chatRouter{a}).Call(ctx, roleChatRequest(ref.Target, ref.Role, "queue_item", ref.Conversation, ref.Operation))
 	if err != nil || reply.QueueItem == nil || reply.QueueItem.Turn == nil {

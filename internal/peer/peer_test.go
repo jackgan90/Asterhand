@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -310,5 +312,66 @@ func TestPeerTLSUsesCompactCurvesForTailscaleMTU(t *testing.T) {
 	}
 	if tls.CurveID(negotiated.Load()) != tls.X25519 {
 		t.Fatalf("negotiated curve = %v, want %v", tls.CurveID(negotiated.Load()), tls.X25519)
+	}
+}
+
+func TestPairedJSONHeaderGateBoundsWaitToClientTimeout(t *testing.T) {
+	m := manager(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopAccept := make(chan struct{})
+	var connsMu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			connsMu.Lock()
+			conns = append(conns, c)
+			connsMu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAccept)
+		ln.Close()
+		connsMu.Lock()
+		for _, c := range conns {
+			c.Close()
+		}
+		connsMu.Unlock()
+	})
+	_ = stopAccept
+
+	p := model.Peer{ID: m.Config.Get().NodeID, Endpoint: "https://" + ln.Addr().String(), Certificate: m.Certificate, PairID: model.ID()}
+	c, err := m.clientsFor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.regular.Timeout = 250 * time.Millisecond
+
+	start := time.Now()
+	errs := make(chan error, 3)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- m.CallChat(t.Context(), p, map[string]string{"action": "list"}, nil)
+		}()
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected DeadlineExceeded from bounded gate+request timeout, got %v", err)
+		}
+	}
+	if elapsed >= 700*time.Millisecond {
+		t.Fatalf("concurrent callers stacked past single client timeout: took %v (timeout=250ms)", elapsed)
 	}
 }

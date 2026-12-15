@@ -159,16 +159,10 @@ func RuntimeConfig(c config.Config, mode, workspace string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mode != "route" && mode != "execute" && mode != "probe" {
+	if mode != "probe" {
 		return nil, fmt.Errorf("unsupported mode: %s", mode)
 	}
-	allowed := []string{"asterhand_create_text", "asterhand_read_text", "asterhand_ask_user"}
-	if mode == "route" {
-		allowed = []string{"asterhand_submit", "asterhand_ask_user"}
-	}
-	if mode == "probe" {
-		allowed = []string{"asterhand_probe"}
-	}
+	allowed := []string{"asterhand_probe"}
 	value := map[string]any{
 		"agents":  map[string]any{"defaults": map[string]any{"model": c.LLM.Model, "workspace": workspace, "skipBootstrap": true, "models": map[string]any{c.LLM.Model: map[string]any{"agentRuntime": map[string]any{"id": "openclaw"}}}}},
 		"tools":   map[string]any{"profile": "full", "allow": allowed, "deny": []string{"group:openclaw", "group:fs", "group:runtime", "canvas", "gateway", "plugins", "openclaw", "code_execution", "tool_search"}, "codeMode": map[string]any{"enabled": false}},

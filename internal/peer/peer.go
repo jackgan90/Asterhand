@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -20,39 +19,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 type Manager struct {
+	chat        chatTransport
+	pair        pairingState
+	refresh     refreshGroup
 	Config      *config.Manager
 	Store       *store.Store
 	Certificate string
 	TLS         tls.Certificate
-}
-type Invitation struct {
-	NodeID      string   `json:"node_id"`
-	Name        string   `json:"name"`
-	Endpoint    string   `json:"endpoint"`
-	Certificate string   `json:"certificate"`
-	Code        string   `json:"code"`
-	Expires     string   `json:"expires"`
-	Projects    []string `json:"projects"`
-}
-type invitationRecord struct {
-	Invitation  Invitation  `json:"invitation"`
-	UsedBy      string      `json:"used_by,omitempty"`
-	RequestHash string      `json:"request_hash,omitempty"`
-	Response    *model.Peer `json:"response,omitempty"`
-}
-type PairRequest struct {
-	Code string     `json:"code"`
-	Node model.Peer `json:"node"`
 }
 
 func Open(c *config.Manager, s *store.Store) (*Manager, error) {
@@ -70,7 +54,11 @@ func Open(c *config.Manager, s *store.Store) (*Manager, error) {
 		return nil, err
 	}
 	b, err := os.ReadFile(certPath)
-	return &Manager{Config: c, Store: s, Certificate: string(b), TLS: pair}, err
+	if err != nil {
+		return nil, err
+	}
+	m := &Manager{Config: c, Store: s, Certificate: string(b), TLS: pair}
+	return m, m.restoreFinalization()
 }
 func createCertificate(id, certPath, keyPath string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -101,133 +89,6 @@ func endpoint(raw string) error {
 		return i18n.Err("err.peer.endpoint_https_host_port")
 	}
 	return nil
-}
-func (m *Manager) Invite() (string, error) {
-	c := m.Config.Get()
-	if err := endpoint(c.Endpoint); err != nil {
-		return "", err
-	}
-	projects := []string{}
-	for _, p := range c.Projects {
-		projects = append(projects, p.ID)
-	}
-	i := Invitation{NodeID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint, Certificate: m.Certificate, Code: model.ID(), Expires: time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano), Projects: projects}
-	stored := i
-	stored.Code = ""
-	if err := m.Store.Put("invite", model.Digest([]byte(i.Code)), invitationRecord{Invitation: stored}); err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(i)
-	return base64.RawURLEncoding.EncodeToString(b), err
-}
-func (m *Manager) AcceptPair(r PairRequest) (model.Peer, error) {
-	var response model.Peer
-	replayed := false
-	if r.Node.ID == "" || r.Node.ID == m.Config.Get().NodeID || len(r.Node.OutboundToken) < 20 {
-		return response, i18n.Err("err.peer.invalid_node_identity")
-	}
-	if err := endpoint(r.Node.Endpoint); err != nil {
-		return response, err
-	}
-	if _, err := client(r.Node); err != nil {
-		return response, err
-	}
-	err := m.Store.Modify("invite", model.Digest([]byte(r.Code)), func(raw []byte) (any, error) {
-		var record invitationRecord
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, err
-		}
-		if record.UsedBy != "" {
-			if record.UsedBy != r.Node.ID || record.RequestHash != model.Hash(r.Node) {
-				return nil, i18n.Err("err.peer.invite_used")
-			}
-			replayed = true
-			response = *record.Response
-			var err error
-			response.OutboundToken, err = config.Unseal(response.OutboundToken)
-			return record, err
-		}
-		expiry, _ := time.Parse(time.RFC3339Nano, record.Invitation.Expires)
-		if time.Now().After(expiry) {
-			return nil, i18n.Err("err.peer.invite_expired")
-		}
-		c := m.Config.Get()
-		token := model.ID()
-		response = model.Peer{ID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint, Certificate: m.Certificate, OutboundToken: token, Projects: record.Invitation.Projects}
-		stored := response
-		var err error
-		stored.OutboundToken, err = config.Seal(stored.OutboundToken)
-		if err != nil {
-			return nil, err
-		}
-		record.UsedBy = r.Node.ID
-		record.RequestHash = model.Hash(r.Node)
-		record.Response = &stored
-		return record, nil
-	})
-	if err != nil {
-		return response, err
-	}
-	var existing model.Peer
-	if err = m.Store.Get("peer", r.Node.ID, &existing); err == nil && existing.Revoked && replayed {
-		return model.Peer{}, i18n.Err("err.peer.revoked_reinvite")
-	}
-	p := r.Node
-	p.InboundHash = model.Digest([]byte(response.OutboundToken))
-	p.Projects = response.Projects
-	p.Revoked = false
-	return response, m.Save(p)
-}
-func (m *Manager) Pair(ctx context.Context, code string) (model.Peer, error) {
-	var i Invitation
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(code))
-	if err != nil {
-		return model.Peer{}, i18n.Err("err.peer.invite_invalid")
-	}
-	if err = json.Unmarshal(b, &i); err != nil {
-		return model.Peer{}, err
-	}
-	c := m.Config.Get()
-	if i.NodeID == c.NodeID {
-		return model.Peer{}, i18n.Err("err.peer.self_pair")
-	}
-	if err = endpoint(c.Endpoint); err != nil {
-		return model.Peer{}, i18n.Err("err.peer.local_https_required")
-	}
-	if !network.LoopbackEndpoint(i.Endpoint) && (network.LoopbackEndpoint(c.Endpoint) || network.LoopbackListener(c.PeerListen)) {
-		return model.Peer{}, i18n.Err("err.peer.local_loopback_listen")
-	}
-	target := model.Peer{ID: i.NodeID, Endpoint: i.Endpoint, Certificate: i.Certificate}
-	// Persist the same handshake before network I/O so response loss is retryable.
-	var own model.Peer
-	key := model.Digest([]byte(i.Code))
-	err = m.Store.Get("pair-pending", key, &own)
-	if errors.Is(err, store.ErrNotFound) {
-		own = model.Peer{ID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint, Certificate: m.Certificate, OutboundToken: model.ID()}
-		stored := own
-		stored.OutboundToken, err = config.Seal(own.OutboundToken)
-		if err == nil {
-			err = m.Store.Put("pair-pending", key, stored)
-		}
-	} else if err == nil {
-		own.OutboundToken, err = config.Unseal(own.OutboundToken)
-	}
-	if err != nil {
-		return target, err
-	}
-	var response model.Peer
-	if err = Call(ctx, target, "POST", "/v1/pair", PairRequest{Code: i.Code, Node: own}, &response); err != nil {
-		return target, err
-	}
-	if response.ID != i.NodeID || response.Certificate != i.Certificate {
-		return target, i18n.Err("err.peer.target_mismatch")
-	}
-	response.InboundHash = model.Digest([]byte(own.OutboundToken))
-	response.Projects = nil
-	for _, project := range c.Projects {
-		response.Projects = append(response.Projects, project.ID)
-	}
-	return response, m.Save(response)
 }
 func (m *Manager) Save(p model.Peer) error {
 	var err error
@@ -267,7 +128,16 @@ func client(p model.Peer) (*http.Client, error) {
 	if !roots.AppendCertsFromPEM([]byte(p.Certificate)) {
 		return nil, i18n.Err("err.peer.invalid_cert")
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: p.ID}, MaxIdleConns: 2, ResponseHeaderTimeout: 20 * time.Second}
+	block, _ := pem.Decode([]byte(p.Certificate))
+	if block == nil {
+		return nil, i18n.Err("err.peer.invalid_cert")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: p.ID, VerifyConnection: func(state tls.ConnectionState) error {
+		if len(state.PeerCertificates) == 0 || !bytes.Equal(block.Bytes, state.PeerCertificates[0].Raw) {
+			return i18n.Err("err.peer.identity_changed")
+		}
+		return nil
+	}}, MaxIdleConns: 2, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
 	return &http.Client{Transport: transport, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return i18n.Err("err.peer.redirect_forbidden") }}, nil
 }
 func Call(ctx context.Context, p model.Peer, method, path string, input, output any) error {
@@ -276,6 +146,105 @@ func Call(ctx context.Context, p model.Peer, method, path string, input, output 
 		return err
 	}
 	defer c.CloseIdleConnections()
+	return callJSON(ctx, c, p, method, path, input, output)
+}
+
+// Share connections between chat, previews and reply polling. Uploads need
+// their own processing deadline, never a mutation of an active Transport.
+type chatTransport struct {
+	mu      sync.Mutex
+	clients map[string]*peerClients
+}
+
+type peerClients struct {
+	key             [3]string
+	regular, upload *http.Client
+	last            time.Time
+}
+
+func (t *chatTransport) forget(id string) {
+	if c := t.clients[id]; c != nil {
+		c.regular.CloseIdleConnections()
+		c.upload.CloseIdleConnections()
+		delete(t.clients, id)
+	}
+}
+
+const UploadTimeout = wire.ImageUploadTimeout
+
+func (m *Manager) clientsFor(p model.Peer) (*peerClients, error) {
+	t := &m.chat
+	key := [3]string{p.PairID, p.Endpoint, p.Certificate}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.clients[p.ID]; c != nil && c.key == key {
+		c.last = time.Now()
+		return c, nil
+	}
+	c, err := client(p)
+	if err != nil {
+		return nil, err
+	}
+	t.forget(p.ID)
+	if t.clients == nil {
+		t.clients = make(map[string]*peerClients)
+	}
+	if len(t.clients) >= 16 {
+		var oldest string
+		for id, entry := range t.clients {
+			if oldest == "" || entry.last.Before(t.clients[oldest].last) {
+				oldest = id
+			}
+		}
+		t.forget(oldest)
+	}
+	upload := *c
+	tr := c.Transport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = UploadTimeout
+	upload.Transport, upload.Timeout = tr, UploadTimeout
+	entry := &peerClients{key: key, regular: c, upload: &upload, last: time.Now()}
+	t.clients[p.ID] = entry
+	return entry, nil
+}
+
+func (m *Manager) CallChat(ctx context.Context, p model.Peer, input, output any) error {
+	return m.chatJSON(ctx, p, "/v2/chat", input, output)
+}
+
+func (m *Manager) CallApproval(ctx context.Context, p model.Peer, input, output any) error {
+	return m.chatJSON(ctx, p, "/v2/chat/approvals", input, output)
+}
+
+// WithApprovalAccess serializes the final authorization and local ticket
+// decision against permission changes, revocation, and pairing replacement.
+// The callback must never make a network call or wait for a human response.
+func (m *Manager) WithApprovalAccess(authenticated model.Peer, fn func(model.Peer) error) error {
+	m.pair.mu.Lock()
+	defer m.pair.mu.Unlock()
+	var p model.Peer
+	if err := m.Store.Get("peer", authenticated.ID, &p); err != nil {
+		return err
+	}
+	if p.Revoked || p.PairID == "" || p.PairID != authenticated.PairID ||
+		p.Revision == "" || p.Revision != authenticated.Revision || !p.Chat || !p.Execute || !p.Approve {
+		return i18n.Err("err.peer.chat_denied")
+	}
+	return fn(p)
+}
+
+func (m *Manager) CallReplies(ctx context.Context, p model.Peer, input, output any) error {
+	return m.chatJSON(ctx, p, "/v2/chat/replies", input, output)
+}
+
+func (m *Manager) chatJSON(ctx context.Context, p model.Peer, path string, input, output any) error {
+	c, err := m.clientsFor(p)
+	if err != nil {
+		return err
+	}
+	return callJSON(ctx, c.regular, p, http.MethodPost, path, input, output)
+}
+
+func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -284,11 +253,46 @@ func Call(ctx context.Context, p model.Peer, method, path string, input, output 
 		}
 		body = bytes.NewReader(b)
 	}
+	return call(ctx, c, p, method, path, body, 0, output)
+}
+
+// SendChatImage streams one immutable file on the existing authenticated
+// transport. The JSON metadata line is bounded separately from the raw bytes.
+func (m *Manager) SendChatImage(ctx context.Context, p model.Peer, metadata any, src io.Reader, size int, output any) error {
+	c, err := m.clientsFor(p)
+	if err != nil {
+		return err
+	}
+	header, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	header = append(header, '\n')
+	body := io.MultiReader(bytes.NewReader(header), src)
+	return call(ctx, c.upload, p, http.MethodPost, "/v2/chat/images", body, int64(len(header)+size), output)
+}
+
+type responseError struct{ error }
+
+func (e responseError) Unwrap() error { return e.error }
+
+// ReceivedResponse distinguishes a rejected query from an unreachable node.
+func ReceivedResponse(err error) bool {
+	var status responseError
+	return errors.As(err, &status)
+}
+
+func call(ctx context.Context, c *http.Client, p model.Peer, method, path string, body io.Reader, streamSize int64, output any) error {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.Endpoint, "/")+path, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if streamSize > 0 {
+		req.ContentLength = streamSize
+		req.Header.Set("Content-Type", "application/octet-stream")
+	} else {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if p.OutboundToken != "" {
 		req.Header.Set("Authorization", "Bearer "+p.OutboundToken)
 	}
@@ -306,22 +310,6 @@ func Call(ctx context.Context, p model.Peer, method, path string, input, output 
 		return i18n.Err("err.peer.response_oversized")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		// Only a complete, request-bound rejection from the submission endpoint
-		// proves non-acceptance. Other errors retain unknown delivery semantics.
-		if method == "POST" && path == "/v1/jobs" && res.StatusCode == http.StatusConflict {
-			var rejection model.TaskRejection
-			request, ok := input.(model.Request)
-			if ok && json.Unmarshal(b, &rejection) == nil && rejection.Message != "" && rejection.Matches(request) {
-				return &rejection
-			}
-		}
-		if method == "POST" && strings.HasPrefix(path, "/v1/jobs/") && strings.HasSuffix(path, "/answer") &&
-			(res.StatusCode == http.StatusConflict || res.StatusCode == http.StatusBadRequest) {
-			var rejection AnswerRejection
-			if json.Unmarshal(b, &rejection) == nil && rejection.validFor(path) {
-				return &rejection
-			}
-		}
 		var failure struct {
 			Error       string            `json:"error"`
 			MessageKey  string            `json:"message_key"`
@@ -329,12 +317,12 @@ func Call(ctx context.Context, p model.Peer, method, path string, input, output 
 		}
 		json.Unmarshal(b, &failure)
 		if failure.MessageKey != "" && i18n.HasKey(failure.MessageKey) {
-			return i18n.ErrArgs(failure.MessageKey, failure.MessageArgs)
+			return responseError{i18n.ErrArgs(failure.MessageKey, failure.MessageArgs)}
 		}
 		if failure.Error == "" {
 			failure.Error = res.Status
 		}
-		return errors.New(failure.Error)
+		return responseError{errors.New(failure.Error)}
 	}
 	if output != nil {
 		return json.Unmarshal(b, output)

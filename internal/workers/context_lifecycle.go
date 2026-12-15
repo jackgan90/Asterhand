@@ -219,7 +219,7 @@ func (s *Service) adjudicateBreakpoint3(
 			}
 			if !retainLock {
 				if lk, ok := s.writeLocks[t.ID]; ok && lk.retained {
-					delete(s.writeLocks, t.ID)
+					s.removeWriteLockLocked(t.ID)
 				}
 			}
 			if rp, ok := s.residents[w.ID]; ok {

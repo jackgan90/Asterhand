@@ -231,8 +231,8 @@ func TestWorkspacePluginSDKPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := nativeWorkspaceTools()
-	if len(wantTools) != 26 {
-		t.Fatalf("expected exactly 26 workspace tools, got %v", wantTools)
+	if len(wantTools) != 25 {
+		t.Fatalf("expected exactly 25 workspace tools, got %v", wantTools)
 	}
 	verifyPromptPluginToolLimit(t, len(wantTools))
 	if manifest.ID != workspacePlugin {

@@ -422,9 +422,7 @@ func (s *Service) commitTurnAndWorkerLocked(
 		return Turn{}, false, nil, err
 	}
 	if IsTurnTerminal(curTurn.State) && !curTurn.WriteLockRetained {
-		if lk, ok := s.writeLocks[turnID]; ok && lk.retained {
-			delete(s.writeLocks, turnID)
-		}
+		s.releaseRetainedWriteLockLocked(turnID)
 	}
 	var evicted *residentProc
 	if workerUpdated && resAction != residentActionNone {
@@ -453,12 +451,10 @@ func (s *Service) retainWriteLock(turnID string) {
 	s.mu.Unlock()
 }
 
-func (s *Service) releaseRetainedWriteLock(turnID string) {
-	s.mu.Lock()
+func (s *Service) releaseRetainedWriteLockLocked(turnID string) {
 	if lk, ok := s.writeLocks[turnID]; ok && lk.retained {
-		delete(s.writeLocks, turnID)
+		s.removeWriteLockLocked(turnID)
 	}
-	s.mu.Unlock()
 }
 
 func (s *Service) updateTurnState(turnID string, mutate func(*Turn)) error {

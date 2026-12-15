@@ -22,6 +22,13 @@ export const allowedTools = Object.freeze([
   ...platformTools,
 ]);
 
+export function toolsForTurn(policy) {
+  if (!policy.chat) return [];
+  if (policy.remote && !policy.execute) return ['memory_search', 'memory_get', 'read_file', 'write_file', 'edit_file'];
+  if (policy.delegation_depth) return allowedTools.filter(tool => !['nodes_list', 'node_chat_send'].includes(tool));
+  return [...allowedTools];
+}
+
 export function coded(code, message) {
   return Object.assign(new Error(message), {code});
 }
@@ -131,6 +138,15 @@ function createSealedReadBridge(workspace, request, callId, tracker, sealedPath)
   };
 }
 
+function requestErrorHint({error, hint}) {
+  if (error === 'worktree_busy' && typeof hint === 'string' && /^dev_node_[ABC]$/.test(hint)) {
+    return ` Development node ${hint.at(-1)} holds this worktree for writing. Tell the user which node holds it. Do not retry automatically.`;
+  }
+  if (hint === 'searxng_json_required') return ' Enable search.formats: [json] in the SearXNG instance.';
+  if (['missing_api_key', 'endpoint_not_configured'].includes(error)) return ' Configure the web search provider in Settings → Assistant.';
+  return '';
+}
+
 export function fileClient(config) {
   const workspace = path.resolve(config.workspace);
   const endpoint = new URL(config.endpoint);
@@ -157,10 +173,7 @@ export function fileClient(config) {
     if (!response.ok) throw coded('service_unavailable', 'Workspace service unavailable');
     const result = await response.json();
     if (result.error) {
-      const hint = result.hint === 'searxng_json_required'
-        ? ' Enable search.formats: [json] in the SearXNG instance.'
-        : ['missing_api_key', 'endpoint_not_configured'].includes(result.error)
-          ? ' Configure the web search provider in Settings → Assistant.' : '';
+      const hint = requestErrorHint(result);
       throw Object.assign(new Error(`Workspace: ${result.error}${hint}`), {
         code: result.error === 'not_found' ? 'ENOENT' : result.error,
       });

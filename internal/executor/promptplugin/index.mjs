@@ -1,6 +1,7 @@
 import {readFileSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
+import {conversationKey} from './role.mjs';
 
 const validID = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(value);
 
@@ -40,14 +41,14 @@ export default {
     api.on('before_prompt_build', (_event, context) => {
       try {
         const plan = readPlan(planURL);
-        if (!plan || !context.sessionKey?.startsWith('agent:main:asterhand:')) return;
+        if (!plan || !conversationKey(context.sessionKey)) return;
         context.hookInvocation?.assertActive();
         return plan.application.mode === 'replace' ? {systemPrompt: plan.text, toolsAllow} :
           {appendSystemContext: plan.text, toolsAllow};
       } catch { /* Optional prompt customization never blocks a turn. */ }
     });
     api.on('llm_input', (event, context) => {
-      if (!validID(event.runId) || !context.sessionKey?.startsWith('agent:main:asterhand:')) return;
+      if (!validID(event.runId) || !conversationKey(context.sessionKey)) return;
       // Clear the previous attempt before reading/validating anything fallible.
       remember(event.runId, null);
       try {

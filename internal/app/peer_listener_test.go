@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/testutil/runtimefixture"
 )
 
@@ -37,7 +38,6 @@ func newRawTestApp(t *testing.T, peerListen string) (*App, *config.Manager) {
 	if peerListen != "" {
 		cfg.PeerListen = peerListen
 	}
-	cfg.Projects = []config.Project{{ID: "workspace", Name: "test", Root: root}}
 	if err = c.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +97,16 @@ func TestFreshNodeDefaultsToLocalOnlyWithoutPeerListener(t *testing.T) {
 		t.Fatalf("expected restart_required=false, got %v", info["restart_required"])
 	}
 
-	// /api/network continues working even when PeerListen is empty.
+	// The obsolete standalone diagnostic endpoint must stay retired.
 	netRec := authedAPIRequest(t, a, http.MethodGet, "/api/network", nil, cookie, csrf)
-	if netRec.Code != 200 {
-		t.Fatalf("GET /api/network failed: %d %s", netRec.Code, netRec.Body.String())
+	if netRec.Code != http.StatusNotFound {
+		t.Fatalf("obsolete endpoint returned %d", netRec.Code)
 	}
 
-	// /api/invite and /api/pair return 409 peer_listen_disabled cleanly.
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/invite", nil, cookie, csrf)
+	// /api/pair/window and /api/pair return 409 peer_listen_disabled cleanly.
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
 	if invRec.Code != 409 || !bytes.Contains(invRec.Body.Bytes(), []byte("err.app.peer_listen_disabled")) {
-		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/invite, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/pair/window, got %d %s", invRec.Code, invRec.Body.String())
 	}
 	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair", []byte(`{"code":"abc"}`), cookie, csrf)
 	if pairRec.Code != 409 || !bytes.Contains(pairRec.Body.Bytes(), []byte("err.app.peer_listen_disabled")) {
@@ -218,9 +218,9 @@ func TestDegradedPeerListenerReportsStatusAndClosesCleanlyDuringBackoff(t *testi
 		t.Fatalf("expected peer_listen_error preserved, got %v", info["peer_listen_error"])
 	}
 
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/invite", nil, cookie, csrf)
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
 	if invRec.Code != 503 || !bytes.Contains(invRec.Body.Bytes(), []byte("err.app.peer_listen_unavailable")) {
-		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/invite, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/pair/window, got %d %s", invRec.Code, invRec.Body.String())
 	}
 	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair", []byte(`{"code":"abc"}`), cookie, csrf)
 	if pairRec.Code != 503 || !bytes.Contains(pairRec.Body.Bytes(), []byte("err.app.peer_listen_unavailable")) {
@@ -243,25 +243,27 @@ func TestDegradedPeerListenerReportsStatusAndClosesCleanlyDuringBackoff(t *testi
 	}
 }
 
-func TestClearingPeerListenTransitionsToDisabledAfterRestart(t *testing.T) {
+func TestNetworkSwitchDisablesListeningImmediatelyAndAfterRestart(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
-	res := saveNodeSettings(t, n, func(v map[string]any) {
-		v["endpoint"] = ""
-		v["peer_listen"] = "   "
-	})
-	if res.Code != 200 {
-		t.Fatalf("clearing peer_listen failed: %d %s", res.Code, res.Body.String())
+	other := newNode(t, &fakeExecutor{})
+	p := pairNodes(t, n, other)
+	old := n.cfg.Get()
+	cookie, csrf := loginTestSession(t, n.app)
+	res := authedAPIRequest(t, n.app, http.MethodPost, "/api/network/switch", []byte(`{"enabled":false}`), cookie, csrf)
+	if res.Code != 200 || n.cfg.Get().PeerListen != "" || n.app.PeerAddress() != "" {
+		t.Fatalf("disable network: %d %s", res.Code, res.Body.String())
 	}
-	var saved struct {
-		RestartRequired bool `json:"restart_required"`
+	if err := n.app.updateNetwork(network.Status{Listen: old.PeerListen, Endpoint: old.Endpoint}, old.PeerListen); err != nil || n.cfg.Get().PeerListen != "" {
+		t.Fatal("background refresh re-enabled disabled listener", err)
 	}
-	if err := json.Unmarshal(res.Body.Bytes(), &saved); err != nil || !saved.RestartRequired {
-		t.Fatalf("expected restart_required=true after clearing active listener: %s", res.Body.String())
+	if _, err := n.app.Peers.Refresh(t.Context(), p.ID, ""); err == nil {
+		t.Fatal("network disabled but probe contacted the peer")
 	}
-	if n.cfg.Get().PeerListen != "" {
-		t.Fatalf("expected normalized empty PeerListen, got %q", n.cfg.Get().PeerListen)
+	rec := authedAPIRequest(t, n.app, http.MethodGet, "/api/peers", nil, cookie, csrf)
+	var rows []struct{ Online bool }
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Online {
+		t.Fatal("peer must be offline", rec.Body.String())
 	}
-
 	n.close()
 	a, err := New(n.cfg, &fakeExecutor{})
 	if err != nil {
@@ -272,15 +274,15 @@ func TestClearingPeerListenTransitionsToDisabledAfterRestart(t *testing.T) {
 	if _, err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	info := a.info(nil)
+	info := a.infoFor("")
 	if info["peer_listen_state"] != peerListenStateDisabled || info["restart_required"] != false || info["network_warning_key"] != "" {
 		t.Fatalf("unexpected info after restarting in local-only mode: %+v", info)
 	}
 }
 
-func TestLeadingZeroPortAllowsInviteAndInFlightRetryCancelsOnClose(t *testing.T) {
+func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testing.T) {
 	// 1. Leading-zero port like 127.0.0.1:017433 must not false-trigger
-	// restart_required or block /api/invite.
+	// restart_required or block /api/pair/window.
 	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -310,11 +312,11 @@ func TestLeadingZeroPortAllowsInviteAndInFlightRetryCancelsOnClose(t *testing.T)
 		_ = a.Close()
 		t.Fatalf("expected restart_required=false for leading-zero port, got %+v", info)
 	}
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/invite", nil, cookie, csrf)
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
 	if invRec.Code != 200 {
 		cancel()
 		_ = a.Close()
-		t.Fatalf("expected 200 from /api/invite with leading-zero port, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 200 from /api/pair/window with leading-zero port, got %d %s", invRec.Code, invRec.Body.String())
 	}
 	cancel()
 	if err := a.Close(); err != nil {
@@ -390,7 +392,7 @@ func TestLeadingZeroPortAllowsInviteAndInFlightRetryCancelsOnClose(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// 4. Wildcard empty-host listener (e.g. --peer :<port>) must match and allow /api/invite.
+	// 4. Wildcard empty-host listener (e.g. --peer :<port>) must match and allow /api/pair/window.
 	probeWild, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -409,11 +411,11 @@ func TestLeadingZeroPortAllowsInviteAndInFlightRetryCancelsOnClose(t *testing.T)
 		t.Fatalf("Start failed with wildcard listener: %v", err)
 	}
 	cookie4, csrf4 := loginTestSession(t, a4)
-	invRec4 := authedAPIRequest(t, a4, http.MethodPost, "/api/invite", nil, cookie4, csrf4)
+	invRec4 := authedAPIRequest(t, a4, http.MethodPost, "/api/pair/window", nil, cookie4, csrf4)
 	if invRec4.Code != 200 {
 		cancel4()
 		_ = a4.Close()
-		t.Fatalf("expected 200 from /api/invite with wildcard :%s listener, got %d %s", wildPort, invRec4.Code, invRec4.Body.String())
+		t.Fatalf("expected 200 from /api/pair/window with wildcard :%s listener, got %d %s", wildPort, invRec4.Code, invRec4.Body.String())
 	}
 	cancel4()
 	if err := a4.Close(); err != nil {

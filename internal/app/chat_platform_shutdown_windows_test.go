@@ -22,7 +22,7 @@ type shutdownPlatformFixture struct {
 }
 
 func (*shutdownPlatformFixture) Capabilities() workspace.PlatformCapabilities {
-	return workspace.PlatformCapabilities{Tasks: true}
+	return workspace.PlatformCapabilities{Nodes: true}
 }
 
 func (b *shutdownPlatformFixture) Call(ctx context.Context, _ workspace.PlatformRequest) (workspace.PlatformResult, error) {

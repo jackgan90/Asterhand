@@ -34,24 +34,24 @@ func TestPackageManifestBudgetSupportsLockedRuntimeAndRejectsIncompleteData(t *t
 	}
 }
 
-func TestLocalConfigurationDoesNotRequireProbeOrTaskWorkspace(t *testing.T) {
+func TestLocalConfigurationDoesNotRequireProbe(t *testing.T) {
 	manager, err := config.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := runtimefixture.Configure(t, manager)
 	c := manager.Get()
-	if c.ModelVerified || len(c.Projects) != 0 {
-		t.Fatal("fixture unexpectedly verified or authorized")
+	if c.ModelVerified {
+		t.Fatal("fixture unexpectedly verified")
 	}
 	for range 3 {
 		status := ConfiguredCapabilities(manager, c)
-		if !status.Chat.Available || !status.ModelTasks.Available {
+		if !status.Chat.Available || !status.Probe.Available {
 			t.Fatalf("local prerequisites rejected: %+v", status)
 		}
 	}
 	// The dummy node.exe cannot execute. A successful status proves no process
-	// is needed; no task run directory or Gateway state may appear.
+	// is needed; no probe run directory or Gateway state may appear.
 	for _, name := range []string{"runs", "conversations"} {
 		if _, err := os.Stat(filepath.Join(manager.Home, name)); !os.IsNotExist(err) {
 			t.Fatal("configuration check started runtime", name, err)
@@ -61,14 +61,14 @@ func TestLocalConfigurationDoesNotRequireProbeOrTaskWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := ConfiguredCapabilities(manager, c)
-	if !status.Chat.Available || status.ModelTasks.Available || status.ModelTasks.Code != TaskToolsMissing {
-		t.Fatalf("task tool installation blocked chat: %+v", status)
+	if !status.Chat.Available || status.Probe.Available || status.Probe.Code != ProbeToolsMissing {
+		t.Fatalf("probe tool installation blocked chat: %+v", status)
 	}
 	runtime := NewConversationRuntime(manager)
 	defer runtime.Close()
 	descriptor, err := runtime.Describe()
 	if err != nil || !descriptor.CanSend {
-		t.Fatal("chat descriptor still depends on task probe/tools", descriptor, err)
+		t.Fatal("chat descriptor still depends on probe tools", descriptor, err)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestConfigurationReportsMissingUnreadableAndDriftedInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			status := ConfiguredCapabilities(manager, c)
-			if status.Chat.Available || status.ModelTasks.Available || status.ModelTasks.Code != expected || status.ModelTasks.Detail == "" {
+			if status.Chat.Available || status.Probe.Available || status.Probe.Code != expected || status.Probe.Detail == "" {
 				t.Fatalf("wrong local status: %+v", status)
 			}
 		})

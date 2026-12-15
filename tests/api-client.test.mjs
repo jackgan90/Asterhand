@@ -10,7 +10,7 @@ test("session CSRF is instance-local; login and writes retain existing fields", 
     return {ok:true, json:async () => ({csrf:"session-token"})};
   }});
   await client.authenticate("login-token");
-  await client.post("/api/jobs", {request_id:"unchanged"});
+  await client.post("/api/settings", {request_id:"unchanged"});
   assert.deepEqual(JSON.parse(calls[0].options.body), {token:"login-token"});
   assert.equal(calls[1].options.headers["X-Asterhand-CSRF"],"session-token");
   assert.deepEqual(JSON.parse(calls[1].options.body), {request_id:"unchanged"});
@@ -24,7 +24,7 @@ test("session CSRF is instance-local; login and writes retain existing fields", 
 for (const status of [401,403,409,500]) test(`HTTP ${status} propagates message and status without retry`, async () => {
   let calls = 0;
   const client = apiClient({fetch:async () => { calls++; return {ok:false,status,json:async () => ({error:"failure"})}; }});
-  await assert.rejects(client.post("/api/jobs"), error => error.status === status && error.message === "failure");
+  await assert.rejects(client.post("/api/settings"), error => error.status === status && error.message === "failure");
   assert.equal(calls,1);
 });
 
@@ -34,9 +34,9 @@ test("network failure never retries a write or allows a remote endpoint", async 
     calls++;
     throw Error("network");
   }});
-  await assert.rejects(client.post("/api/jobs"), /network/);
+  await assert.rejects(client.post("/api/settings"), /network/);
   assert.equal(calls,1);
-  await assert.rejects(client.api("https://remote.invalid/api/jobs"));
+  await assert.rejects(client.api("https://remote.invalid/api/settings"));
   assert.equal(calls,1);
 });
 
@@ -58,14 +58,14 @@ test("login transactions serialize Cookie/CSRF updates even when the old UI sess
   const older = client.authenticate("old", () => oldActive);
   await tick(); oldActive = false;
   const newer = client.authenticate("new");
-  const write = client.post("/api/jobs", {request_id:"same"});
+  const write = client.post("/api/settings", {request_id:"same"});
   await tick();
   assert.deepEqual(calls,["/api/login"]);
   replies.get("old").resolve(); await older; await tick();
   assert.deepEqual(calls,["/api/login","/api/login"]);
   replies.get("new").resolve(); await newer; await write;
   assert.equal(cookie,"new");
-  assert.deepEqual(calls,["/api/login","/api/login","/api/jobs"]);
+  assert.deepEqual(calls,["/api/login","/api/login","/api/settings"]);
 });
 
 test("failed authentication releases the queue and a queued obsolete session does not login", async () => {

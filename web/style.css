@@ -348,11 +348,34 @@ main {
 .dot.off { background: var(--faint); box-shadow: none; }
 .sidebar > button { margin-top: 6px; }
 .work-area { min-width: 0; }
-.hero { margin: 8px 0 26px; }
-.hero h1 {
-  font-size: 34px;
-  background: linear-gradient(100deg, var(--fg) 40%, color-mix(in srgb, var(--accent) 80%, var(--fg)));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+
+/* Shared status and empty views for settings and coding workers. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: fit-content;
+  padding: 3px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
 }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge[data-tone="ok"] { color: var(--ok); }
+.badge[data-tone="run"] { color: var(--accent); }
+.badge[data-tone="run"]::before { animation: pulse 1.6s ease-in-out infinite; }
+.badge[data-tone="wait"] { color: var(--warn); }
+.badge.error, .badge[data-tone="error"] { color: var(--danger); }
+@keyframes pulse { 50% { opacity: 0.25; } }
+.error-text { margin-top: 10px; font-size: 13px; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
+.empty {
+  padding: 56px 24px;
+  border: 1px dashed var(--line);
+  border-radius: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--faint);
+}
+.empty::before { content: "◈"; display: block; margin-bottom: 10px; font-size: 26px; color: color-mix(in srgb, var(--accent) 55%, transparent); }

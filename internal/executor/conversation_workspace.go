@@ -46,6 +46,15 @@ func (r *ConversationRuntime) DrainPlatform(ctx context.Context) error {
 	return files.DrainPlatform(ctx)
 }
 
+func (r *ConversationRuntime) InvalidatePeerApprovals(source, revision string) {
+	r.workspaceMu.Lock()
+	files := r.workspace
+	r.workspaceMu.Unlock()
+	if files != nil {
+		files.InvalidatePeerApprovals(source, revision)
+	}
+}
+
 func (r *ConversationRuntime) BeginPlatformShutdown() {
 	r.workspaceMu.Lock()
 	defer r.workspaceMu.Unlock()
@@ -67,6 +76,7 @@ func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
 			return nil, err
 		}
 		r.workspace.SetHomeRoot(r.config.Home)
+		r.workspace.SetTurnPolicy(r.CheckTurn)
 		r.workspace.ConfigurePlatformBridge(r.platformBridge)
 		if r.platformShutdown {
 			r.workspace.BeginPlatformShutdown()
@@ -268,28 +278,7 @@ func (r *ConversationRuntime) SetWorkspacePolicy(ctx context.Context, enabled bo
 }
 
 func prepareWorkspacePlugin(root string) error {
-	destination := filepath.Join(root, "workspace-plugin")
-	if err := os.MkdirAll(destination, 0700); err != nil {
-		return err
-	}
-	files, err := workspacePluginFiles.ReadDir("workspaceplugin")
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		data, err := workspacePluginFiles.ReadFile("workspaceplugin/" + file.Name())
-		if err != nil {
-			return err
-		}
-		if err = config.AtomicFile(filepath.Join(destination, file.Name()), data, 0600); err != nil {
-			return err
-		}
-	}
-	sharedDisplay, err := chatBridgeFiles.ReadFile("chatbridge/tool-display.mjs")
-	if err != nil {
-		return err
-	}
-	return config.AtomicFile(filepath.Join(destination, "tool-display.mjs"), sharedDisplay, 0600)
+	return installChatAssets(workspacePluginFiles, "workspaceplugin", filepath.Join(root, "workspace-plugin"))
 }
 
 func configureWorkspacePDF(root string, options openClawOptions, access *workspace.Transport) error {

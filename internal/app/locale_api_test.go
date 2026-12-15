@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
@@ -101,7 +100,7 @@ func TestHealthLocaleDetectionAndDesktopLocaleAPI(t *testing.T) {
 	}
 }
 
-func TestDefaultAndLegacyNodeAndWorkspaceNamesOnSave(t *testing.T) {
+func TestDefaultAndLegacyNodeNamesOnSave(t *testing.T) {
 	// Fresh config created via config.Open has NameDefault: true.
 	freshHome := t.TempDir()
 	freshStore, err := config.Open(freshHome)
@@ -124,7 +123,6 @@ func TestDefaultAndLegacyNodeAndWorkspaceNamesOnSave(t *testing.T) {
 	resp := saveNodeSettings(t, n, func(v map[string]any) {
 		v["name"] = "My Node"
 		v["name_edited"] = false
-		v["root"] = filepath.Join(t.TempDir(), "ws-updated")
 	})
 	if resp.Code != 200 || n.cfg.Get().Name != "我的节点" || !n.cfg.Get().NameDefault {
 		t.Fatalf("unedited translated name mutated default node name: %d %+v", resp.Code, n.cfg.Get())
@@ -139,19 +137,20 @@ func TestDefaultAndLegacyNodeAndWorkspaceNamesOnSave(t *testing.T) {
 		t.Fatalf("explicit rename did not clear NameDefault: %d %+v", resp.Code, n.cfg.Get())
 	}
 
-	// Legacy config.json without name_default or name_custom preserves custom project name and literal node name.
+	// Legacy configurations retain the literal node name and drop obsolete file permissions.
 	legacyHome := t.TempDir()
 	legacyRoot := filepath.Join(t.TempDir(), "legacy-ws")
 	rawLegacy, _ := json.Marshal(map[string]any{
-		"node_id":        "legacy-node-1",
-		"name":           "我的节点",
-		"listen":         "127.0.0.1:0",
-		"peer_listen":    "127.0.0.1:0",
-		"projects":       []map[string]any{{"id": "workspace", "name": "核心仓库", "root": legacyRoot}},
-		"llm":            c.LLM,
-		"agent_runtime":  c.AgentRuntime,
-		"configured":     true,
-		"model_verified": true,
+		"node_id":                  "legacy-node-1",
+		"acceptance_delay_seconds": 15,
+		"name":                     "我的节点",
+		"listen":                   "127.0.0.1:0",
+		"peer_listen":              "127.0.0.1:0",
+		"projects":                 []map[string]any{{"id": "workspace", "name": "核心仓库", "root": legacyRoot}},
+		"llm":                      c.LLM,
+		"agent_runtime":            c.AgentRuntime,
+		"configured":               true,
+		"model_verified":           true,
 	})
 	if err := os.WriteFile(filepath.Join(legacyHome, "config.json"), rawLegacy, 0600); err != nil {
 		t.Fatal(err)
@@ -164,97 +163,11 @@ func TestDefaultAndLegacyNodeAndWorkspaceNamesOnSave(t *testing.T) {
 	if loaded.NameDefault {
 		t.Fatal("legacy config without name_default must not set NameDefault=true")
 	}
-	if len(loaded.Projects) != 1 || loaded.Projects[0].Name != "核心仓库" || !loaded.Projects[0].NameCustom {
-		t.Fatalf("legacy custom workspace name was not preserved as NameCustom: %+v", loaded.Projects)
-	}
-	nextRoot := filepath.Join(t.TempDir(), "legacy-ws-2")
-	afterSave := applySettingsNames(loaded, loaded, loaded.Name, nil, nextRoot)
-	if len(afterSave.Projects) != 1 || afterSave.Projects[0].Name != "核心仓库" || !afterSave.Projects[0].NameCustom || afterSave.Projects[0].Root != nextRoot {
-		t.Fatalf("POST /api/settings project rebuild lost migrated custom workspace name: %+v", afterSave.Projects)
-	}
-}
-
-func TestJobAndOutboxDynamicErrorLocalizationAndRejectionDigestInvariance(t *testing.T) {
-	n := newNode(t, &fakeExecutor{})
-	keyedJob := model.Job{
-		ID:       "job-keyed",
-		Owner:    n.cfg.Get().NodeID,
-		Origin:   n.cfg.Get().NodeID,
-		Request:  model.Request{RequestID: "req-1", Goal: "check"},
-		State:    "failed",
-		Error:    i18n.T("zh-CN", "err.tasks.expired_before_start"),
-		ErrorKey: "err.tasks.expired_before_start",
-	}
-	legacyJob := model.Job{
-		ID:      "job-legacy",
-		Owner:   n.cfg.Get().NodeID,
-		Origin:  n.cfg.Get().NodeID,
-		Request: model.Request{RequestID: "req-2", Goal: "legacy"},
-		State:   "failed",
-		Error:   "legacy raw error without key",
-	}
-	outboxItem := model.Outbox{
-		ID:       "out-keyed",
-		PeerID:   "peer-b",
-		Request:  model.Request{RequestID: "req-3", Goal: "remote"},
-		State:    "pending",
-		Error:    i18n.T("zh-CN", "err.tasks.expired_before_start"),
-		ErrorKey: "err.tasks.expired_before_start",
-	}
-	if err := n.app.Store.Put("job", keyedJob.ID, keyedJob); err != nil {
+	if err := legacyCfg.Save(loaded); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.app.Store.Put("job", legacyJob.ID, legacyJob); err != nil {
-		t.Fatal(err)
-	}
-	if err := n.app.Store.Put("outbox", outboxItem.ID, outboxItem); err != nil {
-		t.Fatal(err)
-	}
-
-	fetchJobs := func(locale string) map[string]string {
-		req := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
-		req.Header.Set("X-Asterhand-Locale", locale)
-		rec := httptest.NewRecorder()
-		n.app.api(rec, req)
-		var list []model.Job
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &list) != nil {
-			t.Fatal(rec.Code, rec.Body.String())
-		}
-		res := map[string]string{}
-		for _, item := range list {
-			res[item.ID] = item.Error
-		}
-		return res
-	}
-	enJobs := fetchJobs("en-US")
-	zhJobs := fetchJobs("zh-CN")
-	wantEN := i18n.T("en-US", "err.tasks.expired_before_start")
-	wantZH := i18n.T("zh-CN", "err.tasks.expired_before_start")
-	if enJobs["job-keyed"] != wantEN || zhJobs["job-keyed"] != wantZH || wantEN == wantZH {
-		t.Fatalf("job error_key did not dynamically localize: en=%q zh=%q", enJobs["job-keyed"], zhJobs["job-keyed"])
-	}
-	if enJobs["job-legacy"] != "legacy raw error without key" || zhJobs["job-legacy"] != "legacy raw error without key" {
-		t.Fatalf("legacy unkeyed job error was altered: en=%q zh=%q", enJobs["job-legacy"], zhJobs["job-legacy"])
-	}
-
-	outReq := httptest.NewRequest(http.MethodGet, "/api/outbox", nil)
-	outReq.Header.Set("X-Asterhand-Locale", "en-US")
-	outRec := httptest.NewRecorder()
-	n.app.api(outRec, outReq)
-	var outList []model.Outbox
-	if outRec.Code != 200 || json.Unmarshal(outRec.Body.Bytes(), &outList) != nil || len(outList) != 1 || outList[0].Error != wantEN {
-		t.Fatalf("outbox error_key did not dynamically localize: %d %+v", outRec.Code, outList)
-	}
-
-	// TaskRejection RequestDigest is strictly invariant across locales.
-	sampleReq := model.Request{RequestID: "req-digest-check", ProjectID: "workspace", Goal: "verify digest"}
-	prevPref := i18n.DefaultPreference()
-	defer i18n.SetDefaultPreference(prevPref)
-	i18n.SetDefaultPreference("zh-CN")
-	digestZH := model.Hash(sampleReq)
-	i18n.SetDefaultPreference("en-US")
-	digestEN := model.Hash(sampleReq)
-	if digestZH != digestEN {
-		t.Fatalf("RequestDigest changed across locales: %s vs %s", digestZH, digestEN)
+	data, err := os.ReadFile(filepath.Join(legacyHome, "config.json"))
+	if err != nil || bytes.Contains(data, []byte("projects")) || bytes.Contains(data, []byte("acceptance_delay_seconds")) || loaded.Name != "我的节点" {
+		t.Fatal("obsolete settings were retained or node name changed", err)
 	}
 }

@@ -27,7 +27,10 @@ func TestQueueRecoveryFrameFitsMaximumEscapedInput(t *testing.T) {
 	}
 	item.Text = strings.Repeat("\x00", wire.MaxInputBytes)
 	message := Message{Version: Version, Session: "session-123456789", Kind: ChatResult, ChatID: "request-123456789",
-		ChatReply: &ChatReply{Response: wire.Response{Queue: state, QueueItem: &item}}}
+		ChatReply: &ChatReply{SelectedNode: id, Response: wire.Response{Queue: state, QueueItem: &item}}}
+	for range 16 * wire.MaxImages {
+		message.ChatReply.ClearImageIDs = append(message.ChatReply.ClearImageIDs, id)
+	}
 	var frame bytes.Buffer
 	if err := Write(&frame, message, false); err != nil {
 		t.Fatal(err)
@@ -36,7 +39,8 @@ func TestQueueRecoveryFrameFitsMaximumEscapedInput(t *testing.T) {
 		t.Fatal("queue body recovery exceeded IPC budget")
 	}
 	decoded, err := Read(&frame, false)
-	if err != nil || decoded.ChatReply.Response.QueueItem.Text != item.Text {
+	if err != nil || decoded.ChatReply.SelectedNode != id || decoded.ChatReply.Response.QueueItem.Text != item.Text ||
+		len(decoded.ChatReply.ClearImageIDs) != len(message.ChatReply.ClearImageIDs) {
 		t.Fatalf("queue recovery failed: %v", err)
 	}
 }

@@ -75,7 +75,7 @@ $uiTests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File
 node --test $uiTests.FullName
 ```
 
-相关现有源码：[运行时契约](../../../../internal/executor/contract_test.go)、[任务可靠性](../../../../internal/tasks/reliability_test.go)、[应用生命周期](../../../../internal/app/lifecycle_test.go)、[宿主协议](../../../../internal/quickinput/hostipc/protocol_test.go)、[草稿恢复](../../../../internal/quickinput/host_session_test.go)、[真实 WebView2](../../../../internal/quickinput/surface_behavior_windows_test.go)、[UI 成本](../../../../internal/quickinput/surface_cost_windows_test.go)。
+相关现有源码：[运行时契约](../../../../internal/executor/contract_test.go)、[存储升级](../../../../internal/store/store_test.go)、[应用生命周期](../../../../internal/app/lifecycle_test.go)、[宿主协议](../../../../internal/quickinput/hostipc/protocol_test.go)、[草稿恢复](../../../../internal/quickinput/host_session_test.go)、[真实 WebView2](../../../../internal/quickinput/surface_behavior_windows_test.go)、[UI 成本](../../../../internal/quickinput/surface_cost_windows_test.go)。
 
 原生桌面回归使用已有命令，参数中的路径由验证者选择且必须为独立生成物目录：
 

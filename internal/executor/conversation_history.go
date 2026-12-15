@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -16,6 +17,7 @@ func enrichHistoryTools(page *conversation.Page, conversationID string, files *w
 	}
 	// Leave space for the enclosing conversation and automation response.
 	remaining := conversation.PageBytes - len(encoded) - 4096
+	var updates []historyToolUpdate
 	for i := range page.Messages {
 		message := &page.Messages[i]
 		for j := range message.Blocks {
@@ -27,47 +29,68 @@ func enrichHistoryTools(page *conversation.Page, conversationID string, files *w
 			if err != nil || op.Scope.Conversation != conversationID || op.Scope.Turn != message.Turn || op.Tool != block.Tool.Tool {
 				continue
 			}
-			projected := conversation.ProjectToolActivity(op)
-			activity := *block.Tool
-			// A failed native callback must not become successful just because its
-			// file operation finished before the callback itself failed.
-			if !(activity.State == "failed" && projected.State == "completed") {
-				activity.State = projected.State
-			}
-			activity.Sequence = projected.Sequence
-			if activity.Summary == "" && projected.Summary != "" {
-				activity.Summary = projected.Summary
-			}
-			activity.ApprovalMode = projected.ApprovalMode
-			activity.Detail = projected.Detail
-			activity.Approval = projected.Approval
-			activity.Progress = projected.Progress
-			before, _ := json.Marshal(block.Tool)
+			updates = append(updates, historyToolUpdate{block, conversation.ProjectToolActivity(op)})
+		}
+	}
+	enrichWithinBudget(updates, remaining)
+}
+
+type historyToolUpdate struct {
+	block     *conversation.Block
+	projected wire.ToolActivity
+}
+
+// Reserve the ordered state of every tool before spending space on optional
+// progress. Earlier, verbose tools must not crowd out later completions.
+func enrichWithinBudget(updates []historyToolUpdate, remaining int) {
+	if remaining < 0 {
+		return
+	}
+	for _, u := range updates {
+		core := *u.block.Tool
+		if !(core.State == "failed" && u.projected.State == "completed") {
+			core.State = u.projected.State
+		}
+		core.Sequence = u.projected.Sequence
+		before, _ := json.Marshal(u.block.Tool)
+		after, _ := json.Marshal(core)
+		if delta := len(after) - len(before); delta <= remaining {
+			u.block.Tool = &core
+			remaining -= delta
+		}
+	}
+	for _, u := range updates {
+		activity := *u.block.Tool
+		p := u.projected
+		if activity.Summary == "" {
+			activity.Summary = p.Summary
+		}
+		activity.ApprovalMode, activity.Detail = p.ApprovalMode, p.Detail
+		activity.Approval, activity.Progress = p.Approval, p.Progress
+		before, _ := json.Marshal(u.block.Tool)
+	optional:
+		for {
 			after, _ := json.Marshal(activity)
-			if len(after)-len(before) > remaining && activity.Approval != nil && activity.Approval.CommandPreview != "" {
-				activity.Approval.CommandPreview = ""
-				after, _ = json.Marshal(activity)
+			if delta := len(after) - len(before); delta <= remaining {
+				u.block.Tool = &activity
+				remaining -= delta
+				break
 			}
-			if len(after)-len(before) > remaining {
+			switch {
+			case activity.Approval != nil && activity.Approval.CommandPreview != "":
+				approval := *activity.Approval
+				approval.CommandPreview = ""
+				activity.Approval = &approval
+			case len(activity.Progress) > 0:
 				activity.Progress = nil
-				after, _ = json.Marshal(activity)
-			}
-			if len(after)-len(before) > remaining {
+			case activity.Approval != nil:
 				activity.Approval = nil
-				after, _ = json.Marshal(activity)
-			}
-			if len(after)-len(before) > remaining {
-				activity.ApprovalMode = ""
-				activity.Detail = ""
-				after, _ = json.Marshal(activity)
-			}
-			if len(after)-len(before) > remaining {
-				activity.Summary = block.Tool.Summary
-				after, _ = json.Marshal(activity)
-			}
-			if len(after)-len(before) <= remaining {
-				remaining -= len(after) - len(before)
-				block.Tool = &activity
+			case activity.ApprovalMode != "" || activity.Detail != "":
+				activity.ApprovalMode, activity.Detail = "", ""
+			case activity.Summary != u.block.Tool.Summary:
+				activity.Summary = u.block.Tool.Summary
+			default:
+				break optional
 			}
 		}
 	}

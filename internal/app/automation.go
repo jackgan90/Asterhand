@@ -69,7 +69,6 @@ func (a *App) registerAutomation(r *automation.Registry) {
 	a.registerAutomationConversations(r)
 	a.registerAutomationWorkspace(r)
 	a.registerAutomationSettings(r)
-	a.registerAutomationTasks(r)
 	a.registerAutomationNodes(r)
 	a.registerLiveEditors(r)
 	a.registerAutomationDiagnostics(r)
@@ -121,15 +120,15 @@ func (a *App) registerAutomationCore(r *automation.Registry) {
 				wb = a.Workers.Budgets()
 			}
 			limits := map[string]any{
-				"request_bytes":             automation.MaxRequest,
-				"response_bytes":            automation.MaxResponse,
-				"page":                      200,
-				"batch":                     32,
-				"wait_seconds":              30,
-				"waits_per_actor":           4,
-				"waits_per_node":            16,
-				"writes_per_actor":          4,
-				"writes_per_node":           16,
+				"request_bytes":                 automation.MaxRequest,
+				"response_bytes":                automation.MaxResponse,
+				"page":                          200,
+				"batch":                         32,
+				"wait_seconds":                  30,
+				"waits_per_actor":               4,
+				"waits_per_node":                16,
+				"writes_per_actor":              4,
+				"writes_per_node":               16,
 				"worker_wall_clock_seconds":     int(wb.WallClockTimeout / time.Second),
 				"worker_max_wall_clock_seconds": workers.MaxWallClockSeconds,
 				"worker_stall_seconds":          int(wb.StallTimeout / time.Second),
@@ -185,12 +184,24 @@ func authorizeReceipt(r *automation.Registry, p automation.Principal, rec operat
 	}
 	family := "node"
 	switch {
+	case rec.Name == "node_chat_send", rec.Name == "node_chat_stop", rec.Name == "node_chat_image_upload":
+		var ref nodeChatReceipt
+		_ = json.Unmarshal(rec.Result, &ref)
+		if rec.ConversationScope != "" {
+			if err := p.Require("conversations", rec.ConversationScope); err != nil {
+				return err
+			}
+			if ref.Conversation == "" {
+				ref.Conversation = rec.ConversationScope
+			}
+		}
+		if err := p.Require("conversations", ref.Conversation); err != nil {
+			return err
+		}
 	case strings.HasPrefix(rec.Name, "commands_"), strings.HasPrefix(rec.Name, "runs_"), strings.HasPrefix(rec.Name, "logs_"):
 		family = "commands"
 	case strings.HasPrefix(rec.Name, "conversations_"), strings.HasPrefix(rec.Name, "turns_"), strings.HasPrefix(rec.Name, "messages_"):
 		family = "conversations"
-	case strings.HasPrefix(rec.Name, "tasks_"):
-		family = "projects"
 	case strings.HasPrefix(rec.Name, "workspace_"):
 		family = "workspaces"
 	case strings.HasPrefix(rec.Name, "workers_"):

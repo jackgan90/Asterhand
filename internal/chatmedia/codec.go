@@ -27,12 +27,12 @@ func invalid() error          { return wire.FailKey("invalid_image", "err.chatim
 func limit() error            { return wire.FailKey("image_too_large", "err.chatimage.limit") }
 func validSize(w, h int) bool { return w > 0 && h > 0 && w <= 8192 && h <= 8192 && w*h <= MaxPixels }
 
-func decode(data []byte, name string) (image.Image, string, error) {
+func (job *decodeJob) decode(data []byte, name string) (image.Image, string, error) {
 	if len(data) > MaxBytes {
 		return nil, "", limit()
 	}
 	if bytes.HasPrefix(data, []byte("DDS ")) || isFloatFormat(data) {
-		src, kind, err := rawTexture(data, wire.ImageTransfer{})
+		src, kind, err := job.rawTexture(data, wire.ImageTransfer{})
 		if err != nil {
 			return nil, "", err
 		}

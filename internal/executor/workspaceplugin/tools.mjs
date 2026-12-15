@@ -6,6 +6,7 @@ import {createWebTools} from './web.mjs';
 import {createMediaTools} from './media.mjs';
 import {normalizeReadFileArgs} from './files.mjs';
 import {toolDisplaySpecs} from './tool-display.mjs';
+import {agentForRole} from './role.mjs';
 
 const readCodingToolConfig = Object.freeze({
   tools: {fs: {workspaceOnly: false}, deny: ['exec', 'process']},
@@ -147,7 +148,7 @@ function createMemoryTools(api, memory, coordinator) {
       prepareArguments: normalizeMemorySearchArgs,
       execute: (toolCallId, params, signal) =>
         coordinator.runTool('memory_search', toolCallId, params, signal, async ctx => {
-          const {manager} = await getActiveMemorySearchManager({cfg: api.config, agentId: 'main', purpose: 'default'});
+          const {manager} = await getActiveMemorySearchManager({cfg: api.config, agentId: agentForRole(), purpose: 'default'});
           if (!manager?.sync || !manager?.search) throw new Error('Native memory index is unavailable');
           const results = await memory.withCall({id: ctx.id, tracker: ctx.tracker, signal: ctx.signal}, async () => {
             await manager.sync({reason: 'memory_search', force: true});

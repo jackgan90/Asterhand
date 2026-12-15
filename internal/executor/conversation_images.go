@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/chatmedia"
@@ -82,10 +81,15 @@ func (r *ConversationRuntime) ReadImage(ctx context.Context, b conversation.Bind
 	if err != nil {
 		return nil, err
 	}
-	return p.readImage(ctx, b.Key, match[1])
+	return p.readImage(ctx, b, match[1])
 }
-func (p *chatProcess) readImage(ctx context.Context, key, artifact string) ([]byte, error) {
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/chat/media/outgoing/%s/%s/full", p.mediaPort, url.QueryEscape("agent:main:asterhand:"+strings.ToLower(key)), artifact)
+
+func (p *chatProcess) readImage(ctx context.Context, b conversation.Binding, artifact string) ([]byte, error) {
+	session, err := openClawMediaSession(b.Role, b.Key)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/chat/media/outgoing/%s/%s/full", p.mediaPort, url.QueryEscape(session), artifact)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

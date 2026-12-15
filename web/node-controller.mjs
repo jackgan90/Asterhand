@@ -1,93 +1,118 @@
 import {localizeMessage, t} from "./i18n.mjs";
-import {$, node, dialog} from "./ui.mjs";
-import {submissionState, modelTaskStatus} from "./view-model.mjs";
+import {nodePairing} from "./node-pairing.mjs";
+import {$, node} from "./ui.mjs";
 
 export function displayNodeName(info, fallback = "") {
   if (info?.name_default) return t("common.default_node_name");
   return fallback || info?.name || "";
 }
 
-function displayProjectName(project) {
-  if (project?.id === "workspace" && !project.name_custom) {
-    return t("common.default_workspace_name");
-  }
-  return project?.name || "";
+function permission(peer) {
+  if (!peer.allow_chat) return "none";
+  return peer.allow_execute ? "execute" : "chat";
 }
 
-export function nodeController({api, post, session, guarded, notice, actions, listen, isSubmitting}) {
-  let info, peers = [], explicitTarget = false, refreshGeneration = 0;
-  let taskTarget = '', taskTargetVersion = 0;
+function remotePermission(peer) {
+  const remote = peer.info;
+  if (peer.local || typeof remote?.allow_chat !== "boolean" || typeof remote.allow_execute !== "boolean") return "";
+  const access = t(!remote.allow_chat ? "web.device.remote_blocked" :
+    remote.allow_execute ? "web.device.remote_execute" : "web.device.remote_chat");
+  return peer.online ? access : t("web.device.remote_cached", {access});
+}
+
+export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged}) {
+  let info, peers = [], selected = "", afterPair = "", refreshGeneration = 0;
+  let switching = false, saving = false, lastList;
+  const pairing = nodePairing({
+    post, session, listen, notice,
+    networkInfo:() => info,
+    enable:() => switchNetwork(true),
+    paired:result => {
+      afterPair = result.endpoint;
+      void guarded(() => refreshPeers());
+    },
+  });
+
+  function paintList(devices) {
+    const items = devices.map(p => ({
+      id:p.id, name:p.name, endpoint:p.endpoint, online:p.online, local:p.local,
+      status:t(p.online ? "web.node.online" : "web.node.offline"),
+      tag:p.local ? t("web.node.local_tag") : "",
+    }));
+    const key = JSON.stringify([items, selected]);
+    if (lastList === key) return;
+    lastList = key;
+    const root = $("#nodes");
+    const focusID = document.activeElement?.dataset?.nodeId;
+    root.replaceChildren();
+    for (const p of items) {
+      const card = node("button", null, "node");
+      card.type = "button";
+      card.dataset.nodeId = p.id;
+      card.title = p.name + " · " + p.status + (p.endpoint ? " · " + p.endpoint : "");
+      card.setAttribute("aria-pressed", String(p.id === selected));
+      const dot = node("span", null, p.online ? "dot" : "dot off");
+      dot.setAttribute("aria-label", p.status);
+      card.append(dot, node("span", p.name, "node-name"));
+      if (p.local) card.append(node("span", p.tag, "node-tag"));
+      card.addEventListener("click", () => {
+        selected = p.id;
+        afterPair = "";
+        paint();
+      });
+      root.append(card);
+      if (focusID === p.id) card.focus();
+    }
+  }
 
   function paint() {
     if (!info) return;
-    const warning = localizeMessage(info.network_warning_key, null, info.network_warning || "");
-    $("#node-warning").textContent = warning;
-    $("#node-warning").hidden = !warning;
-    const root = $("#nodes");
-    root.replaceChildren();
-    const all = [
-      { id: info.node_id, name: displayNodeName(info, info.name), online: true, info, local: true },
-      ...peers.filter((p) => !p.revoked).map((p) => ({
-        ...p,
-        name: displayNodeName(p.info, p.name),
-      })),
+    const devices = [
+      {id:info.node_id, name:displayNodeName(info), endpoint:info.endpoint, online:true, local:true, info},
+      ...peers.filter(p => !p.revoked).map(p => ({...p, name:displayNodeName(p.info, p.name)})),
     ];
-    for (const p of all) {
-      const card = node("div", null, "node"),
-        name = node("strong"),
-        online = p.online ? t("web.node.online") : t("web.node.offline"),
-        dot = node("span", null, `dot${p.online ? "" : " off"}`);
-      dot.title = online;
-      dot.setAttribute("aria-label", online);
-      name.append(dot, node("span", p.name, "node-name"));
-      if (p.local) name.append(node("span", t("web.node.local_tag"), "node-tag"));
-      card.append(name);
-      // Healthy devices need no text; only offline or unready states explain themselves.
-      const lines = [];
-      if (!p.online) lines.push(online);
-      if (p.info) {
-        const status = modelTaskStatus(p.info);
-        if (!status.available) {
-          lines.push(`${p.online ? "" : t("web.node.last_state_prefix")}${status.detail}`);
-          if (p.info.capabilities?.chat?.available) lines.push(t("web.node.chat_available"));
-        }
-      }
-      for (const line of lines) card.append(node("small", line));
-      const peerError = localizeMessage(p.error_key, p.error_args, p.error || "");
-      if (peerError) card.append(node("small", peerError, "error-text"));
-      if (!p.local) {
-        const menu = node("details", null, "node-menu"), toggle = node("summary");
-        toggle.setAttribute("aria-label", t("web.node.more"));
-        toggle.title = t("web.node.more");
-        const revoke = node("button", t("web.node.revoke"), "quiet");
-        revoke.type = "button";
-        revoke.addEventListener("click", () => {
-          menu.open = false;
-          if (actions.confirm(t("web.node.revoke_confirm", {name: p.name})))
-            guarded(async () => {
-              const scope = session();
-              await api("/api/peers", {
-                method: "DELETE",
-                body: JSON.stringify({ id: p.id }),
-              });
-              if (scope?.active) await refreshPeers();
-            });
-        });
-        menu.append(toggle, revoke);
-        card.append(menu);
-      }
-      root.append(card);
+    const choice = devices.find(p => p.id === selected) || devices[0];
+    selected = choice.id;
+    paintList(devices);
+    const panel = $("#node-warning");
+    const warning = info.development && info.peer_listen_state === "listening" ? "" :
+      localizeMessage(info.network_warning_key, null, info.network_warning || "");
+    panel.textContent = warning || localizeMessage(choice.error_key, choice.error_args, choice.error || "");
+    panel.hidden = !panel.textContent;
+
+    $("#node-title").textContent = choice.name;
+    $("#node-kind").textContent = t(choice.local ? "web.node.local_tag" : "web.device.paired");
+    const chat = choice.info?.capabilities?.chat;
+    const detail = chat?.available === false ? localizeMessage(chat.message_key, chat.message_args, chat.detail || "") : "";
+    $("#node-summary").textContent = [t(choice.online ? "web.node.online" : "web.node.offline"),
+      choice.endpoint, choice.online ? detail : ""].filter(Boolean).join(" · ");
+    $("#pair-open").disabled = switching;
+    $('[data-tab-target="hotkey"]').hidden = Boolean(info.development);
+    $("#local-network").hidden = !choice.local;
+    $("#peer-permissions").hidden = Boolean(choice.local);
+    const remote = $("#peer-remote-access");
+    remote.textContent = remotePermission(choice);
+    remote.hidden = !remote.textContent;
+    if (choice.local) {
+      const toggle = $("#network-switch");
+      toggle.hidden = Boolean(info.development);
+      toggle.disabled = switching;
+      toggle.checked = ["listening", "degraded"].includes(info.peer_listen_state);
+      $("#network-status").textContent = t(info.development ? "web.device.dev" :
+        toggle.checked ? "web.device.enabled" : "web.device.disabled");
+      $("#node-chat-hint").textContent = t(info.development ? "web.device.dev_chat" : "web.device.open_chat");
+    } else {
+      $("#peer-permission-hint").textContent = t("web.device.permission_hint", {name:choice.name});
+      const shown = saving && saving.id === choice.id ? saving : choice;
+      $("#peer-access").value = permission(shown);
+      $("#peer-access").disabled = Boolean(saving);
+      const execution = permission(shown) === "execute";
+      $("#peer-approval-row").hidden = !execution;
+      $("#peer-approval-hint").textContent = t("web.device.approve_hint", {name:choice.name});
+      $("#peer-approve").checked = execution && Boolean(shown.allow_approve);
+      $("#peer-approve").disabled = !execution || Boolean(saving);
+      $("#peer-revoke").disabled = Boolean(saving);
     }
-    const select = $("#target"),
-      previous = select.value;
-    select.replaceChildren();
-    for (const p of all) {
-      const option = node("option", `${p.name}${p.local ? t("web.node.local_suffix") : ""}`);
-      option.value = p.id;
-      select.append(option);
-    }
-    if (all.some((p) => p.id === previous)) select.value = previous;
-    updateProject();
   }
 
   async function refreshPeers({waitPeers = true} = {}) {
@@ -95,91 +120,97 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const nextInfo = await api("/api/info");
     if (!scope?.active || generation !== refreshGeneration) return;
     info = nextInfo;
+    infoChanged?.();
     paint();
-    const peerTask = api("/api/peers").then(nextPeers => {
+    const read = api("/api/peers").then(nextPeers => {
       if (!scope?.active || generation !== refreshGeneration) return;
       peers = nextPeers;
+      if (afterPair) {
+        selected = peers.find(p => !p.revoked && p.endpoint === afterPair)?.id || selected;
+        afterPair = "";
+      }
       paint();
     });
-    if (waitPeers) {
-      await peerTask;
-    } else {
-      void peerTask.catch(() => {});
-    }
+    if (waitPeers) await read;
+    else void read.catch(() => {});
   }
-  function updateProject() {
-    if (!info) return;
-    const id = $("#target").value;
-    const selected =
-      id === info.node_id ? info : peers.find((p) => p.id === id)?.info;
-    const select = $("#project"),
-      previous = select.value;
-    select.replaceChildren();
-    for (const p of selected?.projects || []) {
-      const option = node("option", displayProjectName(p));
-      option.value = p.id;
-      select.append(option);
-    }
-    if ([...select.options].some((o) => o.value === previous))
-      select.value = previous;
-    const target = JSON.stringify([id, select.value]);
-    if (target !== taskTarget) {
-      taskTarget = target;
-      taskTargetVersion++;
-    }
-    const project = selected?.projects?.find((p) => p.id === select.value);
-    $("#target-hint").textContent = project
-      ? t("web.node.save_to_root", {root: project.root})
-      : t("web.node.no_workspace_or_offline");
-    if (id !== info.node_id && project && !peers.find((p) => p.id === id)?.online)
-      $("#target-hint").textContent += t("web.node.offline_queued_hint");
-    updateSubmission();
-  }
-  function updateSubmission() {
-    if (!info) return;
-    const id = $("#target").value;
-    const selected = id === info.node_id ? info : peers.find((p) => p.id === id)?.info;
-    const project = selected?.projects?.find((p) => p.id === $("#project").value);
-    const state = submissionState(info, selected, project, $("#goal").value, isSubmitting());
-    $("#submit-task").disabled = state.disabled;
-    $("#submit-task").setAttribute("aria-busy", String(state.busy));
-    $("#submit-task").textContent = state.busy ? t("web.composer.submitting") : t("web.composer.submit");
-    $("#submit-status").textContent = state.reason;
-  }
-  listen($("#goal"), "input", updateSubmission);
-  listen($("#target"), "change", () => {
-    explicitTarget = true;
-    updateProject();
-  });
-  listen($("#project"), "change", updateProject);
 
-  listen($("#pair-open"), "click", () => dialog("#pair"));
-  listen($("#make-invite"), "click", () => guarded(async () => {
-    const scope = session(), result = await post("/api/invite");
-    if (scope?.active) $("#invite").value = result.code;
-  }));
-  listen($("#copy-invite"), "click", () => guarded(async () => {
+  async function switchNetwork(enabled) {
     const scope = session();
-    await actions.copy($("#invite").value);
-    if (scope?.active) notice(t("web.node.invite_copied"));
-  }));
-  listen($("#pair-form"), "submit", event => {
-    event.preventDefault();
-    guarded(async () => {
-      const scope = session();
-      await post("/api/pair", {code:new FormData(event.target).get("code")});
-      if (!scope?.active) return;
-      event.target.reset(); $("#pair").close();
-      notice(t("web.node.pair_success"));
-      await refreshPeers();
-    });
-  });
+    if (!scope?.active || switching || info?.development) return;
+    switching = true;
+    paint();
+    try {
+      const result = await post("/api/network/switch", {enabled});
+      if (!scope.active) return;
+      refreshGeneration++;
+      info = result;
+      infoChanged?.();
+      void guarded(() => refreshPeers());
+    } finally {
+      if (scope.active) {
+        switching = false;
+        paint();
+      }
+    }
+  }
+
+  async function updatePeer(access, approval) {
+    const scope = session(), peer = peers.find(p => p.id === selected && !p.revoked);
+    if (!peer || saving || !scope?.active) return;
+    const name = displayNodeName(peer.info, peer.name);
+    const revoke = access === "revoke";
+    const approvalOnly = approval !== undefined;
+    const same = access === permission(peer);
+    if ((approvalOnly ? !same || access !== "execute" || approval === Boolean(peer.allow_approve) : same) ||
+        (revoke && !actions.confirm(t("web.node.revoke_confirm", {name}))) ||
+        (!same && access === "execute" && !actions.confirm(t("web.device.confirm_tools", {name})))) {
+      paint();
+      return;
+    }
+    const target = {id:peer.id, revision:peer.revision};
+    // Keep showing the proposed settings while the write is pending. A
+    // refresh or a switch to another device must not move its controls.
+    saving = revoke ? peer : {...target, allow_chat:access !== "none", allow_execute:access === "execute",
+      allow_approve:access === "execute" && (approval ?? true)};
+    paint();
+    try {
+      if (revoke) await api("/api/peers", {method:"DELETE", body:JSON.stringify(target)});
+      else {
+        const updated = await post("/api/peers", saving);
+        if (!scope.active) return;
+        peers = peers.map(p => p.id === peer.id && p.revision === peer.revision ?
+          {...p, revision:updated.revision, allow_chat:updated.allow_chat, allow_execute:updated.allow_execute,
+            allow_approve:updated.allow_approve} : p);
+      }
+      if (!scope.active) return;
+      refreshGeneration++;
+      if (revoke) peers = peers.filter(p => p.id !== peer.id);
+      else notice(t("web.settings.saved_mark"));
+    } catch (error) {
+      if (scope.active) void guarded(() => refreshPeers());
+      throw error;
+    } finally {
+      if (scope.active) {
+        saving = false;
+        paint();
+      }
+    }
+  }
+
+  listen($("#network-switch"), "change", () => guarded(() => switchNetwork($("#network-switch").checked)));
+  listen($("#peer-access"), "change", () => guarded(() => updatePeer($("#peer-access").value)));
+  listen($("#peer-approve"), "change", () => guarded(() => updatePeer("execute", $("#peer-approve").checked)));
+  listen($("#peer-revoke"), "click", () => guarded(() => updatePeer("revoke")));
   return {
     refresh:refreshPeers,
-    relocalize:paint,
-    updateSubmission,
+    relocalize:() => { paint(); pairing.relocalize(); },
     selection:() => ({info, peers}),
-    taskTargetVersion:() => taskTargetVersion,
-    content:() => ({project_id:$("#project").value, goal:$("#goal").value.trim(), target:$("#target").value, target_explicit:explicitTarget}),
+    resume:pairing.resume,
+    stop() {
+      refreshGeneration++;
+      switching = saving = false;
+      pairing.stop();
+    },
   };
 }

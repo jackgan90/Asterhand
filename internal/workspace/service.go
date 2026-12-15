@@ -34,6 +34,7 @@ type call struct {
 }
 
 type Service struct {
+	turnPolicy                          func(string, string) (bool, bool)
 	platformBridge                      PlatformBridge
 	platformClosed                      bool
 	platformShutdown                    bool
@@ -131,6 +132,16 @@ func Open(root, journal, id string) (*Service, error) {
 		if err != nil || json.Unmarshal(data, &op) != nil || !validID(op.ID) {
 			return nil, fail("journal_corrupt")
 		}
+		// Retired task receipts must not turn into unresolved workspace writes.
+		if op.Tool == "node_task_submit" || op.Tool == "node_task_status" {
+			if entry.Name() != op.ID+".json" || !entry.Type().IsRegular() {
+				return nil, fail("journal_corrupt")
+			}
+			if err := os.Remove(full); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		readOnly := isRestartSafeReadTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
 		if op.State == "started" || op.State == "unknown" && readOnly {
 			op.State = "unknown"
@@ -215,8 +226,8 @@ func (s *Service) Status() Status {
 			if capabilities.Workers {
 				caps = append(caps, "platform.workers")
 			}
-			if capabilities.Tasks {
-				caps = append(caps, "platform.tasks")
+			if capabilities.Nodes {
+				caps = append(caps, "platform.nodes")
 			}
 		}
 		limits["pdf_bytes"] = MaxPDFBytes

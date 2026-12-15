@@ -85,6 +85,8 @@ type nativeSurface struct {
 	previous                      uintptr
 	height                        int
 	layoutID                      string
+	inputExpanded                 bool
+	pendingReveal                 *inputReveal
 	placements                    map[string]windowPlacement
 	placing                       bool
 	contentVisible                bool

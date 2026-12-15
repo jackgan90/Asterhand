@@ -247,7 +247,7 @@ func assertNativeChatConfiguration(t *testing.T, manager *config.Manager, runtim
 	}
 	status := ConfiguredCapabilities(manager, manager.Get())
 	descriptor, err := runtime.Describe()
-	if err != nil || !descriptor.CanSend || !status.Chat.Available || status.ModelTasks.Code != TaskToolsMissing {
+	if err != nil || !descriptor.CanSend || !status.Chat.Available || status.Probe.Code != ProbeToolsMissing {
 		t.Fatal("locked runtime failed local configuration check", status, err)
 	}
 	if manager.Get().ModelVerified {

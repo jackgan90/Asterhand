@@ -72,6 +72,10 @@ func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, m
 		if item.Aborted {
 			continue
 		}
+		if err := s.permitBridge(bridgeRequest{Action: "begin", Tool: item.Tool, Path: item.Path, Targets: item.Targets}); err != nil {
+			itemFailures[item.ID] = Code(err)
+			continue
+		}
 		if item.Fingerprint == "" || item.NewBytes < 0 || item.NewBytes > MaxBatchBytes || len(item.Targets) > MaxTargets {
 			itemFailures[item.ID] = "batch_limit"
 			continue

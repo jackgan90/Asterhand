@@ -31,10 +31,6 @@ func (a *App) prepareEditorCommit(identity operations.Identity, s liveSnapshot) 
 		}
 	case "chat":
 		domain = "conversations_send"
-	case "task_answer":
-		domain = "tasks_answer"
-	case "task_goal":
-		domain = "tasks_submit"
 	}
 	stamp, _, _ := strings.Cut(identity.ID, "_")
 	ref := editorCommitRef{Draft: s.ID, Revision: s.Revision, Domain: domain, ID: stamp + "_" + identity.NativeID()}
@@ -53,18 +49,6 @@ func (a *App) reconcileEditorCommit(receipt operations.Receipt) (operations.Rece
 	}
 	state := "saved"
 	switch ref.Domain {
-	case "tasks_submit":
-		job, err := a.Store.RequestJob(receipt.Node, ref.ID)
-		if errors.Is(err, store.ErrNotFound) {
-			return receipt, nil
-		}
-		if err != nil {
-			return receipt, err
-		}
-		if job.ID == "" {
-			return receipt, nil
-		}
-		state = "accepted"
 	case "conversations_send":
 		_, turn, err := a.Chat.OperationStatus(ref.ID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -87,7 +71,7 @@ func (a *App) reconcileEditorCommit(receipt operations.Receipt) (operations.Rece
 		default:
 			return receipt, nil
 		}
-	case "settings_patch", "commands_create", "commands_patch", "tasks_answer":
+	case "settings_patch", "commands_create", "commands_patch":
 		inner, err := a.Store.Lookup("human:web", receipt.Node, ref.ID)
 		if errors.Is(err, operations.ErrMissing) {
 			return receipt, nil
@@ -101,9 +85,6 @@ func (a *App) reconcileEditorCommit(receipt operations.Receipt) (operations.Rece
 		if inner.State == "rejected" {
 			receipt.State, receipt.Code, receipt.Accepted = "rejected", inner.Code, false
 			return a.finishEditorReceipt(receipt)
-		}
-		if ref.Domain == "tasks_answer" {
-			state = "accepted"
 		}
 	default:
 		return receipt, nil

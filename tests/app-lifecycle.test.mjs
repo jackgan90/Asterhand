@@ -9,7 +9,7 @@ test("restart leaves exactly one stream and timer; stopped stream callbacks are 
   let reads = 0, workerReads = 0;
   const life = appLifecycle({clock, client:{stream:() => {
     const source = new EventTarget(); source.close = () => source.closed = true; streams.push(source); return source;
-  }}, initialize:async () => {}, refreshPeers:async () => reads++, refreshTasks:async () => reads++, refreshWorkers:async () => workerReads++, connection:v => updates.push(v), stopped:() => {}, failed:assert.fail});
+  }}, initialize:async () => {}, refreshPeers:async () => reads++, refreshDesktop:async () => reads++, refreshWorkers:async () => workerReads++, connection:v => updates.push(v), stopped:() => {}, failed:assert.fail});
   await life.start();
   const first = streams[0];
   await life.start();
@@ -18,7 +18,7 @@ test("restart leaves exactly one stream and timer; stopped stream callbacks are 
   first.dispatchEvent(new Event("refresh")); first.dispatchEvent(new Event("workers")); first.onopen(); first.onerror();
   await tick(); assert.equal(reads,0); assert.equal(workerReads,0); assert.deepEqual(updates,[]);
   streams[1].dispatchEvent(new Event("refresh")); streams[1].dispatchEvent(new Event("workers")); await clock.fire(20000);
-  assert.equal(reads,2); assert.equal(workerReads,1);
+  assert.equal(reads,3); assert.equal(workerReads,1);
   life.stop(); assert.equal(streams[1].closed,true); assert.equal(clock.timers.size,0);
 });
 
@@ -26,7 +26,7 @@ test("a late initialization cannot attach resources or report a stale error", as
   const pending = deferred(), clock = clockFixture();
   let sources = 0, count = 0;
   const life = appLifecycle({clock, client:{stream:() => { sources++; return {addEventListener() {},close() {}}; }},
-    initialize:async () => { if (++count === 1) await pending.promise; }, refreshPeers:() => {}, refreshTasks:() => {}, connection:() => {}, stopped:() => {}, failed:assert.fail});
+    initialize:async () => { if (++count === 1) await pending.promise; }, refreshPeers:() => {}, refreshDesktop:() => {}, connection:() => {}, stopped:() => {}, failed:assert.fail});
   const first = life.start(); await life.start(); pending.reject(Error("old failure")); await first;
   assert.equal(sources,1); assert.equal(clock.timers.size,1); life.stop();
 });

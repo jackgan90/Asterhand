@@ -5,7 +5,7 @@ export async function page(t, handler = () => undefined, setup = () => {}) {
   let app;
   const dom = domFixture(), clock = clockFixture(), requests = [], streams = [];
   setup(dom);
-  const info = {node_id:"local", name:"Test node", ready:true, version:"test", projects:[{id:"project",name:"Workspace",root:"test-workspace"}]};
+  const info = {node_id:"local", name:"Test node", ready:true, version:"test"};
   const storage = new Map();
   const restore = [];
   const globals = {
@@ -20,7 +20,7 @@ export async function page(t, handler = () => undefined, setup = () => {}) {
       const body = options.body && JSON.parse(options.body);
       requests.push({path, options, body});
       const result = await handler(path, body, options);
-      const data = result ?? ({"/api/session":{csrf:"test-csrf"}, "/api/info":info, "/api/peers":[], "/api/jobs":[], "/api/outbox":[]}[path] || {});
+      const data = result ?? ({"/api/session":{csrf:"test-csrf"}, "/api/info":info, "/api/peers":[]}[path] || {});
       return {ok:true, json:async () => data};
     },
   };

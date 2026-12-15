@@ -12,7 +12,7 @@ func pathsTouchHardRedline(paths []string, workspaceRoot, nodeHome string) bool 
 
 func pathsTouchHardRedlineInDir(paths []string, workspaceRoot, workdir, nodeHome string) bool {
 	canonWS, _ := harnesses.CanonicalPath(workspaceRoot)
-	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir)
+	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir, nodeHome)
 	if wdErrPath != "" {
 		resolved, rawAbs := expandCandidatePathWithRaw(wdErrPath, canonWS)
 		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
@@ -47,7 +47,7 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 	if hasSensitiveCredentialRef(cmd, canonWS) {
 		return true
 	}
-	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir)
+	relBase, wdErrPath := resolveCommandBaseDir(canonWS, workdir, nodeHome)
 	if wdErrPath != "" {
 		resolved, rawAbs := expandCandidatePathWithRaw(wdErrPath, canonWS)
 		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
@@ -64,7 +64,7 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 			return true
 		}
 	}
-	for _, item := range extractTrackedCommandPaths(cmd, relBase, canonWS, true) {
+	for _, item := range extractTrackedCommandPaths(cmd, relBase, canonWS) {
 		resolved, rawAbs := expandCandidatePathWithRaw(item.raw, item.base)
 		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
 			return true

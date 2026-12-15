@@ -156,7 +156,10 @@
     "args": {
       "worker_id": "worker",
       "prompt": "read artifacts",
-      "artifact_paths": ["local.txt", "\\\\server\\share\\file.txt"]
+      "artifact_paths": [
+        "local.txt",
+        "\\\\server\\share\\file.txt"
+      ]
     },
     "error": "invalid_request"
   },
@@ -165,7 +168,9 @@
     "args": {
       "worker_id": "worker",
       "prompt": "read artifacts",
-      "artifact_paths": ["//server/share/file.txt"]
+      "artifact_paths": [
+        "//server/share/file.txt"
+      ]
     },
     "error": "invalid_request"
   },
@@ -174,7 +179,9 @@
     "args": {
       "worker_id": "worker",
       "prompt": "read artifacts",
-      "artifact_paths": ["  \u0085/\\server/share/file.txt"]
+      "artifact_paths": [
+        "  /\\server/share/file.txt"
+      ]
     },
     "error": "invalid_request"
   },
@@ -183,7 +190,9 @@
     "args": {
       "worker_id": "worker",
       "prompt": "read artifacts",
-      "artifact_paths": ["\\\\?\\C:\\workspace\\file.txt"]
+      "artifact_paths": [
+        "\\\\?\\C:\\workspace\\file.txt"
+      ]
     },
     "error": "invalid_request"
   },
@@ -192,7 +201,9 @@
     "args": {
       "worker_id": "worker",
       "prompt": "read artifacts",
-      "artifact_paths": ["\\\\.\\pipe\\worker"]
+      "artifact_paths": [
+        "\\\\.\\pipe\\worker"
+      ]
     },
     "error": "invalid_request"
   },
@@ -225,40 +236,6 @@
     },
     "action": "",
     "digest": "59dbd0afb5b2d29019f568867e81f89796ed1f0f6ca38dbbf5418c520f8ed721",
-    "longTimeout": false
-  },
-  {
-    "tool": "node_task_submit",
-    "args": {
-      "target_node_id": "peer",
-      "project_id": "p",
-      "goal": "你好",
-      "start_before": "2031-01-02T03:04:05.123456789+08:00"
-    },
-    "action": "",
-    "digest": "729250fb7ceb20133e0eac24725c5fc5f16dd35357b35090bc18c56035e4a91f",
-    "longTimeout": false
-  },
-  {
-    "tool": "node_task_status",
-    "args": {
-      "task_id": "job",
-      "action": "answer",
-      "attempt": "attempt-id",
-      "interaction_id": "q",
-      "answer": "这是答案"
-    },
-    "action": "answer",
-    "digest": "a39f3fe5cd863f123e1bf426015ccb80bf3f1fcd7ab31b740dede32ba0d5d524",
-    "longTimeout": false
-  },
-  {
-    "tool": "node_task_status",
-    "args": {
-      "task_id": "job"
-    },
-    "action": "get",
-    "digest": "77cfb379146029cf4c2208740981c2124b15f29fa6c98b3393a1eae38acb9fac",
     "longTimeout": false
   },
   {
@@ -412,25 +389,6 @@
     "error": "invalid_request"
   },
   {
-    "tool": "node_task_status",
-    "args": {
-      "task_id": "job",
-      "cursor": "secret"
-    },
-    "error": "invalid_request"
-  },
-  {
-    "tool": "node_task_status",
-    "args": {
-      "task_id": "job",
-      "action": "answer",
-      "attempt": 0,
-      "interaction_id": "q",
-      "answer": "abc"
-    },
-    "error": "invalid_request"
-  },
-  {
     "tool": "coding_harnesses_list",
     "args": {
       "include_models": true
@@ -456,16 +414,6 @@
     "tool": "local_commands_list",
     "args": {
       "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    },
-    "error": "invalid_request"
-  },
-  {
-    "tool": "node_task_submit",
-    "args": {
-      "target_node_id": "peer",
-      "project_id": "p",
-      "goal": "你好",
-      "start_before": "2031-02-29T03:04:05Z"
     },
     "error": "invalid_request"
   }

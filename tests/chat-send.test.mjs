@@ -82,6 +82,7 @@ test('cold connection and new conversation never flash internal stages after sen
   const h = harness();
   try {
     h.setRunning(false); h.setDraft('first send');
+    h.restore('');
     h.override('list', () => ({conversations: []}));
     h.hold('hello'); h.hold('create'); h.hold('submit');
     h.bridge.emit({kind: 'focus'}); await flush();
@@ -90,8 +91,12 @@ test('cold connection and new conversation never flash internal stages after sen
       get() { return this._text; },
       set(value) { this._text = String(value); this.children = []; changes.push(this._text); },
     });
-    const submitted = h.editor.submit(); await flush();
+    await h.editor.submit();
     h.reply('hello'); await flush();
+    assert.equal(h.editor.snapshot().text, 'first send');
+    assert.equal(h.requests.some(request => request.action === 'create'), false);
+    changes.length = 0;
+    const submitted = h.editor.submit(); await flush();
     assert.equal(status.textContent, '正在回复...');
     h.reply('create'); await flush();
     assert.equal(status.textContent, '正在回复...');
@@ -116,17 +121,20 @@ test('rejected sends attach an error to the local bubble and keep the draft',asy
   } finally {h.close();}
 });
 
-test('cold connection shows a preview before hello and waits for the existing connection',async()=>{
+test('Enter and Send preserve a cold draft until the target has been restored',async()=>{
   const h=harness();
   try {
     h.setRunning(false);h.hold('hello');h.hold('submit');h.setDraft('cold startup');
     h.bridge.emit({kind:'focus'});
-    const submitted=h.editor.submit();await flush();
-    assert.match(h.elements.get('chat-messages').textContent,/cold startup/);
-    assert.equal(h.editor.snapshot().text,'','cold startup left the message in both places');
+    await h.editor.submit();await flush();
+    assert.equal(h.elements.get('chat-send').disabled,true);
+    assert.doesNotMatch(h.elements.get('chat-messages').textContent,/cold startup/);
+    assert.equal(h.editor.snapshot().text,'cold startup');
     assert.equal(h.requests.filter(r=>r.action==='hello').length,1);
     assert.equal(h.requests.filter(r=>r.action==='submit').length,0);
     h.reply('hello');await flush();
+    assert.equal(h.requests.filter(r=>r.action==='submit').length,0);
+    const submitted=h.editor.submit();await flush();
     assert.equal(h.requests.filter(r=>r.action==='submit').length,1);
     h.reply('submit');await submitted;
   } finally {h.close();}

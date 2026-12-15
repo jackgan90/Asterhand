@@ -1,5 +1,65 @@
 # CLI 与 MCP 使用
 
+## 和另一节点的助手聊天
+
+`nodes_list`、`nodes_get` 和 `nodes_capabilities` 返回 `roles`。向 `node_chat_read`、`node_chat_send`、`node_chat_image_upload`、`node_chat_stop` 传入 `role_id` 选择目标角色，当前可省略或填 `default`。继续对话要使用原目标和会话 ID，未知角色不会回退。
+
+例如在 B 查找与 A 有关的会话，用 `conversations_list` 传 `relation_node_id` 为 A 的节点 ID，再从 `node_chat_read` 对 A 读取 `list`。前一组由 B 的助手回复，后一组由 A 的助手回复。两边各自翻页。限定仅本机记录时，前一个调用传 B 的节点 ID。会话的 `shared` 和 `source_node_id` 描述记录归属，消息的 `author_kind` 和 `author_node_id` 标识实际发言者。
+
+在 B 调用 `conversations_send` 向 A 发起的共享会话发言时，每次都要显式传 `join_shared=true`。A 将能读到该消息与助手回复。仅本机会话和 `node_chat_send` 不传此参数。审批决定保留在 B 的人工界面。
+
+先从 `nodes_list` 选择已配对的其他节点。将其 ID 作为下表各操作的 `target_node_id`，保持 CLI 连接的本机节点不变。两端需要开启设备协作，接收方向发送方开放聊天。
+
+`nodes_list`、`nodes_get` 和 `nodes_capabilities` 只读取本机保存的设备信息。列表从 `items` 读取，非空 `next` 作为下一次的 `cursor`。远端 `online` 为 `unknown`，`cached` 表示是否有本次配对后的有效观察。`allow_chat` 和 `allow_execute` 表示对方上次允许本机使用的聊天与工具范围，`protocol` 是节点协议版本。缺少观察时省略这些字段，不代表实际授权。设备名称、权限和在线状态以目标节点的当前响应为准。
+
+| 目的 | 公共操作和参数 |
+|---|---|
+| 暂存图片 | `node_chat_image_upload` 传 `transfer`。第一块带 `name` 和 `data`，后续带 `id`、`offset` 和 `data`，最后一块设 `final=true`。每块原始数据最多 24576 字节，使用 Base64 编码，下一块从返回的 `next` 继续。每块使用独立操作 ID。 |
+| 发消息 | `node_chat_send` 传 `text` 或按顺序传最多四个 `image_ids`，可同时传图文。`quality` 可选 `auto`、`low`、`high`。暂存和发送必须使用相同的调用方、目标节点和会话范围。两步均省略 `conversation_id` 则新建会话，均传入该 ID 则续聊。记录返回的 `conversation_id` 与 `turn_operation_id`。 |
+| 阅读图片 | `node_chat_read` 传 `action=image_read`、`conversation_id` 和 `transfer`。从历史消息的图片块取 `id`，用 `variant` 选择 `thumbnail`、`preview`、`original` 或 `pixel`。按 `media.next` 更新 `transfer.offset` 直到 `media.done`。若读取本机暂存图，加 `draft=true` 并沿用上传时的会话范围和暂存 ID。 |
+| 查看会话 | `node_chat_read` 传 `action=list`，用 `offset` 向后翻会话。 |
+| 阅读历史 | `node_chat_read` 传 `action=history` 和 `conversation_id`，向前翻页带上返回的 `page.next_offset` 作为 `offset`，并传 `page.cursor`。每条消息按 `blocks` 原序读取，`tool` 块包含本会话只读调用信息。 |
+| 阅读较长消息 | `node_chat_read` 传 `action=message`、`conversation_id` 和 `message_id`，用 `fragment.next_offset` 作为后续的 `offset`。 |
+| 补读后台回信 | `node_chat_read` 传 `action=results` 和 `conversation_id`，后续以 `results.next` 为 `offset`。 |
+| 核对消息 | `node_chat_read` 传 `action=queue_item` 或 `action=reconcile`，另传会话 ID 与 `turn_operation_id`。排队确认后先查前者，模型接收后可查后者。用 `activities.items` 中的调用 ID 合并历史状态，下一次核对同一轮时把 `activities.next` 作为 `offset`。 |
+| 停止回复 | `node_chat_stop` 传 `conversation_id` 和 `turn_operation_id`。停止当前回复不取消已启动的命令或 Worker。 |
+
+收据里的 `queued` 表示对方正在排队，`accepted` 表示运行时已经接收。确认入队后发起方释放暂存图片，后续从 `queue_item.images` 或历史中取得目标节点上的图片 ID。发送结果不明时用原始公共操作 ID 调用 `operations_get` 核对。日常入口不会通过重发指令来查询状态。本机结果另可通过 `conversation_results` 的 `conversation_id` 和 `after` 补读。
+
+### PowerShell 7 示例
+
+在 A 上执行，先替换安装路径。用第一条查询列出的 B 节点 ID 替换 `<B的节点ID>`。以下示例只发一条普通聊天消息。发送前需在 B 上配置好模型。若要验证后台结果，可在 B 开放执行权限后把消息改为请求启动 B 已注册的一条测试命令。
+
+```powershell
+$cli = '<安装目录>\asterhand-cli.exe'
+(& $cli automation nodes_list | ConvertFrom-Json).data.items
+$node = '<B的节点ID>'
+$list = @{target_node_id=$node; action='list'} | ConvertTo-Json -Compress
+& $cli automation node_chat_read --args $list
+
+$id = (& $cli automation new-id | ConvertFrom-Json).operation_id
+$body = @{target_node_id=$node; text='你好，请用一句话介绍自己。'} | ConvertTo-Json -Compress
+$sent = & $cli automation node_chat_send --operation-id $id --args $body | ConvertFrom-Json
+if ($sent.error -or -not $sent.data.conversation_id) {
+    & $cli automation operations_get --args (@{operation_id=$id} | ConvertTo-Json -Compress)
+    throw '先核对原发送收据，保留上面的操作 ID。'
+}
+$ref = @{target_node_id=$node; conversation_id=$sent.data.conversation_id}
+$turn = $ref + @{turn_operation_id=$sent.data.turn_operation_id}
+& $cli automation node_chat_read --args (($turn + @{action='queue_item'}) | ConvertTo-Json -Compress)
+& $cli automation node_chat_read --args (($ref + @{action='history'}) | ConvertTo-Json -Compress)
+& $cli automation node_chat_read --args (($ref + @{action='results'; offset=0}) | ConvertTo-Json -Compress)
+```
+
+最后三条读取操作可以重复执行。刚开始可能只看到排队状态，普通问候不会产生后台结果。需要续聊时，用新的 `automation new-id`，并将上例发送参数改为 `$ref + @{text='请继续'}` 后序列化。若要停止尚未完成的原回复，在同一窗口执行下列命令。
+
+```powershell
+$stopID = (& $cli automation new-id | ConvertFrom-Json).operation_id
+& $cli automation node_chat_stop --operation-id $stopID --args ($turn | ConvertTo-Json -Compress)
+```
+
+## 本机命令和客户端
+
 命令的 `notify_on_completion` 为布尔值，默认 true。通过 `commands.patch` 与当前命令修订传入 `"notify_on_completion": false` 可关闭完成提醒，传入 true 可重新开启；省略字段保留当前值。创建、复制、读取以及 `drafts.get/update/commit` 使用同一开关。通知只显示在运行节点的 Windows 桌面，运行结果仍用 `runs.wait/get` 和 `logs.read` 读取；`settings.get` 的 `notifications` 字段可检查桌面展示是否可用。
 
 在 Codex 等外部客户端中配置 Asterhand 的 MCP 服务，或直接调用 CLI。提示词指定工作对象。两者使用同一个可执行文件，按 Windows 当前用户连接本机节点。先用当前版本启动一次节点，使客户端可以找到本机管道和证书。
@@ -75,13 +135,13 @@
 
 `batches.submit` 接收最多 32 个 `{operation, arguments}` 项及 `on_error: stop|continue`，预检查全部项目的操作类别与授权，最多四项同时分派；`batches.get` 分页返回每项身份和收据。遇错停止不撤销已接纳项目，节点重启不自动续发未分派项目。`read.many` 接收最多 100 项只读请求，逐项返回结果和错误。单图修改是原子的，多对象批次没有整体事务或回滚。
 
-普通响应最多 64 KiB，完整命令/草稿读取和候选校验允许 1 MiB。大图可对 `commands.get` 或 `drafts.get` 指定 `format: json_fragments`，按游标拼接 `text` 后解析 JSON；内容或修订改变会拒绝旧游标，重新读取整份快照。消息、任务正文和事件也有片段接口。所有序列/字节偏移使用字符串或不透明游标，不把大整数转为 JavaScript 普通数值。
+普通响应最多 64 KiB，完整命令/草稿读取和候选校验允许 1 MiB。大图可对 `commands.get` 或 `drafts.get` 指定 `format: json_fragments`，按游标拼接 `text` 后解析 JSON；内容或修订改变会拒绝旧游标，重新读取整份快照。读取远端长消息用 `node_chat_read` 的 `message` 动作。核对工具进度时，将 `activities.next` 作为下次 `reconcile` 的 `offset`，按原值保留序号，避免大整数精度损失。
 
 写入中断后，用 `operations.get` 查询原 `operation_id`。重复写只返回原收据；同 ID 改参数会冲突。`queued` 表示节点内存托管，`accepted`/原生回执才表示运行时接收；不要把接纳当作执行成功。未找到且超过十分钟接纳窗口的请求也不会被当成新操作重做。收据、历史和大日志的保留预算见[设计](design.md)。
 
 普通查询不会启动离线节点。显式 `node.start` 需要已授权的安装记录，并使用 `start:` 身份：离线执行 `automation new-id node.start`，或在线调用 `operations.new_id` 并传 `{"operation":"node.start"}`。启动只复用原安装和原节点目录，重复未知请求只检查健康状态，不另起实例。未安装的开发节点不自动寻找或运行任意程序。`node.stop` 要求当前实例 ID；存在活跃工作时还须显式 `stop_active: true`。
 
-`tasks.resolve` 与 Web 的关闭未知结果操作共用同一任务状态检查。提供处置原因，结果记录为失败、执行结果未知。认证、凭据、加密和配对仍由人类在原入口处理。
+认证、凭据、加密和配对仍由人类在原入口处理。
 
 对于多 Harness 协作，可用只读操作 `harnesses_models` 在创建或派发 Worker 前查询支持实时目录探测的 Harness（`codex`、`claude-code`、`antigravity`）当前账号的模型列表，以及原生目录实际提供的推理档位（如 `asterhand-cli automation harnesses_models --args '{"harness_id":"codex"}'`，支持可选 `refresh: true` 与 Codex `include_hidden: true`）；`deepseek-harness` 首版声明 `supports_model_catalog: false` 并返回 `unsupported_model_catalog`，创建或派发时可直接省略 `model` 沿用其原生默认。
 

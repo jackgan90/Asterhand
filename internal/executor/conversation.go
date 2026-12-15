@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"crypto/rand"
-	"embed"
 	"encoding/json"
 	"errors"
 	"net"
@@ -23,17 +22,16 @@ import (
 	"github.com/jackgan90/Asterhand/packaging"
 )
 
-//go:embed chatbridge/*.mjs
-var chatBridgeFiles embed.FS
-
 // ConversationRuntime is independent of task Execute. It owns a private Gateway
 // and never adopts an existing listener or the user's personal OpenClaw home.
 type ConversationRuntime struct {
+	CheckTurn        func(string, string) (bool, bool)
 	config           *config.Manager
 	gate             chan struct{}
 	process          *chatProcess
 	fingerprint      string
 	startup          *chatStartup
+	failedStartup    string
 	start            chatStarter
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -130,23 +128,13 @@ func checkConversationBundle(ctx context.Context, options openClawOptions, provi
 }
 
 func startChatProcess(ctx context.Context, c config.Config, options openClawOptions, provider providerBridge, key, root string, diagnostic *chatDiagnostics) (*chatProcess, error) {
-	for _, directory := range []string{"state", "workspace", "bridge", "userprofile", "appdata", "localappdata", "temp"} {
+	for _, directory := range []string{"state", "workspace", "userprofile", "appdata", "localappdata", "temp"} {
 		if err := os.MkdirAll(filepath.Join(root, directory), 0700); err != nil {
 			return nil, err
 		}
 	}
-	entries, err := chatBridgeFiles.ReadDir("chatbridge")
-	if err != nil {
+	if err := installChatAssets(chatBridgeFiles, "chatbridge", filepath.Join(root, "bridge")); err != nil {
 		return nil, err
-	}
-	for _, entry := range entries {
-		data, err := chatBridgeFiles.ReadFile("chatbridge/" + entry.Name())
-		if err != nil {
-			return nil, err
-		}
-		if err := config.AtomicFile(filepath.Join(root, "bridge", entry.Name()), data, 0600); err != nil {
-			return nil, err
-		}
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -263,6 +251,14 @@ func (r *ConversationRuntime) Prepare(ctx context.Context, binding conversation.
 }
 
 func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.Binding, submission conversation.Submission) (conversation.Receipt, error) {
+	if submission.Source != "" {
+		if r.CheckTurn == nil {
+			return conversation.Receipt{}, conversation.FailKey("rejected", "err.peer.chat_denied")
+		}
+		if ok, _ := r.CheckTurn(submission.Source, submission.Grant); !ok {
+			return conversation.Receipt{}, conversation.FailKey("rejected", "err.peer.chat_denied")
+		}
+	}
 	process, err := r.ensure(ctx, binding)
 	if err != nil {
 		pub := conversation.PublicError(err)
@@ -281,7 +277,8 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 	if r.config.Get().LocalTools.Enabled {
 		files, fileErr := r.Workspace()
 		if fileErr == nil {
-			fileErr = files.AcquireTurnScope(workspace.Scope{Conversation: binding.Key, Turn: submission.ID, Policy: r.config.Get().LocalTools.Revision})
+			fileErr = files.AcquireTurnScope(workspace.Scope{Source: submission.Source, Grant: submission.Grant,
+				DelegationDepth: submission.DelegationDepth, Conversation: binding.Key, Turn: submission.ID, Policy: r.config.Get().LocalTools.Revision})
 		}
 		if fileErr != nil {
 			// Workspace admission happens before a message reaches the runtime.
@@ -290,7 +287,14 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 			return receipt, pub
 		}
 	}
-	err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text, Attachments: images}, &receipt)
+	if submission.Source != "" {
+		if ok, _ := r.CheckTurn(submission.Source, submission.Grant); !ok {
+			err = conversation.FailKey("rejected", "err.peer.chat_denied")
+		}
+	}
+	if err == nil {
+		err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text, Attachments: images}, &receipt)
+	}
 	if err != nil && conversation.PublicError(err).Code == "rejected" {
 		if files, fileErr := r.Workspace(); fileErr == nil {
 			_ = files.ReleaseTurn(submission.ID, true)

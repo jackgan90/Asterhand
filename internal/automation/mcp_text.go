@@ -72,11 +72,25 @@ func formatMCPText(opName string, response Response) string {
 	if len(raw) <= maxMCPTextBytes {
 		return string(raw)
 	}
+	if opName == "conversation_results" || opName == "node_chat_read" {
+		// Text messages with code or markup can expand sixfold when encoded
+		// for HTML. This payload is JSON inside a text content block.
+		var b strings.Builder
+		encoder := json.NewEncoder(&b)
+		encoder.SetEscapeHTML(false)
+		if encoder.Encode(payload) == nil && b.Len() <= maxMCPTextBytes {
+			return strings.TrimSpace(b.String())
+		}
+	}
 	return fitMCPText(opName, payload, dataMap, hasMap)
 }
 
 func needsRichMCPText(opName string) bool {
-	if opName == "operations_new_id" || opName == "operations_get" || opName == "capabilities" {
+	if strings.HasPrefix(opName, "node_chat_") || opName == "conversation_results" {
+		return true
+	}
+	switch opName {
+	case "nodes_list", "nodes_get", "nodes_capabilities", "operations_new_id", "operations_get", "capabilities":
 		return true
 	}
 	return strings.HasPrefix(opName, "workers_") || strings.HasPrefix(opName, "harnesses_")

@@ -27,7 +27,7 @@ func TestChatReceiptSurvivesHostReplacementAndPreservesNewEdits(t *testing.T) {
 	request := wire.Request{Action: "submit", Operation: model.ID(), Conversation: model.ID(), Text: "original", DraftRevision: 9}
 	c.dispatch(old, hostipc.Message{ChatID: model.ID(), Chat: &request, Sequence: 9, Revision: 5})
 	<-client.entered
-	if pending := c.latestPending(); pending == nil || pending.identity.Operation != request.Operation {
+	if pending := c.pendingFor(request.Target); pending == nil || pending.identity.Operation != request.Operation {
 		t.Fatal("operation was not retained before first response")
 	}
 	close(old.done)

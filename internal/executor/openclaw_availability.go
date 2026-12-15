@@ -16,15 +16,15 @@ func (o *OpenClaw) Configuration(c config.Config) ConfigurationCapabilities {
 	provider, providerErr := openClawProvider(c)
 	if err != nil || providerErr != nil {
 		status := unavailable(InvalidConfiguration, "status.availability.openclaw_invalid_config")
-		return ConfigurationCapabilities{Chat: status, ModelTasks: status}
+		return ConfigurationCapabilities{Chat: status, Probe: status}
 	}
 	status := openClawInstallation(options, provider, c.LLM.Provider)
-	result := ConfigurationCapabilities{Chat: status, ModelTasks: status}
+	result := ConfigurationCapabilities{Chat: status, Probe: status}
 	if !status.Available {
 		return result
 	}
 	if options.PluginPath == "" || !regularFile(filepath.Join(options.PluginPath, "index.js")) || !regularFile(filepath.Join(options.PluginPath, "openclaw.plugin.json")) {
-		result.ModelTasks = unavailable(TaskToolsMissing, "status.availability.task_tools_missing")
+		result.Probe = unavailable(ProbeToolsMissing, "status.availability.probe_tools_missing")
 	}
 	return result
 }

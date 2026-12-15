@@ -1,6 +1,5 @@
 import {credentialSettings} from "./credential-settings.mjs";
 import {hasKey, t, localizeError} from "./i18n.mjs";
-import {legacyNetworkSettings} from "./legacy-network-settings.mjs";
 import {editorOperation, newOperationID} from "./live-editors.mjs";
 import {flashSaved, isRevisionConflict, setText, setTone} from "./settings-feedback.mjs";
 import {$, dialog, node} from "./ui.mjs";
@@ -162,7 +161,6 @@ export function nodeSettings({
     renderModels();
     paintAbout();
     credential.sync();
-    legacy.sync({force: false});
   }
 
   const credential = credentialSettings({
@@ -184,21 +182,6 @@ export function nodeSettings({
       }
       paintModelSelection();
     },
-  });
-
-  const legacy = legacyNetworkSettings({
-    api,
-    post,
-    listen,
-    session,
-    confirm,
-    refreshPeers,
-    getBaseline: () => loadedData,
-    setRevision: (rev) => { if (loadedData && rev) loadedData.revision = rev; },
-    markCommitted: () => { stateEpoch++; },
-    enqueue,
-    reloadBaseline,
-    isDialogOpen: () => Boolean(settingsDialog?.open),
   });
 
   async function commitName(queued = null) {
@@ -383,20 +366,7 @@ export function nodeSettings({
     });
   }
 
-  function canClose() {
-    return legacy.canClose();
-  }
-
-  if (closeBtn) {
-    listen(closeBtn, "click", () => {
-      if (canClose()) settingsDialog.close();
-    });
-  }
-  if (settingsDialog) {
-    listen(settingsDialog, "cancel", (event) => {
-      if (!canClose()) event.preventDefault();
-    });
-  }
+  if (closeBtn) listen(closeBtn, "click", () => settingsDialog.close());
 
   async function openSettings() {
     const scope = session();
@@ -438,12 +408,11 @@ export function nodeSettings({
     paintProvider();
     renderModels();
     paintAbout();
-    const legacyNetworkPromise = legacy.open();
     const probePromise = credential.open();
     dialog("#settings");
     settingsDialog.scrollTop = 0;
     if (needTrailingReload) void reloadBaseline().catch(() => {});
-    await Promise.allSettled([probePromise, legacyNetworkPromise]);
+    await Promise.allSettled([probePromise]);
   }
 
   listen($("#settings-open"), "click", () => guarded(openSettings));
@@ -457,7 +426,6 @@ export function nodeSettings({
     renderModels();
     paintAbout();
     credential.relocalize();
-    legacy.relocalize();
   }
 
   function stop() {
@@ -469,7 +437,7 @@ export function nodeSettings({
     nameRevertedByEscape = false;
     modelSaving = false;
     credential.stop();
-    legacy.stop();
+    harnesses?.stop?.();
   }
 
   listen(settingsDialog, "close", stop);

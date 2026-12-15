@@ -23,7 +23,6 @@ test("device name saves on blur/Enter via settings_patch, skips unchanged, resto
       return {data:{revision:currentRev, name:body.arguments.name, name_default:false, provider:"deepseek", model:"deepseek/deepseek-flash"}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();
@@ -70,7 +69,6 @@ test("device name error without message_key falls back to localized save_failed 
       return {error:{code:"invalid_operation_id", message:"invalid_operation_id"}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();
@@ -102,7 +100,6 @@ test("model selection disables without key, switches immediately with key, and r
       return {data:{revision:"rev-3", name:"Node", name_default:false, provider:"deepseek", model:body.arguments.model}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();
@@ -145,7 +142,6 @@ test("model switching stays responsive without waiting on slow /api/peers probe"
       return {data:{revision:`rev-${rev}`, name:"Node", name_default:false, provider:"deepseek", model:body.arguments.model}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();
@@ -182,7 +178,6 @@ test("device rename saves and unblocks immediate model switch while /api/peers i
       return {data:{revision:`rev-${rev}`, name:body.arguments.name || "Old Name", name_default:false, provider:"deepseek", model:body.arguments.model || "deepseek/deepseek-flash"}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();
@@ -223,7 +218,6 @@ test("device name ignores IME composition keys and queues a newer value edited w
       return {data:{revision:`rev-${rev}`, name:body.arguments.name, name_default:false, provider:"deepseek", model:"deepseek/deepseek-flash"}};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
   ui.select("#settings-open").fire("click");
   await tick();

@@ -39,8 +39,13 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	waitChatScript(t, s, `document.hasFocus() && document.activeElement.id==='input' && document.querySelector('#input').value==='shortcut draft'`)
 
 	s.Toggle()
-	if experienceState(t, s).visible {
-		t.Fatal("shortcut did not hide the foreground chat")
+	// The WebView decides whether a shortcut in the foreground returns
+	// to the conversation or hides the launcher. Its reply is asynchronous.
+	for deadline := time.Now().Add(2 * time.Second); experienceState(t, s).visible; {
+		if time.Now().After(deadline) {
+			t.Fatal("shortcut did not hide the foreground launcher")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	requireShortcutForeground(t, s, cover)
 	s.Toggle()

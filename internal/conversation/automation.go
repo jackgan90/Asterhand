@@ -11,6 +11,10 @@ import (
 // cursor can accompany an empty or shortened page; callers must continue until
 // next == 0 rather than treating that as end-of-list.
 func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed func(string) bool) ([]Conversation, int64, error) {
+	return s.ListRelated(before, limit, includeEmpty, "", allowed)
+}
+
+func (s *Service) ListRelated(before int64, limit int, includeEmpty bool, relation string, allowed func(string) bool) ([]Conversation, int64, error) {
 	const conversationPageByteBudget = 44 * 1024
 	if rowPager, ok := s.catalog.store.(interface {
 		PageRows(string, int64, int) ([]store.PagedRow, int64, error)
@@ -22,7 +26,7 @@ func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed f
 		if err != nil {
 			return nil, 0, err
 		}
-		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, allowed)
+		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, relation, allowed)
 	}
 	if pager, ok := s.catalog.store.(interface {
 		Page(string, int64, int) ([]json.RawMessage, int64, error)
@@ -38,22 +42,37 @@ func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed f
 		for i, raw := range rawRows {
 			rows[i] = store.PagedRow{Body: raw}
 		}
-		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, allowed)
+		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, relation, allowed)
 	}
 	return nil, 0, FailKey("unsupported", "err.conv.capability_unsupported")
 }
 
-func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, allowed func(string) bool) ([]Conversation, int64, error) {
+func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, relation string, allowed func(string) bool) ([]Conversation, int64, error) {
+	records := make([]conversationRecord, len(rows))
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		if err := json.Unmarshal(row.Body, &records[i]); err != nil {
+			return nil, 0, err
+		}
+		ids[i] = records[i].Conversation.ID
+	}
+	view, err := s.catalog.listOrigins(ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	activity, err := s.catalog.readActivities("", ids)
+	if err != nil {
+		return nil, 0, err
+	}
 	items := []Conversation{}
 	totalBytes := 2 // outer JSON array brackets
 	var lastProcessedRowID int64
-	for _, row := range rows {
-		var item conversationRecord
-		if err := json.Unmarshal(row.Body, &item); err != nil {
-			return nil, 0, err
-		}
+	for i, row := range rows {
+		item := records[i]
+		s.catalog.projectList(&item.Conversation, view)
+		showActivity(&item.Conversation, activity[item.Conversation.ID])
 		if item.Version == catalogVersion && item.Conversation.Target == s.Target() &&
-			(includeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) {
+			(includeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) && matchesRelation(item.Conversation, relation) {
 			conv := snap.decorate(item.Conversation)
 			encoded, err := json.Marshal(conv)
 			if err != nil {
@@ -101,5 +120,5 @@ func (s *Service) OperationStatus(operation string) (*Conversation, *Turn, error
 		}
 		return nil, nil, err
 	}
-	return &item.Conversation, nil, nil
+	return &item.Conversation, nil, s.catalog.projectOne(&item.Conversation)
 }

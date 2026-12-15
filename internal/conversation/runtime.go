@@ -10,11 +10,18 @@ import (
 // Binding is private to the owner node. Native session/lifecycle identities are
 // immutable after creation, even if defaults or process incarnations change.
 type Binding struct {
+	Role       string `json:"role_id,omitempty"`
 	Runtime    string `json:"runtime"`
 	Generation string `json:"generation"`
 	Key        string `json:"key"`
 	Session    string `json:"session"`
 	Lifecycle  string `json:"lifecycle"`
+}
+
+// Sessions written before role routing always belonged to the original
+// default assistant. They keep that identity even if a new default is chosen.
+func (b Binding) matchesRole(role string) bool {
+	return b.Role == role || b.Role == "" && role == DefaultRole
 }
 
 type PixelConsumer = func(image.Image) error
@@ -24,11 +31,13 @@ type InputImage struct {
 }
 
 type Submission struct {
-	Images    []InputImage
-	Quality   string
-	ID        string
-	Text      string
-	StartedAt time.Time
+	Source, Grant   string
+	DelegationDepth uint8
+	Images          []InputImage
+	Quality         string
+	ID              string
+	Text            string
+	StartedAt       time.Time
 }
 
 type Receipt struct {
@@ -40,6 +49,7 @@ type Receipt struct {
 // Stopped means the adapter proved that the original run cannot still execute
 // or resume. A query timeout alone must never set it.
 type Observation struct {
+	Preview          string              `json:"preview,omitempty"`
 	Prompt           *prompt.Application `json:"prompt,omitempty"`
 	Accepted         bool                `json:"accepted"`
 	UserMessage      string              `json:"user_message"`

@@ -28,8 +28,7 @@
       "coding_worker_send",
       "coding_worker_wait",
       "nodes_list",
-      "node_task_submit",
-      "node_task_status"
+      "node_chat_send"
     ]
   },
   "configSchema": {

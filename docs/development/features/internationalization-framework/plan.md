@@ -1,5 +1,7 @@
 # 运行期界面与提示国际化框架
 
+> 本文记录当时的设计。其中旧文件任务、路由和派单工具已[退役](../retire-job-service/plan.md)，下文相关源码名称仅作历史说明。当前跨节点交互见[助手网络](../agent-node-network/plan.md)。
+
 ## 基本信息
 
 - 功能名称：`internationalization-framework`（运行期界面与提示国际化框架）
@@ -20,16 +22,16 @@
    - `zh-CN`：主界面与桌面弹窗品牌显示 `Asterhand · 星伴`（快捷面板顶栏为 `Asterhand / 星伴`、窗口标题为 `星伴快捷输入`），内置主题为 `星核`（`深空霓光`）与 `霜蓝`（`明亮清透`）。
    - `en-US`：主界面与桌面弹窗品牌精简为纯英文 `Asterhand`（不展示中文副标题与分隔符；快捷面板窗口标题为 `Asterhand Quick Input`），内置主题译为 `Starcore`（`Deep space neon`）与 `Frost`（`Bright & crisp`）。
 3. **运行期文本全量覆盖**：
-   - **主 Web 管理控制台**：[index.html](../../../../web/index.html)、[app.js](../../../../web/app.js)、[desktop-settings.mjs](../../../../web/desktop-settings.mjs)、[node-controller.mjs](../../../../web/node-controller.mjs)、[node-settings.mjs](../../../../web/node-settings.mjs)、[local-commands.mjs](../../../../web/local-commands.mjs)、[task-view.mjs](../../../../web/task-view.mjs)、[view-model.mjs](../../../../web/view-model.mjs)、[ui.mjs](../../../../web/ui.mjs)、[api-client.mjs](../../../../web/api-client.mjs) 中的静态文案、表单属性、状态徽标、通知、确认框与日期时间本地化。
+   - **主 Web 管理控制台**：[index.html](../../../../web/index.html)、[app.js](../../../../web/app.js)、[desktop-settings.mjs](../../../../web/desktop-settings.mjs)、[node-controller.mjs](../../../../web/node-controller.mjs)、[node-settings.mjs](../../../../web/node-settings.mjs)、[local-commands.mjs](../../../../web/local-commands.mjs)、`task-view.mjs`、`view-model.mjs`、[ui.mjs](../../../../web/ui.mjs)、[api-client.mjs](../../../../web/api-client.mjs) 中的静态文案、表单属性、状态徽标、通知、确认框与日期时间本地化。
    - **快捷输入与持续聊天浮层**：[assets/index.html](../../../../internal/quickinput/assets/index.html)、[input.js](../../../../internal/quickinput/assets/input.js)、[chat-ui.mjs](../../../../internal/quickinput/assets/chat-ui.mjs)、[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs)、[chat-model.mjs](../../../../internal/quickinput/assets/chat-model.mjs)、[chat-outbox.mjs](../../../../internal/quickinput/assets/chat-outbox.mjs)、[chat-connection.mjs](../../../../internal/quickinput/assets/chat-connection.mjs)、[command-ui.mjs](../../../../internal/quickinput/assets/command-ui.mjs) 及原生窗口标题 [surface_window_windows.go](../../../../internal/quickinput/surface_window_windows.go)。
    - **Windows 原生桌面交互与启动器**：系统托盘菜单与悬停提示（[tray_menu_windows.go](../../../../internal/desktop/tray_menu_windows.go)、[desktop.go](../../../../internal/desktop/desktop.go)、[presentation.go](../../../../internal/quickinput/presentation.go)）、错误诊断与忙时退出确认弹窗（[open_windows.go](../../../../internal/desktop/open_windows.go)）、本地命令脚本选择窗口标题与过滤器（[script_picker_windows.go](../../../../internal/quickinput/script_picker_windows.go)）、启动器面向用户的失败诊断（[cmd/asterhand-launcher/main.go](../../../../cmd/asterhand-launcher/main.go)、[internal/launch/run.go](../../../../internal/launch/run.go)、[platform_windows.go](../../../../internal/launch/platform_windows.go)）。
-   - **运行期后端与聊天桥接公开状态/错误**：[http.go](../../../../internal/app/http.go)、[api.go](../../../../internal/app/api.go)、[desktop_api.go](../../../../internal/app/desktop_api.go)、[outbox.go](../../../../internal/app/outbox.go)、[listener.go](../../../../internal/network/listener.go)、[tailscale.go](../../../../internal/network/tailscale.go)、[availability.go](../../../../internal/executor/availability.go)、[openclaw_availability.go](../../../../internal/executor/openclaw_availability.go)、[chatbridge/main.mjs](../../../../internal/executor/chatbridge/main.mjs)、[chatbridge/gateway.mjs](../../../../internal/executor/chatbridge/gateway.mjs)、[localcommands/service.go](../../../../internal/localcommands/service.go)、[conversation/service.go](../../../../internal/conversation/service.go)、[conversation/wire/protocol.go](../../../../internal/conversation/wire/protocol.go)、[tasks/engine.go](../../../../internal/tasks/engine.go)、[peer/peer.go](../../../../internal/peer/peer.go)、[config/config.go](../../../../internal/config/config.go) 等在展示边界呈现给用户的状态说明与业务错误。
+   - **运行期后端与聊天桥接公开状态/错误**：[http.go](../../../../internal/app/http.go)、[api.go](../../../../internal/app/api.go)、[desktop_api.go](../../../../internal/app/desktop_api.go)、`outbox.go`、[listener.go](../../../../internal/network/listener.go)、[tailscale.go](../../../../internal/network/tailscale.go)、[availability.go](../../../../internal/executor/availability.go)、[openclaw_availability.go](../../../../internal/executor/openclaw_availability.go)、[chatbridge/main.mjs](../../../../internal/executor/chatbridge/main.mjs)、[chatbridge/gateway.mjs](../../../../internal/executor/chatbridge/gateway.mjs)、[localcommands/service.go](../../../../internal/localcommands/service.go)、[conversation/service.go](../../../../internal/conversation/service.go)、[conversation/wire/protocol.go](../../../../internal/conversation/wire/protocol.go)、`tasks/engine.go`、[peer/peer.go](../../../../internal/peer/peer.go)、[config/config.go](../../../../internal/config/config.go) 等在展示边界呈现给用户的状态说明与业务错误。
 4. **统一翻译表与分层静态国际化守卫**：集中维护词表与单一规则配置，接入构建脚本、单测与提交前检查。
 
 ### 明确非目标
 
 - **安装与工程维护脚本不纳入多语言**：[install.ps1](../../../../install.ps1)、[install.sh](../../../../install.sh)、[install-local.cmd](../../../../install-local.cmd)、[packaging/start.ps1](../../../../packaging/start.ps1)、[packaging/configure-firewall.ps1](../../../../packaging/configure-firewall.ps1) 及 `scripts/*.ps1` 维持现有单语实现。
-- **模型提示词与工具契约不纳入 UI 翻译表**：[default-chat.txt](../../../../internal/prompt/default-chat.txt)、[prompt/plan.go](../../../../internal/prompt/plan.go)、[tasks/engine.go](../../../../internal/tasks/engine.go) 中的路由/执行系统提示词及 [plugins/asterhand-tools/index.js](../../../../plugins/asterhand-tools/index.js) 面向 LLM，不混入 UI 翻译表。
+- **模型提示词与工具契约不纳入 UI 翻译表**：[default-chat.txt](../../../../internal/prompt/default-chat.txt)、[prompt/plan.go](../../../../internal/prompt/plan.go)、`tasks/engine.go` 中的路由/执行系统提示词及 [plugins/asterhand-tools/index.js](../../../../plugins/asterhand-tools/index.js) 面向 LLM，不混入 UI 翻译表。
 - **用户自由数据与机器协议枚举不翻译**：用户自定义或已有历史来源不明的设备名、自定义工作区名、命令别名/描述、人工核对理由、任务目标、聊天消息正文、文件路径，以及 `/v1/*` 机器协议状态枚举保持原值。
 - **能力边界限定**：不引入第三方前端打包器或重型 i18n 库；水平扩展免改代码仅针对 **LTR 书写方向与 `{param}` 命名插值语种**，不含复杂 CLDR 复数形态规则或 RTL 镜像布局。
 
@@ -57,7 +59,7 @@
 不在业务产生点把错误替换成纯翻译字符串或单一通用错误类型，严格分离以下四项职责，并在展示边界解析语言：
 
 1. **业务控制类型与机器错误码（保持不变）**：
-   - [admission.go](../../../../internal/model/admission.go) 的 `*model.TaskRejection`（含 `Code`、`RequestID`、`RequestDigest` 及非空 `Message` 证明要求）、[conversation/wire/protocol.go](../../../../internal/conversation/wire/protocol.go) 的 `*wire.Error`（`busy`、`rejected`、`not_found`、`unavailable` 等）、[localcommands/wire/protocol.go](../../../../internal/localcommands/wire/protocol.go) 的 `*wire.Error`、[change.go](../../../../internal/quickinput/change.go) 的 `*quickinput.Error` / `*quickinput.RegistrationError` 及 `*executor.ConfigurationError` **全部保留原有 Go 类型与 `Code` 判定逻辑**。任务准入去重、队列调度、草稿回填与 HTTP 状态码仅依据原类型和机器码，绝不解析翻译后文本，也不破坏独立输入宿主仅依赖 `conversation/wire` 的包隔离。
+   - `admission.go` 的 `*model.TaskRejection`（含 `Code`、`RequestID`、`RequestDigest` 及非空 `Message` 证明要求）、[conversation/wire/protocol.go](../../../../internal/conversation/wire/protocol.go) 的 `*wire.Error`（`busy`、`rejected`、`not_found`、`unavailable` 等）、[localcommands/wire/protocol.go](../../../../internal/localcommands/wire/protocol.go) 的 `*wire.Error`、[change.go](../../../../internal/quickinput/change.go) 的 `*quickinput.Error` / `*quickinput.RegistrationError` 及 `*executor.ConfigurationError` **全部保留原有 Go 类型与 `Code` 判定逻辑**。任务准入去重、队列调度、草稿回填与 HTTP 状态码仅依据原类型和机器码，绝不解析翻译后文本，也不破坏独立输入宿主仅依赖 `conversation/wire` 的包隔离。
 2. **展示消息标识与公开参数（`message_key` + `message_args`）**：
    - 在上述公开错误结构、HTTP 错误响应体 `{"error": "...", "message_key": "...", "message_args": {...}}`、以及能力/网络诊断结构（`Availability`、`network.Status`、`localcommands/wire.Entry`）中附加可选字段 `message_key`（`string, omitempty`）与 `message_args`（`map[string]string, omitempty`，仅承载经校验的非敏感展示参数，禁含凭据或内部栈）。
    - [chatbridge](../../../../internal/executor/chatbridge/main.mjs) 向 Go 父进程返回的公开错误附带稳定 `message_key`，由 Go 适配层装入 `*conversation/wire.Error` 的可选标识字段并生成兜底 `Message`。
@@ -112,7 +114,7 @@
 切换语言时禁止粗暴整树清空重建活跃编辑区或重跑重型排版，各视图模块实现专用 `relocalize()` 接口：
 
 - **静态声明节点**：所有静态文案与属性使用 `data-i18n`（`textContent`）、`data-i18n-placeholder`、`data-i18n-aria-label`、`data-i18n-title` 声明，严禁 `innerHTML`；含 `<svg>` 图标的按钮将文字包裹于独立 `<span data-i18n="...">`。
-- **任务列表与详情视图（[task-view.mjs](../../../../web/task-view.mjs)）**：
+- **任务列表与详情视图（`task-view.mjs`）**：
   - 维护按 `(job.id, interaction.id)` 索引的未提交回答草稿缓存（输入时实时同步，提交成功后清除），并在语言切换刷新前保存当前聚焦输入框 ID 与光标选区；更新状态徽标、相对/绝对时间、产物标题、操作按钮后原位恢复未提交回答文本与焦点。若 `#detail` 弹窗打开中，同步刷新摘要项与元数据说明，保留已加载的事件列表与滚动偏移。
 - **表单与命令管理控制器（[node-settings.mjs](../../../../web/node-settings.mjs)、[desktop-settings.mjs](../../../../web/desktop-settings.mjs)、[local-commands.mjs](../../../../web/local-commands.mjs)）**：
   - `relocalize()` 仅刷新状态行、探测状态、计数文案、空态提示、表单标题（新建/编辑）及动态参数行的 `aria-label`/移除按钮文字，**不调用 `populate()`，完整保留未保存输入值与 `dirty` 标记**。

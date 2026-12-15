@@ -144,7 +144,7 @@ func TestQueueColdCreateReturnsImmediatelyAndPreservesCrossConversationFIFO(t *t
 	}
 	close(r.createGate)
 	got := waitQueueSend(t, r)
-	if got.submission.Text != first.Text || got.binding.Key == "" {
+	if got.submission.Text != first.Text || got.binding.Key == "" || got.submission.ID != response.Turn.ID {
 		t.Fatalf("wrong first dispatch: %+v", got)
 	}
 	awaitQueue(t, s, func(q *QueueState) bool { return q.Active != nil && q.Active.Delivery == "accepted" })

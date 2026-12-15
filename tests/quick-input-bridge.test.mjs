@@ -80,6 +80,14 @@ test("editor retains handshake, IME snapshot order, generation, theme, size guar
   input.fire('compositionend');
   assert.equal(editor.restoreSubmission('send-5'), false);
   assert.equal(input.value, '下一条');
+  const pending = editor.snapshot();
+  assert.equal(editor.stageSubmission('unknown-send',pending),true);
+  const next = editor.snapshot({imageEdit:true});
+  assert.equal(next.text,'');
+  assert.ok(next.revision > pending.revision);
+  assert.equal(editor.stageSubmission('image-only',next),true);
+  assert.equal(editor.clearIfRevision(pending.revision),false);
+  assert.equal(editor.restoreSubmission('image-only'),true);
   editor.dispose(); receive({kind:"theme",theme:"star"}); assert.equal(dom.document.documentElement.dataset.theme,"frost");
 });
 

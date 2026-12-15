@@ -20,6 +20,10 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 	var summary any
 	var completedState *operations.State
 	switch receipt.Name {
+	case "node_chat_send":
+		if ref := a.recoverNodeChat(receipt); ref != nil {
+			summary = ref
+		}
 	case "drafts_commit":
 		return a.reconcileEditorCommit(receipt)
 	case "workspace_files_mutate", "workspace_versions_restore", "workspace_operations_resolve":
@@ -69,15 +73,6 @@ func (a *App) reconcileAutomationOperation(receipt operations.Receipt) (operatio
 			return receipt, nil
 		}
 		summary = s
-	case "tasks_submit":
-		job, err := a.Store.RequestJob(receipt.Node, receipt.NativeID())
-		if errors.Is(err, store.ErrNotFound) {
-			return receipt, nil
-		}
-		if err != nil {
-			return receipt, err
-		}
-		summary = map[string]any{"task_id": job.ID, "request_id": receipt.NativeID(), "target_node_id": taskTarget(job), "project_id": job.Request.ProjectID}
 	case "diagnostics_run", "batches_submit":
 		state, err := a.Store.AutomationState(receipt.Identity)
 		if errors.Is(err, store.ErrNotFound) {

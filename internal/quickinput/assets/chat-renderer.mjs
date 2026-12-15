@@ -21,6 +21,7 @@ function element(tag, text, className) {
 }
 
 function authorRoleLabel(role, transient) {
+  if (role === 'result') return t('quickinput.result.author');
   if (role === 'user') return t('quickinput.render.role_user');
   return transient ? t('quickinput.render.role_assistant_streaming') : t('quickinput.render.role_assistant');
 }
@@ -213,7 +214,7 @@ function renderStandaloneEntry(timelineEntry, standaloneCache, getGroup) {
   return entry.node;
 }
 
-export function messageRenderer(container, {copy, expand, approve, now, imageView}) {
+export function messageRenderer(container, {copy, expand, approve, now, imageView, author}) {
   const caches = {
     cache: new Map(), standaloneCache: new Map(), groupCache: new Map(),
     toolCache: new Map(), approvalCache: new Map(), expandedGroups: new Set(),
@@ -262,6 +263,11 @@ export function messageRenderer(container, {copy, expand, approve, now, imageVie
           entry.signature = signature;
           mathNodes = buildMessageArticle(entry, message, {copy, expand, math, mathNodes, getGroup, imageView});
         }
+        // Author stamps can arrive after the local preview without any body change.
+        if (author) {
+          const label = author(message) || authorRoleLabel(message.role, message.transient);
+          if (entry.meta.authorLabel.textContent !== label) entry.meta.authorLabel.textContent = label;
+        }
         const inlineGroups = groupMessageBlocks(message.blocks ?? [], timelineEntry.key).filter(seg => seg.type === 'tool-group');
         entry.meta.groups.forEach((group, groupIndex) => group.update(inlineGroups[groupIndex].tools));
         node = entry.node;
@@ -271,6 +277,8 @@ export function messageRenderer(container, {copy, expand, approve, now, imageVie
     });
   };
 
+  render.expandedGroups = () => [...caches.expandedGroups];
+  render.restoreGroups = keys => {caches.expandedGroups = new Set(keys);};
   render.visible = value => {
     visible = Boolean(value);
     for (const group of caches.groupCache.values()) group.setVisible?.(visible);

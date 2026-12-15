@@ -1,14 +1,52 @@
 package executor
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/prompt"
 )
+
+func TestChatPluginsShareDefaultRoleAndTurnIndependentPrompt(t *testing.T) {
+	root := t.TempDir()
+	c := config.Config{}
+	c.LocalTools.Enabled = true
+	plan, enabled := prepareConversationPrompt(c, root)
+	if !enabled || strings.Contains(plan.Text, "nodes_list") || strings.Contains(plan.Text, "node_chat_send") {
+		t.Fatal("the static prompt must not advertise delegation")
+	}
+	if err := prepareWorkspacePlugin(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"role.json", "role.mjs"} {
+		want, err := chatBridgeFiles.ReadFile("chatbridge/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plugin := range []string{"workspace-plugin", "prompt-plugin"} {
+			got, err := os.ReadFile(filepath.Join(root, plugin, name))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("missing shared %s in %s: %v", name, plugin, err)
+			}
+		}
+	}
+	key, err := openClawMediaSession(conversation.DefaultRole, "MixedCase")
+	if err != nil || key != "agent:main:asterhand:mixedcase" {
+		t.Fatal("media no longer resolves historical sessions", key, err)
+	}
+	if legacy, err := openClawMediaSession("", "MixedCase"); err != nil || legacy != key {
+		t.Fatal("binding without a role lost access to its historical media", legacy, err)
+	}
+	if _, err := openClawMediaSession("unknown", "MixedCase"); err == nil {
+		t.Fatal("unknown role inherited default media")
+	}
+}
 
 func TestOptionalConversationPromptInstallation(t *testing.T) {
 	root := t.TempDir()

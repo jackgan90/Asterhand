@@ -96,8 +96,7 @@ func (b *windowsBackend) Start(ctx context.Context, spec SpawnSpec) (SessionProc
 	if spec.Escalated {
 		return b.startEscalated(ctx, spec)
 	}
-	if label, bad := CheckSensitiveReferences(spec.Command, spec.WorkspaceRoot, spec.TempRoot, spec.ProtectedDirs); bad {
-		_ = label
+	if _, bad := CheckSensitiveReferencesAt(spec.Command, spec.WorkspaceRoot, spec.TempRoot, spec.Workdir, spec.ProtectedDirs); bad {
 		return nil, fail("sensitive_path_denied")
 	}
 	workdir, err := ResolveWorkdir(spec.WorkspaceRoot, spec.Workdir)

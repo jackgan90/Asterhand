@@ -1,9 +1,11 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
@@ -21,12 +23,7 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
-		st := a.Harnesses.Status()
-		send(w, 200, map[string]any{
-			"revision":     st.Revision,
-			"harnesses":    st.Harnesses,
-			"active_turns": a.Workers.ActiveTurnsSnapshot(),
-		})
+		a.sendHarnessStatus(w, a.Harnesses.Status())
 	case "/api/harnesses/policy":
 		if r.Method != http.MethodPost {
 			w.WriteHeader(405)
@@ -38,15 +35,19 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st, err := a.Harnesses.UpdatePolicy(in)
+		var confirmation *harnesses.WorkerConfirmation
+		if errors.As(err, &confirmation) {
+			payload := errorPayload(a.requestLocale(r), err)
+			payload["code"] = "dev_worker_confirmation_required"
+			payload["nodes"] = confirmation.Nodes
+			send(w, http.StatusConflict, payload)
+			return
+		}
 		if err != nil {
 			a.fail(w, r, 400, err)
 			return
 		}
-		send(w, 200, map[string]any{
-			"revision":     st.Revision,
-			"harnesses":    st.Harnesses,
-			"active_turns": a.Workers.ActiveTurnsSnapshot(),
-		})
+		a.sendHarnessStatus(w, st)
 	case "/api/harnesses/turn-action":
 		if r.Method != http.MethodPost {
 			w.WriteHeader(405)
@@ -87,4 +88,16 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) {
+	payload := map[string]any{
+		"revision":     st.Revision,
+		"harnesses":    st.Harnesses,
+		"active_turns": a.Workers.ActiveTurnsSnapshot(),
+	}
+	if _, dev := devnodes.Current(); dev {
+		payload["development"] = true
+	}
+	send(w, http.StatusOK, payload)
 }

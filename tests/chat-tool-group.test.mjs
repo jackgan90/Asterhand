@@ -310,9 +310,10 @@ test('platform tool groups use localized labels and expected categories', () => 
   assert.match(formatGroupSummary([toolRow('2','local_command_run')]), /已启动本机命令/);
   const items = ['local_commands_list','coding_harnesses_list','coding_workers_list','nodes_list',
     'local_command_run','local_command_run_status','coding_worker_create','coding_worker_send',
-    'coding_worker_wait','node_task_submit','node_task_status'].map((tool,i) => toolRow(String(i),tool));
-  assert.match(formatGroupSummary(items), /查看 4.*命令 7/);
+    'coding_worker_wait','node_chat_send'].map((tool,i) => toolRow(String(i),tool));
+  assert.match(formatGroupSummary(items), /查看 4.*命令 6/);
+  assert.match(formatGroupSummary([toolRow('3','node_chat_send')]), /已给节点发消息/);
   setLocale('en-US');
-  assert.match(formatGroupSummary(items), /4.*7/);
+  assert.match(formatGroupSummary(items), /4.*6/);
   assert.match(formatGroupSummary([toolRow('2','local_command_run')]), /Started local command/);
 });

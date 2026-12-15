@@ -36,13 +36,13 @@ func TestLocaleMatchingAndFallback(t *testing.T) {
 }
 
 func TestPlaceholderInterpolationAndKeyedError(t *testing.T) {
-	got := T("en-US", "web.node.save_to_root", map[string]string{"root": `D:\Work`})
-	if got != `Saving to D:\Work` {
+	got := T("en-US", "chat.background.completed", map[string]string{"name": `D:\Work`})
+	if got != `D:\Work completed.` {
 		t.Fatalf("unexpected interpolation: %q", got)
 	}
-	// Missing parameter must preserve literal {root} without panicking.
-	missing := T("en-US", "web.node.save_to_root", nil)
-	if missing != "Saving to {root}" {
+	// Missing parameter must preserve literal {name} without panicking.
+	missing := T("en-US", "chat.background.completed", nil)
+	if missing != "{name} completed." {
 		t.Fatalf("missing placeholder not preserved: %q", missing)
 	}
 

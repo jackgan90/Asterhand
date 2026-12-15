@@ -1,5 +1,15 @@
 # 本机工具能力与运行时适配
 
+## 远端会话记忆与工具
+
+本节点默认助手使用同一份 OpenClaw 工作区和记忆，跨设备会话各自独立。允许聊天时开放受限的记忆检索和积累。记忆文件只能从既有来源中访问，权限不由模型文本决定。其他工具要求来源节点的执行开关、本机工具总开关和各业务准入同时满足。执行开关不授予管理、审批或直接读取文件的 RPC。后台工作执行记录与跨轮消息回传独立于记忆。
+
+仅允许聊天时，助手可读写 `MEMORY.md`、`USER.md` 和 `memory/` 下的 Markdown 记忆文档。写入按主题组织的文档时，文件服务只允许为本次已声明的目标创建所需父目录。例如，声明写入 `memory/english/lessons.md` 后可以创建 `memory/english`，不能同时创建无关目录。
+
+每一轮由 Asterhand 记录来源配对、执行授权版本和委派深度 `delegation_depth`。用户在 A 直接选择 B 聊天时深度为 0，B 获得执行授权后可联系 C。助手经 `node_chat_send` 发出的消息在接收节点深度为 1，即使用日常聊天的措辞，该轮的模型工具列表和文件服务也都会禁用 `nodes_list` 与 `node_chat_send`。来源随排队请求和已接纳轮次保留。使用本地 Worker 或沿原会话回报结果不增加深度，回报不触发新一轮推理。用户下一次直聊独立判断。没有活动轮次时，策略查询不开放模型工具，启动时加载人格与记忆仍走专用入口。
+
+关闭执行权限会撤回该配对的待审批卡，当前轮次和排队消息保留聊天与记忆能力。重新开启执行权限后，旧轮次和旧审批不会取得新授权。服务在等待调度结束、读取文件前核对封存目标，接受审批、启动命令和写入信任规则前复查原始轮次与授权版本。关闭聊天或解除配对会取消对应的模型回复和未执行请求。由接收节点独立启动的本地命令和 Worker 仍由该节点管理。
+
 Windows 默认助手由 Go 受限文件服务、脚本沙箱、联网经纪、媒体桥和平台桥共同提供能力，经正式 OpenClaw 桥接入。未设置工具权限时默认开启，保留用户已保存的明确开启或关闭选择。适用 R03、R04、R23、R26、R27 与 AST-TOOLS、EXEC-TOOLS。实现取舍与验证见[助手 ADR 索引](adr/README.md)。
 
 ## 公共边界
@@ -27,7 +37,7 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 
 公共描述包含工作区 ID、语义能力 ID 列表、supported、authorized、ready、unavailable_reason、policy_revision、execution_mode（`standard` | `turbo`）、trust_revision、trust_rule_count、allowed_items（用户可读已始终允许列表）、busy、enforcement 和带单位的限制。当前 enforcement 为 `restricted_service`（含文件受限服务与内核写沙箱；当底层 `SandboxBackend.Supported()` 为真时额外宣告 `scripts.execute` 与 `scripts.escalate`，并导出 `exec_timeout_seconds`、`exec_output_bytes`、`exec_sessions_per_turn`、`sandbox_temp_bytes` 上限）；取消与恢复遵循下文规则。ready 是本机工作区服务可以接收工具调用，不预先发模型测试；模型就绪仍查询既有会话能力，有效工具策略由每次原生模型输入核对。
 
-当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`、`media.pdf_read`、`media.image_read`、`platform.commands`、`platform.workers` 和 `platform.tasks`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力。工作区工具启动所需的 PDF 运行时文件缺失时返回 `pdf_runtime_unavailable`，无工具聊天无需加载工作区插件。
+当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`、`media.pdf_read`、`media.image_read`、`platform.commands`、`platform.workers` 和 `platform.nodes`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力。工作区工具启动所需的 PDF 运行时文件缺失时返回 `pdf_runtime_unavailable`，无工具聊天无需加载工作区插件。
 
 策略由受信任节点设置保存。新安装、缺失工具设置的旧配置，以及此前自动保存但没有权限修订的默认关闭配置，都按默认开启处理；已有非空权限修订的明确开启/关闭保持原值。默认策略带稳定修订，人工更改产生新修订；普通设置保存和重启不得覆盖明确选择。开关修订 `Revision` 变更需停闭并随下一代 Gateway 生效；而确认模式 `ExecutionMode` 与持久化 `TrustRules` 绑定独立的 `TrustRevision`，由 Go 服务即时热更新且保留原有已存信任状态。相关决策见[默认工具权限决策](adr/011-default-assistant-tools.md)、[ADR-AST-012](adr/012-workspace-script-execution-boundary.md)与[ADR-AST-013](adr/013-controlled-escalated-script-execution.md)。CLI/MCP 只能读取能力状态及允许列表，不能更改内置助手权限或批准待确认提权。普通恢复是已有授权范围的业务操作，不是权限变更。
 
@@ -36,7 +46,7 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 ## 首个 OpenClaw 映射
 
 - 持久 Gateway 与 chat.send 路径保持，agents.defaults.workspace 显式指定受管工作区。
-- 工具开启时由 `asterhand-workspace` 注册 26 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`，媒体为 `read_pdf`、`read_image`。其余 11 项覆盖预注册命令、编程协作者和配对节点任务。文件、记忆、进度和图片编码复用公开 SDK。脚本、联网、媒体读取和平台调用通过认证的私有桥交给 Go。桥令牌通过环境注入。见[平台工具清单](#持续会话平台工具)。
+- 工具开启时由 `asterhand-workspace` 注册 25 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`，媒体为 `read_pdf`、`read_image`。其余 10 项覆盖预注册命令、编程协作者和配对节点聊天。文件、记忆、进度和图片编码复用公开 SDK。脚本、联网、媒体读取和平台调用通过认证的私有桥交给 Go。桥令牌通过环境注入。见[平台工具清单](#持续会话平台工具)。
 - 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造。工具名保留在插件白名单中，`tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`、`pdf` 与 `view_image`。`tools.updatePlan: false` 继续生效。文件访问按 Go 封存的根和路径执行。总开关关闭时有效工具集为空。
 - 两个联网工具为只读调用，声明 `DomainWeb`、`outbound`、`exact`、`S`。其子限额 `MaxWebCalls=4` 计入全局 `MaxActiveCalls=8`，不占用修改或记忆索引名额。桥动作 `web/search` 与 `web/fetch` 使用 `waitSlots`，取消和 `end` 使用独立控制槽。
 - 文件和媒体工具共用路径参数。五项只读工具按 `DefaultRoot` 或 `HostReadRoot` 声明资源，普通相对路径从受管工作区起算。写入与记忆只使用 `DefaultRoot`，当前支持范围见[本机只读访问和路径验证](#本机只读访问和路径验证)。
@@ -101,6 +111,8 @@ Go 在 gzip 或 deflate 解压后限制响应体为 1 MiB。超限搜索响应�
 支持的平台声明 `web.search`、`web.fetch` 和 `limits.web_calls=4`。`workspaces_get`、`conversations_capabilities` 与专用人工端点均返回脱敏配置状态 `provider`、`revision`、`configured`、`has_key`、`endpoint_configured`。前两项将状态作为 `web_search` 子对象投影，工具总开关关闭后仍可读。内置搜索始终为已配置，商业源依赖活动密钥引用，SearXNG 依赖已保存地址。状态只表示已保存配置，在线可用性由真实请求确定。公开输出省略密钥、凭据引用及实例地址。
 
 ## 本机只读访问和路径验证
+
+本机只读工具、脚本命令和编程协作者共用[私有目录清单](../../internal/platform/privatedirs/roots.go)。保护范围包括当前节点、同组开发节点和默认 Asterhand 数据目录、系统凭据与密钥存储、Tailscale 数据和用户级编程客户端配置。自定义节点数据目录时仍会保护默认目录。仓库根可用作工作区，即便仓库中包含开发节点。命令策略从实际工作目录解析可识别的相对路径，按具体目标检查受保护的子目录。合法的工作区、运行时临时目录和受支持的 Git 工作树按各入口的用途单独判定。此检查覆盖 Asterhand 经手的路径和命令参数，第三方客户端自身的进程隔离由其运行环境决定。
 
 Asterhand 本机持续聊天服务单机个人用户。新增只读或信息获取工具的外部路径范围有疑问时，参考 Claude Code、Codex CLI、OpenClaw、Hermes Agent 的使用场景，优先允许直接访问非敏感本机数据，并针对明确风险约束目标。该原则同时用于实现和审校。见[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)。
 
@@ -255,18 +267,20 @@ CLI/MCP 与 UI 复用同一工作区服务。公共 CLI/MCP 文件和产物读�
 
 ## 持续会话平台工具
 
-持续会话通过私有认证桥访问预注册命令、编程协作者和配对节点任务。能力随工具总开关和对应领域服务状态投影。命令、协作轮次和任务的状态由各领域服务保存，聊天轮次结束后可通过返回的 ID 回查。模型提供的参数必须经过动作和摘要封存，同一调用只能认领一次。
+启动时生成的通用提示不列举静态的节点工具。每轮构建提示时，工作区插件从同一份轮次策略计算工具白名单和节点委派说明。仅在本轮确实可用时说明如何选择节点、发消息与续聊。受委派轮次、仅聊天的远端请求和无活动轮次都不声明可再次委派。工作区设置页的能力清单仍描述整个节点的配置。
 
-平台桥沿用现有命令、Harness 工作区和目标节点项目授权。涉及人工审批的动作继续由用户完成。平台输出属于外部数据。遇到提交状态不明时先按领域记录对账。多动作工具从共享 Schema 自动生成分动作必填/可选参数及默认分支说明，参数校验失败返回可定位的 `invalid_request` 提示。工具结果使用 32 KiB UTF-8 JSON 预算，命令日志在单次响应内批量打包并合并相邻同步骤同流文本，游标按实际交付位置继续（向前翻页 `prev_cursor` 以原页起点为上界，抵达上界返回 `truncated: false` 避免重复尾页）。并发、排空与故障恢复约束见 [平台工具桥接 ADR](adr/018-chat-platform-narrow-tool-bridge.md)。
+持续会话通过私有认证桥访问预注册命令、编程协作者和配对节点聊天。能力随工具总开关和对应领域服务状态投影。命令、协作轮次和远端对话的状态由各领域服务保存，聊天轮次结束后可通过返回的 ID 回查。模型提供的参数必须经过动作和摘要封存，同一调用只能认领一次。
+
+平台桥沿用现有命令、Harness 工作区和目标节点聊天与执行权限。涉及人工审批的动作继续由用户完成。平台输出属于外部数据。遇到提交状态不明时先按领域记录对账。多动作工具从共享 Schema 自动生成分动作必填/可选参数及默认分支说明，参数校验失败返回可定位的 `invalid_request` 提示。工具结果使用 32 KiB UTF-8 JSON 预算，命令日志在单次响应内批量打包并合并相邻同步骤同流文本，游标按实际交付位置继续（向前翻页 `prev_cursor` 以原页起点为上界，抵达上界返回 `truncated: false` 避免重复尾页）。并发、排空与故障恢复约束见 [平台工具桥接 ADR](adr/018-chat-platform-narrow-tool-bridge.md)。
 
 | 子系统 | 聊天工具 | 权威状态 |
 |---|---|---|
 | 本机命令 | `local_commands_list`、`local_command_run`、`local_command_run_status` | 注册表、实时运行、保留的运行历史与日志。已启动但历史保存失败时返回运行 ID 和 `history_save_failed`。 |
 | 编程协作者 | `coding_harnesses_list`、`coding_workers_list`、`coding_worker_create`、`coding_worker_send`、`coding_worker_wait` | Harness 启用和工作区写权限、协作者及轮次状态、人工审批。只读协作者有效审批模式为 `deny_escalation`。 |
-| 配对任务 | `nodes_list`、`node_task_submit`、`node_task_status` | 配对身份、执行端发布的项目授权、路由记录、投递状态和执行任务。状态回读区分路由结果与实际执行。 |
+| 配对节点 | `nodes_list`、`node_chat_send` | 用户要求联系其他节点时，发送 `target_node_id`、文本 `text`，续聊传 `conversation_id`。返回节点、会话与操作 ID，远端回复和后续执行结果再发回原会话。接收端按本机授权执行，助手委托的轮次不得继续转发。 |
 
-动作上限为每轮最多 4 个并行平台调用，共享全局 8 槽限额。等待与模型目录探测的桥接请求最长 30 秒，其余调用最长 15 秒。停止回复会关闭本轮调用准入并取消在途观察。运行、协作者轮次与投递任务由相应的领域操作管理。
+动作上限为每轮最多 4 个并行平台调用，共享全局 8 槽限额。等待与模型目录探测的桥接请求最长 30 秒，其余调用最长 15 秒。停止回复会关闭本轮调用准入并取消在途观察。运行、协作者轮次与远端回复由相应的领域操作管理。
 
 节点关闭时先关闭平台准入并发出取消信号。`ConversationRuntime.Close` 在 Gateway 停止步骤后给 `DrainPlatform` 最多 15 秒。排空超时返回截止时间错误。命令和 Worker 服务关闭后，`App.Close` 再给排空最多 5 秒。第二次仍超时时，`App.Close` 返回包含排空错误的结果并保留任务状态库，由一个后台收尾协程在平台准备和领域调用实际退出后执行 `Store.Close`。
 
-平台活动按服务端提交证据落终态。已确认提交时，助手保留领域结果和运行 ID，即使活动结束回执失败。仍不明的活动按 30 天常规保留策略回收。使用领域记录识别先前工作，再决定是否发起新操作。配对项目缓存用于展示，任务提交使用显式目标和项目，由执行端在接收时裁决授权。聊天、Web 和公共自动化对路由任务的取消与首次投递记录发布互斥。已确认投递的任务继续展示最新执行状态，并单独显示后续同步或取消的投递错误。
+平台活动按服务端提交证据落终态。已确认提交时，助手保留领域结果和运行 ID，即使活动结束回执失败。仍不明的活动按 30 天常规保留策略回收。使用领域记录识别先前工作，再决定是否发起新操作。远端助手消息的发送凭据由宿主管理。接收方的聊天权限、执行权限和会话归属由接收方验证。回信属于当前会话的外部数据。

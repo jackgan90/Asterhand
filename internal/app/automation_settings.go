@@ -15,7 +15,7 @@ import (
 )
 
 func nodeSettingsRevision(c config.Config) string {
-	return operations.Hash([]any{c.Name, c.NameDefault, c.LLM, c.AgentRuntime, c.Endpoint, c.PeerListen, c.Projects})
+	return operations.Hash([]any{c.Name, c.NameDefault, c.LLM, c.AgentRuntime, c.Endpoint, c.PeerListen})
 }
 func nodeSettingsView(c config.Config) map[string]any {
 	return map[string]any{"revision": nodeSettingsRevision(c), "name": c.Name, "name_default": c.NameDefault, "provider": c.LLM.Provider, "model": c.LLM.Model}
@@ -142,6 +142,7 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 	_, err = a.Config.UpdateOperation(call.Identity, func(latest config.Config) (config.Config, error) {
 		next := c
 		next.LocalTools = latest.LocalTools
+		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
 		return next, nil
 	})
 	current := a.Config.Get()

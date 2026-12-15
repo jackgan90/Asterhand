@@ -15,6 +15,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 
 	"github.com/jackgan90/Asterhand/internal/editors"
 	"github.com/jackgan90/Asterhand/internal/executor"
@@ -27,7 +28,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/peer"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 	"github.com/jackgan90/Asterhand/internal/store"
-	"github.com/jackgan90/Asterhand/internal/tasks"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
@@ -36,61 +36,64 @@ type session struct {
 	csrf    string
 }
 type App struct {
-	Automation *automation.Server
+	networkMu   sync.Mutex
+	stopNetwork context.CancelFunc
+	Automation  *automation.Server
 
-	Editors          *editors.Broker
-	Config           *config.Manager
-	Store            *store.Store
-	Peers            *peer.Manager
-	Engine           *tasks.Engine
-	Input            *quickinput.Controller
-	Shortcut         *launch.ShortcutManager
-	AutoStart        *launch.AutoStartManager
-	Chat             *conversation.Service
-	Commands         *localcommands.Registry
-	CommandLogs      quickinput.LogWindowHost
-	Notifications    *notifications.Service
-	Harnesses        *harnesses.Service
-	Workers          *workers.Service
-	pickScript       func(context.Context) (string, error)
-	commandPicking   bool
-	desktopRequests  chan struct{}
-	loginToken       string
-	mu               sync.Mutex
-	sessions         map[string]session
-	probeTokens      map[string]bool
-	probeRunning     bool
-	runningBatches   int
-	probeStatus      string
-	probeError       string
-	probeErrorKey    string
-	probeErrorArgs   map[string]string
-	webAddress       string
-	peerListenMu     sync.Mutex
-	peerListenTarget string
-	peerAddress      string
-	peerListenState  string
-	peerListenErr    string
-	peerServer       *http.Server
-	peerClosed       bool
-	peerListenFunc   func(ctx context.Context, network, address string) (net.Listener, error)
-	peerRetryBase    time.Duration
-	peerRetryMax     time.Duration
-	wg               sync.WaitGroup
-	cancel           context.CancelFunc
-	done             <-chan struct{}
-	ctx              context.Context
-	peerSync         chan struct{}
-	refreshMu        sync.Mutex
-	refreshCh        chan struct{}
-	workersCh        chan struct{}
-	requests         requestGate
-	stopping         bool
-	closeOnce        sync.Once
-	closeErr         error
+	Editors            *editors.Broker
+	Config             *config.Manager
+	Store              *store.Store
+	Peers              *peer.Manager
+	diagnosticExecutor executor.Executor
+	Input              *quickinput.Controller
+	Shortcut           *launch.ShortcutManager
+	AutoStart          *launch.AutoStartManager
+	Chat               *conversation.Service
+	chatLaunching      sync.Map
+	peerMedia          peerMedia
+	Commands           *localcommands.Registry
+	CommandLogs        quickinput.LogWindowHost
+	Notifications      *notifications.Service
+	Harnesses          *harnesses.Service
+	Workers            *workers.Service
+	pickScript         func(context.Context) (string, error)
+	commandPicking     bool
+	desktopRequests    chan struct{}
+	loginToken         string
+	mu                 sync.Mutex
+	sessions           map[string]session
+	probeTokens        map[string]bool
+	probeRunning       bool
+	runningBatches     int
+	probeStatus        string
+	probeError         string
+	probeErrorKey      string
+	probeErrorArgs     map[string]string
+	webAddress         string
+	peerListenMu       sync.Mutex
+	peerListenTarget   string
+	peerAddress        string
+	peerListenState    string
+	peerListenErr      string
+	peerServer         *http.Server
+	peerClosed         bool
+	peerListenFunc     func(ctx context.Context, network, address string) (net.Listener, error)
+	peerRetryBase      time.Duration
+	peerRetryMax       time.Duration
+	wg                 sync.WaitGroup
+	cancel             context.CancelFunc
+	done               <-chan struct{}
+	ctx                context.Context
+	peerSync           chan struct{}
+	refreshMu          sync.Mutex
+	refreshCh          chan struct{}
+	workersCh          chan struct{}
+	requests           requestGate
+	stopping           bool
+	closeOnce          sync.Once
+	closeErr           error
 
 	webSearchMu sync.Mutex
-	outboxMu    sync.Mutex
 	chatRuntime *executor.ConversationRuntime
 }
 
@@ -116,8 +119,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		x = &executor.Selected{Config: c}
 	}
 	a := &App{Config: c, Store: s, Peers: p, sessions: map[string]session{}, probeTokens: map[string]bool{}, probeStatus: "not_run", peerSync: make(chan struct{}, 1), refreshCh: make(chan struct{}), workersCh: make(chan struct{})}
-	a.Engine = tasks.New(s, c, x)
-	a.Engine.SubmitRemote = a.submit
+	a.diagnosticExecutor = x
 	tokenPath := filepath.Join(c.Home, "web-login.token")
 	b, err := os.ReadFile(tokenPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -130,8 +132,12 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	}
 	a.loginToken = string(b)
 	a.Input = quickinput.New(c.Home)
-	a.Shortcut = launch.NewShortcutManager(c.Home)
-	a.AutoStart = launch.NewAutoStartManager(c.Home)
+	if _, development := devnodes.Current(); development {
+		a.Input.UseTrayOnly()
+	} else {
+		a.Shortcut = launch.NewShortcutManager(c.Home)
+		a.AutoStart = launch.NewAutoStartManager(c.Home)
+	}
 	a.Commands = localcommands.Open(c.Home)
 	runs := localcommands.NewRunManager(c.Home, localcommands.NewPlatformBackend(), nil)
 	if err = a.Commands.ConfigureRuns(runs); err != nil {
@@ -148,9 +154,11 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	if os.Getenv("ASTERHAND_IMAGE_GENERATOR") == "sd-webui" {
 		a.Chat.EnableImageGeneration(executor.LocalSDWebUI())
 	}
-	a.Input.SetConversationClient(conversation.Client{Target: a.Chat.Target(), Transport: a.Chat})
+	a.Input.SetConversationClient(desktopChatRouter{a})
+	a.chatRuntime.CheckTurn = a.checkChatTurn
 	a.Chat.SetCompletionHandler(a.Input.ReplyCompleted)
-	a.Chat.SetApprovalHandler(a.Input.ReplyCompleted)
+	a.Chat.SetChangeHandler(a.Input.ChatChanged)
+	a.Chat.SetApprovalHandler(a.Input.ApprovalPending)
 	exePath, _ := os.Executable()
 	if hs, err := harnesses.Open(c.Home, exePath); err != nil {
 		s.Close()
@@ -199,12 +207,11 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		return "", err
 	}
 	a.webAddress = web.Addr().String()
-	a.Engine.Callback = "http://" + a.webAddress + "/internal/tool"
-	if err = a.Engine.Recover(); err != nil {
-		web.Close()
-		return "", err
-	}
 	a.Chat.Start()
+	a.startChatResults(ctx)
+	a.startPeerReplies(ctx)
+	a.wg.Add(1)
+	go a.watchDesktopInbox(ctx)
 	if err = a.startAutomation(ctx); err != nil {
 		web.Close()
 		return "", err
@@ -212,14 +219,9 @@ func (a *App) Start(ctx context.Context) (string, error) {
 	if a.Harnesses != nil {
 		a.Harnesses.ReconcileManagedOnStartup()
 	}
-	a.startPeerListener(ctx, c.PeerListen)
+	a.runNetwork(ctx, c.PeerListen)
 	localServer := &http.Server{Handler: a.requests.wrap(a.local), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024}
-	for _, run := range []func(){func() { localServer.Serve(web) }, func() {
-		if err := a.Engine.Run(ctx); err != nil {
-			log.Printf("%s", i18n.T(i18n.Effective(), "err.app.persist_failed_log", map[string]string{"err": err.Error()}))
-			a.RequestStop(true)
-		}
-	}, func() { a.outboxLoop(ctx) }, func() { a.peerSyncLoop(ctx) }} {
+	for _, run := range []func(){func() { localServer.Serve(web) }, func() { a.peerSyncLoop(ctx) }} {
 		a.wg.Add(1)
 		go func(fn func()) { defer a.wg.Done(); fn() }(run)
 	}
@@ -229,7 +231,7 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		<-ctx.Done()
 		a.RequestStop(true)
 		localServer.Close()
-		a.closePeerListener()
+		a.stopPeerNetwork()
 		if a.Automation != nil {
 			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()

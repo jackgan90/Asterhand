@@ -1,7 +1,53 @@
 import {$, localizeError, node} from "./ui.mjs";
-import {t} from "./i18n.mjs";
+import {getLocale, t} from "./i18n.mjs";
+
+const workerNames = {
+  "codex": "Codex",
+  "claude-code": "Claude Code",
+  "antigravity": "Antigravity",
+  "deepseek-harness": "DeepSeek Harness",
+};
+
+function workerConfirmation(listen) {
+  const modal = $("#harness-confirm");
+  const cancelButton = $("#harness-confirm-cancel");
+  let pending;
+
+  function paint() {
+    if (!pending) return;
+    $("#harness-confirm-title").textContent = t("web.harnesses.dev_confirm_title", {
+      nodes: new Intl.ListFormat(getLocale()).format(pending.nodes),
+      harness: workerNames[pending.id] || pending.id,
+    });
+  }
+
+  function finish(approved) {
+    if (!pending) return;
+    const {resolve} = pending;
+    pending = null;
+    if (modal.open) modal.close();
+    resolve(approved);
+  }
+
+  function ask(id, nodes) {
+    return new Promise(resolve => {
+      pending = {id, nodes, resolve};
+      paint();
+      modal.showModal();
+      cancelButton.focus();
+    });
+  }
+
+  const cancel = () => finish(false);
+  listen(modal, "close", () => { if (!modal.open) cancel(); });
+  listen(cancelButton, "click", cancel);
+  listen($("#harness-confirm-enable"), "click", () => finish(true));
+  return {ask, paint, cancel};
+}
 
 export function harnessesSettings({api, post, listen, session, notice}) {
+  const confirmation = workerConfirmation(listen);
+  let panelGeneration = 0;
   const statusEl = $("#harnesses-status");
   const listEl = $("#harnesses-list");
   const turnsSection = $("#harnesses-turns-section");
@@ -41,6 +87,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     const span = node("span", t(labelKey));
     const input = document.createElement("input");
     input.type = "checkbox";
+    input.name = field;
     input.className = "switch";
     input.addEventListener("change", () => {
       void toggleSwitch(harnessID, field, input.checked, reconcileMCP, input);
@@ -58,9 +105,10 @@ export function harnessesSettings({api, post, listen, session, notice}) {
 
   function createHarnessCard(h) {
     const card = node("div", null, "harness-card");
+    card.dataset.harness = h.id;
     const head = node("div", null, "harness-card-head");
     const titleWrap = node("div", null, "harness-title-wrap");
-    const titleEl = node("strong", h.id);
+    const titleEl = node("strong", state.development ? workerNames[h.id] || h.id : h.id);
     const verEl = node("span", "", "harness-version");
     verEl.hidden = true;
     titleWrap.append(titleEl, verEl);
@@ -90,12 +138,13 @@ export function harnessesSettings({api, post, listen, session, notice}) {
 
     const switchesEl = node("div", null, "harness-switches");
     const switches = new Map();
-    if (h.capabilities?.caller_managed) {
+    if (!state.development && h.capabilities?.caller_managed) {
       switches.set("general_tools_enabled", createSwitchEntry(h.id, "general_tools_enabled", "web.harnesses.switch_general", true));
       switches.set("collab_caller_enabled", createSwitchEntry(h.id, "collab_caller_enabled", "web.harnesses.switch_caller", true));
     }
     if (h.capabilities?.worker_managed) {
-      switches.set("collab_worker_enabled", createSwitchEntry(h.id, "collab_worker_enabled", "web.harnesses.switch_worker", false));
+      const workerLabel = state.development ? "web.harnesses.dev_worker" : "web.harnesses.switch_worker";
+      switches.set("collab_worker_enabled", createSwitchEntry(h.id, "collab_worker_enabled", workerLabel, false));
       switches.set("allow_workspace_write", createSwitchEntry(h.id, "allow_workspace_write", "web.harnesses.switch_workspace_write", false, "harness-sub-switch"));
     }
     for (const sw of switches.values()) switchesEl.append(sw.row);
@@ -193,7 +242,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       setTextIfChanged(entry.noteEl, t(entry.noteKey));
     }
 
-    const showIssue = Boolean(h.capabilities?.caller_managed);
+    const showIssue = !state.development && Boolean(h.capabilities?.caller_managed);
     const hasConflict = showIssue && h.mcp_observed === "conflict";
     const hasError = showIssue && (h.mcp_observed === "error" || Boolean(h.last_reconcile_error));
     const hasDrift = showIssue && (
@@ -282,6 +331,8 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   function paint(force = false) {
     syncRefreshUI();
     if (!state) return;
+    setTextIfChanged($("#harnesses-lead"), t(state.development ? "web.harnesses.dev_lead" : "web.harnesses.lead"));
+    confirmation.paint();
     renderHarnesses();
     renderTurns(force);
   }
@@ -295,16 +346,18 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   async function open() {
     const scope = session();
     const ver = ++loadGeneration;
+    const before = state;
     refreshing = true;
     syncRefreshUI();
     try {
       const latest = await api("/api/harnesses/status");
       if (!scope?.active || ver !== loadGeneration) return;
+      if (state !== before) return;
       state = latest;
       setStatus("");
       paint();
     } catch (err) {
-      if (!scope?.active || ver !== loadGeneration) return;
+      if (!scope?.active || ver !== loadGeneration || state !== before) return;
       setStatus("web.harnesses.load_failed", true);
       notice?.(localizeError(err));
     } finally {
@@ -315,21 +368,47 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     }
   }
 
+  async function enableWorker(payload, scope, generation) {
+    for (;;) {
+      try {
+        return await post("/api/harnesses/policy", payload);
+      } catch (err) {
+        if (!scope.active || generation !== panelGeneration || !$("#settings").open) return;
+        const nodes = err.details?.nodes;
+        if (err.status !== 409 || err.details?.code !== "dev_worker_confirmation_required" ||
+            !Array.isArray(nodes) || !nodes.length) throw err;
+        // If another node joins while the dialog is open, confirm the new list too.
+        if (!await confirmation.ask(payload.harness_id, nodes)) return;
+        if (!scope.active || generation !== panelGeneration || !$("#settings").open) return;
+        payload = {...payload, confirmed_nodes: nodes};
+      }
+    }
+  }
+
   function toggleSwitch(harnessID, field, value, reconcileMCP, input) {
     const scope = session();
+    const generation = panelGeneration;
     const key = `${harnessID}:${field}`;
     pendingSwitches.set(key, (pendingSwitches.get(key) || 0) + 1);
     const entryImmediate = cardNodes.get(harnessID);
+    const devWorker = state.development && field === "collab_worker_enabled";
+    if (devWorker) {
+      input.disabled = true;
+      input.checked = Boolean(state.harnesses.find(h => h.id === harnessID)?.collab_worker_enabled);
+    }
     if (entryImmediate && field === "collab_worker_enabled") {
       const writeSw = entryImmediate.switches.get("allow_workspace_write");
-      if (writeSw) writeSw.row.hidden = !value;
+      if (writeSw) writeSw.row.hidden = !input.checked;
     }
     return enqueueMutation(async () => {
       try {
+        if (!scope?.active) return;
         const payload = {harness_id: harnessID, [field]: value};
         if (reconcileMCP) payload.reconcile_mcp = true;
-        const latest = await post("/api/harnesses/policy", payload);
-        if (!scope?.active) return;
+        const latest = devWorker && value
+          ? await enableWorker(payload, scope, generation)
+          : await post("/api/harnesses/policy", payload);
+        if (!scope.active || !latest) return;
         state = latest;
         setStatus("");
       } catch (err) {
@@ -340,6 +419,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
         }
         notice?.(localizeError(err));
       } finally {
+        if (devWorker) input.disabled = false;
         const remaining = (pendingSwitches.get(key) || 1) - 1;
         if (remaining <= 0) pendingSwitches.delete(key);
         else pendingSwitches.set(key, remaining);
@@ -359,6 +439,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     entry.pathClearBtn.disabled = true;
     return enqueueMutation(async () => {
       try {
+        if (!scope?.active) return;
         const latest = await post("/api/harnesses/policy", {
           harness_id: harnessID,
           manual_path: manualPath.trim(),
@@ -387,6 +468,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     if (entry) entry.issueBtn.disabled = true;
     return enqueueMutation(async () => {
       try {
+        if (!scope?.active) return;
         const latest = await post("/api/harnesses/policy", {
           harness_id: harnessID,
           reconcile_mcp: true,
@@ -429,5 +511,10 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     listen(refreshBtn, "click", () => { if (!refreshing) void open(); });
   }
 
-  return {open, relocalize: () => paint(true)};
+  function stop() {
+    panelGeneration++;
+    confirmation.cancel();
+  }
+
+  return {open, stop, relocalize: () => paint(true)};
 }

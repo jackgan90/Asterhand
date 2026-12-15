@@ -26,3 +26,5 @@
 - [ADR-AST-017：个人助手的本机只读访问边界](017-host-readonly-filesystem-access.md)。
 
 - [ADR-AST-018 持续会话平台窄工具桥](018-chat-platform-narrow-tool-bridge.md)
+- [ADR-AST-020 角色、发言者与会话归属](020-role-and-conversation-identity.md)
+- [ADR-AST-021 快捷输入、会话和跨节点人工确认](021-conversation-workspace.md)

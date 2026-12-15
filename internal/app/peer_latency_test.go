@@ -26,7 +26,7 @@ func TestPeerChecksAllowSlowAuthenticatedConnections(t *testing.T) {
 		}
 		b.app.remote(w, r)
 	}))
-	slow.TLS = &tls.Config{Certificates: []tls.Certificate{b.app.Peers.TLS}, MinVersion: tls.VersionTLS13}
+	slow.TLS = &tls.Config{Certificates: []tls.Certificate{b.app.Peers.TLS}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequestClientCert}
 	slow.StartTLS()
 	defer slow.Close()
 	c := b.cfg.Get()
@@ -70,7 +70,7 @@ func TestPeersAPIProbesMultiplePeersConcurrently(t *testing.T) {
 			}
 			b.app.remote(w, r)
 		}))
-		slow.TLS = &tls.Config{Certificates: []tls.Certificate{b.app.Peers.TLS}, MinVersion: tls.VersionTLS13}
+		slow.TLS = &tls.Config{Certificates: []tls.Certificate{b.app.Peers.TLS}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequestClientCert}
 		slow.StartTLS()
 		t.Cleanup(slow.Close)
 		c := b.cfg.Get()

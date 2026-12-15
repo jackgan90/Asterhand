@@ -16,7 +16,11 @@ func TestLegacySelectionMigrationPreservesIdentityAndSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := m.Get().NodeID
-	legacy, _ := json.Marshal(map[string]any{"node_id": id, "model": "deepseek/deepseek-v4-pro", "model_verified": true})
+	legacy, _ := json.Marshal(map[string]any{
+		"node_id": id, "model": "deepseek/deepseek-v4-pro", "model_verified": true,
+		"projects":                 []map[string]string{{"id": "workspace", "root": t.TempDir()}},
+		"acceptance_delay_seconds": 12,
+	})
 	if err = AtomicFile(filepath.Join(m.Home, "config.json"), legacy, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -41,9 +45,13 @@ func TestLegacySelectionMigrationPreservesIdentityAndSecret(t *testing.T) {
 	}
 	persisted, _ := os.ReadFile(filepath.Join(m.Home, "config.json"))
 	var fields map[string]json.RawMessage
-	json.Unmarshal(persisted, &fields)
-	if _, exists := fields["model"]; exists {
-		t.Fatal("legacy field was persisted")
+	if err := json.Unmarshal(persisted, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, retired := range []string{"model", "projects", "acceptance_delay_seconds"} {
+		if _, exists := fields[retired]; exists {
+			t.Fatalf("legacy field %s was persisted", retired)
+		}
 	}
 }
 

@@ -6,9 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -99,7 +97,6 @@ func platformFieldValid(field platformField, value any) bool {
 }
 
 var platformDrivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-var platformRFC3339 = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-](\d\d):(\d\d))$`)
 
 func defaultPlatformAction(tool string, a PlatformArgs) string {
 	switch tool {
@@ -115,11 +112,7 @@ func defaultPlatformAction(tool string, a PlatformArgs) string {
 		return "send"
 	case "coding_worker_wait":
 		return "wait"
-	case "node_task_status":
-		if a.String("task_id") != "" {
-			return "get"
-		}
-		return "list"
+
 	}
 	return ""
 }
@@ -157,9 +150,6 @@ func normalizePlatformArgs(tool string, raw json.RawMessage) (PlatformArgs, stri
 			}
 		case "part":
 			field = platformField{Type: "string", Enum: []string{"answer", "prompt"}}
-			if tool == "node_task_status" {
-				field.Enum = []string{"summary", "result", "goal", "error", "question", "artifacts"}
-			}
 		}
 		if !slices.Contains(allowed, key) || !platformFieldValid(field, value) {
 			return nil, "", "", invalid
@@ -275,20 +265,7 @@ func normalizePlatformOptions(tool, action string, a PlatformArgs) bool {
 		}
 	case "coding_worker_wait":
 		return !(action == "wait" && a.Has("wait_seconds") && a.Int("wait_seconds") == 0 || a.Has("after_seq") && a.Has("before_seq"))
-	case "node_task_status":
-		return !(action == "get" && a.Has("cursor") && (a.String("part") == "" || a.String("part") == "summary"))
-	case "node_task_submit":
-		if a.Has("start_before") {
-			value := a.String("start_before")
-			_, err := time.Parse(time.RFC3339Nano, value)
-			match := platformRFC3339.FindStringSubmatch(value)
-			if err != nil || match == nil {
-				return false
-			}
-			hour, _ := strconv.Atoi(match[1])
-			minute, _ := strconv.Atoi(match[2])
-			return hour < 24 && minute < 60
-		}
+
 	}
 	return true
 }

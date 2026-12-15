@@ -2,18 +2,19 @@
 
 本地命令完成通知首版仅实现 Windows Win32/WebView2 展示，公共队列与展示接口独立。macOS/Linux 返回 `unsupported`，不启动窗口，也不影响命令结果读取；公共测试和交叉编译不构成这两个平台的桌面验收。Windows 无交互桌面时展示不可用，执行和日志服务继续工作。
 
-以下为 Windows 助手版本 0.1.0-alpha.1 的支持边界。精确依赖由 [依赖清单](../../packaging/dependencies.json) 和 [运行时锁文件](../../packaging/runtime-lock.json) 管理，验证操作见 [测试指南](../../tests/README.md)。
+以下为当前助手的目标平台与验证方法。精确依赖由 [依赖清单](../../packaging/dependencies.json) 和 [运行时锁文件](../../packaging/runtime-lock.json) 管理，验证操作见 [测试指南](../../tests/README.md)。
 
 | 平台或能力 | 支持与验证边界 |
 |---|---|
-| Windows x64 | 完整助手目标；工程测试、真实模型文件/问答/取消及 PowerShell 5.1 安装升级已验证 |
-| 两台 Windows / Tailscale | 用户已于 2026-10-25 确认通信和指令执行正确并接受该版本；物理故障场景未单独提供逐项记录 |
+| Windows x64 | 完整助手目标。普通工程测试与真实模型、PowerShell 5.1 安装升级分开验证 |
+| 单机多实例 | Windows 上使用[开发脚本](../../scripts/dev-nodes.ps1)和回环网络验证配对与聊天 |
+| 两台 Windows / Tailscale | 真实发现、访问控制与跨机故障按[人工验收](acceptance.md)独立记录 |
 | Windows PowerShell 5.1 | 安装器最低版本；PowerShell 7 用于构建与依赖维护 |
 | Windows 全局快捷输入 | 独立非提权宿主已实现，默认 Ctrl+Alt+J、两种主题；主进程保留已接受草稿，2026-10-26 本机用户验收通过。隐藏 CPU 预算保留 failed，其余权限配置、多屏/会话和干净 Runtime 新装边界见[隔离验证](../development/features/quick-input-process-isolation/validation.md) |
 | Linux amd64 | 保留实验源码；当前发布注册表禁用，未提供正式安装附件，原生安装与权限未验证 |
 | macOS | 基础 CLI 已交叉构建；快捷输入明确 unsupported，未原生构建/实测，发布注册表禁用 |
 | 手机浏览器 | 已有响应式布局；远程认证访问及物理设备未验证 |
-| 文件工具 | 创建与读取；拒绝覆盖。未提供删除工具，删除请求执行失败属于能力边界 |
+| 文件工具 | 本机工具、工作区与策略边界见[助手能力](../assistant/runtime-capabilities.md)。旧文件派单已退役 |
 | 运行时恢复与审批 | 未提供原生 resume 或远端审批；未知执行状态进入人工对账 |
 
 ## 依赖职责

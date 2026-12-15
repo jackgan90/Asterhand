@@ -8,12 +8,16 @@ import {canLaunch} from '../web/command-run.mjs';
 class Element {
   constructor() {
     this.dataset = {}; this.value = 'utf-8'; this.children = [];
+    this.attributes = new Map();
     this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0;
     this.style = {removeProperty() {}};
   }
   append(...children) {this.children.push(...children);}
   replaceChildren(...children) {this.children = children;}
-  setAttribute() {} removeAttribute() {} addEventListener() {}
+  setAttribute(key, value) {this.attributes.set(key, String(value));}
+  getAttribute(key) {return this.attributes.get(key) ?? null;}
+  removeAttribute(key) {this.attributes.delete(key);}
+  addEventListener() {}
   scrollIntoView() {} focus() {}
   querySelector() {return {getBoundingClientRect: () => ({height:20})};}
 }
@@ -52,19 +56,33 @@ test('keyboard selection refreshes launch availability even when list rendering 
     setTimeout(){}, clearTimeout(){},
   });
   const code = (await source('command-ui.mjs')).replace('export function commandPanel','function commandPanel')
-    .replace('return {changed: textChanged, key, submit, setVisible, relocalize, dispose};',
-      'return {key,paint,setup(values){entries=values;ready=true;visible=true;managedAvailable=true;paint();}};');
+    .replace('return {changed: textChanged,',
+      'return {paint,setup(values){entries=values;ready=true;visible=true;managedAvailable=true;paint();},');
   vm.runInContext(code + '\nglobalThis.factory=commandPanel;',context);
   const panel = context.factory({subscribe(){return ()=>{};}}, {input:view.get('input'), post(){}, changed(){}, sendText(){}});
   panel.setup([{id:'one',name:'running',phase:'running',run_id:'123',execution_mode:'managed',state:'ready'},
     {id:'two',name:'idle',execution_mode:'unmanaged',state:'ready'}]);
   assert.equal(view.get('command-run').disabled,true);
+  assert.equal(view.get('input').getAttribute('aria-expanded'),'true');
   assert.equal(panel.key({key:'Escape'}),false,'command mode must leave Escape to the editor hide action');
   assert.equal(view.get('command-panel').hidden,false,'Escape must not independently dismiss the command list');
   panel.key({key:'ArrowDown'}); panel.paint();
   assert.equal(view.get('command-run').disabled,false);
   panel.key({key:'ArrowUp'}); panel.paint();
   assert.equal(view.get('command-run').disabled,true);
+  panel.setVisible(false);
+  assert.equal(view.get('command-panel').hidden,true);
+  panel.prepare();
+  assert.equal(view.get('command-panel').hidden,false,'the cached command list participates in the hidden measurement');
+  assert.equal(panel.key({key:'ArrowDown'}),false,'measurement alone does not activate the list');
+  const input = view.get('input');
+  input.setAttribute('aria-controls','chat-role-list');
+  input.setAttribute('aria-activedescendant','role-1');
+  context.commandQuery = () => null;
+  panel.paint();
+  assert.equal(view.get('command-panel').hidden,true);
+  assert.equal(input.getAttribute('aria-expanded'),'true');
+  assert.equal(input.getAttribute('aria-activedescendant'),'role-1');
 });
 
 test('log open errors survive automatic refresh and clear on the next explicit operation', async () => {
@@ -81,8 +99,8 @@ test('log open errors survive automatic refresh and clear on the next explicit o
     setTimeout(){},clearTimeout(){},
   });
   const code=(await source('command-ui.mjs')).replace('export function commandPanel','function commandPanel')
-    .replace('return {changed: textChanged, key, submit, setVisible, relocalize, dispose};',
-      'return {control,refresh,setup(){ready=true;visible=true;}};');
+    .replace('return {changed: textChanged,',
+      'return {control,refresh,setup(){ready=true;visible=true;},');
   vm.runInContext(code+'\nglobalThis.factory=commandPanel;',context);
   const panel=context.factory({subscribe(){return ()=>{};}},{input:view.get('input'),post(){},changed(){},sendText(){}});
   panel.setup(); await panel.refresh();

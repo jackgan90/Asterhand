@@ -46,6 +46,9 @@ func TestAutomationCoverage(t *testing.T) {
 		}
 	}
 	for _, d := range AutomationDefinitions() {
+		if strings.HasPrefix(d.Name, "tasks_") {
+			t.Errorf("retired task operation %s is still public", d.Name)
+		}
 		if names[d.Name] == "" {
 			t.Errorf("operation %s lacks coverage and validation evidence", d.Name)
 		}

@@ -1,9 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fileClient, createTracker, callScope, normalizeReadFileArgs} from '../internal/executor/workspaceplugin/files.mjs';
+import {fileClient, createTracker, callScope, normalizeReadFileArgs, toolsForTurn} from '../internal/executor/workspaceplugin/files.mjs';
 import {createBatchCoordinator} from '../internal/executor/workspaceplugin/batch.mjs';
 import {createExecTools} from '../internal/executor/workspaceplugin/exec.mjs';
 import {memoryFiles} from '../internal/executor/workspaceplugin/memory.mjs';
+import {turnPrompt} from '../internal/executor/workspaceplugin/turn-prompt.mjs';
+
+test('each prompt names exactly the current tools and only advertises available delegation', async () => {
+  const direct = {chat:true, remote:true, execute:true};
+  const context = {sessionKey:'agent:main:asterhand:fixture-conversation', runId:'run'};
+  for (const policy of [direct, {...direct, delegation_depth:1}, {...direct, execute:false}, {chat:true}, {}]) {
+    const client = {request:async action => action === 'chat/policy' ? policy : []};
+    const {toolsAllow, appendSystemContext} = await turnPrompt(client, context);
+    assert.deepEqual(toolsAllow, toolsForTurn(policy));
+    if (policy.chat) {
+      assert.ok(appendSystemContext.includes(JSON.stringify(toolsAllow)));
+      if (policy.remote) assert.match(appendSystemContext, /long-term memory/);
+    }
+    for (const name of ['nodes_list', 'node_chat_send']) {
+      assert.equal((appendSystemContext ?? '').includes(name), toolsAllow.includes(name));
+    }
+  }
+  assert.deepEqual(await turnPrompt({}, {sessionKey:'agent:other:asterhand:fixture-conversation'}), {toolsAllow:[]});
+});
+
+test('chat tools depend on the current grant and delegation depth', () => {
+  const direct = {chat: true, remote: true, execute: true};
+  assert.deepEqual(toolsForTurn({}), []);
+  assert.deepEqual(toolsForTurn({...direct, execute: false}), ['memory_search', 'memory_get', 'read_file', 'write_file', 'edit_file']);
+  const delegated = toolsForTurn({...direct, delegation_depth: 1});
+  assert.ok(delegated.includes('exec_command'));
+  for (const name of ['nodes_list', 'node_chat_send']) {
+    assert.equal(delegated.includes(name), false);
+    assert.ok(toolsForTurn(direct).includes(name));
+    assert.ok(toolsForTurn({chat: true}).includes(name));
+  }
+});
 
 test('readDirectory maps directory and file metadata and marks bootstrap requests', async () => {
   const originalFetch = globalThis.fetch;

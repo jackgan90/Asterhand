@@ -1,5 +1,23 @@
 # 执行器与工具设计
 
+## 同机开发节点的编程协作者
+
+开发节点只管理本节点的 Worker 配置。按同一开发组串行检查和保存开关，已启用的其他节点需要用户确认后才能继续。写入准入由 Worker 服务在实际派发前统一执行，同组节点按当前工作树、准入时的工作树及目录包含关系检查冲突。冲突返回 `worktree_busy` 及节点名，不自动排队。正常结束后释放，停止未确认时按现有核对流程保留占用。只读轮次不取写锁。范围限于同组的 Asterhand Worker，不约束用户手动启动的编程客户端、普通命令或其他组。
+
+每个节点在自己的 `harnesses.json` 保存设置。开发组目录的 `service.lock` 只保护短期核对和原子替换，不在等待确认或执行任务时持有。启用时只比较同组其他节点的 Worker 开关，包括已停止的节点。人工设置接口在同组已有启用者时返回 HTTP 409 和当前节点列表，确认时重新核对列表。读取失败时拒绝新启用，仍可撤销本节点已有授权。
+
+节点在自己的 `workers/write-locks.json` 仅发布工作区根与工作树键。自动化和聊天工具只传递占用节点名，不发送其他节点的工作区路径、任务或记录。
+
+- 配置保存和工作树写入准入在服务锁内尝试一次组锁。仅在锁被其他进程占用时，先释放服务锁再等待，最多重试约 3 秒，每次重新核对业务状态。目录权限或文件类型等错误直接返回。服务在组锁内核对其他节点的记录并登记占用，再保存待执行轮次。保存失败撤回占用。
+- 对账成功提交后，在同一服务锁内更新内存占用。释放时若组锁正忙，其他节点仍按旧记录判断，后台维护在组锁可用后重新发布全部有效占用。其他写入错误在定期维护和正常关闭时重试。服务排空后若仍有未发布的变更，关闭流程为最终同步单独保留最多 500 毫秒的组锁等待时间，即使在取消后的宽限期内排空也会尝试补写。同步失败与其他关闭错误一起返回。
+- 异常退出后旧范围保持有效，原节点重启时由持久轮次重建。优先从 Worker 补回缺失的根目录。只剩合法的绝对工作树键时，用该键覆盖整棵工作树。恢复和发布时检查两个字段，不发布残缺范围。读取损坏记录时拒绝新写入。停止未确认的轮次仍需核对。
+
+## 聊天后台执行
+
+工作区平台桥传递经准入的会话、聊天轮次和工具调用身份。节点在派发前持久记录关联，命令通过启动收据指向具体 `run_id`，编程协作者通过操作记录指向具体 `turn_id`。跟进时检查命令和 Worker 各自的历史，避免在追加工作后误读最新一次结果。接纳后执行不依赖聊天窗口保持连接。重启核对沿用同一关联，未确认状态不会触发再次启动。
+
+结果按[会话消息协议](../assistant/conversations.md)写回。桌面提示可以关闭，不影响回信。命令名和实际终态可直接展示，协作者只提供有限的完成回复。摘要生成期间不持有命令或 Worker 的锁，不改变执行结果。已撤销轮次不再读取结果正文。
+
 所有本地命令统一为[脚本图](script-graphs.md)，schema 4 只保存图、并发和超时属性，不迁移旧格式。运行管理器按命令归集多实例，各实例及其节点拥有独立身份、结果和日志；不进入任务引擎或模型会话。
 
 [执行与恢复](managed-local-commands.md)定义实例选择、停止和恢复；[自动化设计](../automation/design.md#运行日志与保留)新增有界历史，替代下一轮立即清理全部旧记录的策略。
@@ -12,55 +30,53 @@
 
 [自动化操作](../automation/design.md#图编辑与人机并发)将命令管理、图预览/修改、启动、停止与日志接入相同领域服务。注册修改以命令修订防覆盖，全库唯一性仍串行检查；启动把业务请求与 run ID 随运行索引一起公布，窗口序号不再承担公共去重。结果/收据与大日志分别有界保留，过期拒绝重放，普通用户执行和既有图调度/恢复规则保留。`current.json` 仍是唯一执行接纳依据，`history.db` 只索引保留摘要与详情，不据其重启工作。脚本总槽位为 8，agent 同时最多占 6，人类可用全部空闲名额。
 
-`Executor.Execute(ctx, Run) (Result,error)` 是实际最小接口。Run 绑定 attempt ID、mode、callback、一次性 token 和 goal；Result 提供 ok/status/final/error。启动、查询、事件、回答和恢复由任务服务实现，不为未支持的 native resume 提供空接口。
+`Executor.Execute(ctx, Run) (Result,error)` 用于本机显式模型检查。Run 绑定本次探测的 ID、模式、本机回调、临时令牌和目标，Result 提供 ok/status/final/error。
 
-`Runtime` 接口嵌入 Executor，提供 Describe、Validate、Discover、Check 和 ProtectedPaths。静态工厂只登记实际实现的 adapter，当前为 OpenClaw；Selected 在每次 attempt 按当前配置解析 adapter。环境管理使用同一工厂发现和诊断，应用入口不直接实例化具体 agent。
+`Runtime` 接口嵌入 Executor，提供 Describe、Validate、Discover、Check 和 ProtectedPaths。静态工厂只登记实际实现的 adapter，当前为 OpenClaw；Selected 在每次检查时按当前配置解析 adapter。环境管理使用同一工厂发现和诊断，应用入口不直接实例化具体 agent。
 
-按需准入增加本地配置能力检查：公共层校验选择和凭据，adapter 声明聊天与任务各自的本地安装条件，返回稳定 code/detail。检查读取固定数量的路径/包元数据，不启动 Node/OpenClaw，不递归校验依赖或请求模型；版本执行诊断仍由 Check 和实际 runtime 承担。能力 available 是“配置可尝试使用”，与手动 probe 通过分开。任务提交前使用同一判断，执行时重新校验必要配置；聊天使用同源本地规则且不依赖任务工具插件或授权目录。见 [按需配置决策](../assistant/adr/009-on-demand-model-readiness.md)。
+按需准入增加本地配置能力检查：公共层校验选择和凭据，adapter 声明聊天与诊断各自的本地安装条件，返回稳定 code/detail。检查读取固定数量的路径/包元数据，不启动 Node/OpenClaw，不递归校验依赖或请求模型；版本执行诊断仍由 Check 和实际 runtime 承担。能力 available 是“配置可尝试使用”，与手动 probe 通过分开。聊天使用同源本地规则，不依赖诊断插件。见 [按需配置决策](../assistant/adr/009-on-demand-model-readiness.md)。
 
 将运行时专用选项放在 Config.runtime_options[runtime ID] JSON 中，由该适配器解析和校验；公共配置与 CLI 不声明厂商专用字段。CLI 用 --agent-runtime 和 --runtime-options（JSON 文件）选择及配置；旧 --node/--openclaw/--plugin/--provider 参数由此替代。历史 flat JSON 字段仅由兼容迁移模块读取，保存时移除，身份和凭据文件不改写。
 
-适配器 ProtectedPaths 返回已知运行时、宿主、工具插件和模型插件保护目录。公共授权目录校验统一拒绝与这些目录及节点数据目录重叠，解析现有目录/祖先的符号链接与 junction 后再比较；目录声明或解析失败显式拒绝。更换运行时选项时对既有授权目录重新校验。
+适配器 ProtectedPaths 返回已知运行时、宿主、工具插件和模型插件保护目录。旧文件任务授权目录的配置入口已移除。持续会话写入使用独立的工作区，边界见[助手能力设计](../assistant/runtime-capabilities.md)。
 
 用 Config.runtime_options_explicit[runtime ID] 标记显式选项。CLI 的 --runtime-options 将整个选项对象标为显式，普通启动/repair 保留它；自动选项随包目录发现和升级。旧无标记配置仅当宿主、入口、工具插件和当前模型插件均匹配同一历史包布局时视为自动，其余非空配置保留为显式。新 CLI 即使指定另一个完整包也保持显式；旧格式无法区分人为填写的完整包布局与旧自动值，按此兼容规则处理。
 
-能力声明区分 route/execute/probe、工具回调、普通问答、进程取消与原生事件/resume/审批。后三项当前明确 false；任务事件、持久问题及重启对账由 Asterhand 提供。`/api/settings` 返回能力描述与支持的模型 provider，服务端拒绝不支持的组合。
+一次性执行仅声明 probe、工具回调和进程取消。原生事件、问答、恢复和审批不可用。`/api/settings` 返回能力描述与支持的模型提供者，服务端拒绝不支持的组合。
 
-OpenClaw adapter 在启动前校验 attempt ID、模式、本机回调和凭据引用。stdout 采用已验证 CLI envelope：status 为 ok/error/timeout，且 ok 标志必须一致；未知或矛盾状态返回适配失败。输入通过 stdin 异步写入，取消能同时中断阻塞写入和进程树。失败日志、最终文本与错误字段对已知凭据脱敏。
+OpenClaw adapter 在启动前校验探测 ID、模式、本机回调和凭据引用。stdout 采用已验证 CLI envelope：status 为 ok/error/timeout，且 ok 标志必须一致；未知或矛盾状态返回适配失败。输入通过 stdin 异步写入，取消能同时中断阻塞写入和进程树。失败日志、最终文本与错误字段对已知凭据脱敏。
 
 契约 fixture 以真实子进程模拟协议边界，覆盖成功/错误/无效输出、取消和阻塞输入；真实 OpenClaw 检查另行执行。新增 agent 要实现同一工具桥接和能力契约，并运行相同类别的契约及真实模型验证，不假设 Hermes 与 OpenClaw 的 API 相同。
 
-Windows 在写入目标前把 Node 加入 kill-on-close Job Object；取消和服务退出结束整棵子进程树。真实进程 fixture 验证后代终止。Linux 使用进程组，其产物仅交叉编译。每个 attempt 的 runtime state 留在节点数据目录用于现场核对。
+Windows 在写入目标前把 Node 加入 kill-on-close Job Object；取消和服务退出结束整棵子进程树。真实进程 fixture 验证后代终止。Linux 使用进程组，其产物仅交叉编译。各次诊断的 runtime state 留在节点数据目录。
 
-OpenClaw CLI 固定 `agent exec --message-file - --json --code-mode direct`，每个 attempt 独立运行。有效执行预算 10 分钟，墙钟 2 小时；问答等待由 Go 回调承载。 stdout/stderr 各最多保存 1 MiB，不展示无限模型输出。
-
-## 文件工具
-
-Go `os.OpenRoot` 约束路径解析，拒绝绝对路径、穿越、NTFS 流、尾随点/空格和越界 junction。文件 create-only：`O_EXCL`，不覆盖已有内容。文本有效 UTF-8，最多 64 KiB；不自动加换行或 BOM，父目录须已经存在。
-
-调用绑定 job/attempt/native tool-call ID，摘要相同的重试读取原操作结果，摘要不同返回冲突。写前取得普通事件预算并持久化 prepared 操作；写后 fsync、close、回读校验，再把完成操作与任务产物/事件同事务提交，包含大小、完整 SHA-256 和最多 8000 字节预览。旧分步提交留下的 completed 操作可按原证据幂等补齐任务产物；prepared 仍进入待核对，不根据同内容旧文件伪造成功。
-
-普通问题持久化 interaction，绑定 attempt 与 native tool-call ID；回答后才释放等待回调。取消时等已接收回调退出再释放执行槽，防止上一个写入尚未结束就开始下一个任务。
-
-工具层不提供权限审批工具或任意 shell。远端 peer 无本地人工处置权限。后续 Everything、VCS、coding harness 需单独实现并申明能力。
+OpenClaw CLI 固定 `agent exec --message-file - --json --code-mode direct`，每次检查使用独立配置并受[应用诊断](../../internal/app/diagnostics.go)的三分钟超时约束。输出受限，模型必须成功调用本机检查工具。旧文件任务及相关问答、路由、取消回调已经[退役](../tasks/design.md)。
 
 ## 会话能力接口
 
-持续会话使用与 `Executor.Execute` 并列的能力接口，产品语义由[会话设计](../assistant/conversations.md)维护，首版仅 OpenClaw 实现。原任务 mode、回调 token、文件工具与证据契约不变；纯聊天不伪造 job/attempt，也不取得任务工具 token。
+持续会话使用与 `Executor.Execute` 并列的能力接口，产品语义由[会话设计](../assistant/conversations.md)维护，首版仅 OpenClaw 实现。持续会话有独立的工具注册和调用通道。
 
 公共层依赖创建/打开/列举、发送、观察/核对、历史/完整消息读取、停止及能力描述。adapter 负责 native session/run/message/receipt 映射，保证公共稳定身份和事件合并。不同 runtime 的取消、流式、历史、重启恢复分别验证，未知能力明确拒绝；不把 `Runtime` 扩成所有方法必选的通用执行大接口。
 
-首个 adapter 使用受管 Gateway，生命周期、凭据注入、认证连接与状态目录由后端管理。UI 不知道 WebSocket RPC、配置路径或管理凭据。当前任务仍独立 `agent exec`；会话 state 与其 state 分开，禁止共享独占写入目录或接管用户已有 Gateway。
+首个 adapter 使用受管 Gateway，生命周期、凭据注入、认证连接与状态目录由后端管理。UI 不知道 WebSocket RPC、配置路径或管理凭据。本机可选模型诊断仍使用独立 `agent exec`；会话 state 与其 state 分开，禁止共享独占写入目录或接管用户已有 Gateway。
 
 验收覆盖原生持久收据而非仅 HTTP/WS ACK、重复与迟到响应、cancel 与完成竞争、状态查询、历史代次/超长消息、无工具/管理命令旁路。实现前验证门槛与范围见[计划](../development/features/local-node-chat/plan.md)。本机工作区工具另按当前策略修订授权；类型化消息只展示执行事件，不授予能力。
 
+## 聊天角色与运行时连接
+
+OpenClaw 适配器通过[角色映射](../../internal/executor/chatbridge/role.json)把当前唯一的产品角色 `default` 映射到原生 Agent `main`。新建会话保存创建时的 `role_id`，历史绑定缺省时固定指向原来的 `default`。会话键沿用 `agent:main:asterhand:<会话标识>`，历史、媒体、工作区工具、回信上下文与提示词插件都使用相同映射。记忆检索沿用这个 Agent 的 OpenClaw 索引。其他角色不能回落到 `main`。后续扩展需同时提供独立的原生 Agent、人格目录与记忆路径，当前不新增 Agent、进程或角色设置。
+
+切换模型等会改变配置指纹的操作沿用会话服务的空闲检查。可见聊天窗口查询连接时，若旧运行时仍存活且有效配置已经变化，复用原启动流程替换该运行时，期间返回连接中。并发查询共享一次启动。普通查询不会冷启动、重试失败的同一配置或向模型发送探测消息。
+
 ## 可选聊天提示词适配
+
+组装时把内嵌文本的换行统一为 LF，保证 Windows 检出也能按模型收到的内容验证提示词摘要。[原生委派测试](../../internal/executor/conversation_delegation_test.go)在同一 Gateway 中先直聊再委派，核对创建结果保留角色，并检查实际模型请求的工具定义与提示内容。
 
 提示词组装独立于 harness；适配器声明 replace/append/unsupported，实际状态区分 pending/applied/degraded。应用失败继续原生聊天，状态只携带安全的枚举与版本。默认保留 harness 原生身份、语气与行为，只适配能力和入口冲突；append/applied 为正常成功。OpenClaw 私有 Gateway 加载应用自带的可信提示词插件，before_prompt_build 使用 appendSystemContext 保留原生组装，llm_input 核实补充规则与当前授权工具白名单。隔离工作区开启原生角色文件初始化并保留已有定制；不读取工程或个人 home 的设定。工具权限仍由有效运行配置约束。详见[会话设计](../assistant/conversations.md)与[功能计划](../development/features/chat-prompt-interaction/plan.md)。
 
 ## 持续会话原生工具与轮内并发调度
 
-OpenClaw adapter 按实际授权生成 26 项工具白名单，涵盖文件、记忆、进度、受限脚本、联网、本机媒体读取、预注册命令、编程协作者和配对节点任务。可信插件 `asterhand-workspace` 使用公开 `api.registerTool` 注册执行包装。提示词钩子与 `llm_input` 校验有效工具集合，生产配置离线预检验证核心工具重名与插件归属。完整清单见[本机工具能力设计](../assistant/runtime-capabilities.md)。
+OpenClaw adapter 按实际授权生成工具白名单，涵盖文件、记忆、进度、受限脚本、联网、本机媒体读取、预注册命令、编程协作者和配对节点助手消息。可信插件 `asterhand-workspace` 使用公开 `api.registerTool` 注册执行包装。提示词钩子与 `llm_input` 校验有效工具集合，生产配置离线预检验证核心工具重名与插件归属。完整清单见[本机工具能力设计](../assistant/runtime-capabilities.md)。
 
 文件与进度工具委托公开 SDK `agent-harness` 的 `createOpenClawCodingTools`，记忆工具委托 `memory-host-search` 的 `getActiveMemorySearchManager`。文件调用使用绑定调用 ID 和在途计数的 `SandboxFsBridge`，只读和等待动作可取消，`cancel` 与 `end` 保留独立控制通道。配置使用 `tools.updatePlan: false` 和 `tools.deny` 屏蔽原生脚本及未授权工具。核心 `web_search` 与 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造，两项工具名保留在插件白名单。`tools.deny` 另屏蔽核心 `pdf` 和 `view_image`，由插件通过 `read_pdf` 和 `read_image` 提供受限媒体读取。工作区总开关关闭时整个有效工具集为空。
 

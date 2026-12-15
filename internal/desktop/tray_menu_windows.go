@@ -17,7 +17,35 @@ func (t *Tray) handleIconEvent(event uint32) {
 		}
 	case wmContextMenu:
 		t.showMenu()
+	case ninBalloonClick:
+		if t.inboxBalloon {
+			t.openWorkspace(true)
+		} else {
+			t.openApprovals()
+		}
 	}
+}
+
+func (t *Tray) openWorkspace(unread bool) {
+	if t.options.Input == nil || t.options.State().Stopping {
+		return
+	}
+	go func() {
+		if err := t.options.Input.OpenWorkspace(unread); err != nil {
+			Error(err.Error(), t.options.LogDirectory)
+		}
+	}()
+}
+
+func (t *Tray) openApprovals() {
+	if t.options.Input == nil || t.options.State().Stopping {
+		return
+	}
+	go func() {
+		if err := t.options.Input.OpenApprovals(); err != nil {
+			Error(err.Error(), t.options.LogDirectory)
+		}
+	}()
 }
 
 func (t *Tray) openWeb() {
@@ -58,6 +86,11 @@ func (t *Tray) showMenu() {
 			inputFlags = 1
 		}
 		menuItem(menu, inputFlags, 4, input.MenuLabel())
+		menuItem(menu, inputFlags, menuWorkspace, i18n.T(loc, "desktop.tray.conversations"))
+		if label := t.unreadLabel(); label != "" {
+			menuItem(menu, inputFlags, menuInbox, label)
+		}
+		menuItem(menu, inputFlags, menuApprovals, i18n.T(loc, "desktop.tray.review_approvals"))
 		if input.Error != "" {
 			menuItem(menu, 1, 0, i18n.T(loc, "desktop.tray.quickinput_needs_attention"))
 		}
@@ -73,6 +106,10 @@ func (t *Tray) showMenu() {
 	// The null message lets Windows dismiss the next menu normally (Shell rule).
 	postMessage.Call(hwnd, 0, 0, 0)
 	switch command {
+	case menuInbox, menuWorkspace:
+		t.openWorkspace(command == menuInbox)
+	case menuApprovals:
+		t.openApprovals()
 	case 4:
 		go func() {
 			if err := t.options.Input.Open(); err != nil {

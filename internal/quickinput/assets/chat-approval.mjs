@@ -1,6 +1,6 @@
 import {t} from './i18n.mjs';
 
-function titleKey(kind) {
+export function approvalTitleKey(kind) {
   if (kind === 'folder') return 'quickinput.approval.ask_folder';
   if (kind === 'command') return 'quickinput.approval.ask_command';
   return 'quickinput.approval.ask_system';
@@ -30,9 +30,10 @@ function buttonSpecs(current, submitting) {
   return specs;
 }
 
-export function approvalCard(initialApproval, onDecision) {
+function approvalElements(remoteNode) {
   const box = document.createElement('div');
   box.className = 'tool-approval-card';
+  box.tabIndex = -1;
   const head = document.createElement('div');
   head.className = 'tool-approval-head';
   const title = document.createElement('span');
@@ -42,6 +43,7 @@ export function approvalCard(initialApproval, onDecision) {
   const note = document.createElement('p');
   note.className = 'tool-approval-note';
   const details = document.createElement('details');
+  details.open = Boolean(remoteNode);
   details.className = 'tool-approval-details';
   const summary = document.createElement('summary');
   const pre = document.createElement('code');
@@ -49,8 +51,16 @@ export function approvalCard(initialApproval, onDecision) {
   details.append(summary, pre);
   const actions = document.createElement('div');
   actions.className = 'tool-approval-actions';
-  box.append(head, reason, note, details, actions);
+  const error = document.createElement('p');
+  error.className = 'tool-approval-reason';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  box.append(head, reason, note, details, actions, error);
+  return {box, head, title, reason, note, details, summary, pre, actions, error};
+}
 
+export function approvalCard(initialApproval, onDecision, remoteNode = '') {
+  const {box, head, title, reason, note, details, summary, pre, actions, error} = approvalElements(remoteNode);
   let current = initialApproval;
   let submitting = false;
   let pillSignature = null;
@@ -66,7 +76,10 @@ export function approvalCard(initialApproval, onDecision) {
       if (submitting || !onDecision || btn.disabled || decision === 'submitting') return;
       submitting = true;
       renderButtons();
-      Promise.resolve(onDecision(current.id, decision)).catch(() => {
+      error.hidden = true;
+      Promise.resolve(onDecision(current.id, decision)).catch(err => {
+        error.textContent = err?.message || t('err.peer.approval_stale');
+        error.hidden = false;
         submitting = false;
         renderButtons();
       });
@@ -93,9 +106,9 @@ export function approvalCard(initialApproval, onDecision) {
   }
 
   box.relocalize = () => {
-    const nextTitle = t(titleKey(current.kind));
+    const nextTitle = remoteNode ? t('quickinput.approvals.remote', {node:remoteNode}) : t(approvalTitleKey(current.kind));
     if (title.textContent !== nextTitle) title.textContent = nextTitle;
-    const nextNote = t('quickinput.approval.scope_note');
+    const nextNote = remoteNode ? t('quickinput.approval.remote_note', {node:remoteNode}) : t('quickinput.approval.scope_note');
     if (note.textContent !== nextNote) note.textContent = nextNote;
     const nextSummary = t('quickinput.approval.view_command');
     if (summary.textContent !== nextSummary) summary.textContent = nextSummary;
@@ -104,7 +117,7 @@ export function approvalCard(initialApproval, onDecision) {
 
   box.update = value => {
     if (current && value && current.id !== value.id) submitting = false;
-    current = value;
+    current = remoteNode ? {...value, can_allow_session:false, can_allow_always:false} : value;
     if (box.dataset.approvalId !== current.id) box.dataset.approvalId = current.id;
     const targets = Array.isArray(current.targets) ? current.targets.filter(Boolean) : [];
     const nextPillSignature = JSON.stringify([current.kind || '', current.target || '', targets]);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,7 +55,7 @@ func (s *Service) markInterruptedOnStartup() error {
 		return err
 	}
 	s.pruneHistory(now)
-	return nil
+	return s.syncDevWriteLocks(context.Background())
 }
 
 func (s *Service) pruneHistory(now time.Time) {
@@ -104,8 +105,13 @@ func (s *Service) restoreRetainedWriteLockOnStartup(t Turn, now time.Time) error
 			key = liveKey
 		}
 	}
-	if root == "" && key == "" {
-		return nil
+	// Legacy turns may outlive the Worker. Its saved absolute key is at
+	// least as broad as the original directory, so it remains a safe lock.
+	if root == "" && filepath.IsAbs(key) {
+		root = filepath.Clean(key)
+	}
+	if !filepath.IsAbs(root) || !filepath.IsAbs(key) {
+		return fmt.Errorf("cannot recover workspace write lock for turn %s", t.ID)
 	}
 	s.mu.Lock()
 	s.writeLocks[t.ID] = worktreeLock{
@@ -216,6 +222,7 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 
 	s.mu.Lock()
+	retryLocks := drained && s.devWriteLocksDirty
 	residents := make([]*residentProc, 0, len(s.residents))
 	for k, rp := range s.residents {
 		residents = append(residents, rp)
@@ -224,13 +231,23 @@ func (s *Service) Close(ctx context.Context) error {
 	s.closed = true
 	s.mu.Unlock()
 
+	var errs []error
+	if retryLocks {
+		// A cancelled caller may still drain during the force-stop grace period.
+		// Give the final snapshot its own bounded chance to acquire the group lock.
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+		err := s.syncDevWriteLocks(syncCtx)
+		cancel()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("publish development write locks on close: %w", err))
+		}
+	}
 	for _, rp := range residents {
 		if ad := s.adapters[rp.harnessID]; ad != nil {
 			_ = ad.CloseThread(rp.handle)
 		}
 	}
 
-	var errs []error
 	s.mu.Lock()
 	for _, rt := range turns {
 		if rt.stopErr != nil {
@@ -532,10 +549,23 @@ func (s *Service) idleReaperLoop() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	var retry <-chan time.Time
 	for {
 		select {
 		case <-s.reaperStop:
 			return
+		case <-s.devWriteLocksWake:
+			if retry == nil {
+				retry = time.After(100 * time.Millisecond)
+			}
+		case <-retry:
+			retry = nil
+			s.mu.Lock()
+			busy := s.retryDevWriteLocksLocked()
+			s.mu.Unlock()
+			if busy {
+				retry = time.After(500 * time.Millisecond)
+			}
 		case <-ticker.C:
 			s.reapIdleResidents()
 		}
@@ -546,6 +576,7 @@ func (s *Service) reapIdleResidents() {
 	now := s.now().UTC()
 	var toClose []*residentProc
 	s.mu.Lock()
+	s.retryDevWriteLocksLocked()
 	for k, rp := range s.residents {
 		if _, active := s.workerTurn[k]; active {
 			continue

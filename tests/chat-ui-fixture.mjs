@@ -4,7 +4,8 @@ import {chatPanel} from '../internal/quickinput/assets/chat-ui.mjs';
 export const target = {node_id:'reviewer-node-0001', role_id:'default'};
 export const A = 'conversation-aaaa', B = 'conversation-bbbb';
 export const message = index => ({id:`message-${index}`, role:'assistant', blocks:[{type:'text', text:`row ${index}`} ]});
-export const flush = async () => { for (let index=0;index<30;index++) await Promise.resolve(); };
+// Drain the full bridge promise chain without advancing the fixture's timers.
+export const flush = () => new Promise(resolve => setImmediate(resolve));
 
 class Node {
   constructor(tag='div') {
@@ -24,19 +25,23 @@ class Node {
   getAttribute(name) { return this.attributes[name]??null; }
   removeAttribute(name) { delete this.attributes[name]; }
   focus() {}
+  click() {return this.fire('click');}
   getBoundingClientRect() {
     const index=this.parent?.children.indexOf(this)??0;
     const top=this.dataset.messageId ? index*10-document.getElementById('chat-scroll').scrollTop : 0;
     return {top,bottom:top+10};
   }
-  async fire(name) { await Promise.all((this.listeners.get(name)||[]).map(listener=>listener({}))); }
+  async fire(name,event={}) { await Promise.all((this.listeners.get(name)||[]).map(listener=>listener(event))); }
 }
 
-export function harness(queued = false) {
+export function harness(queued = false, setupDOM) {
   const elements = new Map();
-  const ids=['chat-panel','chat-scroll','chat-status','chat-conversations','chat-send','chat-stop','chat-older','chat-messages',
-    'chat-draft-decision','chat-draft-cancel','chat-draft-discard','chat-expand','chat-conversation-name','chat-history','chat-new','chat-refresh','chat-latest','chat-pin','chat-connection'];
+  const ids=['chat-sidebar','chat-role-search','chat-roles','chat-role-list','chat-role-cancel','chat-destination','chat-search','chat-unread-only','chat-panel','chat-scroll','chat-status','chat-conversations','chat-send','chat-stop','chat-older','chat-messages',
+    'chat-filters','chat-relation','chat-role','chat-list-status','chat-list-retry',
+    'chat-participants','chat-route','chat-audience','chat-join',
+    'chat-expand','chat-conversation-name','chat-history','chat-new','chat-refresh','chat-latest','chat-pin','chat-connection'];
   for(const id of ids) elements.set(id,new Node());
+  for(const id of ['chat-conversations','chat-filters','chat-roles','chat-sidebar']) elements.get(id).hidden=true;
   Object.defineProperty(elements.get('chat-scroll'),'scrollHeight',{get:()=>elements.get('chat-messages').children.length*10});
   globalThis.document={getElementById:id=>elements.get(id),createElement:tag=>new Node(tag),
     createDocumentFragment(){const node=new Node();node.fragment=true;return node;},createTextNode(text){const node=new Node('#text');node.textContent=text;return node;}};
@@ -52,12 +57,15 @@ export function harness(queued = false) {
   const requests=[], held=[];
   const holdActions=new Set(), overrides=new Map();
   let running=true, draft='', revision=1, total=100, reset=false;
+  // Most panel scenarios exercise an explicit saved selection. Use restore('')
+  // for fresh sessions, which must never infer an ID from the history list.
+  let restored=A;
   let queueRevision=0;
   const queueState={entries:[],failures:[],paused:false,limit:8};
   const turn=()=>({id:'turn-00000000001',operation_id:'operation-000001',conversation_id:A,delivery:'accepted',
     run:running?'running':'completed',persistence:running?'pending':'saved',assistant_message_id:running?'':'final-message'});
   let staged=null;
-  const editor={stageSubmission(operation,snapshot){staged={operation,...snapshot};draft='';return true;},
+  const editor={restoreDraft(text){draft=text;revision++;staged=null;},stageSubmission(operation,snapshot){staged={operation,...snapshot};draft='';return true;},
     restoreSubmission(operation){if(staged?.operation!==operation||staged.revision!==revision)return false;draft=staged.text;staged=null;return true;},
     snapshot:()=>({text:draft,revision}),clearIfRevision:expected=>{if(expected===revision){staged=null;draft='';revision++;return true;}return false;},setExpanded(){},onSubmit(fn){this.submit=fn;},
     post(kind,value){
@@ -92,16 +100,34 @@ export function harness(queued = false) {
       if(queued)response.queue={...queueState,entries:queueState.entries.map(({text,...item})=>item),
         failures:queueState.failures.map(({text,...item})=>item),revision:++queueRevision};
       Object.assign(response, overrides.get(request.action)?.(request, response));
-      const send = (extra={}, envelope={}) => bridge.emit({kind:'chat_result',id:value.id,reply:{...(queued && request.action==='enqueue' && !response.error ? {clear_sequence:request.draft_revision} : {}),...envelope,response:{...response,...extra}}});
+      const send = (extra={}, envelope={}) => {
+        const final={...response,...extra};
+        const receipt=queued && request.action==='enqueue' && ['queued','accepted'].includes(final.turn?.delivery)
+          ? {clear_sequence:request.draft_revision,clear_image_ids:request.image_ids} : {};
+        const selection=['hello','peer_hello'].includes(request.action) ? {selected:restored} : {};
+        bridge.emit({kind:'chat_result',id:value.id,reply:{...receipt,...selection,...envelope,response:final}});
+      };
       if(holdActions.has(request.action)) held.push({request,send});
       else queueMicrotask(()=>send());
     }};
+  setupDOM?.(elements, Node);
   const panel=chatPanel(bridge,editor);
   return {elements,requests,bridge,editor,queueState,panel,
+    restore(id){restored=id;},
+    async choose(node){await elements.get('chat-new').fire('click'); await flush();
+      const button = elements.get('chat-role-list').children.find(row => row.children[0].dataset.address===node)?.children[0];
+      assert.ok(button, 'unknown role '+node);await button.fire('click');await flush();},
     hold(action){holdActions.add(action);}, override(action,fn){overrides.set(action,fn);},
     reply(action,response={},envelope={}){const index=held.findIndex(item=>item.request.action===action);assert.ok(index>=0);held.splice(index,1)[0].send(response,envelope);},
     get confirmations(){return confirmations;},setDraft(value){draft=value;revision++;},setRunning(value){running=value;},setTotal(value){total=value;},setReset(value){reset=value;},
     async open(){bridge.emit({kind:'focus'});await flush();await elements.get('chat-expand').fire('click');await flush();},
+    async resultTick(delay=250){
+      const entry=[...timers].find(([,value])=>value.ms===delay);
+      assert.ok(entry,'expected scheduled result read');
+      timers.delete(entry[0]);
+      await entry[1].fn();
+      await flush();
+    },
     async tick(){const entry=[...timers].find(([,value])=>value.ms===500);assert.ok(entry,'expected scheduled reconciliation');timers.delete(entry[0]);await entry[1].fn();await flush();},
     async mediaTick(){
       const entry=[...timers].find(([,value])=>value.ms===1400);

@@ -16,7 +16,7 @@ export function commandPanel(bridge, {input, post, changed, sendText}) {
   let loading = false, disposed = false, timer = null, lastText = '', painted = '', messageState = null;
   const listen = (target, name, callback) => { target.addEventListener(name, callback); cleanup.push(() => target.removeEventListener(name, callback)); };
   const query = () => commandQuery(input.value);
-  const active = () => ready && visible && query() !== null;
+  const active = (show = visible) => ready && show && query() !== null;
   function clearMessage() {
     messageState = null;
     message.textContent = ''; message.hidden = true;
@@ -51,12 +51,14 @@ export function commandPanel(bridge, {input, post, changed, sendText}) {
       if (scroll) row.scrollIntoView({block:'nearest'});
     } else input.removeAttribute('aria-activedescendant');
   }
-  function paint(scroll = false) {
-    root.hidden = !active();
-    input.setAttribute('aria-expanded', String(!root.hidden));
+  function paint(scroll = false, show = visible) {
+    root.hidden = !active(show);
     chatSend.hidden = query() !== null;
+    const ownsInput = input.getAttribute('aria-controls') !== 'chat-role-list';
+    if (ownsInput) input.setAttribute('aria-expanded', String(!root.hidden));
     if (root.hidden) {
-      clearTimeout(timer); timer = null; input.removeAttribute('aria-activedescendant');
+      clearTimeout(timer); timer = null;
+      if (ownsInput) input.removeAttribute('aria-activedescendant');
       delete root.dataset.layoutSettled; list.style.removeProperty('max-height');
       changed(); return;
     }
@@ -223,5 +225,6 @@ export function commandPanel(bridge, {input, post, changed, sendText}) {
     disposed = true; clearTimeout(timer); unsubscribe(); client.dispose();
     for (const remove of cleanup) remove();
   }
-  return {changed: textChanged, key, submit, setVisible, relocalize, dispose};
+  // Measure the cached choices before reveal, without starting hidden polling.
+  return {changed: textChanged, key, submit, setVisible, prepare:()=>paint(false,true), relocalize, dispose};
 }

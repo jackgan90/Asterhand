@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validDraft, insertedText, normalizeNewlines} from "../internal/quickinput/assets/input-model.mjs";
+import {validDraft, insertedText, normalizeNewlines, shortcutQuery} from "../internal/quickinput/assets/input-model.mjs";
+
+test('command and assistant prefixes only start a query at the beginning of single-line input', () => {
+  for (const prefix of ['/', '@']) {
+    assert.equal(shortcutQuery(prefix, prefix), '');
+    assert.equal(shortcutQuery(prefix + ' Dev B ', prefix), 'Dev B');
+    for (const text of [undefined, '', ' ' + prefix, 'mail' + prefix + 'dev', prefix + 'a\nb', prefix + 'a\rb']) {
+      assert.equal(shortcutQuery(text, prefix), null);
+    }
+  }
+});
 
 test("draft boundaries count UTF-8 bytes and preserve whitespace", () => {
   for (const text of ["a".repeat(16000), "中".repeat(5333), "😀".repeat(4000), " \t\n"]) assert.equal(validDraft(text), true);

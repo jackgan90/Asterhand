@@ -22,7 +22,7 @@ func (s *Service) settleQueueFailureLocked(entry *queuedOperation) bool {
 		}
 		turn := item.turn
 		turn.Delivery, turn.Run, turn.UpdatedAt = "rejected", "failed", time.Now().UTC()
-		if err := s.catalog.store.Put("chat-intent", item.request.Operation, queueIntent{Digest: requestDigest(item.request), Turn: turn}); err != nil {
+		if err := s.saveQueueIntent(item.request, turn); err != nil {
 			return false
 		}
 		item.turn = turn
@@ -31,6 +31,10 @@ func (s *Service) settleQueueFailureLocked(entry *queuedOperation) bool {
 	for _, item := range failed {
 		remove[item] = true
 		s.queueFailures = append(s.queueFailures, item)
+		if item.imagesRevoked && len(item.request.ImageIDs) > 0 {
+			// Revocation may have run while dispatch still held the original.
+			s.syncOwnerImagesLocked(item.request.ImageOwner, item.request.ImageIDs...)
+		}
 	}
 	remaining := s.queue[:0]
 	for _, item := range s.queue {
@@ -41,14 +45,17 @@ func (s *Service) settleQueueFailureLocked(entry *queuedOperation) bool {
 	clear(s.queue[len(remaining):])
 	s.queue = remaining
 	if excess := len(s.queueFailures) - QueueMessageLimit; excess > 0 {
-		var discard []string
+		discard := make(map[string][]string)
 		for _, entry := range s.queueFailures[:excess] {
-			discard = append(discard, entry.request.ImageIDs...)
+			if len(entry.request.ImageIDs) > 0 {
+				owner := entry.request.ImageOwner
+				discard[owner] = append(discard[owner], entry.request.ImageIDs...)
+			}
 		}
 		clear(s.queueFailures[:excess])
 		s.queueFailures = s.queueFailures[excess:]
-		if len(discard) > 0 {
-			s.syncImageRefsLocked(discard...)
+		for owner, ids := range discard {
+			s.syncOwnerImagesLocked(owner, ids...)
 		}
 	}
 	s.queuePaused = ""

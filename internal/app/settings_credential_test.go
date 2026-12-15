@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/llm"
-	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
@@ -89,11 +87,11 @@ func TestSettingsCredentialRejectedWhenChatBusy(t *testing.T) {
 	}
 }
 
-func TestNameOnlyChangeAllowedWithActiveJobWhileExecutionBlocked(t *testing.T) {
+func TestLegacyJobDoesNotBlockNameOrModelChanges(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
 	a := n.app
-	job := model.Job{ID: "active-job", State: "running"}
-	if err := a.Store.Put("job", job.ID, job); err != nil {
+	job := map[string]string{"id": "old-job", "state": "running"}
+	if err := a.Store.Put("job", job["id"], job); err != nil {
 		t.Fatal(err)
 	}
 
@@ -113,7 +111,6 @@ func TestNameOnlyChangeAllowedWithActiveJobWhileExecutionBlocked(t *testing.T) {
 		t.Fatalf("name = %q, want %q", a.Config.Get().Name, newName)
 	}
 
-	// Changing model while a legacy job is active is still rejected.
 	otherModel := ""
 	for _, d := range llm.Available() {
 		if d.ID == a.Config.Get().LLM.Provider {
@@ -133,16 +130,8 @@ func TestNameOnlyChangeAllowedWithActiveJobWhileExecutionBlocked(t *testing.T) {
 		Revision: nodeSettingsRevision(a.Config.Get()),
 		Model:    &otherModel,
 	})
-	if modelReply.Error == nil {
-		t.Fatal("expected model change to be rejected during active job")
-	}
-
-	// Changing root via /api/settings while a legacy job is active is still rejected.
-	rootResp := saveNodeSettings(t, n, func(v map[string]any) {
-		v["root"] = filepath.Join(t.TempDir(), "blocked-root")
-	})
-	if rootResp.Code != http.StatusConflict {
-		t.Fatalf("root change status = %d, want 409 (%s)", rootResp.Code, rootResp.Body.String())
+	if modelReply.Error != nil || a.Config.Get().LLM.Model != otherModel {
+		t.Fatal("retired task blocked model setting", modelReply.Error)
 	}
 }
 

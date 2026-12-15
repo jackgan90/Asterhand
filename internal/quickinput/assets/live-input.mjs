@@ -4,12 +4,15 @@ export function connectLiveInput(bridge, editor, chat) {
   const live = liveEditors();
   const slot = live.register({
     target: () => ({
-      kind: 'chat', node_id: live.nodeID, role_id: 'default',
+      kind: 'chat', node_id: live.nodeID, role_id: chat.liveTarget().role_id || 'default',
       conversation_id: chat.liveTarget().conversation_id
     }),
     targetVersion: () => chat.liveTarget().selection,
-    // Text-only automation cannot inspect or replace an attachment draft.
-    busy: () => chat.liveTarget().imagesBusy || !editor.liveState(),
+    // A human joining a shared chat doesn't open its editor to automation.
+    busy() {
+      const target = chat.liveTarget();
+      return target.remote || target.restricted || target.imagesBusy || !editor.liveState();
+    },
     version: () => [editor.liveState()?.revision, chat.liveTarget().imageRevision],
     read: () => ({text: editor.liveState().text, mode: 'message'}),
     apply(value) {

@@ -18,7 +18,7 @@ const (
 	CredentialUnreadable   AvailabilityCode = "credential_unreadable"
 	RuntimeMissing         AvailabilityCode = "runtime_missing"
 	RuntimeIncompatible    AvailabilityCode = "runtime_incompatible"
-	TaskToolsMissing       AvailabilityCode = "task_tools_missing"
+	ProbeToolsMissing      AvailabilityCode = "probe_tools_missing"
 )
 
 // Availability describes local prerequisites, not a live model health check.
@@ -40,14 +40,14 @@ func (a Availability) Localize(locale string) Availability {
 }
 
 type ConfigurationCapabilities struct {
-	Chat       Availability `json:"chat"`
-	ModelTasks Availability `json:"model_tasks"`
+	Chat  Availability `json:"chat"`
+	Probe Availability `json:"probe"`
 }
 
 func (c ConfigurationCapabilities) Localize(locale string) ConfigurationCapabilities {
 	return ConfigurationCapabilities{
-		Chat:       c.Chat.Localize(locale),
-		ModelTasks: c.ModelTasks.Localize(locale),
+		Chat:  c.Chat.Localize(locale),
+		Probe: c.Probe.Localize(locale),
 	}
 }
 
@@ -81,7 +81,7 @@ func unavailable(code AvailabilityCode, key string, args ...map[string]string) A
 }
 
 // ConfiguredCapabilities reads one selection and credential for both features.
-// It must never start a process, call a model, or enter the task/store locks.
+// It must never start a process, call a model, or wait for a model diagnostic.
 func ConfiguredCapabilities(manager *config.Manager, c config.Config) ConfigurationCapabilities {
 	var common Availability
 	if err := ValidateSelection(c); err != nil {
@@ -94,11 +94,11 @@ func ConfiguredCapabilities(manager *config.Manager, c config.Config) Configurat
 		adapter, _ := RuntimeFor(c.AgentRuntime, manager) // ValidateSelection resolved it.
 		return adapter.Configuration(c)
 	}
-	return ConfigurationCapabilities{Chat: common, ModelTasks: common}
+	return ConfigurationCapabilities{Chat: common, Probe: common}
 }
 
-func RequireTaskConfiguration(manager *config.Manager, c config.Config) error {
-	status := ConfiguredCapabilities(manager, c).ModelTasks
+func RequireProbeConfiguration(manager *config.Manager, c config.Config) error {
+	status := ConfiguredCapabilities(manager, c).Probe
 	if !status.Available {
 		return &ConfigurationError{Availability: status}
 	}

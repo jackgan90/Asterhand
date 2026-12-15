@@ -13,9 +13,18 @@ import (
 const conversationStartupBudget = 180 * time.Second
 
 type chatStartup struct {
-	done chan struct{}
-	err  error
+	done     chan struct{}
+	err      error
+	previous *chatProcess
 }
+
+type startupIntent uint8
+
+const (
+	startOnDemand startupIntent = iota
+	startForHistory
+	refreshRunning
+)
 
 type chatStarter func(context.Context, config.Config, openClawOptions, providerBridge, string, string) (*chatProcess, error)
 
@@ -33,6 +42,13 @@ func startConversationProcess(ctx context.Context, c config.Config, options open
 		diagnostic.failedIfStarting()
 	}
 	return process, err
+}
+
+// PrepareRead starts or joins the same runtime as ensure but does not block a
+// peer HTTP request during cold startup. The caller may only retry the read.
+func (r *ConversationRuntime) PrepareRead(ctx context.Context, binding conversation.Binding) (bool, error) {
+	process, _, err := r.beginStartupFor(ctx, binding, startForHistory)
+	return process != nil, err
 }
 
 // Startup belongs to the runtime, not the history request that happened to
@@ -59,6 +75,10 @@ func (r *ConversationRuntime) ensure(ctx context.Context, binding conversation.B
 }
 
 func (r *ConversationRuntime) beginStartup(ctx context.Context, binding conversation.Binding) (*chatProcess, *chatStartup, error) {
+	return r.beginStartupFor(ctx, binding, startOnDemand)
+}
+
+func (r *ConversationRuntime) beginStartupFor(ctx context.Context, binding conversation.Binding, intent startupIntent) (*chatProcess, *chatStartup, error) {
 	select {
 	case r.gate <- struct{}{}:
 		defer func() { <-r.gate }()
@@ -87,16 +107,24 @@ func (r *ConversationRuntime) beginStartup(ctx context.Context, binding conversa
 	if r.startup != nil {
 		return nil, r.startup, nil
 	}
-	if r.process != nil && r.fingerprint == fingerprint && r.process.alive() {
+	live := r.process != nil && r.process.alive()
+	if live && r.fingerprint == fingerprint {
 		return r.process, nil, nil
 	}
-	if r.process != nil {
-		if err := r.process.close(); err != nil {
-			return nil, nil, err
-		}
-		r.process = nil
+	// A status poll can replace an obsolete live process, but never bring up
+	// an unopened or dead runtime. Settings admission excludes active turns.
+	if intent == refreshRunning && (!live || key == "") {
+		return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.binding_unavailable")
 	}
-	startup := &chatStartup{done: make(chan struct{})}
+	// A retrying history view must surface a failed startup instead of
+	// starting the same broken runtime every time it polls for readiness.
+	if intent != startOnDemand && r.failedStartup == fingerprint {
+		return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.startup_failed")
+	}
+	// Retiring a process can take seconds. Report connecting immediately and
+	// let the same shared attempt wait for its workspace to drain.
+	startup := &chatStartup{done: make(chan struct{}), previous: r.process}
+	r.process = nil
 	r.startup = startup
 	root := filepath.Join(r.config.Home, "conversations", "runtime-"+binding.Generation)
 	go r.runStartup(startup, c, options, provider, key, root, fingerprint)
@@ -106,7 +134,14 @@ func (r *ConversationRuntime) beginStartup(ctx context.Context, binding conversa
 func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, options openClawOptions, provider providerBridge, key, root, fingerprint string) {
 	ctx, cancel := context.WithTimeout(r.ctx, conversationStartupBudget)
 	defer cancel()
-	process, err := r.start(ctx, c, options, provider, key, root)
+	process := attempt.previous
+	var err error
+	if process != nil {
+		err = process.close()
+	}
+	if err == nil {
+		process, err = r.start(ctx, c, options, provider, key, root)
+	}
 	r.gate <- struct{}{}
 	defer func() { <-r.gate }()
 	if r.ctx.Err() != nil && process != nil {
@@ -123,6 +158,10 @@ func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, 
 		}
 	}
 	attempt.err = err
+	r.failedStartup = ""
+	if err != nil {
+		r.failedStartup = fingerprint
+	}
 	r.startup = nil
 	close(attempt.done)
 }

@@ -8,13 +8,17 @@ export const messageText = message => (message.blocks ?? []).filter(block => blo
 export const bodyBytes = message => encoder.encode(messageText(message)).length +
   (message.blocks ?? []).filter(block => block.type !== 'text').reduce((bytes, block) => bytes + encoder.encode(JSON.stringify(block)).length, 0);
 
+// A finished call can still be ahead of the persisted history for this turn.
+const keepLiveTool = (tool, turnID) => tool &&
+  (['awaiting_approval','started','queued'].includes(tool.state) || (turnID && tool.turn_id === turnID));
+
 export class ChatWindow {
   constructor() { this.clear(); }
   clear() { this.messages = []; this.cursor = ''; this.next = 0; this.hasMore = false; this.reservedBytes = 0; }
 
   reserve(bytes) { this.reservedBytes = bytes; this.trim(false); }
 
-  apply(page, older = false) {
+  apply(page, older = false, currentTurn = null) {
     if (page.reset) older = false;
     const transientTools = older ? [] : this.messages.filter(item => item.transient === 'tool');
     const incoming = page.messages ?? [];
@@ -27,12 +31,16 @@ export class ChatWindow {
         if (block.type === 'tool' && block.tool?.id) persistedToolIDs.add(block.tool.id);
       }
     }
+    const live = !older && this.messages.find(m => m.transient === true && m.turn_id && m.turn_id === currentTurn?.id);
+    const retainLive = live && !base.some(m => m.role === 'assistant' &&
+      (m.turn_id === live.turn_id || m.id === currentTurn.assistant_message_id) && messageText(m).trim());
     this.messages = [
       ...base,
       ...transientTools.filter(item => {
         const tool = item.blocks?.[0]?.tool;
-        return tool && !persistedToolIDs.has(tool.id) && ['awaiting_approval', 'started', 'queued'].includes(tool.state);
+        return keepLiveTool(tool, currentTurn?.id) && !persistedToolIDs.has(tool.id);
       }),
+      ...(retainLive ? [live] : []),
     ];
     this.cursor = page.cursor;
     this.next = page.next_offset ?? 0;
@@ -97,8 +105,7 @@ export class ChatWindow {
       if (id && persistedIDs.has(id)) { changed = true; continue; }
       const updated = id ? byID.get(id) : null;
       const curTool = updated ?? msg.blocks?.[0]?.tool;
-      const keep = curTool && (curTool.state === 'awaiting_approval' || curTool.state === 'started' || curTool.state === 'queued' || (activeTurnID && curTool.turn_id === activeTurnID));
-      if (!keep) { changed = true; continue; }
+      if (!keepLiveTool(curTool, activeTurnID)) { changed = true; continue; }
       if (updated) {
         msg.blocks = [{type: 'tool', tool: updated}];
         changed = true;
@@ -106,9 +113,11 @@ export class ChatWindow {
       nextMessages.push(msg);
     }
     const existingLiveIDs = new Set(nextMessages.filter(m => m.transient === 'tool').map(m => m.blocks?.[0]?.tool?.id).filter(Boolean));
-    for (const act of items) {
-      if (!act?.id || persistedIDs.has(act.id) || existingLiveIDs.has(act.id)) continue;
-      if (act.state === 'awaiting_approval' || (activeTurnID && act.turn_id === activeTurnID && ['queued', 'started'].includes(act.state))) {
+    // A fast tool can finish between polls. Its first observed state may
+    // already be terminal, and multiple updates can share one response.
+    for (const act of byID.values()) {
+      if (persistedIDs.has(act.id) || existingLiveIDs.has(act.id)) continue;
+      if (act.state === 'awaiting_approval' || (activeTurnID && act.turn_id === activeTurnID)) {
         const liveTextIdx = nextMessages.findIndex(m => m.transient === true);
         const liveToolMsg = {id: 'live-tool-' + act.id, role: 'assistant', turn_id: act.turn_id, transient: 'tool', blocks: [{type: 'tool', tool: act}]};
         if (liveTextIdx >= 0) nextMessages.splice(liveTextIdx, 0, liveToolMsg);

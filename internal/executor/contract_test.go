@@ -100,7 +100,7 @@ func fixtureAdapter(t *testing.T, mode string) (*Selected, *config.Manager) {
 	return &Selected{Config: m}, m
 }
 func contractRun() Run {
-	return Run{ID: "contract-attempt", Mode: "execute", Goal: "hello world", Callback: "http://127.0.0.1:17432/internal/tool", Token: "synthetic-callback-secret"}
+	return Run{ID: "contract-attempt", Mode: "probe", Goal: "hello world", Callback: "http://127.0.0.1:17432/internal/tool", Token: "synthetic-callback-secret"}
 }
 
 func TestRuntimeSelectionAndCapabilitiesContract(t *testing.T) {
@@ -109,10 +109,10 @@ func TestRuntimeSelectionAndCapabilitiesContract(t *testing.T) {
 		if d.Capabilities.NativeResume || d.Capabilities.NativeApproval || d.Capabilities.NativeEvents {
 			t.Fatal("unsupported native capability advertised")
 		}
-		if !d.Capabilities.ProcessCancellation || !d.Capabilities.UserQuestions || !d.Capabilities.ToolCallbacks {
+		if !d.Capabilities.ProcessCancellation || d.Capabilities.UserQuestions || !d.Capabilities.ToolCallbacks {
 			t.Fatal("required capability absent")
 		}
-		if !slices.Equal(d.Capabilities.Modes, []string{"route", "execute", "probe"}) {
+		if !slices.Equal(d.Capabilities.Modes, []string{"probe"}) {
 			t.Fatal("mode mismatch")
 		}
 	}
@@ -217,7 +217,7 @@ func TestAdapterCancellationContract(t *testing.T) {
 }
 func TestToolModesAndRunBoundaryContract(t *testing.T) {
 	_, m := fixtureAdapter(t, "fixture-success")
-	expected := map[string][]string{"execute": {"asterhand_create_text", "asterhand_read_text", "asterhand_ask_user"}, "route": {"asterhand_submit", "asterhand_ask_user"}, "probe": {"asterhand_probe"}}
+	expected := map[string][]string{"probe": {"asterhand_probe"}}
 	for mode, allow := range expected {
 		b, err := RuntimeConfig(m.Get(), mode, t.TempDir())
 		if err != nil {
@@ -236,8 +236,10 @@ func TestToolModesAndRunBoundaryContract(t *testing.T) {
 			t.Fatalf("tool boundary drift: %s", b)
 		}
 	}
-	if _, err := RuntimeConfig(m.Get(), "unknown", t.TempDir()); err == nil {
-		t.Fatal("unknown mode enabled tools")
+	for _, retired := range []string{"unknown", "route", "execute"} {
+		if _, err := RuntimeConfig(m.Get(), retired, t.TempDir()); err == nil {
+			t.Fatalf("%s mode enabled tools", retired)
+		}
 	}
 	for _, change := range []func(*Run){func(r *Run) { r.ID = "../escape" }, func(r *Run) { r.Mode = "unknown" }, func(r *Run) { r.Callback = "https://remote.invalid/internal/tool" }, func(r *Run) { r.Token = "" }} {
 		r := contractRun()

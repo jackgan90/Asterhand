@@ -1,5 +1,7 @@
 # 持续会话自有平台窄工具桥接计划（Batch 2A / P1-4）
 
+> 本文记录当时的设计。其中旧文件任务、路由和派单工具已[退役](../retire-job-service/plan.md)，下文相关源码名称仅作历史说明。当前跨节点交互见[助手网络](../agent-node-network/plan.md)。
+
 ## 1. 背景与目标
 
 本计划对应 Wave 2 第一批（`P1-4`），将 Asterhand 已有的三大本机/跨节点平台能力——**本机预注册命令（脚本图）**、**编程协作者（多 Coding Harness Worker）**与**配对节点及跨设备任务**——以 11 个受控窄工具接入 Windows 默认聊天助手（`asterhand-workspace` 插件 + Go 私有认证桥），使用户在快捷聊天框即可直接编排平台能力，无需切换 Web 页面或向模型注入全量自动化凭据。
@@ -127,7 +129,7 @@ App (Commands, Harnesses, Workers, Peers, Engine, Store, Config)
     - 后端：
       - 提交前检查 `ctx.Err()`。本机节点校验 `project_id` 存在于 `c.Projects`；远端节点校验 peer 已配对且 `!peer.Revoked`（不拿入站 `peer.Projects` 误拒；最终项目授权由目标节点认证后的 `POST /v1/jobs` 权威裁决，缓存过期不阻断合法提交）。
       - 确定性请求标识：`RequestID = "chat_" + callID[:32]`；未传 `start_before` 时取该封存调用固定不变的 `op.Started.Add(2 * time.Hour).UTC().Format(time.RFC3339Nano)`，确保同一逻辑调用在重试时 `RequestID` 与 `StartBefore` 均一致（满足 `Store` 对同 RequestID 的完整请求摘要比对）。
-      - 以 `Mode: "route"`、`TargetExplicit: true` 调 `a.submitTask(req, "assistant:chat")`。同时在 [internal/app/outbox.go](../../../../internal/app/outbox.go) 扩展项目守卫为 `strings.HasPrefix(j.SubmittedBy, "automation:") || strings.HasPrefix(j.SubmittedBy, "assistant:")`，防止路由器改写目标项目。
+      - 以 `Mode: "route"`、`TargetExplicit: true` 调 `a.submitTask(req, "assistant:chat")`。同时在 `internal/app/outbox.go` 扩展项目守卫为 `strings.HasPrefix(j.SubmittedBy, "automation:") || strings.HasPrefix(j.SubmittedBy, "assistant:")`，防止路由器改写目标项目。
     - 返回：`{ task_id: j.ID, route_job_id: j.ID, outbox_id: j.ID, request_id, target_node_id, project_id, route_state: j.State, effective_state: j.State, created: j.Created }`（清晰暴露路由引用与 outbox 引用）。
 
 11. **`node_task_status`**（混合：`list/get/reconcile` 为 `PlatformReadOnly: true`，`answer/cancel` 为 `PlatformReadOnly: false`）
@@ -146,7 +148,7 @@ App (Commands, Harnesses, Workers, Peers, Engine, Store, Config)
         - 若 `o.Job == nil`（尚未确认投递到目标）：**不发 `POST /v1/jobs` 或 `POST /v1/cancel-request`**，直接返回当前持久化的 `outbox` 快照（投递重试仍归后台单一 `outboxLoop` 负责）；
         - 若 `o.Job != nil`：仅向原目标只读查询 `GET /v1/jobs/<id>`（本机 loopback 直接查 `Store`），通过 `Store.Modify("outbox", id, ...)` 原子合并提交——**保留最新的 `Cancel` 与 `CancelledBy`，拒绝用较旧快照（更小 `Job.Seq`）覆盖新状态，不把已知 `o.Job` 降级回 `delivery_unknown`**，并返回持久化错误；同时同步加固 `refreshOutbox` 使用同一 `Store.Modify` 合并逻辑，消除并发刷新覆盖竞态。
       - **`answer`**：定位实际执行中的 job（有 `outbox.Job` 取之，否则取本机 `j`），严格校验 `interaction != nil && interaction.Kind == "question"` 及精确 `attempt` + `interaction_id`（非 `question` 返回 `human_required`）。
-        - 目标为远端 peer 时：调 `a.queueRemoteAnswer`（`AnswerID: "chat_" + callID[:32]`，`actor: "assistant:chat"`），返回 `delivery_status: "queued"`。同时改进远端回答协议（[http.go](../../../../internal/app/http.go) `/v1/jobs/<id>/answer`、[peer.go](../../../../internal/peer/peer.go) 与 [outbox.go](../../../../internal/app/outbox.go) `deliverAnswers`）：目标端将明确领域拒绝（提问不存在/已过期/非 `question`/attempt 不匹配/答案内容非法或冲突）返回带结构化拒绝码的 HTTP 409/400（存储或提交异常返回 HTTP 500）；`peer.Call` 保留结构化领域拒绝错误；`deliverAnswers` 仅在收到明确领域拒绝码时转终态 `State = "rejected"` 并记录 `Error` 停止重试，遇到 500 存储故障、传输断连或超时等不明结果时保持 `State = "saved"` 按原 `AnswerID` 继续对账重试；`node_task_status(action="get")` 附带最新关联 `answer_delivery` 状态（`saved`/`delivered`/`rejected` 及错误摘要）。
+        - 目标为远端 peer 时：调 `a.queueRemoteAnswer`（`AnswerID: "chat_" + callID[:32]`，`actor: "assistant:chat"`），返回 `delivery_status: "queued"`。同时改进远端回答协议（[http.go](../../../../internal/app/http.go) `/v1/jobs/<id>/answer`、[peer.go](../../../../internal/peer/peer.go) 与 `outbox.go` `deliverAnswers`）：目标端将明确领域拒绝（提问不存在/已过期/非 `question`/attempt 不匹配/答案内容非法或冲突）返回带结构化拒绝码的 HTTP 409/400（存储或提交异常返回 HTTP 500）；`peer.Call` 保留结构化领域拒绝错误；`deliverAnswers` 仅在收到明确领域拒绝码时转终态 `State = "rejected"` 并记录 `Error` 停止重试，遇到 500 存储故障、传输断连或超时等不明结果时保持 `State = "saved"` 按原 `AnswerID` 继续对账重试；`node_task_status(action="get")` 附带最新关联 `answer_delivery` 状态（`saved`/`delivered`/`rejected` 及错误摘要）。
         - 目标为本机（含本机 loopback 执行 job）时：直接调 `a.Engine.Answer(execJob.ID, ...)`，返回 `delivery_status: "saved"`（表明答案已持久保存，待执行回调取走）。
       - **`cancel`**：先检查 `ctx.Err()`。在 `App` 新增互斥锁 `outboxMu`，让路由回调发布 outbox（`a.submit`）与聊天任务取消共享同一原子提交边界：
         - `a.submit` 持 `outboxMu`：先查已存在的 `outbox` 保留幂等回读；首次发布前复读最新路由 `job`（`a.Store.Get("job", j.ID, &latest)`），**仅当 `latest.State == "running" && latest.Attempt == j.Attempt` 时允许首次写入 `outbox`**（若已进入 `cancel_requested`、`cancelled` 或其他非运行态/换 attempt，直接拒绝发布，彻底阻止迟到发布漏掉取消意图）；

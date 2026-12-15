@@ -47,9 +47,9 @@ func (a *App) RequestStop(confirmed bool) bool {
 	}
 	workersStop := func() bool {
 		if a.Workers == nil {
-			return a.Engine.BeginStop(confirmed)
+			return true
 		}
-		return a.Workers.BeginStop(confirmed, func() bool { return a.Engine.BeginStop(confirmed) })
+		return a.Workers.BeginStop(confirmed, func() bool { return true })
 	}
 	if (!confirmed && (a.probeRunning || a.runningBatches > 0)) || !a.Commands.BeginStop(confirmed, func() bool { return a.Chat.BeginStop(confirmed, workersStop) }) {
 		a.mu.Unlock()

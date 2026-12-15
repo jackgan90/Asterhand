@@ -27,13 +27,13 @@ Node 目录名按实际版本调整。缺真实模型/安装参数时相应检�
 
 ## 3. 完整验证
 
-在隔离目录配置候选，或在现有验收节点任务全部结束后停止旧进程并启动新候选。现有节点继续使用自己的 key，不复制到其他节点；更换候选后重新 probe。
+在隔离目录配置候选，或等待现有验收节点的命令和聊天结束后停止旧进程并启动新候选。现有节点继续使用自己的 key，不复制到其他节点；更换候选后重新 probe。
 
 ```powershell
 .\scripts\verify-dependencies.ps1 -Go go -NodeDistribution .\out\prepared-upgrade\node-distribution\node-v24.22.1-win-x64 -RuntimeRoot .\out\prepared-upgrade\runtime -OutputDirectory .\out\upgrade-full -LiveHome '<验收节点数据目录>' -LiveAddress http://127.0.0.1:17432 -PackageDirectory .\out\upgrade-candidate -PreviousPackageDirectory .\out\previous-candidate
 ```
 
-LiveHome 必须属于当前用户并与地址对应；脚本只读取本机 Web 登录 token，模型 key 保留在节点进程内。该命令消耗少量模型额度，在授权目录创建唯一测试文件，执行 probe、文件、问答和取消；存在未结束任务时拒绝运行。失败只取消本次测试任务，保留证据。
+LiveHome 必须属于当前用户并与地址对应；脚本只读取本机 Web 登录 token，模型 key 保留在节点进程内。该命令消耗少量模型额度，核验运行版本并执行一次本机无副作用工具调用，保存诊断结果。跨节点聊天与授权需在独立实例间[另行验证](../docs/testing/acceptance.md)。
 
 安装测试使用独立中文含空格目录和 Windows PowerShell 5.1，合成凭据检查旧配置迁移、身份与凭据字节保留。Tailscale、登录和防火墙变更跳过。upgrade_ready 仅表示本机工程层通过；双 Windows/NAT、用户验收、提交和发布独立处理。
 

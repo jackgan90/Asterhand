@@ -4,9 +4,11 @@ package quickinput
 
 import (
 	"context"
+	"time"
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"golang.org/x/sys/windows"
 )
@@ -34,17 +36,27 @@ func (s *nativeSurface) Toggle() {
 }
 
 func (s *nativeSurface) toggle(trace *quickInputActivationTrace) error {
+	return s.showInput(trace, hostipc.Toggle)
+}
+
+func (s *nativeSurface) showInput(trace *quickInputActivationTrace, intent hostipc.Kind) error {
 	return s.dispatch(context.Background(), func() {
+		preparing := s.pendingReveal != nil
+		s.cancelInputReveal()
 		s.finishActivationTrace(hostipc.ActivationInterrupted)
 		s.activationTrace = trace
 		s.sampleActivation(hostipc.ActivationUIStarted, 0, false)
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(s.hwnd.Load())
 		foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
-		// Covered and minimized windows are still visible to Windows. Only the
-		// foreground window treats the shortcut as an explicit hide request.
+		kind := string(intent)
+		if intent == hostipc.Toggle {
+			kind = "quick_input"
+		}
+		// Only the editor knows whether the shortcut should switch views
+		// or hide the already compact launcher. Shell restore has no intent.
 		if visible != 0 && foreground == s.hwnd.Load() {
-			s.hide(true)
-			s.finishActivationTrace(hostipc.ActivationHidden)
+			_ = s.postJSON(map[string]any{"kind": kind, "toggle": true})
+			s.finishActivationTrace(hostipc.ActivationInterrupted)
 			return
 		}
 		if s.closing || !s.pageInitialized {
@@ -52,14 +64,59 @@ func (s *nativeSurface) toggle(trace *quickInputActivationTrace) error {
 			return
 		}
 		s.previous = foreground
-		if minimized, _, _ := uiDLL.NewProc("IsIconic").Call(s.hwnd.Load()); minimized != 0 {
-			uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) // Restore without activating before placement.
+		if intent == hostipc.Toggle && visible == 0 && (s.inputExpanded || preparing) {
+			s.prepareQuickInput()
+			return
 		}
-		s.positionForShow()
-		s.sampleActivation(hostipc.ActivationPositioned, 0, false)
-		s.activate()
-		s.scheduleActivationSample()
+		s.presentInput()
+		_ = s.postJSON(map[string]string{"kind": kind})
 	})
+}
+
+type inputReveal struct {
+	id    string
+	timer *time.Timer
+}
+
+// The editor owns the selected draft and its height. Resume the renderer
+// without making the old conversation visible or starting its read receipts.
+func (s *nativeSurface) prepareQuickInput() {
+	id := model.ID()
+	s.resume()
+	// Only a stalled renderer needs a fallback. A normal reveal is driven
+	// by the WebView message queue, including when no resize was needed.
+	timer := time.AfterFunc(2*time.Second, func() {
+		_ = s.dispatch(context.Background(), func() { s.revealPreparedInput(id) })
+	})
+	s.pendingReveal = &inputReveal{id: id, timer: timer}
+	if err := s.postJSON(map[string]string{"kind": "quick_input", "id": id}); err != nil {
+		s.revealPreparedInput(id)
+	}
+}
+
+func (s *nativeSurface) cancelInputReveal() {
+	if s.pendingReveal != nil {
+		s.pendingReveal.timer.Stop()
+		s.pendingReveal = nil
+	}
+}
+
+func (s *nativeSurface) revealPreparedInput(id string) {
+	if s.pendingReveal == nil || s.pendingReveal.id != id || s.closing {
+		return
+	}
+	s.cancelInputReveal()
+	s.presentInput()
+}
+
+func (s *nativeSurface) presentInput() {
+	if minimized, _, _ := uiDLL.NewProc("IsIconic").Call(s.hwnd.Load()); minimized != 0 {
+		uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) // Restore without activating before placement.
+	}
+	s.positionForShow()
+	s.sampleActivation(hostipc.ActivationPositioned, 0, false)
+	s.activate()
+	s.scheduleActivationSample()
 }
 
 // Explicit activation is separate from Toggle. Shell activation/restoration
@@ -104,6 +161,7 @@ func (s *nativeSurface) showContent(visible bool) {
 }
 
 func (s *nativeSurface) hide(restore bool) {
+	s.cancelInputReveal()
 	s.stopAttention()
 	s.showContent(false)
 	foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()

@@ -57,6 +57,7 @@ func (a *App) newPeerServer(remote net.Listener) (*http.Server, net.Listener) {
 	tlsListener := tls.NewListener(remote, &tls.Config{
 		Certificates: []tls.Certificate{a.Peers.TLS},
 		MinVersion:   tls.VersionTLS13,
+		ClientAuth:   tls.RequestClientCert,
 	})
 	return srv, tlsListener
 }
@@ -120,23 +121,41 @@ func (a *App) attachPeerListener(ctx context.Context, remote net.Listener, inlin
 		return false
 	}
 	a.peerServer = srv
+	target := a.peerListenTarget
 	a.peerAddress = addr
 	a.peerListenState = peerListenStateListening
 	a.peerListenErr = ""
 	a.peerListenMu.Unlock()
 
+	serve := func() bool {
+		err := srv.Serve(tlsListener)
+		a.peerListenMu.Lock()
+		if a.peerServer != srv || a.peerClosed || ctx.Err() != nil {
+			a.peerListenMu.Unlock()
+			return false
+		}
+		a.peerServer = nil
+		a.peerAddress = ""
+		a.peerListenState = peerListenStateDegraded
+		a.peerListenErr = err.Error()
+		a.peerListenMu.Unlock()
+		_ = srv.Close()
+		a.notifyRefresh()
+		return true
+	}
 	if inlineServe {
 		log.Printf("%s", i18n.T(i18n.Effective(), "err.app.peer_listen_recovered_log", map[string]string{"addr": addr}))
 		a.requestPeerSync()
 		a.notifyRefresh()
-		_ = srv.Serve(tlsListener)
-		return true
+		return serve()
 	}
 
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		_ = srv.Serve(tlsListener)
+		if serve() {
+			a.peerListenRetryLoop(ctx, target)
+		}
 	}()
 	return true
 }
@@ -158,11 +177,15 @@ func (a *App) peerListenRetryLoop(ctx context.Context, target string) {
 		if err == nil {
 			if !a.attachPeerListener(ctx, remote, true) {
 				_ = remote.Close()
+				return
 			}
-			return
+			// Serve only returns when this listener exits. Retry if it was
+			// unexpected, without spawning a new worker or nesting retries.
+			delay, _ = a.peerRetryBounds()
+			continue
 		}
 		a.peerListenMu.Lock()
-		if !a.peerClosed {
+		if !a.peerClosed && ctx.Err() == nil {
 			a.peerListenErr = err.Error()
 		}
 		a.peerListenMu.Unlock()
@@ -181,6 +204,9 @@ func (a *App) closePeerListener() {
 	a.peerClosed = true
 	srv := a.peerServer
 	a.peerServer = nil
+	a.peerAddress = ""
+	a.peerListenState = peerListenStateDisabled
+	a.peerListenErr = ""
 	a.peerListenMu.Unlock()
 	if srv != nil {
 		_ = srv.Close()

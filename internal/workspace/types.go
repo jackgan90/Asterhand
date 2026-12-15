@@ -92,9 +92,12 @@ func revision(data []byte) string { sum := sha256.Sum256(data); return hex.Encod
 
 // Scope is supplied by a trusted caller, never inferred from model text.
 type Scope struct {
-	Conversation string `json:"conversation_id,omitempty"`
-	Turn         string `json:"turn_id,omitempty"`
-	Policy       string `json:"policy_revision"`
+	Source          string `json:"source,omitempty"`
+	Grant           string `json:"grant,omitempty"`
+	DelegationDepth uint8  `json:"delegation_depth,omitempty"`
+	Conversation    string `json:"conversation_id,omitempty"`
+	Turn            string `json:"turn_id,omitempty"`
+	Policy          string `json:"policy_revision"`
 }
 type Target struct {
 	Path     string `json:"path"`

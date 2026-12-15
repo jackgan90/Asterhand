@@ -9,6 +9,7 @@ import (
 )
 
 func TestTransparentPNG16Channels(t *testing.T) {
+	job := testDecodeJob(t)
 	src := image.NewNRGBA64(image.Rect(0, 0, 2, 1))
 	src.SetNRGBA64(0, 0, color.NRGBA64{R: 0x1234, G: 0x5678, B: 0xabcd})
 	src.SetNRGBA64(1, 0, color.NRGBA64{R: 0x1234, G: 0x5678, B: 0xabcd, A: 1})
@@ -16,7 +17,7 @@ func TestTransparentPNG16Channels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	im, _, err := decode(data, "packed.png")
+	im, _, err := job.decode(data, "packed.png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,7 @@ func TestTransparentPNG16Channels(t *testing.T) {
 }
 
 func TestOffsetGIFFirstFrame(t *testing.T) {
+	job := testDecodeJob(t)
 	for _, transparent := range []bool{true, false} {
 		bg := color.RGBA{G: 255, A: 255}
 		palette := color.Palette{color.Black, bg, color.White}
@@ -54,7 +56,7 @@ func TestOffsetGIFFirstFrame(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		im, _, err := decode(buf.Bytes(), "offset.gif")
+		im, _, err := job.decode(buf.Bytes(), "offset.gif")
 		if err != nil {
 			t.Fatal(err)
 		}

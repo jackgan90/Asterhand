@@ -1,5 +1,7 @@
+import {shortcutQuery} from './input-model.mjs';
+
 export function commandQuery(text) {
-  return typeof text === 'string' && text.startsWith('/') && !/[\r\n]/u.test(text) ? text.slice(1).trim() : null;
+  return shortcutQuery(text, '/');
 }
 
 export function matchScore(name, query) {

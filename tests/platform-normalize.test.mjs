@@ -20,8 +20,8 @@ test('platform arguments match the shared normalized digest vectors', async t =>
 });
 
 test('all platform tools have closed schemas and valid display parameters', () => {
-  assert.equal(allowedTools.length, 26);
-  assert.equal(platformTools.length, 11);
+  assert.equal(allowedTools.length, 25);
+  assert.equal(platformTools.length, 10);
   for (const tool of createPlatformTools(null,null)) {
     assert.equal(platformToolSpec(tool.name).parameters.additionalProperties, false);
     assert.deepEqual(validateToolDisplaySpec(tool), {ok:true,errors:[]});
@@ -33,7 +33,7 @@ test('multi-action tool descriptions document the exact required and optional pa
   const schema = JSON.parse(readFileSync(new URL('../internal/executor/workspaceplugin/platform-schema.json', import.meta.url), 'utf8'));
   const multiAction = Object.entries(schema.tools).filter(([, spec]) => spec.actions);
   assert.deepEqual(multiAction.map(([tool]) => tool),
-    ['local_command_run_status', 'coding_worker_send', 'coding_worker_wait', 'node_task_status']);
+    ['local_command_run_status', 'coding_worker_send', 'coding_worker_wait']);
   for (const [tool, spec] of multiAction) {
     const {description} = platformToolSpec(tool);
     const actionLines = description.split('\n').filter(line => line.startsWith('- action='));
@@ -64,8 +64,6 @@ test('each multi-action tool documents exactly how omitted action is inferred', 
         [{run_id: 'run'}, 'status'], [{run_id: 'run', wait_seconds: 0}, 'status']]],
     ['coding_worker_send', '"send"', [[{}, 'send'], [{turn_id: 'turn', text: 'reply'}, 'send']]],
     ['coding_worker_wait', '"wait"', [[{}, 'wait'], [{worker_id: 'worker'}, 'wait']]],
-    ['node_task_status', '"get" when task_id is provided and non-empty, "list" otherwise',
-      [[{}, 'list'], [{task_id: ''}, 'list'], [{task_id: 'task'}, 'get']]],
   ];
   for (const [tool, note, inputs] of cases) {
     const lines = platformToolSpec(tool).description.split('\n').filter(line => line.startsWith(lead));
@@ -75,7 +73,7 @@ test('each multi-action tool documents exactly how omitted action is inferred', 
 });
 
 test('only platform lists with a 25-item cap advertise that limit', () => {
-  for (const tool of ['local_command_run_status', 'nodes_list', 'node_task_status']) {
+  for (const tool of ['local_command_run_status', 'nodes_list']) {
     assert.deepEqual(platformToolSpec(tool).parameters.properties.limit, {type: 'integer', minimum: 1, maximum: 25});
   }
   assert.equal(platformToolSpec('local_commands_list').parameters.properties.limit.maximum, 50);
@@ -97,7 +95,10 @@ test('platform argument errors identify the parameter and the permitted action o
     ['local_command_run_status', {...log, action: 'status', include_logs: 1}, /"include_logs".+boolean/],
     ['local_command_run_status', {command_id: 'cmd', limit: 50}, /"limit".+integer between 1 and 25/],
     ['nodes_list', {limit: 0}, /"limit".+integer between 1 and 25/],
-    ['node_task_status', {limit: 26}, /"limit".+integer between 1 and 25/],
+    ['node_chat_send', {text: 'hello'}, /"target_node_id".+Required parameters are target_node_id, text/],
+    ['node_chat_send', {target_node_id: 'node', text: '问'.repeat(5334)}, /"text".+at most 16000 UTF-8 bytes/],
+    ['node_chat_send', {target_node_id: 'node', text: 'hello', mode: 'execute'}, /Allowed parameters are target_node_id, role_id, conversation_id, text/],
+    ['node_chat_send', {target_node_id: 'node', role_id: 'teacher', text: 'hello'}, /"role_id".+"default"/],
     ['nodes_list', {step_id: 'step'}, /"step_id".+Allowed parameters are limit, cursor, refresh/],
   ];
   for (const [tool, args, expected] of cases) {
@@ -126,8 +127,6 @@ test('platform cross-field errors explain how to correct the action', () => {
     ['coding_worker_send', {...reply, escalate_to_human: false}, /escalate_to_human=true/],
     ['coding_worker_wait', {turn_id: 'turn', wait_seconds: 0}, /wait_seconds>=1/],
     ['coding_worker_wait', {action: 'logs', turn_id: 'turn', after_seq: 1, before_seq: 2}, /at most one of after_seq and before_seq/],
-    ['node_task_status', {task_id: 'task', cursor: 'cursor'}, /cursor requires part.+other than summary/],
-    ['node_task_submit', {target_node_id: 'node', project_id: 'p', goal: 'goal', start_before: '2030-02-30T00:00:00Z'}, /RFC 3339 date-time with a timezone for start_before/],
   ];
   for (const [tool, args, message] of cases) {
     assert.throws(() => normalizePlatformArgs(tool, args), {code: 'invalid_request', message});
@@ -139,8 +138,6 @@ test('platform display includes safe identities and default actions only', () =>
   for (const [tool,args,summary] of [
     ['coding_worker_send',{worker_id:'wkr_123',prompt:privateText},'send · wkr_123'],
     ['coding_worker_send',{action:'reply',turn_id:'turn_123',text:privateText,answers:{q:[privateText]}},'reply · turn_123'],
-    ['node_task_submit',{target_node_id:'node_123',project_id:'project',goal:privateText},'node_123 · project'],
-    ['node_task_status',{task_id:'task_123',answer:privateText},'get · task_123'],
     ['local_command_run_status',{command_id:'svc',run_id:'run',wait_seconds:3},'wait · svc · run'],
     ['coding_worker_wait',{turn_id:'turn_123',action:'password=leak'},'turn_123'],
     ['coding_worker_create',{harness_id:'codex',workspace_root:'C:/repo',alias:'Bearer invisible'},'codex · Bearer [REDACTED] · repo'],
@@ -208,6 +205,15 @@ test('batch seals the platform action and digest and preserves a committed RPC o
   assert.equal(seal.platform_digest,rpc.body.platform_digest);
   assert.equal(rpc.timeout,35000);
   assert.equal(records.find(r => r.action === 'end').body.state,'completed');
+});
+
+test('coding worker conflicts name only a known development node in the model error', async t => {
+  let hint = 'dev_node_A';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({error: 'worktree_busy', hint}));
+  const client = fileClient({workspace:'C:/repo',endpoint:'http://127.0.0.1:1234',token:'fixture',policy:'p'});
+  await assert.rejects(client.request('platform/call', {}), {code:'worktree_busy', message:/Development node A holds/});
+  hint = 'dev_node_B/internal';
+  await assert.rejects(client.request('platform/call', {}), {code:'worktree_busy', message:'Workspace: worktree_busy'});
 });
 
 test('429 on the private bridge remains a retryable busy error', async t => {

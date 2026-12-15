@@ -24,7 +24,6 @@ test("credential card toggles states, saves via /api/settings/credential, confir
       return {has_key:hasKey, revision:"rev-2", ready:false};
     }
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   }, () => {});
   globalThis.confirm = () => confirmResult;
 
@@ -64,7 +63,7 @@ test("credential card toggles states, saves via /api/settings/credential, confir
   assert.equal(ui.select("#credential-cancel").hidden, true);
 });
 
-test("reopening settings isolates old credential save response and slow probe never blocks model switch or overwrites legacy inputs", async t => {
+test("reopening settings isolates old credential save response and slow probe never blocks model switch or overwrites name edits", async t => {
   let probeGate = deferred();
   let credGate = deferred();
   let credCount = 0;
@@ -89,17 +88,16 @@ test("reopening settings isolates old credential save response and slow probe ne
       return {data:{revision:`rev-${rev}`, name:"Node", name_default:false, provider:"deepseek", model:body.arguments.model}};
     }
     if (path === "/api/probe") return probeGate.promise;
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
 
-  // R1-8: Open settings while /api/probe is still pending; legacy input edited early is preserved when probe resolves.
+  // R1-8: A name edited while /api/probe is pending survives probe completion.
   ui.select("#settings-open").fire("click");
   await tick();
-  ui.select("#legacy-endpoint").value = "https://100.64.0.9:17433";
-  ui.select("#legacy-network-form").fire("input");
+  ui.select("#settings-name").value = "Draft name";
+  ui.select("#settings-name").fire("input");
   probeGate.resolve({state:"not_run"});
   await tick(); await tick();
-  assert.equal(ui.select("#legacy-endpoint").value, "https://100.64.0.9:17433");
+  assert.equal(ui.select("#settings-name").value, "Draft name");
 
   // R1-7: Save credential, close and reopen before reply arrives; old reply must not clear new input.
   ui.select("#credential-replace").fire("click");

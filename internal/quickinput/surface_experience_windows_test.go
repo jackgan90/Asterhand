@@ -12,24 +12,6 @@ import (
 	"unsafe"
 )
 
-func experienceSurface(t *testing.T) *nativeSurface {
-	t.Helper()
-	if err := checkInteractiveDesktop(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := startNativeSurface(t.TempDir(), nil, func(err error) { t.Errorf("surface: %v", err) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	s.Toggle()
-	return s
-}
-
 func surfaceSync(t *testing.T, s *nativeSurface, fn func()) {
 	t.Helper()
 	done := make(chan struct{})
@@ -73,7 +55,8 @@ func TestNativeChatDesktopWindow(t *testing.T) {
 		runChatGateAtMedium(t)
 		return
 	}
-	s := experienceSurface(t)
+	s := backgroundExperienceSurface(t)
+	activateShortcutFixture(t, s)
 	shortcutCoverWindow(t, s) // Keep the return-focus window on the same monitor as this placement fixture.
 	s.Toggle()
 	waitChatScript(t, s, `document.querySelector('#input') && !document.querySelector('#input').disabled`)
@@ -140,10 +123,12 @@ func TestNativeChatDesktopWindow(t *testing.T) {
 		t.Fatal("restore failed", state)
 	}
 	s.Toggle()
-	if experienceState(t, s).visible {
-		t.Fatal("shortcut did not hide")
+	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden`)
+	if !experienceState(t, s).visible {
+		t.Fatal("shortcut hid the conversation instead of opening quick input")
 	}
 	s.Toggle()
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
 	if state = experienceState(t, s); !state.visible || state.bounds.Left != after.bounds.Left || state.bounds.Top != after.bounds.Top {
 		t.Fatal("same-screen show lost placement", state)
 	}
@@ -152,6 +137,7 @@ func TestNativeChatDesktopWindow(t *testing.T) {
 		t.Fatal("system close did not hide")
 	}
 	s.Toggle()
+	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden`)
 	evaluate(t, s, `document.querySelector('#input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
 	for deadline := time.Now().Add(time.Second); experienceState(t, s).visible; {
 		if time.Now().After(deadline) {
@@ -170,7 +156,7 @@ func TestNativeChatConstrainedPlacement(t *testing.T) {
 		runChatGateAtMedium(t)
 		return
 	}
-	s := experienceSurface(t)
+	s := backgroundExperienceSurface(t)
 	surfaceSync(t, s, func() {
 		monitorID, _, _ := uiDLL.NewProc("MonitorFromWindow").Call(s.hwnd.Load(), 2)
 		monitor, ok := monitorDetails(monitorID)
@@ -209,7 +195,7 @@ func TestNativeChatMathAndStatus(t *testing.T) {
 		runChatGateAtMedium(t)
 		return
 	}
-	s := experienceSurface(t)
+	s := backgroundExperienceSurface(t)
 	evaluate(t, s, `document.querySelector('#chat-expand').click();window.__mathLoaded=false;window.__violations=[];document.addEventListener('securitypolicyviolation',e=>window.__violations.push(e.violatedDirective));true`)
 	text := "行内公式 \\(a^2+b^2=c^2\\)，分数与积分：\n\\[\\int_0^1 \\frac{x^2}{1+x}dx\\]\n矩阵：\n$$\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}$$\n```latex\n\\[源代码保持原样\\]\n```"
 	encoded, _ := json.Marshal(text)
@@ -224,7 +210,7 @@ func TestNativeChatMathAndStatus(t *testing.T) {
 	if result := evaluate(t, s, `window.__violations.length===0 && document.querySelectorAll('.chat-math math').length===3 && [...document.fonts].some(f=>f.status==='loaded')`); result != "true" {
 		t.Fatal("math/fonts/CSP", result, evaluate(t, s, `window.__violations`))
 	}
-	if result := evaluate(t, s, `document.querySelector('#input').placeholder==='' && !document.querySelector('#status').textContent && document.querySelector('footer').textContent.trim()==='Esc 隐藏'`); result != "true" {
+	if result := evaluate(t, s, `document.querySelector('#input').placeholder==='' && !document.querySelector('#status').textContent && !document.querySelector('footer').offsetHeight`); result != "true" {
 		t.Fatal("unnecessary hints remain", result)
 	}
 	if result := evaluate(t, s, `document.querySelector('.chat-copy-source').click();window.__copied===`+string(encoded)); result != "true" {

@@ -51,21 +51,34 @@ type Descriptor struct {
 }
 
 type Conversation struct {
-	ID           string    `json:"id"`
-	Target       Target    `json:"target"`
-	RoleRevision string    `json:"role_revision"`
-	Runtime      string    `json:"runtime"`
-	State        string    `json:"state"`
-	Title        string    `json:"title,omitempty"`
-	TitleSource  string    `json:"title_source,omitempty"`
-	TitlePending bool      `json:"title_pending,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	LastActivityAt time.Time `json:"last_activity_at,omitzero"`
+	ActivitySeq    int64     `json:"activity_seq,omitempty"`
+	ActivityKind   string    `json:"activity_kind,omitempty"`
+	Preview        string    `json:"preview,omitempty"`
+	Unread         bool      `json:"unread"`
+	Shared         bool      `json:"shared"`
+	SourceKind     string    `json:"source_kind,omitempty"`
+	SourceNode     string    `json:"source_node_id,omitempty"`
+	SourceName     string    `json:"source_node_name,omitempty"`
+	SourceRole     string    `json:"source_role_id,omitempty"`
+	Delegated      bool      `json:"delegated,omitempty"`
+	AccessClosed   bool      `json:"access_closed"`
+	ID             string    `json:"id"`
+	Target         Target    `json:"target"`
+	RoleRevision   string    `json:"role_revision"`
+	Runtime        string    `json:"runtime"`
+	State          string    `json:"state"`
+	Title          string    `json:"title,omitempty"`
+	TitleSource    string    `json:"title_source,omitempty"`
+	TitlePending   bool      `json:"title_pending,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Turn separates custody, execution, and assistant persistence. A disconnected
 // client must not infer any one of these facts from the other two.
 type Turn struct {
+	Author
 	Prompt           prompt.Application `json:"prompt"`
 	ID               string             `json:"id"`
 	Operation        string             `json:"operation_id"`
@@ -91,6 +104,7 @@ type Block struct {
 }
 
 type Message struct {
+	Author
 	ID        string  `json:"id"`
 	Role      string  `json:"role"`
 	Turn      string  `json:"turn_id,omitempty"`
@@ -119,47 +133,89 @@ type Fragment struct {
 // Request is a closed semantic protocol shared by local and future transports.
 // It contains no native RPC name, URL, credential, or filesystem path.
 type Request struct {
-	ImagePrompt   string         `json:"image_prompt,omitempty"`
-	ImageIDs      []string       `json:"image_ids,omitempty"`
-	Quality       string         `json:"quality,omitempty"`
-	Transfer      *ImageTransfer `json:"transfer,omitempty"`
-	ImageOwner    string         `json:"-"`
-	Action        string         `json:"action"`
-	Target        Target         `json:"target"`
-	Conversation  string         `json:"conversation_id,omitempty"`
-	Operation     string         `json:"operation_id,omitempty"`
-	Text          string         `json:"text,omitempty"`
-	Message       string         `json:"message_id,omitempty"`
-	Offset        int            `json:"offset,omitempty"`
-	Cursor        string         `json:"cursor,omitempty"`
-	DraftRevision uint64         `json:"draft_revision,omitempty"`
-	ApprovalID    string         `json:"approval_id,omitempty"`
-	Decision      string         `json:"decision,omitempty"`
+	ActivitySeq      int64             `json:"activity_seq,omitempty"`
+	RelationNode     string            `json:"relation_node_id,omitempty"`
+	JoinShared       bool              `json:"join_shared,omitempty"`
+	Automation       bool              `json:"automation,omitempty"`
+	Source           string            `json:"-"`
+	Include          func(string) bool `json:"-"`
+	Grant            string            `json:"-"`
+	ApprovalRevision string            `json:"-"`
+	DelegationDepth  uint8             `json:"delegation_depth,omitempty"`
+	ImagePrompt      string            `json:"image_prompt,omitempty"`
+	ImageIDs         []string          `json:"image_ids,omitempty"`
+	Quality          string            `json:"quality,omitempty"`
+	Transfer         *ImageTransfer    `json:"transfer,omitempty"`
+	ImageOwner       string            `json:"-"`
+	DraftSlot        string            `json:"draft_slot,omitempty"`
+	RestoreSlot      string            `json:"-"`
+	Action           string            `json:"action"`
+	Target           Target            `json:"target"`
+	Conversation     string            `json:"conversation_id,omitempty"`
+	Operation        string            `json:"operation_id,omitempty"`
+	Text             string            `json:"text,omitempty"`
+	Message          string            `json:"message_id,omitempty"`
+	Offset           int               `json:"offset,omitempty"`
+	Cursor           string            `json:"cursor,omitempty"`
+	DraftRevision    uint64            `json:"draft_revision,omitempty"`
+	ApprovalID       string            `json:"approval_id,omitempty"`
+	Decision         string            `json:"decision,omitempty"`
+}
+
+type NodeChoice struct {
+	Roles []RoleChoice `json:"roles"`
+	Node  string       `json:"node_id"`
+	Name  string       `json:"name"`
+}
+
+// PendingApproval is a navigation hint. Only the desktop's explicit detail
+// request for an authorized conversation may include the decision card.
+type PendingApproval struct {
+	Details      *ToolApproval `json:"details,omitempty"`
+	Target       Target        `json:"target"`
+	Conversation string        `json:"conversation_id"`
+	Turn         string        `json:"turn_id"`
+	Operation    string        `json:"operation_id"`
+	Approval     string        `json:"approval_id"`
+	Kind         string        `json:"kind"`
+	Tool         string        `json:"tool"`
+	SourceNode   string        `json:"source_node_id,omitempty"`
+}
+
+// Inbox is a count and one navigation hint, without approval details or text.
+type Inbox struct {
+	UnreadCount int           `json:"unread_count"`
+	Latest      *Conversation `json:"latest,omitempty"`
 }
 
 type Response struct {
-	GenerationEnabled  bool               `json:"generation_enabled,omitempty"`
-	Media              *ImageResult       `json:"media,omitempty"`
-	DraftQuality       string             `json:"draft_quality,omitempty"`
-	DraftImages        []Image            `json:"draft_images,omitempty"`
-	Activities         *ToolActivityPage  `json:"activities,omitempty"`
-	ExecutionMode      string             `json:"execution_mode,omitempty"`
-	Connection         string             `json:"connection,omitempty"`
-	Queue              *QueueState        `json:"queue,omitempty"`
-	QueueItem          *QueueItem         `json:"queue_item,omitempty"`
-	Prompt             prompt.Application `json:"prompt"`
-	Target             Target             `json:"target"`
-	Capabilities       Capabilities       `json:"capabilities"`
-	CanSend            bool               `json:"can_send"`
-	Busy               bool               `json:"busy"`
-	ActiveConversation string             `json:"active_conversation,omitempty"`
-	Conversations      []Conversation     `json:"conversations,omitempty"`
-	Conversation       *Conversation      `json:"conversation,omitempty"`
-	Turn               *Turn              `json:"turn,omitempty"`
-	Live               *Message           `json:"live,omitempty"`
-	Page               *Page              `json:"page,omitempty"`
-	Fragment           *Fragment          `json:"fragment,omitempty"`
-	Error              *Error             `json:"error,omitempty"`
+	Inbox               *Inbox             `json:"inbox,omitempty"`
+	PendingApprovals    []PendingApproval  `json:"pending_approvals,omitempty"`
+	ConversationVersion string             `json:"conversation_version,omitempty"`
+	Nodes               []NodeChoice       `json:"nodes,omitempty"`
+	Results             *ResultPage        `json:"results,omitempty"`
+	GenerationEnabled   bool               `json:"generation_enabled,omitempty"`
+	Media               *ImageResult       `json:"media,omitempty"`
+	DraftQuality        string             `json:"draft_quality,omitempty"`
+	DraftImages         []Image            `json:"draft_images,omitempty"`
+	Activities          *ToolActivityPage  `json:"activities,omitempty"`
+	ExecutionMode       string             `json:"execution_mode,omitempty"`
+	Connection          string             `json:"connection,omitempty"`
+	Queue               *QueueState        `json:"queue,omitempty"`
+	QueueItem           *QueueItem         `json:"queue_item,omitempty"`
+	Prompt              prompt.Application `json:"prompt"`
+	Target              Target             `json:"target"`
+	Capabilities        Capabilities       `json:"capabilities"`
+	CanSend             bool               `json:"can_send"`
+	Busy                bool               `json:"busy"`
+	ActiveConversation  string             `json:"active_conversation,omitempty"`
+	Conversations       []Conversation     `json:"conversations,omitempty"`
+	Conversation        *Conversation      `json:"conversation,omitempty"`
+	Turn                *Turn              `json:"turn,omitempty"`
+	Live                *Message           `json:"live,omitempty"`
+	Page                *Page              `json:"page,omitempty"`
+	Fragment            *Fragment          `json:"fragment,omitempty"`
+	Error               *Error             `json:"error,omitempty"`
 }
 
 type Error struct {
@@ -242,6 +298,17 @@ func ValidID(id string) bool {
 }
 
 func (r Request) Validate() error {
+	if r.Action == "mark_read" && (r.ActivitySeq <= 0 || r.ActivitySeq > 1<<53-1) ||
+		r.Action != "mark_read" && r.ActivitySeq != 0 {
+		return FailKey("invalid_request", "err.conv.wire.invalid_page")
+	}
+	if r.RelationNode != "" && (r.Action != "list" || !ValidID(r.RelationNode)) ||
+		(r.JoinShared || r.Automation) && r.Action != "enqueue" && r.Action != "submit" {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
+	if r.DelegationDepth > 1 || r.DelegationDepth != 0 && r.Action != "enqueue" && r.Action != "submit" {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
 	if err := r.validateImages(); err != nil {
 		return err
 	}
@@ -252,11 +319,12 @@ func (r Request) Validate() error {
 		if r.Target != (Target{}) {
 			return FailKey("invalid_request", "err.conv.wire.hello_has_target")
 		}
-	} else if !ValidID(r.Target.Node) || r.Target.Role != DefaultRole {
+	} else if !ValidID(r.Target.Node) || !PublishedRoles().Contains(r.Target.Role) {
 		return FailKey("invalid_target", "err.conv.wire.invalid_target")
 	}
-	needsConversation := r.Action == "activities" || r.Action == "approve_tool" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
+	needsConversation := r.Action == "mark_read" || r.Action == "results" || r.Action == "activities" || r.Action == "approve_tool" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
 	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item"
+	needsConversation = needsConversation || r.Action == "approval_details"
 	if (needsConversation && !ValidID(r.Conversation)) ||
 		(r.Action == "select" && r.Conversation != "" && !ValidID(r.Conversation)) ||
 		(!needsConversation && r.Action != "select" && r.Action != "image_read" && r.Conversation != "") ||
@@ -265,14 +333,16 @@ func (r Request) Validate() error {
 	}
 	if r.Action != "submit" && r.Action != "enqueue" && (r.Text != "" || r.DraftRevision != 0) || r.Action != "message" && r.Message != "" ||
 		r.Action != "approve_tool" && (r.ApprovalID != "" || r.Decision != "") ||
-		r.Action != "activities" && r.Action != "reconcile" && r.Action != "history" && r.Action != "message" && r.Action != "list" && r.Offset != 0 || r.Action != "history" && r.Cursor != "" {
+		r.Action != "results" && r.Action != "activities" && r.Action != "reconcile" && r.Action != "history" && r.Action != "message" && r.Action != "list" && r.Offset != 0 || r.Action != "history" && r.Cursor != "" {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	if r.Operation != "" && !needsOperation && r.Action != "activities" && r.Action != "approve_tool" && r.Action != "reconcile" && r.Action != "cancel" {
 		return FailKey("invalid_request", "err.conv.wire.extra_op_id")
 	}
 	switch r.Action {
-	case "image_generate", "image_upload", "image_read", "image_draft", "image_discard", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
+	case "mark_read", "inbox":
+	case "pending_approvals", "approval_details":
+	case "peer_hello", "results", "image_generate", "image_upload", "image_read", "image_draft", "image_discard", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
 	case "approve_tool":
 		if !ValidID(r.ApprovalID) || (r.Decision != "allow_once" && r.Decision != "allow_session" && r.Decision != "allow_always" && r.Decision != "deny") {
 			return FailKey("invalid_request", "err.conv.wire.invalid_ids")

@@ -17,6 +17,8 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
@@ -30,6 +32,7 @@ type codexObserveCache struct {
 type Service struct {
 	home       string
 	executable string
+	isolated   bool
 	// Override paths/runners for isolated tests.
 	AntigravityConfigPath string
 	ClaudeConfigPath      string
@@ -47,11 +50,11 @@ type Service struct {
 	workerDisableEpochs map[string]uint64
 	workerWriteEpochs   map[string]uint64
 	collabCallerEpochs  map[string]uint64
-	now                func() time.Time
-	saveFile     func(path string, data []byte) error
-	cacheMu      sync.Mutex
-	versionCache map[string]versionCacheEntry
-	codexObs     codexObserveCache
+	now                 func() time.Time
+	saveFile            func(path string, data []byte) error
+	cacheMu             sync.Mutex
+	versionCache        map[string]versionCacheEntry
+	codexObs            codexObserveCache
 }
 
 func Open(home, executable string) (*Service, error) {
@@ -76,6 +79,10 @@ func Open(home, executable string) (*Service, error) {
 		s.workerDisableEpochs[id] = 1
 		s.workerWriteEpochs[id] = 1
 		s.collabCallerEpochs[id] = 1
+	}
+	if _, development := devnodes.Current(); development {
+		// Development instances may launch workers but never own user MCP entries.
+		s.isolated, s.executable = true, ""
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -117,6 +124,9 @@ func (s *Service) load() error {
 		p, ok := st.Harnesses[id]
 		if !ok {
 			p = HarnessPolicy{ID: id}
+		}
+		if s.isolated {
+			p = workerOnlyPolicy(id, p)
 		}
 		if caps, _ := StaticCapabilities(id); !caps.SupportsWorker {
 			p.CollabWorkerEnabled = false
@@ -264,7 +274,7 @@ func (s *Service) Get(harnessID string) (HarnessView, bool) {
 }
 
 func (s *Service) buildHarnessView(id string, p HarnessPolicy) HarnessView {
-	caps, _ := StaticCapabilities(id)
+	caps := s.capabilities(id)
 	exe, detected := s.resolveExecutable(id, p.ManualPath)
 	ver := ""
 	if detected {
@@ -272,25 +282,28 @@ func (s *Service) buildHarnessView(id string, p HarnessPolicy) HarnessView {
 	}
 	observed, mcpPath := s.observeHarnessMCP(id, p, exe, detected)
 	return HarnessView{
-		ID:                  id,
-		Capabilities:        caps,
-		Detected:            detected,
-		Version:             ver,
-		ExecutablePath:      exe,
-		ManualPath:          p.ManualPath,
-		GeneralToolsEnabled: p.GeneralToolsEnabled,
-		CollabCallerEnabled: p.CollabCallerEnabled,
-		CollabWorkerEnabled: p.CollabWorkerEnabled,
+		ID:                     id,
+		Capabilities:           caps,
+		Detected:               detected,
+		Version:                ver,
+		ExecutablePath:         exe,
+		ManualPath:             p.ManualPath,
+		GeneralToolsEnabled:    p.GeneralToolsEnabled,
+		CollabCallerEnabled:    p.CollabCallerEnabled,
+		CollabWorkerEnabled:    p.CollabWorkerEnabled,
 		AllowWorkspaceWrite:    p.AllowWorkspaceWrite,
 		CallerCredentialActive: p.CredentialHash != "",
 		MCPDesired:             p.GeneralToolsEnabled || p.CollabCallerEnabled,
-		MCPObserved:         observed,
-		MCPConfigPath:       mcpPath,
-		LastReconcileError:  p.LastReconcileError,
+		MCPObserved:            observed,
+		MCPConfigPath:          mcpPath,
+		LastReconcileError:     p.LastReconcileError,
 	}
 }
 
 func (s *Service) observeHarnessMCP(id string, p HarnessPolicy, exe string, detected bool) (string, string) {
+	if s.isolated {
+		return MCPObservedNotConfigured, ""
+	}
 	spec := s.mcpSpecForCaller(id)
 	switch id {
 	case HarnessAntigravity:
@@ -399,17 +412,27 @@ func CheckArtifactPath(ws DelegatedWorkspace, rawArtifact string) (string, error
 }
 
 type UpdatePolicyInput struct {
-	HarnessID           string  `json:"harness_id"`
-	GeneralToolsEnabled *bool   `json:"general_tools_enabled,omitempty"`
-	CollabCallerEnabled *bool   `json:"collab_caller_enabled,omitempty"`
-	CollabWorkerEnabled *bool   `json:"collab_worker_enabled,omitempty"`
-	AllowWorkspaceWrite *bool   `json:"allow_workspace_write,omitempty"`
-	ManualPath          *string `json:"manual_path,omitempty"`
-	ReconcileMCP        bool    `json:"reconcile_mcp,omitempty"`
-	TakeOverConflict    bool    `json:"take_over_conflict,omitempty"`
+	HarnessID           string   `json:"harness_id"`
+	GeneralToolsEnabled *bool    `json:"general_tools_enabled,omitempty"`
+	CollabCallerEnabled *bool    `json:"collab_caller_enabled,omitempty"`
+	CollabWorkerEnabled *bool    `json:"collab_worker_enabled,omitempty"`
+	AllowWorkspaceWrite *bool    `json:"allow_workspace_write,omitempty"`
+	ManualPath          *string  `json:"manual_path,omitempty"`
+	ReconcileMCP        bool     `json:"reconcile_mcp,omitempty"`
+	TakeOverConflict    bool     `json:"take_over_conflict,omitempty"`
+	ConfirmedNodes      []string `json:"confirmed_nodes,omitempty"`
 }
 
 func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
+	return devnodes.RetryGroup(context.Background(), func() (StatusView, error) {
+		return s.updatePolicy(in)
+	})
+}
+
+func (s *Service) updatePolicy(in UpdatePolicyInput) (StatusView, error) {
+	if s.isolated && (in.GeneralToolsEnabled != nil || in.CollabCallerEnabled != nil || in.ReconcileMCP || in.TakeOverConflict) {
+		return StatusView{}, i18n.Err("err.devnodes.user_settings")
+	}
 	caps, ok := StaticCapabilities(in.HarnessID)
 	if !ok {
 		return StatusView{}, automation.Fail("invalid_parameters", "Unknown harness_id")
@@ -469,7 +492,7 @@ func (s *Service) UpdatePolicy(in UpdatePolicyInput) (StatusView, error) {
 	nextState.Revision = model.ID()
 	nextState.Harnesses = harnessesCopy
 
-	if err := s.saveStateLocked(nextState); err != nil {
+	if err := s.savePolicyLocked(nextState, in); err != nil {
 		if issuedNewCred {
 			_ = os.Remove(s.callerTokenPath(p.ID))
 		}
@@ -626,6 +649,9 @@ func (s *Service) ReconcileManagedOnStartup() {
 // RevokeCallerCredential immediately invalidates the harness's caller token
 // without changing worker authorization.
 func (s *Service) RevokeCallerCredential(harnessID string) (StatusView, error) {
+	if s.isolated {
+		return StatusView{}, i18n.Err("err.devnodes.user_settings")
+	}
 	if _, ok := StaticCapabilities(harnessID); !ok {
 		return StatusView{}, automation.Fail("invalid_parameters", "Unknown harness_id")
 	}
@@ -662,6 +688,9 @@ func (s *Service) RevokeCallerCredential(harnessID string) (StatusView, error) {
 // IssueCallerCredential rotates or creates a fresh revocable token for harnessID
 // and returns the caller token path (never the raw secret in status endpoints).
 func (s *Service) IssueCallerCredential(harnessID string) (string, error) {
+	if s.isolated {
+		return "", i18n.Err("err.devnodes.user_settings")
+	}
 	if _, ok := StaticCapabilities(harnessID); !ok {
 		return "", automation.Fail("invalid_parameters", "Unknown harness_id")
 	}

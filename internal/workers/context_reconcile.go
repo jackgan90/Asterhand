@@ -22,9 +22,7 @@ func (s *Service) resolveTurnWithContext(turnID, workerID, actor, reason string)
 	curTurn, _, evictResident, err := s.store.ResolveTurnWithSnapshotBranch(turnID, workerID, actor, reason, now)
 	var evicted *residentProc
 	if err == nil {
-		if lk, ok := s.writeLocks[turnID]; ok && lk.retained {
-			delete(s.writeLocks, turnID)
-		}
+		s.releaseRetainedWriteLockLocked(turnID)
 		if evictResident {
 			if rp, ok := s.residents[workerID]; ok {
 				evicted = rp
@@ -36,7 +34,6 @@ func (s *Service) resolveTurnWithContext(turnID, workerID, actor, reason string)
 	if err != nil {
 		return Turn{}, err
 	}
-	s.releaseRetainedWriteLock(curTurn.ID)
 	s.closeDetachedResident(evicted)
 	s.notifyWaiters(curTurn.ID)
 	return curTurn, nil
@@ -94,6 +91,7 @@ func (s *Service) commitRevokedMatch(w *Worker, t *Turn, matched NativeTurnRecor
 	})
 	var evicted *residentProc
 	if err == nil {
+		s.releaseRetainedWriteLockLocked(curTurn.ID)
 		if rp, ok := s.residents[w.ID]; ok {
 			evicted = rp
 			delete(s.residents, w.ID)
@@ -106,7 +104,6 @@ func (s *Service) commitRevokedMatch(w *Worker, t *Turn, matched NativeTurnRecor
 	if err != nil {
 		return Turn{}, err
 	}
-	s.releaseRetainedWriteLock(t.ID)
 	s.closeDetachedResident(evicted)
 	s.notifyWaiters(t.ID)
 	return curTurn, nil
@@ -186,6 +183,9 @@ func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnReco
 		return true
 	})
 	var evicted *residentProc
+	if err == nil {
+		s.releaseRetainedWriteLockLocked(curTurn.ID)
+	}
 	if err == nil && workerUpdated {
 		if rp, ok := s.residents[w.ID]; ok {
 			if curTurn.State == TurnCompleted {
@@ -207,7 +207,6 @@ func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnReco
 	if workerUpdated {
 		*w = curWorker
 	}
-	s.releaseRetainedWriteLock(t.ID)
 	s.closeDetachedResident(evicted)
 	s.notifyWaiters(t.ID)
 	return curTurn, nil

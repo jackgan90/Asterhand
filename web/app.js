@@ -9,8 +9,6 @@ import {desktopShortcut} from "./desktop-shortcut.mjs";
 import {desktopAutoStart} from "./desktop-autostart.mjs";
 import {displayNodeName, nodeController} from "./node-controller.mjs";
 import {nodeSettings} from "./node-settings.mjs";
-import {taskController} from "./task-controller.mjs";
-import {taskView} from "./task-view.mjs";
 import {localCommands} from "./local-commands.mjs";
 import {liveEditors} from "./live-editors.mjs";
 import {toolSettings} from "./tool-settings.mjs";
@@ -25,7 +23,9 @@ export function mountApp() {
     target.addEventListener(event, callback, options);
     listeners.push(() => target.removeEventListener(event, callback, options));
   };
-  let lifecycle, tasks, onlineState = null;
+  let lifecycle, onlineState = null;
+  // Remove the old task retry draft saved by previous versions in this tab.
+  try { sessionStorage.removeItem("asterhand-pending"); } catch { /* storage unavailable */ }
   const session = () => lifecycle?.session();
   const notice = notices.show;
   async function guarded(fn) {
@@ -42,22 +42,8 @@ export function mountApp() {
   const harnesses = harnessesSettings({...client, listen, session, notice});
   const workers = workersPanel({...client, listen, session, notice, confirm:actions.confirm, copy:actions.copy});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
-  const nodes = nodeController({...client, session, guarded, notice, actions, listen, isSubmitting:() => tasks?.submitting() || false});
+  const nodes = nodeController({...client, session, guarded, notice, actions, listen, infoChanged:() => paintConnection()});
   const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
-  const view = taskView({guarded, editors, submissionChanged:nodes.updateSubmission, callbacks:{
-    answer:(...args) => tasks.answer(...args), cancel:(...args) => tasks.cancel(...args),
-    resolve:job => tasks.resolve(job), detail:(...args) => tasks.detail(...args), refresh:() => tasks.refresh(),
-  }});
-  tasks = taskController({...client, view, selection:nodes.selection, session, notice, actions});
-  editors.register({
-    ownsInput:el=>el===$("#goal")||el===$("#task-form"),
-    targetVersion:nodes.taskTargetVersion,
-    target:()=>$("#workspace").hidden||!$("#project").value?null:{kind:'task_goal',node_id:$("#target").value,project_id:$("#project").value},
-    busy:()=>tasks.submitting()||Boolean(sessionStorage.getItem('asterhand-pending')),
-    read:()=>({text:$("#goal").value}),
-    apply:value=>{$("#goal").value=value.text;nodes.updateSubmission();},
-    commit:async(id,_snapshot,stillCurrent)=>{if($("#submit-task").disabled)throw Object.assign(new Error('busy'),{code:'busy'});await tasks.submit(nodes.content(),stillCurrent,id);return 'accepted';}
-  });
   settingsTabs($("#settings"), listen);
   const paintConnection = () => {
     if (onlineState === "unauthenticated") {
@@ -81,7 +67,6 @@ export function mountApp() {
   const relocalizeViews = () => {
     paintConnection();
     nodes.relocalize();
-    view.relocalize();
     desktop.relocalize();
     shortcut.relocalize();
     autostart.relocalize();
@@ -112,9 +97,7 @@ export function mountApp() {
       if (!scope.active) return;
       locale.markAuthenticated();
       if (token && $("#login-form").elements.token.value === token) $("#login-form").reset();
-      $("#login").hidden = true;
-      $("#workspace").hidden = false;
-      // Theme and locale sync without blocking main task/peer rendering if unavailable.
+      // Theme and locale sync without blocking device rendering if unavailable.
       desktop.reconcileLocale().then(rec => {
         if (scope.active && rec?.outcome !== "stale" && rec?.status) {
           applyTheme(rec.status?.desired?.theme_id);
@@ -123,10 +106,11 @@ export function mountApp() {
       }, () => {});
       await nodes.refresh({waitPeers: false});
       if (!scope.active) return;
+      $("#login").hidden = true;
+      $("#workspace").hidden = false;
       connection(true);
       $("#version").textContent = `v${nodes.selection().info.version}`;
-      await tasks.refresh(scope);
-      if (!scope.active) return;
+      nodes.resume();
       await settings.resume();
       if(scope.active && typeof window.fetch==='function')editors.attach();
       if (scope.active && commandTarget !== null) {
@@ -150,13 +134,10 @@ export function mountApp() {
     editorPage:typeof window.fetch==='function'?editors.page:undefined,
     editorRequest:event=>editors.receive(JSON.parse(event.data),data=>client.post('/api/automation/editor',data)),
     refreshPeers:nodes.refresh,
-    refreshTasks:async scope => {
-      void syncDesktopStream(scope);
-      await tasks.refresh(scope);
-    },
+    refreshDesktop:syncDesktopStream,
     refreshWorkers:async () => { await workers.refreshIfOpen(); },
     connection,
-    stopped:() => { editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); workers.stop(); notices.stop(); },
+    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); workers.stop(); notices.stop(); },
     failed:error => {
       if (error?.messageKey === "err.http.login_link_required") return;
       notice(localizeError(error));
@@ -171,7 +152,6 @@ export function mountApp() {
     const token = new FormData(event.target).get("token");
     void lifecycle.start(token);
   });
-  listen($("#task-form"), "submit", event => { event.preventDefault(); void guarded(() => tasks.submit(nodes.content())); });
   listen($("#stop-node"), "click", () => {
     if (actions.confirm(t("web.settings.network.stop_confirm")))
       void guarded(async () => {

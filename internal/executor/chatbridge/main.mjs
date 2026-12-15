@@ -1,5 +1,6 @@
 import {Gateway, failure, submissionError} from './gateway.mjs';
 import {ConnectionState} from './connection.mjs';
+import {agentForRole, sessionKey} from './role.mjs';
 import {PromptMonitor} from './prompt-state.mjs';
 import {StreamState, byteSize, fragmentBytes, inputReceipt, observation, visibleHistory, visibleBodyState, HISTORY_MAX_CHARS, FULL_MESSAGE_MAX_CHARS} from './projection.mjs';
 import {readHistoryPage} from './history.mjs';
@@ -16,7 +17,6 @@ let input = '';
 // message for every 8 KiB fragment. It is never persisted or used as authority.
 let fullMessage = null;
 const validID = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(value);
-const sessionKey = binding => `agent:main:asterhand:${binding.key}`;
 
 async function readHistory(binding, extra = {}) {
   const result = await gateway.readyRead('chat.history', {sessionKey: sessionKey(binding), limit: 50, maxChars: HISTORY_MAX_CHARS, maxBytes: 65536, ...extra});
@@ -83,7 +83,8 @@ async function handle(command) {
     return connection.snapshot(gateway);
   }
   const binding = command.binding;
-  if (!bootstrapped || !binding || !validID(binding.key) || binding.runtime !== 'openclaw' || !validID(binding.generation)) {
+  if (!bootstrapped || !binding || !validID(binding.key) || binding.runtime !== 'openclaw' ||
+      !validID(binding.generation) || !agentForRole(binding.role_id)) {
     throw failure('invalid_request', 'err.chatbridge.invalid_binding', 'Invalid conversation binding.');
   }
   await gateway.ensureConnected().catch(error => { throw command.action === 'submit' ? submissionError(error) : error; });

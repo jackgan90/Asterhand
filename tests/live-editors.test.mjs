@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {liveEditors} from '../web/live-editors.mjs';
-import {nodeController} from '../web/node-controller.mjs';
-import {taskController} from '../web/task-controller.mjs';
 import {domFixture} from './web-fixture.mjs';
 import {connectLiveInput} from '../internal/quickinput/assets/live-input.mjs';
 
@@ -39,6 +37,11 @@ test('quick input reads unfinished text before chat is connected and commits wit
   const [row]=await ask('list'), before=await ask('get',{editor:row.draft_id});
   assert.equal(before.content.text,'unfinished chat');
   const stale={editor:row.draft_id,expected_revision:before.revision,content:{text:'stale caption'}};
+  target.restricted=true;
+  await ask('get',{editor:row.draft_id},'busy');
+  await ask('update',stale,'busy');
+  await ask('commit',stale,'busy');
+  target.restricted=false;
   target.imagesBusy=true;
   await ask('update',stale,'busy');
   target.imageRevision++;
@@ -52,37 +55,4 @@ test('quick input reads unfinished text before chat is connected and commits wit
   assert.equal(text,'edited');assert.equal(sends,0);
   assert.equal((await ask('commit',{editor:row.draft_id,expected_revision:edit.revision,operation_id:'test-commit'})).state,'queued');
   assert.equal(sends,1);
-});
-
-test('returning to a previous target invalidates its old ID and pending task completion', async t => {
-  const dom = domFixture(), previous = globalThis.document;
-  globalThis.document = dom.document;
-  t.after(() => { globalThis.document = previous; });
-  const info = {node_id:'node-a', name:'A', projects:[{id:'project', name:'Project'}]};
-  const peers = [{id:'node-b', name:'B', online:true, info:{...info,node_id:'node-b'}}];
-  const nodes = nodeController({api:async path => path === '/api/info' ? info : peers,
-    session:() => ({active:true}), listen:(el,type,fn) => el.addEventListener(type,fn), isSubmitting:() => false});
-  await nodes.refresh();
-  const goal = dom.select('#goal'), target = dom.select('#target');
-  goal.value = 'same words';
-  let resolveWrite, started;
-  const writing = new Promise(resolve => { started = resolve; });
-  const controller = taskController({view:{submitted:() => { goal.value = ''; }, submissionChanged(){}, editing:() => true},
-    api:async () => [], post:() => new Promise(resolve => { resolveWrite = resolve; started(); }),
-    selection:nodes.selection, session:() => ({active:true}), storage:{getItem:() => null,setItem(){},removeItem(){}}
-  });
-  const bridge = liveEditors();
-  bridge.register({target:() => ({kind:'task_goal',node_id:target.value,project_id:'project'}),
-    targetVersion:nodes.taskTargetVersion, read:() => ({text:goal.value}),
-    commit:async (_id,_snapshot,stillCurrent) => { await controller.submit(nodes.content(),stillCurrent); return 'accepted'; }});
-  const [row] = await bridge.execute({action:'list'});
-  const first = await bridge.execute({action:'get',editor:row.draft_id});
-  const saving = bridge.execute({action:'commit',editor:row.draft_id,expected_revision:first.revision});
-  await writing;
-  target.value = 'node-b'; target.fire('change');
-  target.value = 'node-a'; target.fire('change');
-  await assert.rejects(bridge.execute({action:'get',editor:row.draft_id}), {code:'editor_closed'});
-  resolveWrite();
-  assert.equal((await saving).state, 'accepted');
-  assert.equal(goal.value, 'same words');
 });

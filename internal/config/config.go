@@ -17,23 +17,11 @@ import (
 
 const Version = "0.1.0-alpha.2"
 
-const legacyDefaultWorkspaceName = "授权目录"
-
 // SourceDigest is supplied by the candidate builder and binds live evidence to source.
 var SourceDigest = "development"
 
-type Project struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	NameCustom bool   `json:"name_custom,omitempty"`
-	Root       string `json:"root"`
-}
-
-func DefaultWorkspaceProject(root string) Project {
-	return Project{ID: "workspace", Name: legacyDefaultWorkspaceName, Root: root}
-}
-
 type Config struct {
+	PeerProtocol           int                        `json:"peer_protocol,omitempty"`
 	LocalTools             LocalToolPolicy            `json:"local_runtime_tools,omitempty"`
 	Revision               string                     `json:"revision,omitempty"`
 	Publication            *operations.Publication    `json:"automation_publication,omitempty"`
@@ -46,7 +34,6 @@ type Config struct {
 	Model                  string                     `json:"model,omitempty"` // Legacy read-only migration field.
 	LLM                    llm.Selection              `json:"llm"`
 	AgentRuntime           string                     `json:"agent_runtime"`
-	Projects               []Project                  `json:"projects"`
 	RuntimeOptions         map[string]json.RawMessage `json:"runtime_options,omitempty"`
 	RuntimeOptionsExplicit map[string]bool            `json:"runtime_options_explicit,omitempty"`
 	Configured             bool                       `json:"configured"`
@@ -55,7 +42,6 @@ type Config struct {
 	ModelDiagnostic        DiagnosticState            `json:"model_diagnostic,omitempty"`
 	VerifiedBundle         string                     `json:"verified_bundle,omitempty"`
 	VerifiedExecution      string                     `json:"verified_execution,omitempty"`
-	AcceptanceDelay        int                        `json:"acceptance_delay_seconds,omitempty"`
 }
 
 const (
@@ -119,6 +105,11 @@ func Open(home string) (*Manager, error) {
 	b, err := os.ReadFile(filepath.Join(abs, "config.json"))
 	if err == nil {
 		err = json.Unmarshal(b, &m.cfg)
+		if m.cfg.PeerProtocol < 2 {
+			m.cfg.PeerListen = ""
+			m.cfg.Endpoint = ""
+			m.cfg.PeerProtocol = 2
+		}
 		m.cfg = normalize(m.cfg)
 		return m, err
 	}
@@ -126,11 +117,12 @@ func Open(home string) (*Manager, error) {
 		return nil, err
 	}
 	m.cfg = Config{
-		NodeID:      model.ID(),
-		Name:        i18n.T(i18n.Effective(), "common.default_node_name"),
-		NameDefault: true,
-		WebListen:   "127.0.0.1:17432",
-		PeerListen:  "",
+		PeerProtocol: 2,
+		NodeID:       model.ID(),
+		Name:         i18n.T(i18n.Effective(), "common.default_node_name"),
+		NameDefault:  true,
+		WebListen:    "127.0.0.1:17432",
+		PeerListen:   "",
 	}
 	return m, m.Save(m.cfg)
 }
@@ -159,7 +151,6 @@ func (m *Manager) Get() Config {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	c := m.cfg
-	c.Projects = append([]Project(nil), c.Projects...)
 	c.RuntimeOptions = cloneOptions(c.RuntimeOptions)
 	c.RuntimeOptionsExplicit = maps.Clone(c.RuntimeOptionsExplicit)
 	c.LocalTools.TrustRules = cloneTrustRules(c.LocalTools.TrustRules)

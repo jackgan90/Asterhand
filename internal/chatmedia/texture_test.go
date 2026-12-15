@@ -13,6 +13,7 @@ import (
 )
 
 func TestDDSAndPackedChannels(t *testing.T) {
+	job := testDecodeJob(t)
 	src := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	for i := range src.Pix {
 		src.Pix[i] = 255
@@ -22,16 +23,18 @@ func TestDDSAndPackedChannels(t *testing.T) {
 		if err := dds.Encode(&buf, src, &dds.EncodeOptions{Format: format, MipLevels: dds.AllMipLevels}); err != nil {
 			t.Fatal(err)
 		}
-		got, kind, err := rawTexture(buf.Bytes(), wire.ImageTransfer{})
+		got, kind, err := job.rawTexture(buf.Bytes(), wire.ImageTransfer{})
 		if err != nil || kind != "dds" || got.Bounds() != src.Bounds() {
 			t.Fatalf("%v decode: %v", format, err)
 		}
 		info := wire.Image{Format: kind}
-		describeTexture(&info, buf.Bytes())
+		if _, _, err := job.ddsView(buf.Bytes(), wire.ImageTransfer{}, &info); err != nil {
+			t.Fatal(err)
+		}
 		if info.Mips != 4 || info.Texture != format.String() {
 			t.Fatal(info)
 		}
-		if _, _, err = rawTexture(buf.Bytes()[:127], wire.ImageTransfer{}); err == nil {
+		if _, _, err = job.rawTexture(buf.Bytes()[:127], wire.ImageTransfer{}); err == nil {
 			t.Fatal("short header")
 		}
 	}
@@ -49,6 +52,7 @@ func TestDDSAndPackedChannels(t *testing.T) {
 }
 
 func TestHighPrecisionDDSSampling(t *testing.T) {
+	job := testDecodeJob(t)
 	for format, scale := range map[dds.Format]float64{dds.R16Unorm: 65535, dds.R10G10B10A2Unorm: 1023} {
 		var buf bytes.Buffer
 		err := dds.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 1, 1)), &dds.EncodeOptions{Format: format, MipLevels: 1})
@@ -61,7 +65,7 @@ func TestHighPrecisionDDSSampling(t *testing.T) {
 			size = 4
 		}
 		binary.LittleEndian.PutUint16(source[len(source)-size:], 1)
-		im, _, err := rawTexture(source, wire.ImageTransfer{Variant: "pixel"})
+		im, _, err := job.rawTexture(source, wire.ImageTransfer{Variant: "pixel"})
 		if err != nil {
 			t.Fatal(err)
 		}

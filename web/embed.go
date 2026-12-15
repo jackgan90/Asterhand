@@ -2,12 +2,12 @@ package web
 
 import "embed"
 
-//go:embed index.html app.js style.css i18n.mjs i18n-catalog.mjs locale-controller.mjs view-model.mjs desktop-settings.mjs desktop-shortcut.mjs api-client.mjs app-lifecycle.mjs browser-actions.mjs ui.mjs task-controller.mjs task-admission.mjs task-view.mjs node-controller.mjs node-settings.mjs local-commands.mjs command-run.mjs graph-model.mjs graph-editor.mjs graph-history.mjs graph-canvas.mjs graph-inspector.mjs graph-menu.mjs graph-editor.css live-editors.mjs
+//go:embed index.html app.js style.css i18n.mjs i18n-catalog.mjs locale-controller.mjs desktop-settings.mjs desktop-shortcut.mjs api-client.mjs app-lifecycle.mjs browser-actions.mjs ui.mjs node-controller.mjs node-settings.mjs local-commands.mjs command-run.mjs graph-model.mjs graph-editor.mjs graph-history.mjs graph-canvas.mjs graph-inspector.mjs graph-menu.mjs graph-editor.css live-editors.mjs
 //go:embed desktop-autostart.mjs
 //go:embed command-selection.mjs
 //go:embed tool-settings.mjs web-search-settings.mjs
 //go:embed harnesses-settings.mjs
-//go:embed tasks.css dialogs.css settings.css local-commands.css responsive.css
+//go:embed dialogs.css settings.css local-commands.css responsive.css
 //go:embed markdown.css
 //go:embed markdown-markup.mjs
 //go:embed markdown-table.mjs
@@ -21,6 +21,6 @@ import "embed"
 //go:embed workers-interactions.mjs
 //go:embed workers.css
 //go:embed credential-settings.mjs
-//go:embed legacy-network-settings.mjs
+//go:embed node-pairing.mjs node-network.css
 //go:embed settings-feedback.mjs
 var Files embed.FS

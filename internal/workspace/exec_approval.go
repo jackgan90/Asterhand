@@ -122,6 +122,7 @@ func (s *Service) startApprovalTicket(c *call, e *schedEntry, scope Scope, req E
 		},
 	}
 	tk.view.ID = tk.id
+	view := tk.view
 
 	m := s.exec
 	m.mu.Lock()
@@ -131,16 +132,20 @@ func (s *Service) startApprovalTicket(c *call, e *schedEntry, scope Scope, req E
 	}
 	m.approvals[tk.id] = tk
 	m.fgApprovalsByCall[tk.callID] = tk
+	s.sched.awaitingApproval.Add(1)
 	m.mu.Unlock()
 
 	s.sched.mu.Lock()
 	e.phase = PhaseAwaitingApproval
 	e.waitReason = "approval_pending"
-	s.sched.awaitingApproval.Add(1)
 	s.sched.broadcastLocked()
 	s.sched.mu.Unlock()
 
-	s.updateCallApprovalRecord(c.op.ID, PhaseAwaitingApproval, "approval_pending", "pending", "", &tk.view)
+	s.updateCallApprovalRecord(c.op.ID, PhaseAwaitingApproval, "approval_pending", "pending", "", &view)
+	if err := s.checkExecGrant(scope); err != nil {
+		s.InvalidatePeerApprovals(scope.Source, scope.Grant)
+		return ExecResult{}, err
+	}
 
 	m.policyMu.RLock()
 	notifyFn := m.onApprovalPending
@@ -354,6 +359,11 @@ func decisionToApprovalMode(decision string) string {
 }
 
 func (s *Service) spawnApprovedTicket(ctx context.Context, c *call, e *schedEntry, tk *approvalTicket, viewCopy ApprovalView, decidedAt time.Time, summary, homeRoot, nodeDir string) (ExecResult, error) {
+	if err := s.checkExecGrant(tk.scope); err != nil {
+		viewCopy.Status = "cancelled"
+		s.transitionApprovalToRunning(e, c.op.ID, "cancelled", "not_authorized", &viewCopy)
+		return ExecResult{}, err
+	}
 	if err := s.checkCallCancelled(c.op.ID, tk.scope.Turn); err != nil {
 		viewCopy.Status = "cancelled"
 		s.transitionApprovalToRunning(e, c.op.ID, "cancelled", "", &viewCopy)
@@ -387,7 +397,7 @@ func (s *Service) spawnApprovedTicket(ctx context.Context, c *call, e *schedEntr
 		case "approval_tampered":
 			viewCopy.Status = "cancelled"
 			s.transitionApprovalToRunning(e, c.op.ID, "tampered", "approval_tampered", &viewCopy)
-		case "cancelled", "runtime_stopped":
+		case "cancelled", "runtime_stopped", "not_authorized":
 			viewCopy.Status = "cancelled"
 			s.transitionApprovalToRunning(e, c.op.ID, "cancelled", "", &viewCopy)
 		}
@@ -402,7 +412,9 @@ func (s *Service) spawnApprovedTicket(ctx context.Context, c *call, e *schedEntr
 	var trustPersistErr error
 	if tk.decision == "allow_session" || tk.decision == "allow_always" {
 		rulesToAdd := buildApprovalTrustRules(tk, time.Now().UTC().Format(time.RFC3339))
-		trustPersistErr = s.applyApprovedTrust(tk.scope.Conversation, tk.scopeKind, tk.decision, rulesToAdd)
+		if trustPersistErr = s.checkExecGrant(tk.scope); trustPersistErr == nil {
+			trustPersistErr = s.applyApprovedTrust(tk.scope.Conversation, tk.scopeKind, tk.decision, rulesToAdd)
+		}
 	}
 	if trustPersistErr != nil {
 		modeTag = "once"
@@ -459,6 +471,18 @@ func (s *Service) ApproveToolCall(conversationID, approvalID, decision string) (
 	if tk == nil || tk.scope.Conversation != conversationID {
 		m.mu.Unlock()
 		return "", fail("not_found")
+	}
+	if tk.scope.Source != "" {
+		m.mu.Unlock()
+		if err := s.checkExecGrant(tk.scope); err != nil {
+			s.InvalidatePeerApprovals(tk.scope.Source, tk.scope.Grant)
+			return "", err
+		}
+		m.mu.Lock()
+		if m.approvals[approvalID] != tk {
+			m.mu.Unlock()
+			return "", fail("already_resolved")
+		}
 	}
 	if tk.decision != "" || tk.cancelReason != "" || tk.claimed || tk.settled {
 		m.mu.Unlock()
@@ -605,6 +629,9 @@ func (s *Service) PendingApprovals(conversation, turn string) []Operation {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.enabled {
+		return nil
+	}
 	var items []Operation
 	for _, c := range s.callsByID {
 		op := c.op

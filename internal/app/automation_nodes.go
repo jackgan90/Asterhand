@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
 func (a *App) registerAutomationNodes(r *automation.Registry) {
+	a.registerNodeChat(r)
 	automation.Register(r, automation.Definition{Name: "node_start", Description: "Explicitly start the human-granted installed node, or acknowledge the already running instance; never installs or changes configuration", Role: "execute", Write: true}, func(v automation.Empty) string { return r.Node }, func(p automation.Principal, v automation.Empty) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			data := map[string]any{"running": true, "node_id": r.Node, "instance_id": r.Instance}
@@ -20,9 +21,9 @@ func (a *App) registerAutomationNodes(r *automation.Registry) {
 		})
 	automation.Register(r, automation.Definition{Name: "nodes_list", Description: "Read permitted local and paired nodes from bounded cached metadata", Role: "read"}, nil, nil, a.automationNodesList)
 	for _, name := range []string{"nodes_get", "nodes_capabilities"} {
-		automation.Register(r, automation.Definition{Name: name, Description: "Read the selected node's available capabilities and metadata timestamp", Role: "read"}, func(v automation.NodeGet) string { return v.ID }, func(p automation.Principal, v automation.NodeGet) error { return p.Require("node", v.ID) },
+		automation.Register(r, automation.Definition{Name: name, Description: "Read local model capabilities or the paired node's last observed grants to this node, including the observation time", Role: "read"}, func(v automation.NodeGet) string { return v.ID }, func(p automation.Principal, v automation.NodeGet) error { return p.Require("node", v.ID) },
 			func(ctx context.Context, call automation.Call, v automation.NodeGet) (automation.Outcome, error) {
-				data, err := a.automationNode(call.Principal, v.ID)
+				data, err := a.automationNode(v.ID)
 				return automation.Outcome{Data: data}, err
 			})
 	}
@@ -46,41 +47,17 @@ func (a *App) registerAutomationNodes(r *automation.Registry) {
 		})
 }
 
-func (a *App) automationNode(p automation.Principal, id string) (map[string]any, error) {
-	if id == a.Config.Get().NodeID {
-		c := a.Config.Get()
-		projects := []map[string]string{}
-		for _, project := range c.Projects {
-			if p.Allows("projects", projectScope(c.NodeID, project.ID)) {
-				projects = append(projects, map[string]string{"id": project.ID, "name": project.Name, "root": project.Root})
-			}
-		}
-		return map[string]any{"node_id": c.NodeID, "name": c.Name, "version": config.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "projects": projects, "automation_api": automation.APIVersion}, nil
+func (a *App) automationNode(id string) (map[string]any, error) {
+	c := a.Config.Get()
+	if id == c.NodeID {
+		return map[string]any{"node_id": c.NodeID, "roles": wire.PublishedRoles(), "name": c.Name, "version": config.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "automation_api": automation.APIVersion}, nil
 	}
 	peer, err := a.Peers.Get(id)
 	if err != nil || peer.Revoked {
 		return nil, automation.Fail("not_found", "The permitted node is not paired or has been revoked")
 	}
-	var cached struct {
-		Info    map[string]any `json:"info"`
-		Checked string         `json:"checked"`
-	}
-	_ = a.Store.Get("peer-info", id, &cached)
-	data := map[string]any{"node_id": id, "name": peer.Name, "checked_at": cached.Checked, "online": "unknown", "cached": true, "task_projects": []string{}}
-	projects := []string{}
-	for _, project := range peer.Projects {
-		if p.Allows("projects", projectScope(id, project)) {
-			projects = append(projects, project)
-		}
-	}
-	data["task_projects"] = projects
-	if cached.Info != nil {
-		data["name"], data["version"], data["capabilities"] = cached.Info["name"], cached.Info["version"], cached.Info["capabilities"]
-	}
-	if checked, e := time.Parse(time.RFC3339Nano, cached.Checked); e == nil {
-		data["age_seconds"] = int64(time.Since(checked).Seconds())
-	}
-	return data, nil
+	observed, cached := a.Peers.CachedInfo(peer)
+	return pairedNodeView(peer, observed, cached, "unknown"), nil
 }
 
 func (a *App) automationNodesList(ctx context.Context, call automation.Call, v automation.NodeList) (automation.Outcome, error) {
@@ -103,30 +80,36 @@ func (a *App) automationNodesList(ctx context.Context, call automation.Call, v a
 	}
 	items := []any{}
 	if v.Cursor == "" && call.Principal.Allows("node", a.Config.Get().NodeID) {
-		local, err := a.automationNode(call.Principal, a.Config.Get().NodeID)
+		local, err := a.automationNode(a.Config.Get().NodeID)
 		if err != nil {
 			return automation.Outcome{}, err
 		}
 		items = append(items, local)
 	}
-	rows, next, err := a.Store.Page("peer", before, limit)
+	rows, next, err := a.Store.PageRows("peer", before, limit)
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	for _, raw := range rows {
+	hasNext := next != 0
+	for _, row := range rows {
+		if len(items) == limit {
+			next, hasNext = before, true
+			break
+		}
+		before = row.RowID
 		var peer model.Peer
-		if err = json.Unmarshal(raw, &peer); err != nil {
+		if err = json.Unmarshal(row.Body, &peer); err != nil {
 			return automation.Outcome{}, err
 		}
 		if !peer.Revoked && call.Principal.Allows("node", peer.ID) {
-			data, err := a.automationNode(call.Principal, peer.ID)
+			data, err := a.automationNode(peer.ID)
 			if err == nil {
 				items = append(items, data)
 			}
 		}
 	}
 	nextCursor := ""
-	if next != 0 {
+	if hasNext {
 		nextCursor = automation.EncodeCursor(binding, "", strconv.FormatInt(next, 10))
 	}
 	return automation.Outcome{Data: map[string]any{"items": items, "next": nextCursor}}, nil

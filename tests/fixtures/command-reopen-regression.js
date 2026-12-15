@@ -1,6 +1,7 @@
 (() => {
   const host = window.chrome.webview, original = host.postMessage.bind(host);
-  const panel = document.querySelector('#command-panel'), footer = document.querySelector('footer');
+  const panel = document.querySelector('#command-panel');
+  const controls = [...document.querySelectorAll('.chat-actions, footer')];
   let capture = null, lastHeight = innerHeight;
   host.postMessage = message => {
     if (message.kind === 'resize') {
@@ -9,9 +10,13 @@
     }
     original(message);
   };
-  const sample = () => ({viewport: innerHeight, listHidden: panel.hidden,
-    listBottom: panel.getBoundingClientRect().bottom, footerTop: footer.getBoundingClientRect().top,
-    footerBottom: footer.getBoundingClientRect().bottom});
+  const sample = () => {
+    // The warning footer and the idle action row can both be absent. Check
+    // the first visible control below the list, or the viewport edge.
+    const rows = controls.map(el => el.getBoundingClientRect()).filter(box => box.height);
+    return {viewport:innerHeight, listHidden:panel.hidden, listBottom:panel.getBoundingClientRect().bottom,
+      footerTop:rows[0]?.top ?? innerHeight, footerBottom:rows.at(-1)?.bottom ?? innerHeight};
+  };
   const shown = event => {
     if (event.data.kind !== 'visibility' || !event.data.visible || !capture || capture.sampling) return;
     const current = capture;

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
 // AbsCleanPath resolves raw to an absolute, cleaned path without resolving
@@ -312,6 +313,15 @@ func MatchesSensitiveRootPath(rootRaw, rawAbs, canon string) bool {
 	return false
 }
 
+func MatchesPrivateDataPath(nodeHome, rawAbs, canon string) bool {
+	for _, root := range privatedirs.Common(nodeHome) {
+		if MatchesSensitiveRootPath(root.Path, rawAbs, canon) {
+			return true
+		}
+	}
+	return false
+}
+
 func isWithinFixedWorktreeContainer(rawAbs, userRoot string) bool {
 	if rawAbs == "" || userRoot == "" {
 		return false
@@ -340,9 +350,8 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 	if filepath.Dir(canon) == canon {
 		return "", automation.Fail("forbidden", "Filesystem root cannot be used as a worker workspace")
 	}
-	// Reject Asterhand's own node data directory and anything beneath it.
-	if MatchesSensitiveRootPath(nodeHome, rawAbs, canon) {
-		return "", automation.Fail("forbidden", "Asterhand node data directory cannot be used as a worker workspace")
+	if MatchesPrivateDataPath(nodeHome, rawAbs, canon) {
+		return "", automation.Fail("forbidden", "Private data directory cannot be used as a worker workspace")
 	}
 	inTempSubdir := false
 	rawInTemp := false
@@ -361,19 +370,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 			(rawAbs != "" && ((rawUser != "" && SamePath(rawUser, rawAbs)) || (canonUserErr == nil && SamePath(canonUser, rawAbs)))) {
 			return "", automation.Fail("forbidden", "User home directory itself cannot be used as a worker workspace")
 		}
-		sensitiveUserDirs := []string{
-			"AppData",
-			".ssh",
-			".aws",
-			".gnupg",
-			".kube",
-			".azure",
-			filepath.Join(".config", "gcloud"),
-			".gemini",
-			".codex",
-			".claude",
-			".dsh",
-		}
+		sensitiveUserDirs := append(privatedirs.HarnessHomes(), "AppData")
 		for _, rel := range sensitiveUserDirs {
 			rawSens := ""
 			if rawUser != "" {
@@ -391,8 +388,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 				continue
 			}
 			if hitCanon || hitRaw {
-				switch rel {
-				case ".gemini", ".codex", ".claude", ".dsh":
+				if rel != "AppData" {
 					if canonUserErr == nil && isAllowedHarnessWorktreeCanon(canon, canonUser) {
 						// If the caller explicitly entered via a user harness dir, ensure that entry
 						// itself is under a whitelisted worktree container (not e.g. ~/.gemini/config).

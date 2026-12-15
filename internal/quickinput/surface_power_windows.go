@@ -38,7 +38,7 @@ func (s *nativeSurface) resume() {
 }
 
 func (s *nativeSurface) suspend(complete func()) {
-	if s.activeEditor != nil {
+	if s.activeEditor != nil || s.pendingReveal != nil {
 		if complete != nil {
 			complete()
 		}

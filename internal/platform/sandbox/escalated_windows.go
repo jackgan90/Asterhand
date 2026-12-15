@@ -15,7 +15,7 @@ func (b *windowsBackend) startEscalated(ctx context.Context, spec SpawnSpec) (Se
 	if ctx.Err() != nil {
 		return nil, fail("cancelled")
 	}
-	if _, bad := CheckSensitiveReferences(spec.Command, spec.WorkspaceRoot, spec.TempRoot, spec.ProtectedDirs); bad {
+	if _, bad := CheckSensitiveReferencesAt(spec.Command, spec.WorkspaceRoot, spec.TempRoot, spec.Workdir, spec.ProtectedDirs); bad {
 		return nil, fail("sensitive_path_denied")
 	}
 	if spec.TempRoot != "" {

@@ -198,6 +198,9 @@ func (s *Service) Acquire(ctx context.Context, id, fingerprint string) (Operatio
 }
 
 func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
+	// The remote grant can change while a sealed call waits for a resource.
+	// Check the actual claim after scheduling, before capture opens files.
+	allowed := entry.scope.Source == "" || s.scopePolicy(entry.scope).permitsPlan(entry.tool, entry.plan)
 	s.mu.Lock()
 	if isRestartSafeReadTool(entry.tool) || entry.plan.Platform {
 		if entry.readPreparing {
@@ -224,7 +227,7 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 		s.mu.Unlock()
 		return op, nil
 	}
-	if !s.enabled || entry.scope.Policy != s.policy || !platformSupported() {
+	if !allowed || !s.enabled || entry.scope.Policy != s.policy || !platformSupported() {
 		s.abortGrantedBeforeCaptureLocked(entry, "not_authorized")
 		s.mu.Unlock()
 		return Operation{}, fail("not_authorized")

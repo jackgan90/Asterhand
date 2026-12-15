@@ -51,7 +51,8 @@ func TestNativeCommandReopenFrames(t *testing.T) {
 		// Let the new query's layout request run before recording its settled
 		// baseline. The previous query's allocation marker may still be present.
 		evaluate(t, s, `window.__commandReopenReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>{window.__commandReopenReady=true}));true`)
-		waitChatScript(t, s, `window.__commandReopenReady && document.querySelector('#command-panel').dataset.layoutSettled==='true' && document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1`)
+		waitChatScript(t, s, `window.__commandReopenReady && document.querySelector('#command-panel').dataset.layoutSettled==='true' &&
+          [...document.querySelectorAll('#command-panel, .chat-actions, footer')].every(el => el.getBoundingClientRect().bottom<=innerHeight+1)`)
 		for cycle := range scenario.cycles {
 			evaluate(t, s, `window.__commandReopenProbe.arm();true`)
 			pressCommandEscapeAndWaitHidden(t, s)

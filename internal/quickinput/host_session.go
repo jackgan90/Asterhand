@@ -237,6 +237,22 @@ func (s *remoteSurface) failure() error {
 }
 
 func (s *remoteSurface) Toggle() {
+	s.activate(hostipc.Toggle)
+}
+
+func (s *remoteSurface) ReviewApprovals() {
+	s.activate(hostipc.ReviewApprovals)
+}
+
+func (s *remoteSurface) OpenWorkspace(unread bool) {
+	intent := hostipc.OpenWorkspace
+	if unread {
+		intent = hostipc.OpenInbox
+	}
+	s.activate(intent)
+}
+
+func (s *remoteSurface) activate(kind hostipc.Kind) {
 	started := time.Now()
 	foreground, input := activationInputState()
 	grantStarted := time.Now()
@@ -254,7 +270,7 @@ func (s *remoteSurface) Toggle() {
 		return
 	}
 	result := "queued"
-	if s.send(hostipc.Message{Kind: hostipc.Toggle, Request: id}) != nil {
+	if s.send(hostipc.Message{Kind: kind, Request: id}) != nil {
 		result = "queue_failed"
 	}
 	logActivationHandoff(s.session, id, started, grantMicros, foreground, input, result)

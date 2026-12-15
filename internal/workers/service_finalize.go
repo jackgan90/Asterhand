@@ -214,7 +214,7 @@ func (s *Service) releaseTurnLocks(rt *runningTurn) {
 			delete(s.workerTurn, rt.workerID)
 		}
 		if lk, ok := s.writeLocks[rt.turnID]; ok && !lk.retained {
-			delete(s.writeLocks, rt.turnID)
+			s.removeWriteLockLocked(rt.turnID)
 		}
 	}
 	if rt.enteredReconcile && !rt.revoked && s.harnesses != nil {

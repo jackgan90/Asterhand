@@ -1,5 +1,32 @@
 # 构建脚本
 
+## 单机多节点开发与验收
+
+Windows x64 开发机安装 PowerShell 7、Go、Node.js 和 WebView2，用[依赖清单](../packaging/dependencies.json)中的版本构建。双击 [dev-nodes.cmd](../dev-nodes.cmd) 从当前工作树启动两个独立节点并打开各自的 Web 页面。脚本不运行安装器，不改个人桌面和用户级 MCP 配置。可选参数和实现见 [dev-nodes.ps1](dev-nodes.ps1)。
+
+在两个页面分别点击“配对新设备”，任选一端发起，核对两边显示的六位数字后各点一次确认。左侧选中已配对设备，右侧设置对方可以使用的本机能力。右键单击对应测试节点的托盘图标，选择“打开聊天”。开发节点不注册全局快捷键。
+
+在每个节点的“设置 → 编程智能体”选择本机助手可调用的客户端，按需单独开启工作区写入或设置程序路径。各节点默认关闭，沿用本机编程客户端的登录环境。同组其他节点已启用该客户端时会显示名称和确认框，包括已停止但保留设置的节点。取消不会保存变更，选择“仍然启用”也不会自动开启写入。开发节点不接管用户级 MCP 注册。
+
+同组的可写协作者不能同时占用同一工作树或重叠目录，即使使用不同的客户端也一样。收到 `worktree_busy` 时，等提示中的节点完成任务，再重新发送。若该节点意外退出，先重启该节点，检查“设置 → 编程智能体”内待核对的轮次。释放占用时如遇组锁竞争，服务短暂等待后会重试。其他写入错误由每 30 秒一次的维护和关闭时的最终同步处理。要并行修改同一项目，请使用目录互不包含的不同 Git worktree。只读任务不受写锁限制。此保护不覆盖正式实例、其他组、独立客户端和本地命令。
+
+~~~powershell
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Status
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Open -Node A
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Stop -Node B
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Start -Node B -UseRunningBuild
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Restart
+pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Stop
+~~~
+
+- 默认使用 `out/dev-nodes/default/`，A 的 Web 和 peer 端口分别是 27432、27433，B 是 27434、27435。配置、证书、会话和数据库保存在各自的 `A/home`、`B/home` 中，停止后保留。不要把正式节点数据复制到此目录。两个节点的 `-BasePort` 范围是 1024–65532，三个节点是 1024–65530。
+- 启动器按运行记录、进程路径和节点身份核对实例。已退出或 PID 已复用的旧记录按停止处理，无法核验的进程保持不动。若异常退出留下损坏的 `runtime.json`，启动器确认服务锁空闲后允许重新启动，等待新进程写入有效记录。单个实例失败时继续处理同组其余节点，最后汇总错误。启动 30 秒仍未就绪时，只收尾脚本本次启动且仍持有进程句柄的实例。根据该实例目录下的 `error.log` 排查端口和运行时问题后可用 `-Node` 单独重试。
+- 整组停止后，可执行 `pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Group default -Action Clean` 清理该组 `builds/` 中的旧构建。保留当前源码对应的构建及最近两份校验通过的构建。含额外文件、链接、校验失败或仍被占用的目录会跳过。清理需显式执行，不影响节点数据、运行时和日志。
+- 需要第三个实例时，首次启动加 `-Group trio -Count 3 -BasePort 28432`，后续命令带 `-Group trio`。新组使用新的空闲连续端口。单独重启 B 可加 `-UseRunningBuild` 复用组内在线进程的构建。普通 Start 复用已运行节点，修改源码后使用 Restart。加 `-NoOpen` 可不弹出浏览器，`-Headless` 另关闭托盘和桌面聊天。
+- 配对无需密钥。真实模型使用已安装快速构建中的校验通过的只读运行时。安装目录不在默认位置时指定 `-ProgramDirectory <安装根目录>`，也可用 `-RuntimeDirectory <含 node 和 node_modules 的运行时目录>` 指定同版本构建。模型凭据需要在对应开发节点单独配置。开发进程与正式进程共享 Windows 账户，不能代替独立主机的系统权限验证。
+- 执行 `pwsh -NoProfile -File ./scripts/test-dev-nodes.ps1` 在新的临时组中运行双进程测试。加 `-Browser` 时先设置 `ASTERHAND_PLAYWRIGHT_MODULE` 为 Playwright 的 `index.mjs` 绝对路径，`ASTERHAND_BROWSER_EXECUTABLE` 为 Edge 或 Chromium 可执行文件路径。[浏览器检查](../tests/dev-nodes-browser.mjs)在独立临时配置中用同一浏览器的两个标签页实际配对、调整权限、解除配对，截图保存在 `output/playwright/`。结束后停止测试组，保留其日志和配置。验证范围见[功能计划](../docs/development/features/local-node-instances/plan.md)。
+
 聊天数学资源由 `verify-frontend-assets.mjs` 验证固定版本及逐文件 SHA-256，正式构建与开发宿主构建都会执行。运行期国际化词表由 `sync-i18n.mjs` 从 `internal/i18n/locales/*.json` 确定性生成前端只读模块，`build-application.ps1` 与 `build-input-host.ps1` 在编译前自动执行 `sync-i18n.mjs --check` 与 `go test -count=1 ./internal/i18n`，提交前可运行 `check-i18n.ps1 -Go <go-executable>` 一键完成全栈守卫检查，详见[国际化验证说明](../docs/development/features/internationalization-framework/validation.md)。开发宿主构建需要 Node.js；完整包使用已验证的 NodeDistribution。聊天宿主同样嵌入应用图标，KaTeX 许可证与来源清单随完整包放入 `licenses/katex`，验证方法见[聊天桌面体验验证](../docs/development/features/chat-desktop-experience/validation.md)。
 
 独立宿主、主进程草稿、权限矩阵与退出清理的当前验证入口见[进程隔离验证](../docs/development/features/quick-input-process-isolation/validation.md)。
@@ -17,7 +44,7 @@ RuntimeRoot 包含 package.json、与 packaging/runtime-lock.json 完全匹配�
 
 构建脚本验证版本与锁文件，产生 Windows 完整 ZIP、面向目标仓库的安装入口副本、包含仓库和标签的 release-manifest.json、SHA256SUMS 和操作指南。包内包含节点程序、无控制台 AsterhandLauncher.exe 和 start.ps1；节点与启动器均嵌入应用图标，节点另含托盘图标。脚本默认 Latest，复现安装时显式传 ReleaseTag。当前正式构建不输出 Linux/macOS 安装包。out 下 staging 供人工检查，按需清理自己生成的目录。
 
-prepare-dependencies.ps1（隔离准备）、verify-dependencies.ps1（统一报告）、verify-live.ps1（真实 probe/文件/问答/取消）、test-install.ps1（PowerShell 5.1 安装/升级回归）、dependency-tools.ps1 / test-dependency-tools.ps1（共用清单检查与拒绝测试）。完整命令见 [升级流程](../packaging/upgrade.md)。
+prepare-dependencies.ps1（隔离准备）、verify-dependencies.ps1（统一报告）、verify-live.ps1（本机真实模型与无副作用工具检查）、test-install.ps1（PowerShell 5.1 安装/升级回归）、dependency-tools.ps1 / test-dependency-tools.ps1（共用清单检查与拒绝测试）。完整命令见 [升级流程](../packaging/upgrade.md)。
 
 schema 2 清单使用通用 components、bundle.targets/default_target；准备和锁检查遍历声明，拒绝未声明的直接依赖及未知安装技术。test-dependency-tools 同时覆盖任意名称的 fixture，安装回归从节点配置读取 provider/runtime/credential_ref，不写死厂商与凭据文件名。
 
@@ -27,7 +54,7 @@ Windows 测试需要当前用户 DPAPI、私有目录和进程权限。受限执
 
 在 Windows 双击根目录 [install-local.cmd](../install-local.cmd)，或在 PowerShell 7 执行 `./scripts/install-local.ps1`。默认 `-Mode Fast`：共享正式构建的应用组装，生成当前源码的三个程序、内嵌资源和插件；在安装目录内复用固定运行时，不重复复制 node_modules、压缩或解压 ZIP。源码未变且应用文件摘要有效时跳过构建；缺失、损坏或输入变化时重新构建。完整输入指纹包含 txt 等内嵌资源、未提交/新增/删除/重命名文件及构建配置，构建期间和激活前变化会拒绝安装。
 
-之后调用根目录 [install.ps1](../install.ps1) 的本地目录候选模式，显式选择 StopRunning 和 StartAfterInstall。构建或候选检查失败时在线节点继续运行；正常停止会取消本机在途任务，重启后按既有规则人工对账。启动后核对实际进程的源码摘要，通过后才报告成功。
+之后调用根目录 [install.ps1](../install.ps1) 的本地目录候选模式，显式选择 StopRunning 和 StartAfterInstall。构建或候选检查失败时在线节点继续运行；停机前应保存工作，等待需要完成的命令和聊天结束。启动后核对实际进程的源码摘要，通过后才报告成功。
 
 首次使用标准程序目录和数据目录，并询问是否创建桌面图标。覆盖安装未传 DataDir 时沿用 installation.json 的数据目录；DesktopShortcut 默认 Auto，已有本安装图标就保留，没有就保持没有。安装成功后通过标准启动器启动节点并打开 Web；停止失败或未知进程时中止安装，查看错误和节点日志后再重试。
 

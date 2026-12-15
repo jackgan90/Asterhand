@@ -98,7 +98,7 @@ func (r *Registry) dispatchGuarded(ctx context.Context, token string, request Re
 // automation transports must always use Dispatch with their subject token.
 func (r *Registry) DispatchHuman(ctx context.Context, request Request) Response {
 	return r.dispatchAuthorized(ctx, func() (Principal, error) {
-		return Principal{ID: "human:web", Name: "Local human", Roles: []string{"read", "edit", "execute"}, Scopes: map[string][]string{"node": {"*"}, "commands": {"*"}, "conversations": {"*"}, "workspaces": {"*"}, "workers": {"*"}, "projects": {"*"}}}, nil
+		return Principal{ID: "human:web", Name: "Local human", Roles: []string{"read", "edit", "execute"}, Scopes: map[string][]string{"node": {"*"}, "commands": {"*"}, "conversations": {"*"}, "workspaces": {"*"}, "workers": {"*"}}}, nil
 	}, request, nil)
 }
 
@@ -162,6 +162,11 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		return response
 	}
 	identity := operations.Identity{Actor: p.ID, Node: r.Node, ID: request.ID, Name: d.Name, Digest: operations.Hash(value), Target: d.target(value)}
+	// Some operations have both a primary node target and a subordinate
+	// conversation scope. Keep the latter even when execution never starts.
+	if scoped, ok := value.(interface{ ReceiptConversation() string }); ok {
+		identity.ConversationScope = scoped.ReceiptConversation()
+	}
 	var receipt operations.Receipt
 	if d.Write {
 		if err = operations.CheckName(request.ID, d.Name); err != nil {

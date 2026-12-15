@@ -2,113 +2,57 @@ package app
 
 import (
 	"context"
-	"maps"
 	"net/http"
 	"sync"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/peer"
 )
 
-func (a *App) inviteAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		w.WriteHeader(405)
-		return
-	}
-	if status, err := a.checkPeerListenerReady(); err != nil {
-		a.fail(w, r, status, err)
-		return
-	}
-	code, err := a.Peers.Invite()
-	if err != nil {
-		a.fail(w, r, 400, err)
-		return
-	}
-	send(w, 200, map[string]string{"code": code})
-}
-
-func (a *App) pairAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		w.WriteHeader(405)
-		return
-	}
-	if status, err := a.checkPeerListenerReady(); err != nil {
-		a.fail(w, r, status, err)
-		return
-	}
-	var input struct {
-		Code string `json:"code"`
-	}
-	if err := read(w, r, &input); err != nil {
-		a.fail(w, r, 400, err)
-		return
-	}
-	p, err := a.Peers.Pair(r.Context(), input.Code)
-	if err != nil {
-		a.fail(w, r, 400, err)
-		return
-	}
-	a.requestPeerSync()
-	send(w, 200, map[string]string{"id": p.ID, "name": p.Name})
-}
-
-func localizePeerInfo(locale string, info map[string]any) map[string]any {
-	if info == nil {
-		return nil
-	}
-	out := maps.Clone(info)
-	if warnKey, ok := out["network_warning_key"].(string); ok && warnKey != "" {
-		fallback, _ := out["network_warning"].(string)
-		out["network_warning"] = i18n.LocalizeMessage(locale, warnKey, nil, fallback)
-	}
-	if caps, ok := out["capabilities"].(map[string]any); ok {
-		capsCopy := maps.Clone(caps)
-		for _, field := range []string{"chat", "model_tasks"} {
-			entry, ok := capsCopy[field].(map[string]any)
-			if !ok {
-				continue
-			}
-			entryCopy := maps.Clone(entry)
-			if msgKey, ok := entryCopy["message_key"].(string); ok && msgKey != "" {
-				var args map[string]string
-				if rawArgs, ok := entryCopy["message_args"].(map[string]any); ok {
-					args = make(map[string]string, len(rawArgs))
-					for k, v := range rawArgs {
-						if s, ok := v.(string); ok {
-							args[k] = s
-						}
-					}
-				}
-				fallback, _ := entryCopy["detail"].(string)
-				entryCopy["detail"] = i18n.LocalizeMessage(locale, msgKey, args, fallback)
-			}
-			capsCopy[field] = entryCopy
-		}
-		out["capabilities"] = capsCopy
-	}
-	return out
-}
-
 func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "DELETE" {
+	if r.Method == "DELETE" || r.Method == "POST" {
 		var input struct {
-			ID string `json:"id"`
+			ID       string `json:"id"`
+			Revision string `json:"revision"`
+			Chat     bool   `json:"allow_chat"`
+			Execute  bool   `json:"allow_execute"`
+			Approve  bool   `json:"allow_approve"`
 		}
 		if err := read(w, r, &input); err != nil {
 			a.fail(w, r, 400, err)
 			return
 		}
-		var p model.Peer
-		if err := a.Store.Get("peer", input.ID, &p); err != nil {
-			a.fail(w, r, 404, err)
+		var previous model.Peer
+		if err := a.Store.Get("peer", input.ID, &previous); err != nil {
+			a.fail(w, r, 409, err)
 			return
 		}
-		p.Revoked = true
-		if err := a.Store.Put("peer", p.ID, p); err != nil {
+		access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve, Revoke: r.Method == "DELETE"}
+		if err := a.Peers.SetPermissions(input.ID, input.Revision, access); err != nil {
+			a.fail(w, r, 409, err)
+			return
+		}
+		source := previous.ID + "." + previous.PairID
+		if a.chatRuntime != nil && (!access.Chat || !access.Execute || access.Revoke) {
+			a.chatRuntime.InvalidatePeerApprovals(source, previous.ExecutionGrant())
+		}
+		if a.Input != nil {
+			a.Input.ChatChanged("")
+		}
+		if !input.Chat || r.Method == "DELETE" {
+			if a.Chat != nil {
+				a.Chat.RevokePeer(source)
+			}
+			a.clearPeerMedia(previous)
+		}
+		a.notifyRefresh()
+		var current model.Peer
+		if err := a.Store.Get("peer", input.ID, &current); err != nil {
 			a.fail(w, r, 500, err)
 			return
 		}
-		send(w, 200, map[string]bool{"revoked": true})
+		send(w, 200, map[string]any{"saved": true, "revision": current.Revision, "allow_chat": current.Chat, "allow_execute": current.Execute, "allow_approve": current.Approve})
 		return
 	}
 	if r.Method != "GET" {
@@ -123,35 +67,37 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
 	result := make([]map[string]any, len(peers))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, 6)
 	for idx, p := range peers {
 		idx, p := idx, p
-		row := map[string]any{"id": p.ID, "name": p.Name, "endpoint": p.Endpoint, "revoked": p.Revoked, "online": false}
+		row := map[string]any{"revision": p.Revision, "allow_chat": p.Chat, "allow_execute": p.Execute, "allow_approve": p.Approve, "id": p.ID, "name": p.Name, "endpoint": p.Endpoint, "revoked": p.Revoked, "online": false}
 		result[idx] = row
 		if p.Revoked {
 			continue
 		}
+		select {
+		case slots <- struct{}{}:
+		case <-r.Context().Done():
+			wg.Wait()
+			return
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var cached struct {
-				Info    map[string]any `json:"info"`
-				Checked string         `json:"checked"`
+			defer func() { <-slots }()
+			if cached, ok := a.Peers.CachedInfo(p); ok {
+				row["info"], row["checked"] = cached.Info, cached.Checked
 			}
-			if a.Store.Get("peer-info", p.ID, &cached) == nil {
-				row["info"] = localizePeerInfo(reqLocale, cached.Info)
-				row["checked"] = cached.Checked
+			if a.Config.Get().PeerListen == "" {
+				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), peerProbeTimeout)
-			info, err := a.Peers.Refresh(ctx, p.ID, "")
+			observed, err := a.Peers.Refresh(ctx, p.ID, "")
 			cancel()
 			if err == nil {
-				row["name"], row["endpoint"] = info["name"], info["endpoint"]
+				row["name"], row["endpoint"] = observed.Info.Name, observed.Info.Endpoint
 				row["online"] = true
-				row["info"] = localizePeerInfo(reqLocale, info)
-				row["checked"] = model.Now()
-				cached.Info = info
-				cached.Checked = row["checked"].(string)
-				a.Store.Put("peer-info", p.ID, cached)
+				row["info"], row["checked"] = observed.Info, observed.Checked
 			} else {
 				msg, key, args := i18n.LocalizeError(reqLocale, err)
 				row["error"] = msg

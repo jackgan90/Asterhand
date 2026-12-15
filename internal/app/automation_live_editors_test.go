@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/editors"
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
@@ -24,8 +25,8 @@ func TestLocalCLIReadsAndWritesOpenEditorWithoutProfile(t *testing.T) {
 	go func() {
 		text, revision := "unfinished", "initial"
 		for q := range channel {
-			target := map[string]any{"kind": "task_goal", "node_id": a.Config.Get().NodeID, "project_id": "workspace"}
-			meta := map[string]any{"draft_id": "field", "kind": "task_goal", "target": target}
+			target := map[string]any{"kind": "chat", "node_id": a.Config.Get().NodeID, "role_id": conversation.DefaultRole}
+			meta := map[string]any{"draft_id": "field", "kind": "chat", "target": target}
 			var result any
 			switch q.Action {
 			case "list":

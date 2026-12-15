@@ -1,5 +1,21 @@
 # 日常操作覆盖清单
 
+会话列表和历史可经本机及节点聊天读取。桌面已读位置和待审批提示属于个人呈现，自动化读取不移动读者位置。配对授权、审批详情与决定仅面向用户，无 CLI、MCP 或模型代批入口。
+
+快捷聊天的后台结果按会话读取。CLI 和 MCP 的 `conversation_results` 共用 `read` 权限与 `conversations` 范围，传入 `conversation_id` 与可选 `after` 序号，返回按序排列的 `items`、`next`、`has_more`。读取不触发生成、重跑或改变桌面选择。节点只为已关联的执行追加消息，客户端没有伪造结果的写入口。见[后台结果计划](../development/features/chat-background-results/plan.md)。
+
+## 节点聊天
+
+快捷输入和聊天中的 `@` 选择器属于桌面导航。CLI、MCP 直接指定目标和话题，按下述接口读取或发送。以 `@` 开头的原文走普通文本发送，自动化无需模拟按键或转义 `@`。
+
+按关系查看历史由 `conversations_list(relation_node_id)` 与 `node_chat_read(action=list)` 组合完成，角色目录随节点读取返回。加入共享聊天属于当前视图的发送确认，自动化在本机 `conversations_send` 明确传 `join_shared`。`pending_approvals`、桌面提醒及 `approve_tool` 属本机人工授权流程，无远程和自动化决定入口。
+
+`node_chat_send` 和本机发送共用 `mode=quoted_command`。发送、上传和停止的收据在准备及失败阶段仍按节点与会话双重授权读取。MCP 文本过长时保留消息引用和分页位置，结果仅推进到已返回的序号。
+
+AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本地业务层提供 CLI/MCP 等价操作。`node_chat_image_upload` 暂存图片，`node_chat_send` 支持图文或纯图，`node_chat_read` 支持附件读取、历史和只读工具展示。身份配对、网络开关和授权管理保留人工。开发实例启动属于测试基础设施。旧一次性派单操作移除。
+
+快捷聊天选择目标节点后，远端助手的列表、历史、结果与轮次核对对应 `node_chat_read`，发送和停止对应 `node_chat_send`、`node_chat_stop`。发送与停止可加入批次，逐项校验目标和会话，按每项操作身份保存回执。详见[使用说明](usage.md)。
+
 下列操作通过同一注册定义提供 CLI 与 MCP。机器可检查的对应关系在[覆盖登记](../../contracts/automation-coverage.json)，输入输出以 `asterhand automation schema` 为准；人工例外和纯展示等价仍需逐项审查。实现与实测状态见[验证说明](../development/features/agent-automation/validation.md)。
 
 ## 覆盖判定
@@ -20,7 +36,7 @@
 | 连接/断开依赖、调整步骤顺序、并行数 | 同一图修改中的边/顺序/属性操作 | 最终图校验一次，中间不完整图不写入正式配置 |
 | 拖动布局、命令并发开关、整图超时、执行结束后通知 | 显式坐标、自动布局及命令属性修改，通知字段为 `notify_on_completion` | 布局不改变依赖；保留已有坐标和执行限制；通知字段缺省与显式 false 区分 |
 | 图撤销/重做、保存、放弃修改 | 自有候选快照/修改序列、`validate`、显式保存 | 可回到任一未保存草稿；恢复已保存内容需新写入及修订检查；不操作他人的撤销栈 |
-| 续改未保存的图、普通表单、快捷聊天和任务回答 | `drafts.list/get/update/commit` | 按业务目标和窗口 ID 操作，检查原修订，复用已有保存/发送，见[编辑器接口](draft-handoff.md) |
+| 续改未保存的图、普通表单和本机快捷聊天 | `drafts.list/get/update/commit` | 按业务目标和窗口 ID 操作，检查原修订，复用已有保存/发送，见[编辑器接口](draft-handoff.md) |
 | 脚本文件选择窗口 | 直接设置本机脚本绝对路径，运行时复核可用性 | 无需弹窗；不扩大为任意目录浏览、脚本正文写入或上传 |
 | 快捷列表点击/Enter 启动 | `commands.run` | 同一配置修订、普通用户执行、返回 run ID、稳定请求去重 |
 | 当前轮实例、最近结果、步骤状态 | `runs.list/get/wait` | 实例身份、接纳顺序、真实退出/收尾；新增保留历史明确容量 |
@@ -29,7 +45,7 @@
 | 更早/后续/回到最新、跟随、编码、复制日志 | `logs.read/tail/wait`，文本/原始字节、编码及游标 | 跨帧/页解码一致，空页可推进，旧记录过期可区分 |
 | 打开日志或命令配置窗口 | 可选 `desktop.open` 固定对象入口；业务访问用上述接口 | 不返回登录 URL/token，不因读取抢焦点；无桌面仅此展示操作不可用 |
 
-## 聊天、任务与节点
+## 聊天与节点
 
 | 人类操作 / 已有入口 | 公共操作或等价行为 | 必须保留的规则 |
 |---|---|---|
@@ -39,9 +55,9 @@
 | 历史分页、完整正文、复制 Markdown/代码/公式 | `messages.list/get`，有界正文片段 | 按发生顺序返回文本/工具块（含工具定义声明的有界目标摘要 `summary`）；混合消息的文本段 ID 支持完整分片读取；注明截断/未保存，不泄露完整原始入参、输出或隐藏推理 |
 | 打开面板观察连接、主动连接/重试 | `conversations.connection/connect` | 普通查询不发模型请求；恢复不重发消息 |
 | 当前节点/目标节点选择、能力和在线状态 | `nodes.list/get/capabilities`，正式调用显式目标 | 返回更新时间，离线不替换目标，不把名称当身份 |
-| Web 提交本机/远端文件任务或问答 | `tasks.submit` | 沿用 route/execute 和项目授权；不绕过原节点解释/提交规则 |
-| 任务列表、详情、进度、事件、结果/产物证据 | `tasks.list/get/events` | owner 与 outbox 对应，缓存新鲜度、序列与水位保留；不承诺 UI 未有的任意文件下载 |
-| 回答任务问题、取消任务、核对关闭 | `tasks.answer/cancel/reconcile/resolve` | 准确 attempt/interaction；代理处置记录主体和证据，人工授权/验收另行处理 |
+| 向配对节点发消息、追加问题或停止回复 | `node_chat_send`、`node_chat_stop` | 显式目标和原发送操作，按接收方授权处理，停止回复不撤销独立执行 |
+| 查看目标助手的会话、历史、轮次和后台消息 | `node_chat_read` | 返回本次配对有权读取的会话，重连只读原目标，不重发 |
+| 本机查看后台工作回信 | `conversation_results` | 按原会话的单调序号补读，独立于桌面通知 |
 | 节点名称、语言、主题、快捷键启用/修改/恢复默认 | `settings.get/patch`，热键检查 | 普通字段白名单、修订保护、语言不触发模型或重建会话 |
 | 录制快捷键 / 检查热键占用 | 直接提供规范化按键组合并检查冲突（`settings_check_hotkey` / `settings_patch`） | UI 录制与高级应用均在提交前自动检查占用，无需独立“检查占用”按钮；产生相同持久设置 |
 | 快捷输入设置中的“重试”（宿主/热键恢复） | `desktop.retry`，复用控制器的显式恢复 | 按原配置恢复，不重置设置或自动启用；无交互桌面明确不可用；与设置、自动恢复和退出串行处理，失败返回实际状态 |
@@ -56,7 +72,7 @@
 |---|---|---|
 | 初次登录、凭据和节点信任管理 | 人工例外 | 原设置入口处理，不通过普通自动化工具导出秘密 |
 | 模型 key 新建/替换/删除、凭据导入导出、证书/加密设置 | 人工例外：秘密与信任管理（Web 专用端点 `/api/settings/credential`） | 配置是否齐全及脱敏诊断 |
-| 配对码、配对/撤销、授权目录/项目范围修改、监听和信任配置 | 人工例外：改变执行范围或对外访问 | 已授权节点/项目与可达性，不擅自扩大范围 |
+| 配对核对、批准或撤销、聊天与执行许可、监听和信任配置 | 人工例外，涉及身份或权限变更 | 已配对节点与可达性 |
 | 人工批准新增权限、声明用户已验收 | 人工例外：需真实人工身份 | 待处理原因及状态；普通业务问答不因此排除 |
 | 窗口隐藏/展开/拖动/最小化、画布缩放/全屏、菜单与任务栏切换 | 展示等价：不改变业务对象 | 独立读取目标对象和完整内容；持久图坐标仍在业务覆盖内 |
 | 文本输入、光标、IME、选择/复制 | 展示等价：结构化文本和快照 | 保留人工输入行为；正在组字时等待组合结束再操作。 |
@@ -69,9 +85,9 @@
 
 [本地命令完成通知](../development/features/local-command-completion-notifications/plan.md)通过 `notify_on_completion` 接入命令创建、读取、校验、局部修改、复制以及命令草稿的 CLI/MCP schema；新建与现有缺失字段默认 true，局部更新省略字段保持原值，显式 false 保留，null 拒绝。通知卡片、动画、关闭和排队为展示操作，运行结果与日志通过 `runs.list/get/wait`、`logs.read` 等价读取；`settings.get.notifications` 读取展示可用性及队列数量。专项测试与平台边界见[验证说明](../development/features/local-command-completion-notifications/validation.md)。
 
-覆盖依据来自[Web 需求](../web/requirements.md)、[会话设计](../assistant/conversations.md)、[命令设计](../executors/local-commands.md)、[脚本图设计](../executors/script-graphs.md)、[任务设计](../tasks/design.md)和[安装设计](../installation/design.md)。[注册入口](../../internal/app/automation.go)按领域组织公共操作，[CLI](../../internal/automation/cli.go)与[MCP](../../internal/automation/mcp.go)消费同一组定义；行为测试按[覆盖登记](../../contracts/automation-coverage.json)关联。[Go 守卫](../../internal/app/automation_coverage_test.go)对比实际注册与登记、检查输出 schema，[UI 守卫](../../tests/automation-coverage.test.mjs)检查 Web 端点和原生闭合动作的新入口。这些静态检查不能证明动态 UI 的业务语义，reviewer 仍须逐行核对本表。
+覆盖依据来自[Web 需求](../web/requirements.md)、[会话设计](../assistant/conversations.md)、[命令设计](../executors/local-commands.md)、[脚本图设计](../executors/script-graphs.md)、[节点设计](../node/design.md)和[安装设计](../installation/design.md)。[注册入口](../../internal/app/automation.go)按领域组织公共操作，[CLI](../../internal/automation/cli.go)与[MCP](../../internal/automation/mcp.go)消费同一组定义；行为测试按[覆盖登记](../../contracts/automation-coverage.json)关联。[Go 守卫](../../internal/app/automation_coverage_test.go)对比实际注册与登记、检查输出 schema，[UI 守卫](../../tests/automation-coverage.test.mjs)检查 Web 端点和原生闭合动作的新入口。这些静态检查不能证明动态 UI 的业务语义，reviewer 仍须逐行核对本表。
 
-本期验收要求上述本机日常操作及现有远端任务全部覆盖。跨节点持续聊天、远程图操作另建 feature；内置助手工具按下节的独立工作区身份接入，沿用同一操作语义并扩展目标能力；它们不作为本期覆盖率的分母，也不得被宣传为已交付。
+覆盖范围包括本机日常操作和配对节点聊天。远端助手可以按目标节点授权执行工作。调用方没有远程编辑脚本图或直接管理对方命令和 Worker 的接口。
 
 ## 本机持续会话工具能力
 
@@ -130,13 +146,13 @@
 |---|---|---|
 | 创建、查询、纯写派发、有界等待（含 `commentaries`/`wake_on_commentary` 与多轮次 `workers_wait_any`）、运行中插话（`workers_steer`）、回答/续期核实/带附注升级业务提问（`workers_reply`）、分页与尾部读正文/日志、精确取消、关闭与人工核对协作 Worker | `workers_create/list/get/turns/send/wait/wait_any/steer/reply/result/logs/cancel/close/resolve` | 归属 `collab` 工具集；写操作统一使用 `operation_id` 幂等收据、单 Worker 活跃锁与规范化工作树写互斥；`workers_create` 不支持 `batches_submit`，支持可选枚举 `memory_mode`（`default` / `disabled`）与可选 `context_source`（`mode: "none" \| "caller_session" \| "worker"`，在创建时点时冻结允许共享的上下文并在首轮 `workers_send` 单请求一次性投递，`mode="worker"` 复用 `workers_get` 按源 `WorkerID` 读授权）；`workers_steer` 仅允许对声明 `supports_steer: true` 且处于 `running` 的轮次注入补充指令；`cancel` 必填 `turn_id`；`workers_reply` 仅允许回答、续期核实（`defer_seconds`）或带附注显式升级 `waiting_input` 业务提问，不可用于审批 `waiting_approval` |
 | Web「编程协作者」面板查看各项目 Worker、轮次时间线（序号、任务说明、协作汇总）、点时上下文共享五态徽标与元数据摘要、工作树快照与实时日志、停止/核对/单个及「管理」批量归档（`/api/workers/*`，含 `close-batch`） | `workers_list/get/turns/wait/result/logs/cancel/close/resolve`；批量归档由 `workers_list` + `batches_submit`（指定 `on_error: "continue"` 组合 `workers_close`，受管 Harness 需同时开启 `general` 与 `collab` 工具集）+ `batches_get` 等价提供（`workers_turns` 与 `workers_result.part` 随[编程协作者轮次时间线](../development/features/worker-turn-timeline/plan.md)交付；`Worker.ContextSnapshot` 随[跨 Harness 点时上下文共享](../development/features/worker-context-sharing/plan.md)交付） | 业务状态、上下文共享元数据、日志分页、工作树快照、取消、单个/批量归档（每批最多 32 项、部分成功不回滚、逐项收据与原身份核对）与核对关闭完全等价；管理切换、界面滚动/筛选/展开以及任务说明与结果正文的 Markdown/GFM 表格安全渲染和表格/代码复制按钮属展示等价（结构化原文由 `workers_result` 按 `part=answer|prompt` 提供） |
-| 修改 Harness 权限开关（含 `allow_workspace_write`）、手工路径覆盖、执行外部 MCP 配置接管/重新接入 | 无（Web「设置 → 编程智能体」`/api/harnesses*` 人工专用入口，Milestone 1—2 已实现） | **人工例外**（`AUTO-19`）：修改本机外部工具全局配置与协作权限边界，禁止开放给模型自动写入；日常任意常规本地项目免逐项目登记直通，敏感系统与凭据目录由服务端内置拦截 |
+| 修改 Harness 权限、手工路径、管理外部 MCP 注册。开发组仅支持本节点 Worker 开关、写入许可、路径和重复启用确认 | 无（Web「设置 → 编程智能体」`/api/harnesses*` 人工专用入口） | **人工例外**（`AUTO-19`）由本机用户管理授权。日常协作沿用 `workers_send`，同组写入冲突返回 `worktree_busy` 和占用节点名，详见[执行器设计](../executors/design.md) |
 | 查看全部已发现的 Coding Harness、版本、能力矩阵（含 `supports_auto_approval`、`supports_steer`、`supports_memory_control`、`supports_model_catalog`、`supports_context_source`、`supports_context_receive`）、三开关、期望/观察 MCP 托管状态及实时原生可用模型目录 | `harnesses_list`、`harnesses_get`、`harnesses_models`（`harnesses_models` 随[原生模型列表查询计划](../development/features/harness-model-catalog/plan.md)交付） | 归属 `collab` 工具集，公共只读查询，不含凭据或内部 token |
 | 批准或拒绝被控 Harness B 的权限审批、开启/撤销 Worker「本会话免审」或作为人类接管回答待处理队列（含提前抢答主控核实中的提问） | 无（右下角单一交互浮窗与 Web「编程协作者」`/api/workers/interactions*`、`/api/workers/session-auto-approve` 人工专用入口） | **人工例外**（`AUTO-20`）：绝不开放给发起方 A 的模型代批或自行开启会话免审 |
 
 `antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)
 
-持续会话的私有平台桥复用本表中既有命令、协作者和任务服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。公共 CLI/MCP 操作契约保持现有范围。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
+持续会话的私有平台桥复用本表中既有命令、协作者和配对聊天服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。助手工具 `node_chat_send` 和公共同名操作使用同一会话服务。助手委托的回应自动回到原对话，外部客户端按会话与轮次补读。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
 
 ## 聊天图片
 

@@ -27,7 +27,6 @@ type Descriptor struct {
 }
 
 // Runtime owns agent-specific execution, installation layout and diagnostics.
-// Query/recovery and durable questions remain owned by the task service.
 type Runtime interface {
 	Executor
 	Describe() Descriptor
@@ -71,7 +70,7 @@ func (s *Selected) Execute(ctx context.Context, r Run) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if err := RequireTaskConfiguration(s.Config, s.Config.Get()); err != nil {
+	if err := RequireProbeConfiguration(s.Config, s.Config.Get()); err != nil {
 		return Result{}, err
 	}
 	runtime, err := NewRuntime(s.Config)
@@ -87,7 +86,7 @@ func validateRun(r Run) error {
 	if !runID.MatchString(r.ID) || r.Token == "" {
 		return i18n.Err("err.executor.invalid_attempt_token")
 	}
-	if r.Mode != "route" && r.Mode != "execute" && r.Mode != "probe" {
+	if r.Mode != "probe" {
 		return i18n.ErrArgs("err.executor.unsupported_exec_mode", map[string]string{"mode": r.Mode})
 	}
 	u, err := url.Parse(r.Callback)

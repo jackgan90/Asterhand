@@ -301,6 +301,29 @@ func TestRetainedWriteLockSurvivesServiceRestart(t *testing.T) {
 // A retained write lock must keep its dispatch-time WorktreeKey across
 // service restarts even if a nested git repo is initialized inside the locked
 // directory before restart.
+func TestRetainedWriteLockRecoveryWithoutWorker(t *testing.T) {
+	s, _, ws := setupTestService(t, &fakeAdapter{})
+	key, _ := harnesses.WorktreeKey(ws.RootPath)
+	turn := Turn{ID: "old-turn", WorkerID: "old-worker", AccessMode: harnesses.AccessWorkspaceWrite, WriteLockRetained: true, WriteLockKey: key}
+	if err := s.restoreRetainedWriteLockOnStartup(turn, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.store.GetTurn(turn.ID)
+	if err != nil || got.WriteLockRoot != key || got.WriteLockKey != key {
+		t.Fatalf("restored lock %+v: %v", got, err)
+	}
+	if writeConflict(&Worker{WorkspaceRoot: t.TempDir()}, got.WriteLockRoot, got.WriteLockKey) {
+		t.Fatal("unrelated worktree was blocked")
+	}
+	if !writeConflict(&Worker{WorkspaceRoot: ws.RootPath}, got.WriteLockRoot, got.WriteLockKey) {
+		t.Fatal("original worktree lost protection")
+	}
+	turn.WriteLockKey = ""
+	if err = s.restoreRetainedWriteLockOnStartup(turn, time.Now()); err == nil {
+		t.Fatal("accepted lock without a recoverable root or key")
+	}
+}
+
 func TestRestartPreservesOriginalWorktreeLockAcrossTopologyChange(t *testing.T) {
 	home := t.TempDir()
 	repoRoot := t.TempDir()

@@ -8,15 +8,9 @@
   .node { margin: 0; flex: 1 1 200px; }
   .sidebar > .eyebrow { display: none; }
   .sidebar > button { width: auto; margin-top: 12px; }
-  .hero h1 { font-size: 26px; }
-  .composer-bar { flex-wrap: wrap; }
-  #submit-task { margin-left: auto; }
   .connection { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; display: block; }
   .connection::before { display: inline-block; margin-right: 6px; vertical-align: 1px; }
   .top-actions button.quiet { padding: 7px 8px; }
-  .chip select { max-width: 130px; }
-  .task { padding: 16px; }
-  .task-head, .question form { flex-wrap: wrap; }
   dialog { padding: 20px; }
   .settings-dialog { padding: 0; }
   .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: calc(90vh - 72px); }
@@ -31,6 +25,5 @@
 }
 @media (forced-colors: active) {
   button { border: 1px solid ButtonText; }
-  .hero h1 { color: CanvasText; background: none; }
   .switch::before { background: ButtonText; }
 }

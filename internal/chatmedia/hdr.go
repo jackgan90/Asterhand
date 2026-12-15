@@ -13,7 +13,7 @@ import (
 
 // Single-part flat EXR. Read directly into interleaved floats so that a
 // large texture never needs separate RGBA and interleaved float buffers.
-func decodeEXR(data []byte) (*dds.FloatImage, error) {
+func (job *decodeJob) decodeEXR(data []byte) (*dds.FloatImage, error) {
 	f, err := exr.OpenReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil || f.IsMultiPart() || f.IsDeep() {
 		return nil, invalid()
@@ -30,6 +30,9 @@ func decodeEXR(data []byte) (*dds.FloatImage, error) {
 		if td == nil || !validSize(int(td.XSize), int(td.YSize)) || int64(td.XSize)*int64(td.YSize)*int64(ch.Len()) > 16_777_216 {
 			return nil, limit()
 		}
+	}
+	if err := job.reserveFloat(w, n); err != nil {
+		return nil, err
 	}
 	out := dds.NewFloatImage(image.Rect(0, 0, w, n))
 	for i := 3; i < len(out.Pix); i += 4 {
@@ -86,7 +89,7 @@ func decodeEXR(data []byte) (*dds.FloatImage, error) {
 	return out, nil
 }
 
-func decodeRGBE(data []byte) (*dds.FloatImage, error) {
+func (job *decodeJob) decodeRGBE(data []byte) (*dds.FloatImage, error) {
 	line := func() string {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 || i > 4096 {
@@ -113,6 +116,9 @@ func decodeRGBE(data []byte) (*dds.FloatImage, error) {
 	var h, w int
 	if _, err := fmt.Sscan(line(), &axisY, &h, &axisX, &w); err != nil || !format || !validSize(w, h) || (axisY != "-Y" && axisY != "+Y") || (axisX != "-X" && axisX != "+X") {
 		return nil, invalid()
+	}
+	if err := job.reserveFloat(w, h); err != nil {
+		return nil, err
 	}
 	out := dds.NewFloatImage(image.Rect(0, 0, w, h))
 	row := make([]byte, 4*w)

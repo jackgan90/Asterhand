@@ -4,7 +4,6 @@ import {desktopSettings} from "../web/desktop-settings.mjs";
 import {applyI18n, getLocale, setLocale, t} from "../web/i18n.mjs";
 import {localeController, resolveWebLocale} from "../web/locale-controller.mjs";
 import {nodeSettings} from "../web/node-settings.mjs";
-import {taskView} from "../web/task-view.mjs";
 import {setLocale as setQuickLocale, t as qt} from "../internal/quickinput/assets/i18n.mjs";
 import {messageRenderer} from "../internal/quickinput/assets/chat-renderer.mjs";
 import {rendererDocument, withClass} from "./chat-renderer-fixture.mjs";
@@ -202,72 +201,11 @@ test("desktopSettings preserves concurrent revision guard across locale switches
   assert.equal(reconciled.status.desired.locale, "zh-CN");
 });
 
-test("taskView and nodeSettings relocalize losslessly without dropping drafts or renaming default nodes", async ctx => {
-  setLocale("zh-CN");
+test("node settings localize default node names without editing them", async ctx => {
+  setLocale("en-US");
   const dom = domFixture();
   globalThis.document = dom.document;
-  const origFormData = globalThis.FormData;
-  globalThis.FormData = class {
-    constructor(form) { this.form = form; }
-    get(key) { const f = this.form.elements[key]; return f?.checked ? "on" : f?.value || ""; }
-  };
-  ctx.after(() => { globalThis.FormData = origFormData; });
-
-  const view = taskView({
-    guarded: (_el, fn) => fn(),
-    callbacks: {answer: async () => {}, cancel: async () => {}, resolve: async () => {}, retry: async () => {}, refresh: async () => {}},
-    submissionChanged: () => {},
-  });
-
-  const sampleViews = [{
-    goal: "整理季度报告",
-    out: null,
-    job: {
-      id: "job-1",
-      owner: "node-local",
-      state: "waiting_input",
-      created: "2026-04-18T10:00:00Z",
-      updated: "2026-04-18T10:01:00Z",
-      execution_outcome: "running",
-      verification_outcome: "pending",
-      request: {goal: "整理季度报告"},
-      interaction: {id: "int-1", state: "pending", question: "是否包含附录？"},
-    },
-  }];
-  const selection = {info: {node_id: "node-local", name: "我的节点", name_default: true}, peers: []};
-  view.render(sampleViews, selection);
-
-  const cardsRoot = dom.select("#tasks");
-  const answerInput = descendants(cardsRoot).find(el => el.tagName === "INPUT");
-  assert.ok(answerInput, "expected waiting_input answer box");
-  answerInput.focus();
-  answerInput.value = "包含附录 A 与 B";
-  answerInput.setSelectionRange(2, 5);
-
-  view.detail(sampleViews[0].job);
-  view.events([{seq: 1, type: "started", time: "2026-04-18T10:00:01Z", data: {step: 1}}]);
-  const detailBox = dom.select("#detail");
-  detailBox.scrollTop = 148;
-
-  setLocale("en-US");
-  view.relocalize();
-
-  const updatedInput = descendants(cardsRoot).find(el => el.tagName === "INPUT");
-  assert.equal(dom.document.activeElement, updatedInput);
-  assert.equal(updatedInput.value, "包含附录 A 与 B");
-  assert.equal(updatedInput.selectionStart, 2);
-  assert.equal(updatedInput.selectionEnd, 5);
-  const renderedCardText = collectText(cardsRoot);
-  assert.equal(renderedCardText.includes(t("web.task.state.waiting_input")), true);
-  assert.equal(renderedCardText.includes("My Node"), true);
-  assert.equal(detailBox.scrollTop, 148);
-
-  // nodeSettings: opening a fresh node (name_default=true) in en-US displays "My Node"
-  // and saving legacy network settings without editing the name field sends name="我的节点" & name_edited=false.
-  let savedPayload = null;
   const nameInput = dom.select("#settings-name");
-  const legacyForm = dom.select("#legacy-network-form");
-  const endpointInput = dom.select("#legacy-endpoint");
   const ns = nodeSettings({
     api: async path => {
       if (path === "/api/settings") {
@@ -285,16 +223,14 @@ test("taskView and nodeSettings relocalize losslessly without dropping drafts or
             peer_listen: "127.0.0.1:17433",
             llm: {provider: "deepseek", model: "deepseek/deepseek-flash", credential_ref: "default"},
             agent_runtime: "openclaw",
-            projects: [{id: "workspace", name: "授权目录", name_custom: false, root: "C:/Work"}],
           },
         };
       }
       if (path === "/api/probe") return {state: "passed"};
-      if (path === "/api/network") return {detail: "ok", message_key: "status.network.not_configured"};
       throw new Error(path);
     },
     post: async (_path, body) => {
-      savedPayload = body;
+      assert.fail("Relocalizing a node must not write settings");
       return {ready: true, revision: "rev-2", restart_required: false};
     },
     session: () => ({active: true}),
@@ -314,13 +250,6 @@ test("taskView and nodeSettings relocalize losslessly without dropping drafts or
   ns.relocalize();
   assert.equal(nameInput.value, "My Node");
 
-  endpointInput.value = "https://100.64.0.1:17433";
-  legacyForm.fire("input");
-  legacyForm.fire("submit");
-  await tick();
-  await tick();
-  assert.equal(savedPayload.name, "我的节点");
-  assert.equal(savedPayload.name_edited, false);
   ns.stop();
 });
 
@@ -500,84 +429,6 @@ test("desktopSettings rejects out-of-order stale GET snapshots and post-write de
   assert.equal(newRec.status.desired.locale, "en-US");
   assert.equal(resumedComponent.status().desired.locale, "en-US");
   assert.equal(resumedComponent.status().desired.revision, "rev-6");
-});
-
-test("taskView.relocalize preserves live form, input, and disabled submit state during in-flight answer", async () => {
-  setLocale("zh-CN");
-  const dom = domFixture();
-  globalThis.document = dom.document;
-
-  let resolveAnswer;
-  let answerCalls = 0;
-  let refreshCalls = 0;
-  const view = taskView({
-    guarded: fn => fn(),
-    callbacks: {
-      answer: () => {
-        answerCalls++;
-        return new Promise(resolve => { resolveAnswer = resolve; });
-      },
-      cancel: async () => {},
-      resolve: async () => {},
-      detail: async () => {},
-      refresh: async () => { refreshCalls++; },
-    },
-    submissionChanged: () => {},
-  });
-
-  view.render([{
-    goal: "核对账单",
-    out: null,
-    job: {
-      id: "job-inflight",
-      owner: "node-local",
-      state: "waiting_input",
-      created: "2026-04-18T10:00:00Z",
-      updated: "2026-04-18T10:01:00Z",
-      request: {goal: "核对账单"},
-      interaction: {id: "int-inflight", state: "pending", question: "确认继续？"},
-    },
-  }], {info: {node_id: "node-local", name: "我的节点", name_default: true}, peers: []});
-
-  const cardsRoot = dom.select("#tasks");
-  const formBefore = descendants(cardsRoot).find(el => el.tagName === "FORM");
-  const inputBefore = descendants(cardsRoot).find(el => el.tagName === "INPUT");
-  const buttonBefore = descendants(cardsRoot).find(el => el.tagName === "BUTTON");
-  inputBefore.value = "确认";
-
-  // Simulate browser blur on button click followed by form submit.
-  inputBefore.blur();
-  formBefore.fire("submit");
-  await tick();
-
-  assert.equal(answerCalls, 1);
-  assert.equal(buttonBefore.disabled, true);
-  assert.equal(view.editing(), true, "in-flight answer must keep editing() true against SSE refreshes");
-
-  // Switch locale mid-submission: DOM nodes and disabled button state must survive intact.
-  setLocale("en-US");
-  view.relocalize();
-
-  const formAfter = descendants(cardsRoot).find(el => el.tagName === "FORM");
-  const inputAfter = descendants(cardsRoot).find(el => el.tagName === "INPUT");
-  const buttonAfter = descendants(cardsRoot).find(el => el.tagName === "BUTTON");
-  assert.strictEqual(formAfter, formBefore);
-  assert.strictEqual(inputAfter, inputBefore);
-  assert.strictEqual(buttonAfter, buttonBefore);
-  assert.equal(buttonAfter.textContent, t("web.task.answer_btn"));
-  assert.equal(buttonAfter.disabled, true);
-
-  // Attempting another submit while disabled must not send a duplicate request.
-  formAfter.fire("submit");
-  await tick();
-  assert.equal(answerCalls, 1);
-
-  resolveAnswer(true);
-  await tick();
-  await tick();
-  assert.equal(buttonAfter.disabled, false);
-  assert.equal(view.editing(), false);
-  assert.equal(refreshCalls, 1);
 });
 
 test("localeController storage events respect pre-login sessionStorage override and reconcile server state when authenticated", async () => {

@@ -65,7 +65,7 @@ func ValidateDraftContent(kind string, target drafts.Target, b json.RawMessage) 
 			return err
 		}
 		return v.Validate()
-	case "chat", "task_goal", "task_answer":
+	case "chat":
 		v, err := Decode[TextDraft](b)
 		if err != nil {
 			return err
@@ -73,12 +73,8 @@ func ValidateDraftContent(kind string, target drafts.Target, b json.RawMessage) 
 		if len(v.Text) > 16000 || strings.ContainsRune(v.Text, 0) {
 			return Fail("invalid_parameters", "Draft text exceeds its limit")
 		}
-		if kind == "chat" {
-			if v.Mode != "" && v.Mode != "message" && v.Mode != "quoted_command" {
-				return Fail("invalid_parameters", "Unknown chat mode")
-			}
-		} else if v.Mode != "" {
-			return Fail("invalid_parameters", "Task input has no chat mode")
+		if v.Mode != "" && v.Mode != "message" && v.Mode != "quoted_command" {
+			return Fail("invalid_parameters", "Unknown chat mode")
 		}
 		return nil
 	case "settings":

@@ -17,8 +17,7 @@ type Service struct {
 	generator             ImageGenerator
 	generating            sync.Mutex
 	media                 *chatmedia.Store
-	imageDraft            []Image
-	imageQuality          string
+	imageDrafts           map[string]imageDraft
 	dispatchImages        []string
 	queue                 []*queuedOperation
 	queuePaused           string
@@ -43,6 +42,7 @@ type Service struct {
 	close                 sync.Once
 	closeErr              error
 	onCompleted           func()
+	onChanged             func(string)
 	firstUserText         map[string]pendingOpCandidate
 	earliestHistoryUser   map[string]historyAnchor
 	titleInFlight         map[string]bool
@@ -65,7 +65,7 @@ func (s *Service) SetCompletionHandler(handler func()) {
 
 func New(node string, records *store.Store, runtime Runtime) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{catalog: catalog{store: records, target: Target{Node: node, Role: DefaultRole}}, runtime: runtime,
+	s := &Service{catalog: catalog{store: records, people: &participants{}, target: Target{Node: node, Role: DefaultRole}}, runtime: runtime,
 		creating: map[string]bool{}, queueWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 		firstUserText: map[string]pendingOpCandidate{}, earliestHistoryUser: map[string]historyAnchor{},
 		titleInFlight: map[string]bool{}, titleAttemptedOp: map[string]string{},
@@ -90,6 +90,8 @@ func (s *Service) recoverCatalog() {
 		return
 	}
 	for _, record := range records {
+		record.restoreAuthor()
+		s.catalog.people.remember(record.Turn)
 		if !record.Unsettled {
 			continue
 		}
@@ -159,6 +161,26 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if stopping {
 		return response, FailKey("stopping", "err.conv.stopping_draft_kept")
 	}
+	if request.Action == "inbox" || request.Action == "mark_read" {
+		return s.readAttention(request)
+	}
+	if request.Action == "pending_approvals" {
+		if request.Source != "" {
+			return Response{}, FailKey("forbidden", "err.peer.chat_denied")
+		}
+		return Response{Target: s.Target(), PendingApprovals: s.pendingApprovals()}, nil
+	}
+	if request.Action == "results" {
+		page, err := s.Results(request.Conversation, int64(request.Offset), 0)
+		if err == nil && request.Source == "" {
+			conv := Conversation{ID: request.Conversation}
+			if err = s.catalog.projectOne(&conv); err != nil {
+				return response, err
+			}
+			page.ConversationVersion = withAccess(page.ConversationVersion, &conv)
+		}
+		return Response{Target: s.Target(), Results: &page}, err
+	}
 	response.GenerationEnabled = s.generator != nil
 	if request.Action == "image_generate" {
 		return s.generate(ctx, request)
@@ -167,14 +189,19 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		return s.transfer(ctx, request)
 	}
 	defer func() {
+		if projectionErr := s.catalog.annotateReply(request, &response); projectionErr != nil && err == nil {
+			err = projectionErr
+		}
+		if request.Source == "" && response.ConversationVersion != "" {
+			response.ConversationVersion = withAccess(response.ConversationVersion, response.Conversation)
+		}
 		if response.Turn != nil && (response.Turn.Delivery == "queued" || response.Turn.Delivery == "accepted") {
 			s.clearImageDraft(request)
 		}
 		s.mu.Lock()
 		response.Queue = s.queueSnapshotLocked()
 		if request.Action == "hello" {
-			response.DraftQuality = s.imageQuality
-			response.DraftImages = append([]Image(nil), s.imageDraft...)
+			response.DraftImages, response.DraftQuality = s.imageDraftLocked(draftKey("", request.RestoreSlot))
 		}
 		s.mu.Unlock()
 	}()
@@ -217,8 +244,10 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	case "list":
 		s.mu.Lock()
 		snap := s.listSnapshotLocked()
-		convs, err := s.catalog.list(request.Offset, snap.visible)
 		s.mu.Unlock()
+		convs, err := s.catalog.list(request.Offset, request.Source, func(row conversationRecord) bool {
+			return snap.visible(row) && matchesRelation(row.Conversation, request.RelationNode) && (request.Include == nil || request.Include(row.Conversation.ID))
+		})
 		for i := range convs {
 			convs[i] = snap.decorate(convs[i])
 		}
@@ -253,6 +282,9 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	if err != nil {
 		return response, err
 	}
+	if request.Action == "history" {
+		response.ConversationVersion = s.conversationVersion(item)
+	}
 	if item.Conversation.State == "creating" && request.Action == "history" {
 		// Reading an unprepared or failed conversation never retries creation.
 		// A subsequent explicit send queues a new preparation with the same key.
@@ -269,11 +301,30 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 		if err != nil || record.Turn.Conversation != request.Conversation {
 			return response, FailKey("not_found", "err.conv.op_wrong_conversation")
 		}
+		if request.Action == "cancel" && request.Source != "" && record.Source != request.Source {
+			return response, FailKey("forbidden", "err.peer.chat_denied")
+		}
 		response.Turn = &record.Turn
 	} else {
 		response.Turn, err = s.catalog.latest(request.Conversation)
 		if err != nil {
 			return response, err
+		}
+	}
+	// A cold remote history read must not wait out the transport deadline.
+	// Inspect the binding before reconciliation, which may also need startup.
+	if request.Source != "" && (request.Action == "history" || request.Action == "message") {
+		if rt, ok := s.runtime.(interface {
+			PrepareRead(context.Context, Binding) (bool, error)
+		}); ok {
+			ready, err := rt.PrepareRead(ctx, item.Binding)
+			if err != nil {
+				return response, err
+			}
+			if !ready {
+				response.Connection = "connecting"
+				return response, FailKey("unavailable", "err.conv.runtime.starting_draft_kept")
+			}
 		}
 	}
 	switch request.Action {
@@ -291,10 +342,19 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 				response.Turn = turn
 			}
 		}
+		// Bound a later acknowledgement to activity already known when the
+		// newest page was requested. Reconciliation above may have added it.
+		activity, err := s.catalog.readActivities(request.Source, []string{request.Conversation})
+		if err != nil {
+			return response, err
+		}
 		page, err := s.runtime.History(ctx, item.Binding, request.Offset, request.Cursor)
 		if err == nil {
 			s.decorateImages(request.Conversation, &page)
 			updated := s.backfillHistoryConversation(item, page, request.Offset)
+			if request.Offset == 0 {
+				showActivity(&updated, activity[request.Conversation])
+			}
 			response.Conversation = &updated
 		}
 		response.Page = &page
@@ -393,6 +453,10 @@ func (s *Service) finishCreation(ctx context.Context, item conversationRecord) (
 	if err != nil {
 		return item, err
 	}
+	if !bound.matchesRole(item.Conversation.Target.Role) {
+		return item, FailKey("binding_changed", "err.conv.catalog_mismatch")
+	}
+	bound.Role = item.Conversation.Target.Role
 	item.Binding, item.Conversation.State = bound, "ready"
 	item.Conversation.UpdatedAt = time.Now().UTC()
 	if err = s.catalog.saveConversation(item); err != nil {

@@ -1,94 +1,70 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-func testStore(t *testing.T) *Store {
-	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "state.db"))
+func TestNewerDatabaseRemainsUnmodified(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
-func request() model.Request {
-	return model.Request{RequestID: "request-123", ProjectID: "p", Goal: "create hello", Mode: "execute", StartBefore: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
-}
-func TestConcurrentAcceptanceIsIdempotent(t *testing.T) {
-	s := testStore(t)
-	r := request()
-	var wg sync.WaitGroup
-	ids := make(chan string, 20)
-	errs := make(chan error, 20)
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); j, err := s.Accept("owner", "origin", r); ids <- j.ID; errs <- err }()
-	}
-	wg.Wait()
-	close(ids)
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	id := ""
-	for next := range ids {
-		if id != "" && id != next {
-			t.Fatal("duplicate jobs")
-		}
-		id = next
-	}
-	events, err := s.Events(id, 0)
-	if err != nil || len(events) != 1 {
-		t.Fatalf("events=%v err=%v", events, err)
-	}
-	r.Goal = "different"
-	if _, err = s.Accept("owner", "origin", r); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected conflict, got %v", err)
-	}
-	other, err := s.Accept("owner", "other-origin", r)
-	if err != nil || other.ID == id {
-		t.Fatal("origin scope not isolated")
-	}
-}
-func TestMutationAndEventRollBackTogether(t *testing.T) {
-	s := testStore(t)
-	j, err := s.Accept("owner", "origin", request())
-	if err != nil {
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA user_version=999"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Change(j.ID, "bad", func(j *model.Job) (any, error) { j.State = "succeeded"; return nil, errors.New("injected failure") })
-	if err == nil {
-		t.Fatal("missing failure")
+	if s, err := Open(path); err == nil {
+		s.Close()
+		t.Fatal("newer database opened")
 	}
-	var actual model.Job
-	if err = s.Get("job", j.ID, &actual); err != nil {
-		t.Fatal(err)
-	}
-	if actual.State != "queued" || actual.Seq != 1 {
-		t.Fatalf("partial mutation: %+v", actual)
-	}
-	events, _ := s.Events(j.ID, 0)
-	if len(events) != 1 {
-		t.Fatal("event escaped transaction")
+	var schema int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil || schema != 999 {
+		t.Fatal("newer schema was downgraded", schema, err)
 	}
 }
-func TestCancelBeforeSubmitSurvivesRestart(t *testing.T) {
+
+func TestUpgradeDropsOnlyRetiredDataAndRunsOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Cancel("origin", "request-123"); err != nil {
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
+	retired := []string{"job", "outbox", "answer-outbox", "task-rejection", "operation", "cancel", "peer", "peer-info", "invite", "pair-pending"}
+	retained := []string{"chat-conversation", "chat-turn", "chat-intent", "automation-state", "unknown-kind"}
+	for _, kind := range append(retired, retained...) {
+		if err = s.Put(kind, "key", kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	entries := map[string]string{}
+	for _, name := range []string{"tasks_submit", "tasks.answer", "commands_run", "conversations_send", "workers_send", "drafts_commit"} {
+		id := operations.NewID(now)
+		entries[name] = id
+		rec, _, err := s.Begin(operations.Identity{Actor: "a", Node: "n", ID: id, Name: name}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "drafts_commit" {
+			rec.State, rec.Result = "unknown", []byte(`{"domain_operation":"tasks_submit"}`)
+			if err = s.Finish(rec, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err = s.db.Exec("CREATE TABLE events(job TEXT); CREATE TABLE dedup(job TEXT); PRAGMA user_version=3;"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -96,46 +72,83 @@ func TestCancelBeforeSubmitSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	j, err := s.Accept("owner", "origin", request())
-	if err != nil || j.State != "cancelled" || j.Attempt != "" {
-		t.Fatalf("late request started: %+v %v", j, err)
+	var v, n int
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != SchemaVersion {
+		t.Fatal(v, err)
 	}
-}
-func TestClosedDatabaseNeverAcknowledgesAcceptance(t *testing.T) {
-	s := testStore(t)
-	s.Close()
-	if _, err := s.Accept("owner", "origin", request()); err == nil {
-		t.Fatal("acknowledged failed persistence")
+	if err = s.db.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('events','dedup')").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
 	}
-}
-func TestEventCursorPagesWithoutGaps(t *testing.T) {
-	s := testStore(t)
-	j, _ := s.Accept("owner", "origin", request())
-	for i := 0; i < 240; i++ {
-		if _, err := s.Change(j.ID, "progress", func(j *model.Job) (any, error) { return "tick", nil }); err != nil {
-			t.Fatal(err)
+	var got string
+	for _, kind := range retired {
+		if err = s.Get(kind, "key", &got); !errors.Is(err, ErrNotFound) {
+			t.Fatal(kind, err)
 		}
 	}
-	var after int64
-	total := 0
-	for {
-		events, err := s.Events(j.ID, after)
-		if err != nil {
-			t.Fatal(err)
+	for _, kind := range retained {
+		if err = s.Get(kind, "key", &got); err != nil || got != kind {
+			t.Fatal(kind, got, err)
 		}
-		if len(events) == 0 {
-			break
-		}
-		for _, e := range events {
-			if e.Seq != after+1 {
-				t.Fatal("cursor gap")
+	}
+	for name, id := range entries {
+		_, err = s.Lookup("a", "n", id)
+		if name == "tasks_submit" || name == "tasks.answer" || name == "drafts_commit" {
+			if !errors.Is(err, operations.ErrMissing) {
+				t.Fatal(name, err)
 			}
-			after = e.Seq
-			total++
+		} else if err != nil {
+			t.Fatal(name, err)
 		}
 	}
-	if total != 241 {
-		t.Fatalf("events=%d", total)
+	if err = s.Put("peer", "new", "ok"); err != nil {
+		t.Fatal(err)
 	}
+	s.Close()
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Get("peer", "new", &got); err != nil || got != "ok" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestUpgradeFailureRollsBackSchemaAndRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`
+        PRAGMA user_version=1;
+        CREATE TABLE records(kind TEXT,id TEXT,body BLOB,PRIMARY KEY(kind,id));
+        CREATE TABLE events(job TEXT);
+        INSERT INTO records VALUES('job','old','{}');
+        CREATE TRIGGER stop_upgrade BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'blocked'); END;
+    `); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(path); err == nil {
+		s.Close()
+		t.Fatal("failed migration opened")
+	}
+	var v, n int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 1 {
+		t.Fatal(v, err)
+	}
+	if err = db.QueryRow("SELECT COUNT(*) FROM records WHERE kind='job'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if err = db.QueryRow("SELECT COUNT(*) FROM events").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TRIGGER stop_upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
 }

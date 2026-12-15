@@ -194,9 +194,15 @@ func checkCommandEscapeAndExpanded(t *testing.T, s *nativeSurface) {
 	composerText(t, s, "/")
 	waitChatScript(t, s, `document.querySelector('#command-message').textContent==='' && document.querySelector('.command-option[data-state=missing] .command-error').textContent===window.expectedMissing`)
 	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
-	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && !document.querySelector('#command-panel').hidden && document.querySelector('#command-list').clientHeight>=40`)
-	if got := evaluate(t, s, `document.querySelector('#command-panel').getBoundingClientRect().bottom<=document.querySelector('footer').getBoundingClientRect().top`); got != "true" {
-		t.Fatal("command list escaped viewport", got)
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && document.querySelector('#command-panel').dataset.layoutSettled==='true' && document.querySelector('#command-list').clientHeight>=40`)
+	// Empty warning and action rows may be hidden. Test against the first
+	// visible row below the list, or the viewport when both rows are hidden.
+	if got := evaluate(t, s, `(() => {
+      const bottom = document.querySelector('#command-panel').getBoundingClientRect().bottom;
+      const rows = [...document.querySelectorAll('.chat-actions,footer')].filter(row => row.offsetHeight);
+      return bottom <= Math.min(innerHeight,...rows.map(row => row.getBoundingClientRect().top)) + 1;
+    })()`); got != "true" {
+		t.Fatal("command list escaped viewport", evaluate(t, s, `[innerHeight,...[...document.querySelector('main').children].filter(row=>row.offsetHeight).map(row=>[row.id,row.getBoundingClientRect().bottom])]`))
 	}
 	captureComposer(t, s, "commands-expanded-frost")
 	composerText(t, s, "/not-found")

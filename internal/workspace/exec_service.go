@@ -151,6 +151,9 @@ func clampExecDurations(yieldMsPtr *int, timeoutSec int) (yieldDur, timeoutDur t
 }
 
 func (s *Service) spawnExecSession(callID string, scope Scope, summary string, req ExecStartRequest, externalDirs []string, escalated bool, expectedExe string, tk *approvalTicket, skipStaticCmdScan bool, homeRoot, nodeDir string, timeout time.Duration, approvalMeta execApprovalMeta) (*execSession, error) {
+	if err := s.checkExecGrant(scope); err != nil {
+		return nil, err
+	}
 	if err := s.checkCallCancelled(callID, scope.Turn); err != nil {
 		return nil, err
 	}
@@ -173,6 +176,9 @@ func (s *Service) spawnExecSession(callID string, scope Scope, summary string, r
 	}
 	spec := buildExecSpawnSpec(s.root, m.tempRoot, homeRoot, nodeDir, sess.id, req, externalDirs, escalated, timeout, verifiedInv)
 	spec.AdmitResume = func(resume func() error) error {
+		if err := s.checkExecGrant(scope); err != nil {
+			return sandbox.NewError("not_authorized")
+		}
 		return s.admitSessionResume(callID, scope.Turn, sess, resume)
 	}
 	m.cleanMu.RLock()

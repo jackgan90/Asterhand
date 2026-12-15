@@ -16,11 +16,7 @@ type connectionWriter func([]byte) (int, error)
 func (write connectionWriter) Write(data []byte) (int, error) { return write(data) }
 func (connectionWriter) Close() error                         { return nil }
 
-func TestConversationConnectionSnapshots(t *testing.T) {
-	r, binding := startupFixture(t)
-	runtimefixture.Configure(t, r.config)
-	var calls atomic.Int32
-	state := "connected"
+func connectionProcess(calls *atomic.Int32, state *string) *chatProcess {
 	process := startupProcess(func() {})
 	process.pending = map[string]chan chatResult{}
 	process.input = connectionWriter(func(data []byte) (int, error) {
@@ -32,13 +28,20 @@ func TestConversationConnectionSnapshots(t *testing.T) {
 			return 0, errors.New("unexpected model or history call")
 		}
 		calls.Add(1)
-		process.mu.Lock()
-		waiter := process.pending[command.ID]
-		process.mu.Unlock()
-		payload, _ := json.Marshal(map[string]string{"state": state})
+		waiter := process.takeWaiter(command.ID)
+		payload, _ := json.Marshal(map[string]string{"state": *state})
 		waiter <- chatResult{ID: command.ID, Result: payload}
 		return len(data), nil
 	})
+	return process
+}
+
+func TestConversationConnectionSnapshots(t *testing.T) {
+	r, binding := startupFixture(t)
+	runtimefixture.Configure(t, r.config)
+	var calls atomic.Int32
+	state := "connected"
+	process := connectionProcess(&calls, &state)
 	entered, release := make(chan struct{}), make(chan struct{})
 	r.start = func(ctx context.Context, _ config.Config, _ openClawOptions, _ providerBridge, _, _ string) (*chatProcess, error) {
 		close(entered)
@@ -82,12 +85,54 @@ func TestConversationConnectionSnapshots(t *testing.T) {
 	if err := r.config.SetKey("changed-fixture-key"); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.Connection(ctx, false); got != "unavailable" {
-		t.Fatal("stale configuration is connected", got)
-	}
 	process.stop()
 	if got := r.Connection(ctx, false); got != "unavailable" {
 		t.Fatal("dead process is connected", got)
+	}
+}
+
+func TestConversationConnectionRefreshesChangedModelOnce(t *testing.T) {
+	r, binding := startupFixture(t)
+	runtimefixture.Configure(t, r.config)
+	var calls, starts atomic.Int32
+	state := "connected"
+	previous := connectionProcess(&calls, &state)
+	drained := make(chan struct{})
+	previous.settled = drained
+	next := connectionProcess(&calls, &state)
+	const newModel = "deepseek/deepseek-v4-pro"
+	r.start = func(_ context.Context, c config.Config, _ openClawOptions, _ providerBridge, _, _ string) (*chatProcess, error) {
+		if starts.Add(1) == 1 {
+			return previous, nil
+		}
+		if c.LLM.Model != newModel {
+			return nil, errors.New("replacement launched with stale model")
+		}
+		return next, nil
+	}
+	ctx := t.Context()
+	if _, err := r.ensure(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	c := r.config.Get()
+	c.LLM.Model = newModel
+	if err := r.config.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if got := r.Connection(ctx, false); got != "connecting" {
+			t.Fatalf("status during retirement = %v", got)
+		}
+	}
+	if starts.Load() != 1 || calls.Load() != 0 {
+		t.Fatal("queried the obsolete process or launched before it drained")
+	}
+	close(drained)
+	if process, err := r.ensure(ctx, binding); err != nil || process != next || previous.alive() {
+		t.Fatalf("replacement runtime = %p, err = %v", process, err)
+	}
+	if got := r.Connection(ctx, false); got != "connected" || starts.Load() != 2 || calls.Load() != 1 {
+		t.Fatal("unexpected refresh", got, starts.Load(), calls.Load())
 	}
 }
 

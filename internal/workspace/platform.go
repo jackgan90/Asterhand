@@ -11,7 +11,7 @@ const PlatformResultBytes = 32 * 1024
 type PlatformCapabilities struct {
 	Commands bool
 	Workers  bool
-	Tasks    bool
+	Nodes    bool
 }
 
 // PlatformBridge adapts platform domain services to the private chat transport.
@@ -23,6 +23,7 @@ type PlatformBridge interface {
 
 type PlatformRequest struct {
 	Tool, Action, OperationID string
+	Conversation, Turn        string
 	Started                   time.Time
 	Args                      PlatformArgs
 }

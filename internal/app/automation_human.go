@@ -26,7 +26,7 @@ func (a *App) automationHumanCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Name {
-	case "commands_create", "commands_patch", "settings_patch", "tasks_answer":
+	case "commands_create", "commands_patch", "settings_patch":
 	case "workspaces_get", "workspace_files_list", "workspace_files_search", "workspace_files_read",
 		"workspace_versions_list", "workspace_versions_get", "workspace_versions_restore", "turn_activities_list", "turn_activities_get",
 		"workspace_operations_get", "workspace_operations_resolve", "artifacts_list", "artifacts_get", "artifacts_read":

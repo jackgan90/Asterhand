@@ -9,3 +9,4 @@
 - [002-tailscale-connectivity — Tailscale 跨 NAT 与安装引导](002-tailscale-connectivity.md)（已被 ADR-NODE-004 部分替代）
 - [003-verified-peer-metadata — 验证后的节点元数据同步](003-verified-peer-metadata.md)
 - [004-optional-tailscale-and-peer-networking — Tailscale 与跨节点网络监听可选及非阻塞降级](004-optional-tailscale-and-peer-networking.md)
+- [005-agent-network — 双向确认、入站授权与会话协作](005-agent-network.md)

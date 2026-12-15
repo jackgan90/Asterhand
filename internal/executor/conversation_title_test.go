@@ -89,6 +89,16 @@ func TestSummarizeTitleDeepSeekPathA(t *testing.T) {
 			seenAuth, seenModel, seenStream, seenMaxTokens, seenThinkingType, seenTools)
 	}
 
+	if _, err = rt.SummarizeBackground(t.Context(), "CI finished. 1 step succeeded."); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || seenMaxTokens != 240 || seenStream || seenThinkingType != "disabled" || seenTools != nil {
+		t.Fatal("background summaries must use a small tool-free request")
+	}
+	if _, err = rt.SummarizeBackground(t.Context(), strings.Repeat("X", 8193)); err == nil || calls.Load() != 2 {
+		t.Fatal("oversize facts sent to provider")
+	}
+
 	// Upstream error must not leak credential in returned error.
 	badServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid api key "+secret, http.StatusUnauthorized)

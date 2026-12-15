@@ -7,8 +7,11 @@ import (
 
 func TestDefaultPolicyAndCapabilityNegotiation(t *testing.T) {
 	model := Model{Provider: "fixture", Name: "fixture/chat"}
-	caps := Capabilities{Tools: []string{}, History: true, Streaming: true, Cancellation: true}
+	caps := Capabilities{History: true, Streaming: true, Cancellation: true}
 	full := Default(Replace, model, caps)
+	if strings.Contains(full.Text, "\r") {
+		t.Fatal("embedded prompt uses different line endings from the model input")
+	}
 	if full.Application.State != Pending || !strings.Contains(full.Text, "当前会话没有可调用工具") || !strings.Contains(full.Text, "fixture/chat") {
 		t.Fatal("policy did not describe current facts")
 	}

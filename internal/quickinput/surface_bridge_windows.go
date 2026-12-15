@@ -13,11 +13,20 @@ import (
 )
 
 func NativeFactory(c *Controller) SurfaceFactory {
+	return nativeFactory(c, launchWindowsHost)
+}
+
+func nativeFactory(c *Controller, launch hostLauncher) SurfaceFactory {
 	return func() (Surface, error) {
 		c.mu.Lock()
 		generation := c.surfaceGeneration
 		c.mu.Unlock()
-		s, err := startRemoteSurface(c.home, c.Status().Desired.Theme, &c.draft, launchWindowsHost, func(err error) { c.failedGeneration(generation, err) }, c.Status().RecoveryNotice != "")
+		s, err := startRemoteSurface(c.home, c.Status().Desired.Theme, &c.draft, launch, func(err error) { c.failedGeneration(generation, err) }, c.Status().RecoveryNotice != "")
+		if s == nil {
+			// A typed nil Surface would make ReadySurface retain a nonexistent
+			// host for cleanup, preventing a tray retry after a launch failure.
+			return nil, err
+		}
 		if err == nil {
 			s.mu.Lock()
 			s.chat = c.chat
@@ -55,9 +64,18 @@ func (s *nativeSurface) bridgeMessage(raw string) {
 			s.pageInitialized = true
 			s.suspend(func() { s.ready <- nil })
 		}
+	case "input_ready":
+		s.revealPreparedInput(m.ID)
 	case "resize":
 		if validSurfaceHeight(m.Height) && len(m.ID) <= 64 {
 			s.layoutID = m.ID
+			s.inputExpanded = m.Expanded
+			if s.pendingReveal != nil {
+				// Draft switching and cached command choices may each resize.
+				// Position the hidden viewport once, at the final measurement.
+				s.height = m.Height
+				return
+			}
 			if m.Height != s.height {
 				s.height = m.Height
 				s.positionCurrent(nil)

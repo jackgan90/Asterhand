@@ -1,5 +1,9 @@
 # 文档导航
 
+[多节点助手网络](development/features/agent-node-network/plan.md)涵盖单机多实例、旧任务退役、Tailscale 配对、跨节点聊天、记忆与后台结果。开发时按[脚本指南](../scripts/README.md)启动测试组。
+
+[角色寻址与共享会话](development/features/role-aware-conversations/plan.md)说明如何从双方查找同一段聊天、辨认发言来源和在接收端审批或加入。当前只提供默认角色。
+
 [个人助手本机路径只读访问](development/features/host-readonly-access/plan.md)已完成实现、工程验证和领域文档同步，待联合 Review 与本机人工验收。五项只读工具可直接读取非敏感本机路径，写入和记忆仍限于工作区。权限准则和保护目标见[本机只读访问和路径验证](assistant/runtime-capabilities.md#本机只读访问和路径验证)与 [ADR-AST-017](assistant/adr/017-host-readonly-filesystem-access.md)。
 
 [工作区 PDF 与图片读取](development/features/chat-media-tools/plan.md)已完成实现、工程验证和领域文档同步，待联合 Review 与本机人工验收。`read_pdf` 支持按页读取和扫描页渲染，`read_image` 支持一次读取多张图片。使用边界见[媒体工具契约](assistant/runtime-capabilities.md#工作区媒体工具契约)，架构取舍见 [ADR-AST-016](assistant/adr/016-workspace-pdf-and-image-tools.md)。
@@ -60,7 +64,7 @@
 |---|---|---|---|
 | 全局目标与边界 | [requirements](overview/requirements.md) | [design](overview/design.md) | [ADR](overview/adr/README.md) |
 | 节点与权限 | [requirements](node/requirements.md) | [design](node/design.md) | [ADR](node/adr/README.md) |
-| 任务与恢复 | [requirements](tasks/requirements.md) | [design](tasks/design.md) | [ADR](tasks/adr/README.md) |
+| 旧任务退役 | [requirements](tasks/requirements.md) | [design](tasks/design.md) | [ADR](tasks/adr/README.md) |
 | 助手与模型 | [requirements](assistant/requirements.md) | [design](assistant/design.md) | [ADR](assistant/adr/README.md) |
 | 执行器与工具 | [requirements](executors/requirements.md) | [design](executors/design.md) | [ADR](executors/adr/README.md) |
 | Web 交互 | [requirements](web/requirements.md) | [design](web/design.md) | [ADR](web/adr/README.md) |
@@ -112,7 +116,7 @@
 - [研究来源](overview/research.md)、[后续方向](overview/future.md)。
 - [手工验收](testing/acceptance.md)、[自动化验收矩阵](testing/matrix.md)、[平台矩阵](testing/platforms.md)。
 - [开发流程](development/workflow.md)、[代码风格](development/code-style.md)、[国际化开发指南](development/i18n-guide.md)、[待验证事项](development/open-questions.md)。
-- [按需模型配置与可选诊断](development/features/on-demand-model-readiness/plan.md)、[验证方法](development/features/on-demand-model-readiness/validation.md)：基础启动、功能配置和手动诊断分离，保留任务去重与取消恢复。
+- [按需模型配置与可选诊断](development/features/on-demand-model-readiness/plan.md)、[验证方法](development/features/on-demand-model-readiness/validation.md)：基础启动、功能配置和手动诊断分离，保留手动诊断。
 - [Feature 模板](development/templates/feature-plan.md)、[ADR 模板](development/templates/adr.md)、[验证说明模板](development/templates/validation.md)。
 - [项目结构与文档治理](development/features/project-structure/plan.md)、[接口契约](../contracts/README.md)。
 - [Windows 跨节点助手](development/features/windows-assistant/plan.md)、[源码许可与发布](development/features/source-publication/plan.md)。

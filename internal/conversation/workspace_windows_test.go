@@ -171,6 +171,21 @@ func TestLongTurnPendingApprovalVisibleAndDeniedProjection(t *testing.T) {
 	if err != nil || startRes.Status != "approval_required" {
 		t.Fatalf("StartExec(23): res=%+v err=%v", startRes, err)
 	}
+	inboxReq := Request{Target: service.Target(), Action: "pending_approvals"}
+	inbox, err := service.Call(t.Context(), inboxReq)
+	if err != nil || len(inbox.PendingApprovals) != 1 || inbox.Queue != nil || inbox.ActiveConversation != "" {
+		t.Fatalf("local pending inbox = %+v, %v", inbox, err)
+	}
+	nav := inbox.PendingApprovals[0]
+	if nav.Conversation != convID || nav.Operation != submitReq.Operation || nav.Turn != scope.Turn ||
+		nav.Approval != startRes.ApprovalID || nav.Tool != "exec_command" {
+		t.Fatalf("wrong approval destination: %+v", nav)
+	}
+	peerInbox := inboxReq
+	peerInbox.Source = model.ID() + "." + model.ID()
+	if leaked, err := service.Call(t.Context(), peerInbox); err == nil || len(leaked.PendingApprovals) != 0 {
+		t.Fatalf("peer received local approval metadata: %+v", leaked)
+	}
 
 	// Reconcile at offset=0 must still surface the 23rd pending approval item.
 	recResp, err := service.Call(context.Background(), Request{
@@ -196,6 +211,9 @@ func TestLongTurnPendingApprovalVisibleAndDeniedProjection(t *testing.T) {
 	})
 	if err != nil || appResp.Activities == nil {
 		t.Fatalf("approve_tool(deny) failed: resp=%+v err=%v", appResp, err)
+	}
+	if after, err := service.Call(t.Context(), inboxReq); err != nil || len(after.PendingApprovals) != 0 {
+		t.Fatalf("denied ticket still visible: %+v, %v", after, err)
 	}
 	if _, err := files.End("act-approve-23", "completed", "denied_by_user"); err != nil {
 		t.Fatal(err)

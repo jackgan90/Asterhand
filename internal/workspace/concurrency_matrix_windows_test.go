@@ -37,7 +37,7 @@ func TestDescriptorRegistryAndValidation(t *testing.T) {
 		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch", "read_pdf", "read_image",
 		"local_commands_list", "local_command_run", "local_command_run_status",
 		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
-		"nodes_list", "node_task_submit", "node_task_status",
+		"nodes_list", "node_chat_send",
 	}
 	got := AssistantToolNames()
 	if !reflect.DeepEqual(got, want) {
@@ -214,8 +214,8 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 		}
 	}
 	tools := AssistantToolNames()
-	if len(tools) != 26 {
-		t.Fatalf("expected 26 tools in the ordered pair matrix, got %d", len(tools))
+	if len(tools) != 25 {
+		t.Fatalf("expected 25 tools in the ordered pair matrix, got %d", len(tools))
 	}
 	isWriter := func(name string) bool {
 		return name == "write_file" || name == "edit_file" || name == "apply_file_patch"

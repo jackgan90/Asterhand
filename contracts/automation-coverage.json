@@ -69,6 +69,10 @@
         "tests/chat-drafts.test.mjs",
         "tests/chat-send.test.mjs",
         "tests/chat-title.test.mjs",
+        "tests/chat-background-results.test.mjs",
+        "internal/app/chat_work_test.go",
+        "internal/app/automation_node_chat_test.go",
+        "internal/app/automation_node_chat_images_test.go",
         "tests/chat-timeline.test.mjs"
       ],
       "operations": [
@@ -83,31 +87,14 @@
         "conversations_image_upload",
         "messages_get",
         "messages_list",
+        "conversation_results",
+        "node_chat_image_upload",
+        "node_chat_read",
+        "node_chat_send",
+        "node_chat_stop",
         "turns_get",
         "turns_stop",
         "turns_wait"
-      ]
-    },
-    {
-      "id": "tasks",
-      "ui": "现有本地及远端任务、普通回答、取消与核对关闭",
-      "tests": [
-        "internal/tasks/automation_test.go",
-        "internal/tasks/tools_test.go",
-        "internal/app/integration_test.go",
-        "internal/app/interaction_test.go",
-        "internal/app/automation_tasks_test.go",
-        "tests/web-interactions.test.mjs"
-      ],
-      "operations": [
-        "tasks_answer",
-        "tasks_cancel",
-        "tasks_events",
-        "tasks_get",
-        "tasks_list",
-        "tasks_reconcile",
-        "tasks_resolve",
-        "tasks_submit"
       ]
     },
     {
@@ -121,7 +108,7 @@
         "tests/desktop-autostart.test.mjs",
         "tests/web-node-settings.test.mjs",
         "tests/web-credentials.test.mjs",
-        "tests/web-legacy-network.test.mjs",
+        "tests/web-node-pairing.test.mjs",
         "tests/web-settings-concurrency.test.mjs"
       ],
       "operations": [
@@ -141,7 +128,9 @@
       "ui": "已授权节点信息、诊断和显式启动停止",
       "tests": [
         "internal/launch/automation_windows_test.go",
-        "internal/app/automation_composition_test.go"
+        "internal/app/automation_composition_test.go",
+        "internal/app/automation_nodes_test.go",
+        "internal/app/chat_platform_nodes_test.go"
       ],
       "operations": [
         "diagnostics_inspect",
@@ -302,25 +291,24 @@
     "/api/desktop/shortcut": "settings",
     "/api/desktop/autostart": "settings",
     "/api/info": "node",
-    "/api/invite": "human",
-    "/api/jobs": "tasks",
-    "/api/jobs/": "tasks",
     "/api/local-commands": "commands",
     "/api/local-commands/": "commands",
     "/api/local-commands/browse": "known-path",
     "/api/local-commands/state": "runs",
     "/api/login": "human",
-    "/api/network": "node",
-    "/api/outbox": "tasks",
+    "/api/network/switch": "human",
     "/api/pair": "human",
+    "/api/pair/candidates": "human",
+    "/api/pair/decision": "human",
+    "/api/pair/status": "human",
+    "/api/pair/window": "human",
     "/api/peers": "node",
     "/api/probe": "node",
-    "/api/remote/": "tasks",
     "/api/session": "human",
     "/api/settings": "settings",
     "/api/settings/credential": "human",
     "/api/stop": "node",
-    "/api/stream": "tasks",
+    "/api/stream": "node",
     "/api/automation/editor": "drafts",
     "/api/local-commands/delete": "commands",
     "/api/local-commands/delete-batch": "commands",
@@ -359,6 +347,7 @@
       "create": "chat",
       "enqueue": "chat",
       "hello": "chat",
+      "peer_hello": "chat",
       "image_discard": "chat",
       "image_draft": "chat",
       "image_generate": "chat",
@@ -371,9 +360,14 @@
       "queue": "chat",
       "queue_item": "chat",
       "reconcile": "chat",
+      "results": "chat",
       "select": "chat",
       "submit": "chat",
       "activities": "workspace",
+      "inbox": "chat",
+      "mark_read": "human",
+      "pending_approvals": "human",
+      "approval_details": "human",
       "approve_tool": "human"
     },
     "internal/quickinput/hostipc/editor.go": {

@@ -198,10 +198,10 @@ func (s *Service) evaluateExecPolicy(convID, summary string, req ExecStartReques
 	if sandbox.CheckElevationVerbs(req.Command) {
 		return policyDecision{}, fail("elevation_verb_denied")
 	}
-	if _, bad := sandbox.CheckSensitiveReferences(req.Command, s.root, s.exec.tempRoot, protected); bad {
+	if _, bad := sandbox.CheckSensitiveReferencesAt(req.Command, s.root, s.exec.tempRoot, req.Workdir, protected); bad {
 		return policyDecision{}, fail("sensitive_path_denied")
 	}
-	if err := checkEnvProtectedPaths(req.Env, s.root, s.exec.tempRoot, protected); err != nil {
+	if err := checkEnvProtectedPaths(req.Env, s.root, s.exec.tempRoot, req.Workdir, protected); err != nil {
 		return policyDecision{}, err
 	}
 	if err := inspectReferencedScripts(s.root, s.exec.tempRoot, req.Workdir, req.Command, protected); err != nil {
@@ -330,7 +330,7 @@ func buildAllowDecision(mode, convID, scopeKind, scopeTarget string, dirs []stri
 	}
 }
 
-func checkEnvProtectedPaths(env map[string]string, wsRoot, tempRoot string, protected []sandbox.ProtectedDir) error {
+func checkEnvProtectedPaths(env map[string]string, wsRoot, tempRoot, workdir string, protected []sandbox.ProtectedDir) error {
 	for _, val := range env {
 		if val == "" {
 			continue
@@ -338,7 +338,7 @@ func checkEnvProtectedPaths(env map[string]string, wsRoot, tempRoot string, prot
 		if _, bad := sandbox.PathTargetsProtected(val, wsRoot, tempRoot, protected); bad {
 			return fail("sensitive_path_denied")
 		}
-		if _, bad := sandbox.CheckSensitiveReferences(val, wsRoot, tempRoot, protected); bad {
+		if _, bad := sandbox.CheckSensitiveReferencesAt(val, wsRoot, tempRoot, workdir, protected); bad {
 			return fail("sensitive_path_denied")
 		}
 	}

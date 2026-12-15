@@ -24,27 +24,31 @@ const MaxTextBytes = 16000
 type Kind string
 
 const (
-	Initialize     Kind = "initialize"
-	Ready          Kind = "ready"
-	Toggle         Kind = "toggle"
-	Theme          Kind = "theme"
-	Locale         Kind = "locale"
-	Snapshot       Kind = "snapshot"
-	SnapshotDone   Kind = "snapshot_done"
-	Edit           Kind = "edit"
-	Accepted       Kind = "accepted"
-	State          Kind = "state"
-	Failure        Kind = "failure"
-	Quit           Kind = "quit"
-	ChatCall       Kind = "chat_call"
-	ChatResult     Kind = "chat_result"
-	ReplyCompleted Kind = "reply_completed"
-	CommandCall    Kind = "command_call"
-	CommandResult  Kind = "command_result"
-	OpenLog        Kind = "open_log"
-	LogProgress    Kind = "log_progress"
-	EditorCall     Kind = "editor_call"
-	EditorResult   Kind = "editor_result"
+	Initialize      Kind = "initialize"
+	Ready           Kind = "ready"
+	Toggle          Kind = "toggle"
+	Theme           Kind = "theme"
+	Locale          Kind = "locale"
+	Snapshot        Kind = "snapshot"
+	SnapshotDone    Kind = "snapshot_done"
+	Edit            Kind = "edit"
+	Accepted        Kind = "accepted"
+	State           Kind = "state"
+	Failure         Kind = "failure"
+	Quit            Kind = "quit"
+	ChatCall        Kind = "chat_call"
+	ChatResult      Kind = "chat_result"
+	ReplyCompleted  Kind = "reply_completed"
+	ChatChanged     Kind = "chat_changed"
+	ReviewApprovals Kind = "review_approvals"
+	OpenWorkspace   Kind = "open_workspace"
+	OpenInbox       Kind = "open_inbox"
+	CommandCall     Kind = "command_call"
+	CommandResult   Kind = "command_result"
+	OpenLog         Kind = "open_log"
+	LogProgress     Kind = "log_progress"
+	EditorCall      Kind = "editor_call"
+	EditorResult    Kind = "editor_result"
 
 	ActivationProgress Kind = "activation_progress"
 )
@@ -139,6 +143,11 @@ func (m Message) Validate(fromHost bool) error {
 			allowed = m.Epoch != 0 && m.Sequence != 0
 		case Quit, ReplyCompleted:
 			allowed = true
+		case ChatChanged:
+			allowed = (m.ChatID == "" || wire.ValidID(m.ChatID)) &&
+				m == (Message{Version: m.Version, Session: m.Session, Kind: m.Kind, ChatID: m.ChatID})
+		case ReviewApprovals, OpenWorkspace, OpenInbox:
+			allowed = m.Request != 0 && m == (Message{Version: m.Version, Session: m.Session, Kind: m.Kind, Request: m.Request})
 		case ChatResult:
 			allowed = wire.ValidID(m.ChatID) && m.ChatReply != nil
 		case CommandResult:
@@ -176,7 +185,7 @@ func (m Message) Validate(fromHost bool) error {
 		return ErrProtocol
 	}
 	if m.Kind != ChatCall && m.Chat != nil || m.Kind != ChatResult && m.ChatReply != nil ||
-		m.Kind != ChatCall && m.Kind != ChatResult && m.ChatID != "" {
+		m.Kind != ChatCall && m.Kind != ChatResult && m.Kind != ChatChanged && m.ChatID != "" {
 		return ErrProtocol
 	}
 	// Reject fields outside the capability that owns them; unused data must not

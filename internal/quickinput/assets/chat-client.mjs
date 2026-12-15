@@ -1,19 +1,87 @@
 import {localizeMessage, t} from './i18n.mjs';
 
+// Only an explicit refusal for lack of capacity is safe to retry. Other busy
+// errors (notably an ambiguous send receipt) keep their original handling.
+export function capacityError(error) {
+  const key = error?.messageKey || error?.message_key;
+  return key === 'quickinput.client.busy' || key === 'err.quickinput.chat_busy_retry';
+}
+
+const topicReads = new Set(['select','history','message']);
+const retryableReads = new Set(['hello','peer_hello','list','queue','queue_item',...topicReads]);
+const switched = () => Object.assign(new Error(t('quickinput.client.closed')), {code:'switched'});
+
+function waitForCapacity(signal, delay) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, delay);
+    function stop() {
+      clearTimeout(timer);
+      reject(switched());
+    }
+    signal.addEventListener('abort', stop, {once:true});
+  });
+}
+
+async function readWithRetry(send, signal) {
+  let delay = 200;
+  for (;;) {
+    try { return await send(); }
+    catch (error) {
+      if (!capacityError(error)) throw error;
+      if (signal.aborted) throw switched();
+      await waitForCapacity(signal, delay);
+      if (signal.aborted) throw switched();
+      delay = Math.min(3000, delay * 2);
+    }
+  }
+}
+
 // The client speaks semantic conversation operations through the sealed bridge.
 // No runtime address, credential, cookie, or browser storage is involved.
-export function conversationClient(bridge, editor, onEnvelope) {
+export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
   const pending = new Map();
   const reads = new Map();
-  let target = null;
+  let target = null, local = '', generation = 0;
+  let topic = new AbortController(), session = new AbortController();
   const unsubscribe = bridge.subscribe(message => {
     if (message.kind !== 'chat_result' || !message.reply) return;
     const envelope = message.reply;
     const entry = pending.get(message.id);
     const response = envelope.response ?? {};
-    if (response.target?.node_id) target = response.target;
-    if (!entry?.action.startsWith('image_') && envelope.response?.connection === undefined && !['connect', 'connection', 'activities', 'approve_tool'].includes(entry?.action)) onEnvelope(envelope);
+    // An invalidated read is stale even after A → B → A. Native receipts
+    // survive a cancelled view and are reconciled by operation ID on return.
     if (!entry) return;
+    if (entry.action === 'hello' && response.target?.node_id) {
+      const first = !local;
+      local = response.target.node_id;
+      target = response.target;
+      const restoredNode = envelope.selected_node_id || envelope.pending?.node_id || local;
+      const restoredRole = envelope.selected_role_id || envelope.pending?.role_id || 'default';
+      if (first && (restoredNode !== local || restoredRole !== (target.role_id || 'default'))) {
+        // The host was rebuilt with a peer draft. Do not feed the local queue,
+        // selection or draft acknowledgements into the remote conversation.
+        pending.delete(message.id);
+        clearTimeout(entry.timer);
+        choose(restoredNode, restoredRole);
+        entry.resolve({restoreTarget:true, nodes:response.nodes});
+        return;
+      }
+    }
+    if (entry.action === 'nodes') {
+      pending.delete(message.id);
+      clearTimeout(entry.timer);
+      entry.resolve(response.nodes ?? []);
+      return;
+    }
+    // A status poll may carry an acknowledgement, but its partial response
+    // must not replace the foreground turn or connection state.
+    if (!capacityError(response.error) && !['directory', 'pending_approvals', 'approval_details', 'inbox', 'mark_read'].includes(entry.action)) {
+      if (envelope.clear_image_ids?.length || envelope.clear_sequence !== undefined) onReceipt?.(envelope);
+      if (!entry.action.startsWith('image_') && response.connection === undefined && !['connect', 'connection', 'activities', 'approve_tool', 'results'].includes(entry.action)) onEnvelope(envelope);
+    }
     pending.delete(message.id);
     clearTimeout(entry.timer);
     if (response.error) {
@@ -31,32 +99,85 @@ export function conversationClient(bridge, editor, onEnvelope) {
   });
 
   function dispatch(action, fields) {
-    const priority = ['select','prepare','enqueue','queue','queue_item','cancel','approve_tool'].includes(action);
+    const priority = ['peer_hello','list','directory','select','prepare','enqueue','queue','queue_item','cancel','approve_tool'].includes(action);
     if (pending.size >= (priority ? 8 : 4)) return Promise.reject(Object.assign(new Error(t('quickinput.client.busy')), {notDispatched: true, messageKey: 'quickinput.client.busy'}));
     if (action !== 'hello' && !target) return Promise.reject(Object.assign(new Error(t('quickinput.client.connect_first')), {notDispatched: true, messageKey: 'quickinput.client.connect_first'}));
     const id = crypto.randomUUID();
-    const request = {action, target: action === 'hello' ? {} : target, ...fields};
+    const request = action === 'nodes' ? {action:'hello', target:{}} :
+      {action: action === 'directory' ? 'list' : action, target: action === 'hello' ? {} : target, ...fields};
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(Object.assign(new Error(t('quickinput.client.timeout_unknown')), {code: 'unknown', messageKey: 'quickinput.client.timeout_unknown'}));
-      }, 100000);
+      // wire.ChatTimeout plus five seconds for the host to return the receipt.
+      }, action === 'enqueue' && fields.image_ids?.length ? 65000 + Math.min(4, fields.image_ids.length) * 90000 : 100000);
       pending.set(id, {resolve, reject, timer, action});
       editor.post('chat', {id, revision: fields.draft_revision ?? 0, chat: request});
     });
   }
 
   function call(action, fields = {}) {
-    if (!['hello','list','history','message','queue','queue_item'].includes(action)) return dispatch(action, fields);
-    const key = JSON.stringify([action, fields]);
-    if (!reads.has(key)) reads.set(key, dispatch(action, fields).finally(() => reads.delete(key)));
-    return reads.get(key);
+    // After a choice, handshakes always name the destination. This also
+    // distinguishes switching back to this node from a directory refresh.
+    if (action === 'hello' && generation) action = 'peer_hello';
+    const send = () => dispatch(action, fields);
+    const signal = (topicReads.has(action) ? topic : session).signal;
+    const run = () => retryableReads.has(action) ? readWithRetry(send, signal) : send();
+    if (!['hello','peer_hello','list','history','message','queue','queue_item','directory','pending_approvals','approval_details','inbox'].includes(action)) return run();
+    const key = JSON.stringify([generation, action, fields]);
+    const previous = reads.get(key);
+    if (previous?.signal === signal) return previous.promise;
+    const promise = run().finally(() => {
+      if (reads.get(key)?.promise === promise) reads.delete(key);
+    });
+    reads.set(key, {promise,signal});
+    return promise;
   }
 
+  function leaveTopic() {
+    topic.abort();
+    topic = new AbortController();
+    for (const [id, entry] of pending) {
+      if (!topicReads.has(entry.action)) continue;
+      pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(switched());
+    }
+  }
+  function pause() {
+    topic.abort();
+    session.abort();
+  }
+  function resume() {
+    if (topic.signal.aborted) topic = new AbortController();
+    if (session.signal.aborted) session = new AbortController();
+  }
   function dispose() {
+    pause();
     unsubscribe();
     for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(Object.assign(new Error(t('quickinput.client.closed')), {messageKey: 'quickinput.client.closed'})); }
     pending.clear();
   }
-  return {call, dispose};
+  function choose(node, role = 'default') {
+    if (!local || !node || (node === target?.node_id && role === (target.role_id || 'default'))) return;
+    generation++;
+    pause();
+    resume();
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(switched());
+    }
+    pending.clear();
+    reads.clear();
+    target = {node_id:node, role_id:role};
+  }
+  return {call, dispose, choose, leaveTopic, pause, resume, get generation(){return generation;},
+    listFor(address, offset, relation) {
+      return call('directory', {target:address, offset, ...(relation ? {relation_node_id:relation} : {})});
+    },
+    pendingApprovals: () => call('pending_approvals', {target:{node_id:local, role_id:'default'}}),
+    inbox: async address => (await call('inbox', {target:address})).inbox ?? {unread_count:0},
+    markRead: (address,id,seq) => call('mark_read', {target:address, conversation_id:id, activity_seq:seq}),
+    get local(){return local;}, get role(){return target?.role_id || 'default';},
+    get node(){return target?.node_id;}, get remote(){return !!local && local !== target?.node_id;}};
 }

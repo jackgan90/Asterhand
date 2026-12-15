@@ -3,12 +3,17 @@
 package executor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +28,11 @@ type gatewayPlatformFixture struct {
 }
 
 func (f *gatewayPlatformFixture) Capabilities() workspace.PlatformCapabilities {
-	return workspace.PlatformCapabilities{Commands: true, Workers: true, Tasks: true}
+	return workspace.PlatformCapabilities{Commands: true, Workers: true, Nodes: true}
+}
+
+func (f *gatewayPlatformFixture) RecentChatResults(string) ([]string, error) {
+	return []string{"prior-background-CI-result"}, nil
 }
 
 func (f *gatewayPlatformFixture) Call(_ context.Context, r workspace.PlatformRequest) (workspace.PlatformResult, error) {
@@ -46,8 +55,25 @@ func TestNativeWorkspacePlatformBridge(t *testing.T) {
 			{"local_command_run", map[string]any{"command_id": "fixture-command"}},
 			{"coding_worker_send", map[string]any{"action": "reply", "turn_id": "fixture-turn", "text": "x", "defer_seconds": 60}},
 			{"list_dir", map[string]any{"path": "."}},
+			{"node_chat_send", map[string]any{"target_node_id": "fixture-node-0001", "text": "check CI"}},
 		})
-		server := httptest.NewServer(modelFixture)
+		var contextVisible atomic.Bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var request mediaModelRequest
+			_ = json.Unmarshal(body, &request)
+			for _, msg := range request.Messages {
+				if bytes.Contains(msg.Content, []byte("prior-background-CI-result")) {
+					if msg.Role != "user" {
+						t.Errorf("background report entered %s context", msg.Role)
+					}
+					contextVisible.Store(true)
+				}
+			}
+			modelFixture.ServeHTTP(w, r)
+		}))
 		defer server.Close()
 		process, files := startNativeWorkspaceFixture(t, t.TempDir(), node, entry, server.URL)
 		defer process.close()
@@ -62,21 +88,25 @@ func TestNativeWorkspacePlatformBridge(t *testing.T) {
 		modelFixture.mu.Lock()
 		names, text := slices.Clone(modelFixture.tools), modelFixture.results[0].toolText
 		modelFixture.mu.Unlock()
-		if len(names) != 26 || !strings.Contains(text, "fixture-platform-run") {
+		if len(names) != 25 || !strings.Contains(text, "fixture-platform-run") {
 			t.Fatalf("tools=%v result=%q", names, text)
 		}
 		bridge.mu.Lock()
 		calls := slices.Clone(bridge.calls)
 		bridge.mu.Unlock()
-		if len(calls) != 1 || calls[0].Tool != "local_command_run" || calls[0].Args.String("command_id") != "fixture-command" {
+		if len(calls) != 2 || calls[0].Tool != "local_command_run" || calls[0].Args.String("command_id") != "fixture-command" ||
+			calls[1].Tool != "node_chat_send" || calls[1].Conversation != scope.Key || calls[1].Turn != run || calls[1].Args.String("text") != "check CI" {
 			t.Fatalf("sealed bridge calls: %+v", calls)
+		}
+		if !contextVisible.Load() {
+			t.Fatal("same-conversation background result not visible in user context")
 		}
 		ops, _ := files.Operations(run, 0)
 		state := map[string]string{}
 		for _, o := range ops {
 			state[o.Tool] = o.State
 		}
-		if state["local_command_run"] != "completed" || state["coding_worker_send"] != "failed" || state["list_dir"] != "completed" {
+		if state["local_command_run"] != "completed" || state["coding_worker_send"] != "failed" || state["list_dir"] != "completed" || state["node_chat_send"] != "completed" {
 			t.Fatalf("activity states: %v", state)
 		}
 	})

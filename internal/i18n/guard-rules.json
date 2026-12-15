@@ -8,11 +8,14 @@
     "internal/config",
     "internal/conversation",
     "internal/desktop",
+    "internal/devnodes",
     "internal/environment",
     "internal/executor",
+    "internal/harnesses",
     "internal/launch",
     "internal/llm",
     "internal/localcommands",
+    "internal/platform/privatedirs",
     "internal/platform/sandbox",
     "internal/platform/textcodec",
     "internal/platform/userprocess",
@@ -20,7 +23,8 @@
     "internal/peer",
     "internal/quickinput",
     "internal/store",
-    "internal/tasks",
+    "internal/chatmedia",
+    "internal/workers",
     "internal/workspace"
   ],
   "js_checked_dirs": [
@@ -51,26 +55,13 @@
     "Shift",
     "1",
     "2",
-    "https://100.x.x.x:17433",
-    "100.x.x.x:17433",
-    "backup",
-    "C:\\Scripts\\backup.ps1"
+    "backup"
   ],
   "go_symbol_exemptions": [
     {
       "file": "internal/config/config.go",
       "symbol": "legacyDefaultWorkspaceName",
       "reason": "Historical built-in workspace name preserved for upgrade normalization of pre-i18n config.json files."
-    },
-    {
-      "file": "internal/tasks/engine.go",
-      "symbol": "prompt",
-      "reason": "LLM task execution system prompt intentionally kept outside UI translation catalog."
-    },
-    {
-      "file": "internal/tasks/engine.go",
-      "symbol": "routePrompt",
-      "reason": "LLM routing system prompt intentionally kept outside UI translation catalog."
     },
     {
       "file": "internal/conversation/title_text.go",

@@ -37,6 +37,40 @@ func (s *Service) ConfigurePlatformBridge(bridge PlatformBridge) {
 	s.mu.Unlock()
 }
 
+func (s *Service) recentChatResults(req bridgeRequest) ([]string, error) {
+	s.mu.Lock()
+	scope := s.scope
+	active := func() bool {
+		return s.enabled && s.turn != "" && !s.turnCancelled && scope == s.scope &&
+			strings.EqualFold(scope.Conversation, req.Conversation) && req.Conversation != "" &&
+			(req.Run == "" || req.Run == s.turn)
+	}
+	if !active() {
+		s.mu.Unlock()
+		return nil, fail("invalid_turn")
+	}
+	reader, ok := s.platformBridge.(interface {
+		RecentChatResults(string) ([]string, error)
+	})
+	s.mu.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	items, err := reader.RecentChatResults(scope.Conversation)
+	if err != nil {
+		return nil, err
+	}
+	if !s.chatPolicy().Chat {
+		return nil, fail("not_authorized")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !active() {
+		return nil, fail("invalid_turn")
+	}
+	return items, nil
+}
+
 func (s *Service) enterPlatformCall(ctx context.Context, req bridgeRequest, action, digest string, timeout time.Duration) (context.Context, *schedEntry, PlatformBridge, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -98,7 +132,12 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 		outcome, detail = PlatformCancelled, platformContextCode(err)
 		return nil, fail(detail)
 	}
+	if e.scope.Source != "" && !s.scopePolicy(e.scope).permitsPlan(e.tool, e.plan) {
+		outcome, detail = PlatformFailed, "not_authorized"
+		return nil, fail(detail)
+	}
 	result, err := bridge.Call(ctx, PlatformRequest{
+		Conversation: e.scope.Conversation, Turn: e.scope.Turn,
 		Tool: req.Tool, Action: action, OperationID: "chat_" + req.ID[:min(len(req.ID), 32)], Started: started, Args: args,
 	})
 	outcome = result.Outcome
@@ -114,6 +153,10 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 	}
 	if err != nil {
 		detail = platformContextCode(err)
+		var conflict *Error
+		if detail == "worktree_busy" && errors.As(err, &conflict) {
+			return nil, conflict
+		}
 		return nil, fail(detail)
 	}
 	detail = ""

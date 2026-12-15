@@ -93,12 +93,13 @@ func Hash(value any) string {
 }
 
 type Identity struct {
-	Actor  string `json:"actor"`
-	Node   string `json:"node_id"`
-	ID     string `json:"operation_id"`
-	Name   string `json:"operation"`
-	Digest string `json:"digest"`
-	Target string `json:"target,omitempty"`
+	Actor             string `json:"actor"`
+	Node              string `json:"node_id"`
+	ID                string `json:"operation_id"`
+	Name              string `json:"operation"`
+	Digest            string `json:"digest"`
+	Target            string `json:"target,omitempty"`
+	ConversationScope string `json:"conversation_scope,omitempty"`
 }
 
 func (i Identity) Key() string      { return Hash([]string{i.Actor, i.Node, i.ID}) }

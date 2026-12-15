@@ -1,5 +1,13 @@
 # 安装与环境设计
 
+## 单机多节点开发环境
+
+交互式开发节点在托盘挂接时异步创建各自的隐藏输入宿主。预热只同步主题和语言，不注册全局热键、不显示窗口。预热与托盘打开在同一控制器内串行，打开时复用已就绪的宿主，启动失败时允许再次尝试。若点击时宿主仍在准备，继续检查前台窗口和用户后续输入，避免在用户切换任务后抢焦点。无界面启动跳过托盘挂接。
+
+[开发脚本](../../scripts/dev-nodes.ps1)直接从当前源码构建进程，使用忽略目录 `out/dev-nodes/<组>/`。组清单 `nodes.json` 只含 `schema`、`count`、`base_port`。实例依次占用从基准端口开始的连续两端口（Web、peer），只绑定 `127.0.0.1`。进程通过显式开发入口加载清单，固定 `<实例>/home`、监听地址和公布地址。候选列表只含同组的其他实例，配对仍经正式协议，节点身份由各自证书确定。切勿复制正式数据目录来初始化实例。
+
+状态与停止操作先核实本组、实例运行记录、进程和健康响应。停止走节点正常退出流程，保留配置和聊天历史。不同端口共享同一浏览器域名，开发实例按节点区分 Cookie 名称。开发启动跳过全局热键、用户级 MCP 配置、桌面图标和开机注册，交互模式通过带节点名称的托盘菜单打开快捷输入。独立配置用于功能测试，同一 Windows 用户下不提供操作系统权限隔离。详见[功能计划](../development/features/local-node-instances/plan.md)。
+
 ## 命令完成通知进程
 
 同一桌面宿主可执行物通过 `--notification-host` 提供专用进程，沿用受限管道、普通用户令牌、独立 Job 和版本/来源校验。三个可复用卡片 HWND 使用独立于聊天/日志的 WebView2 profile；共享同一 profile 的浏览器进程，全部控制器关闭后才等待浏览器退出。没有新运行时依赖。主进程的公共通知服务保留队列和剩余可读时间；宿主只回传通知编号，无法发送命令或任意 URL。进程退出确认前不启动替代宿主，失败重试退避且有次数上限。具体取舍见[自绘通知决策](adr/010-command-completion-notifications.md)和[完成通知设计](../web/completion-notifications.md)。
@@ -22,9 +30,9 @@ Windows 日志宿主复用已校验的 AsterhandInputHost.exe，以独立 --log-
 
 [本机持续聊天](../development/features/local-node-chat/plan.md)使用受管 OpenClaw Gateway，相关源代码随常规构建内嵌，无新增安装组件。完整会话、配置和收尾契约以[持续会话设计](../assistant/conversations.md)为准；本节定义安装与进程归属。
 
-会话目录与 Gateway state/workspace 放在节点数据目录的独立受保护位置，不复用个人 OpenClaw home、任务 attempt state 或 WebView2 profile。端口按实例分配并验证身份与认证；已有未知 Gateway 不自动接管。多个数据目录的进程、凭据、端口和历史互相隔离，首版仍不提供多节点安装管理。
+会话目录与 Gateway state/workspace 放在节点数据目录的独立受保护位置，不复用个人 OpenClaw home、模型诊断目录 或 WebView2 profile。端口按实例分配并验证身份与认证；已有未知 Gateway 不自动接管。多个数据目录的进程、凭据、端口和历史互相隔离，首版仍不提供多节点安装管理。
 
-Gateway 按首次历史访问或发送需求启动，节点生命周期内复用；模型只读历史与生成就绪分别检查。启动失败只降级聊天，保留原生草稿、设置与既有任务服务。正常退出停止聊天准入、请求停止在途轮次、有界核对，再清理自有 Gateway；强制退出后的状态在下次启动核对。只结束身份和创建关系可验证的进程，不按进程名全机清理。托盘忙时确认覆盖聊天轮次。
+Gateway 按首次历史访问或发送需求启动，节点生命周期内复用；模型只读历史与生成就绪分别检查。启动失败只降级聊天，保留原生草稿、设置与本地命令服务。正常退出停止聊天准入、请求停止在途轮次、有界核对，再清理自有 Gateway；强制退出后的状态在下次启动核对。只结束身份和创建关系可验证的进程，不按进程名全机清理。托盘忙时确认覆盖聊天轮次。
 
 升级保留原生历史、会话目录和绑定，依赖升级先验证历史格式、持久收据、权限与取消。未知较新 schema 拒绝写入；不通过回退安装删除新数据。凭据继续由节点后端保护，具体 busy、就绪失效和旧绑定访问规则由会话设计统一定义。源码接入与实际安装验收分别记录，验证入口见[聊天验证](../development/features/local-node-chat/validation.md)。
 
@@ -49,6 +57,8 @@ Windows 快捷输入使用同版本的独立 GUI 宿主 AsterhandInputHost.exe�
 标题拖动交给原生移动机制，前端只声明区域；Windows WebView2 启用非客户区拖动，交互控件明确排除。位置记录仅在 UI 进程内按显示器保留，内容 resize 与首次定位分开，DPI/屏幕变化按工作区修正。图标、激活、工作区等 Windows 细节不进入会话或 IPC 公共协议；macOS Dock 和 Linux 桌面入口留给各平台宿主实现。决策及验证见[桌面入口 ADR](adr/008-chat-window-desktop-presence.md)与[聊天体验计划](../development/features/chat-desktop-experience/plan.md)。
 
 收起态自动高度复用受限 resize 消息；桥校验与窗口布局共享 128—800 DIP 请求范围，允许完整单行窗口低于原 240 DIP 下限。隐藏创建目标为 180 DIP，实际高度由前端测量决定，先完成同步排版再通知就绪；显示器宽度/DPI 生效后补测。前端以逻辑像素请求，宿主统一换算 DPI 并受工作区裁定。增长/回缩不写回用户首选锚点、不激活窗口；工作区不足时由输入区滚动容纳正文。展开态仍请求 760 DIP。详见[自动高度计划](../development/features/compact-input-auto-height/plan.md)。
+
+页面在 `resize` 中同时报告高度和展开状态，避免把带多行文字或命令列表的快捷输入误当作会话。隐藏的会话收到快捷输入请求时，宿主先恢复页面运行，保持窗口隐藏，等页面发回同一请求的 `input_ready` 后再定位并激活。切换受阻时保留原视图。页面两秒内未应答时恢复现有窗口，防止入口失效。此过程仅涉及宿主内部的页面桥，沿用[会话导航](../assistant/conversations.md)的草稿和阅读规则。
 
 私有 WebView2 resize 请求 ID 最多 64 字节。宿主在实际布局应用后回送 layout_applied，保留请求 ID 与窗口代次，以当前 DPI 将真实客户区高度换算为逻辑像素；同尺寸请求也确认，位置/DPI/工作区恢复按当前请求回送实际尺寸。该确认用于区分扩高等待与真实限高，避免滚动条闪现；不进入父子进程或节点协议。
 
@@ -109,7 +119,7 @@ start.ps1 只等待短生命周期启动器进程完成，最多 45 秒；不用
 |---|---|
 | 基础节点 | 服务、Web、本地状态、身份、配对、诊断 |
 | 完整助手节点 | 基础节点 + 已验证 OpenClaw + 必要运行时 + DeepSeek 配置 |
-| 文件工具 | 首版随对应组件提供，限制授权目录 |
+| 文件工具 | 随本机聊天工作区提供，遵守本机工具策略 |
 | Everything | 可选后续增量，非首版安装和验收前置 |
 | Coding harness | 后置，不安装或要求任何 coding harness；运行时自身依赖单独验证 |
 | 项目编译工具 | 后续按项目准备，独立于节点安装 |
@@ -120,11 +130,11 @@ start.ps1 只等待短生命周期启动器进程完成，最多 45 秒；不用
 
 1. 粘贴 PowerShell 引导命令下载并执行固定 install.ps1；默认安装最新稳定 Release，或通过参数选择已发布版本。仅发布源码而没有稳定 Release 时，默认安装明确报错。
 2. B 执行脚本，查看待安装版本和范围，自动补齐依赖。
-3. 打开本地设置页，配置节点名、DeepSeek key、已验证模型、授权目录。
+3. 打开本地设置页，配置节点名、DeepSeek key 与模型。
 4. 运行小型模型和无副作用工具检查，确认助手就绪。
-5. 启动 B，展示可达地址与一次性配对码。
-6. A 已运行兼容版本，在 Web 添加 B 并完成信任建立。
-7. A 选择 B，以自然语言创建文件；B 本地可直接使用助手。
+5. 在两端开启设备互联，打开配对窗口。
+6. 任一端选择另一台设备，两端核对相同的六位数字，再分别确认配对。
+7. A 选择 B 的助手聊天。B 在本机管理允许 A 使用的工具。
 
 后续只需启动节点并使用，配对信息保留。A、B 的 key 各自本地保存，配对不复制。用户可选择登录后自动启动。
 
@@ -137,7 +147,7 @@ start.ps1 只等待短生命周期启动器进程完成，最多 45 秒；不用
 - 激活前检查组件健康。包更新回退与数据库迁移分开处理，不能只换回二进制就宣称数据可回退。
 - 网络不可用、代理、权限不足、架构不支持、空间不足应给出具体失败步骤和诊断路径。
 - 系统包、管理员操作、防火墙、开机启动或重启需求单独说明；WSL 可选，不作为 Windows 完整节点的隐式前置。
-- 修复动作可审查，只作用于明确归属本应用的资源；默认不删除任务数据、不重置 key。
+- 修复动作可审查，只作用于明确归属本应用的资源；保留工作区数据和 key。
 
 ## 发布门槛
 
@@ -155,9 +165,9 @@ Windows x64 包为完整自包含目录，PowerShell 5.1+ 校验 manifest schema
 
 发现只更新自动管理的运行时选项；显式 --runtime-options 对象在启动、repair 和升级后保持。旧无来源标记的完整历史包布局迁移到新包，其余非空旧选项保留为显式，规则由 adapter 决定。有效执行配置或候选身份变化使旧 probe 失效；安装升级必须验证“自动旧包路径迁移”与“显式路径保留”两个方向，凭据仍留在原数据目录。旧满容量任务可以启动进入待核对，不会因日志预算阻断 Web 启动。
 
-重复安装保留数据与身份；未显式指定 DataDir 时沿用已有安装记录，首次使用标准目录；版本目录按包摘要区分。任务数据库当前为 schema 2，可读取并升级 schema 1，已有任务和事件格式保持；schema 2 保存终局拒绝记录，旧二进制会拒绝打开该数据库，避免忽略拒绝后执行迟到请求。遇到较新数据库拒绝打开。程序与数据目录不得互相包含，目录别名按实际路径判断，非应用已有程序目录拒绝写入。激活阶段持有安装锁，以及原数据目录和目标数据目录的启动互斥量与服务锁；默认在线节点拒绝激活。显式 StopRunning 在取得启动互斥量后验证进程程序位于本安装 versions 下、PID/创建时间/路径未变、loopback health 身份匹配，再读取本机登录 token 并通过现有认证及 CSRF 停止 API 请求正常退出，最多等待进程退出 30 秒，随后取得服务锁。HTTP 禁止代理与重定向；未知状态和超时失败，不强杀。稳定入口和 installation.json 通过临时文件替换更新；记录 desktop_shortcut 状态，但升级是否保留图标以实际快捷方式为准。
+重复安装保留数据与身份；未显式指定 DataDir 时沿用已有安装记录，首次使用标准目录；版本目录按包摘要区分。节点数据库从 schema 4 之前的版本升级时执行[文件任务退役迁移](../tasks/design.md)。保留节点身份、本机聊天和工作区，清除旧任务及旧配对。从 schema 4 升至 5 仅清理纯旧任务批次，保留当前配对。遇到较新数据库拒绝打开。程序与数据目录不得互相包含，目录别名按实际路径判断，非应用已有程序目录拒绝写入。激活阶段持有安装锁，以及原数据目录和目标数据目录的启动互斥量与服务锁；默认在线节点拒绝激活。显式 StopRunning 在取得启动互斥量后验证进程程序位于本安装 versions 下、PID/创建时间/路径未变、loopback health 身份匹配，再读取本机登录 token 并通过现有认证及 CSRF 停止 API 请求正常退出，最多等待进程退出 30 秒，随后取得服务锁。HTTP 禁止代理与重定向；未知状态和超时失败，不强杀。稳定入口和 installation.json 通过临时文件替换更新；记录 desktop_shortcut 状态，但升级是否保留图标以实际快捷方式为准。
 
-StartAfterInstall 在整个激活和清理成功、所有锁释放后调用 start.ps1，沿用原生启动器的健康检查与 Web 打开行为；与兼容 NoStart 参数互斥。停止本机在途任务及重启后的人工对账沿用任务域契约。取舍见 [显式安装生命周期](adr/005-explicit-install-lifecycle.md)。
+StartAfterInstall 在整个激活和清理成功、所有锁释放后调用 start.ps1，沿用原生启动器的健康检查与 Web 打开行为；与兼容 NoStart 参数互斥。取舍见 [显式安装生命周期](adr/005-explicit-install-lifecycle.md)。
 
 面向开发验收的 `scripts/install-local.ps1` 在上述契约之外补充可选 `-LaunchMode`（`Auto` 默认 / `Direct` / `Detached`）与 `-NoBrowser` 参数（实现位于独立 helper [scripts/local-detached-launch.ps1](../../scripts/local-detached-launch.ps1)，不修改正式 `install.ps1`）：当检测到当前进程自身处于 Windows Job Object（无论单层或嵌套 Job 标志）且本机存在交互式 Windows Explorer Desktop Shell 时，将 `StartAfterInstall=$false` 交由 `install.ps1` 完成停机与激活后，在仍持有 `<InstallDir>\.local-install.lock` 期间通过 `IShellWindows` -> `SWC_DESKTOP` -> `IShellDispatch2.ShellExecute` 仅拉起规范化安装目录下非重解析点 `AsterhandLauncher.exe`（参数严格限定 `--quiet` 或 `--quiet --no-browser`），随后沿用同等的 `installation.json`、进程身份、`JobObjectBasicProcessIdList` 脱离最内层 Job 核对、loopback `/health`、`/api/login` 与 `/api/info` `source_sha256` 校验（`query_unavailable` 仅在摘要通过后输出未核实 Job 脱离的告警），确保脚本退出后节点在用户桌面持久运行；无桌面 Shell 时 `Auto` 明确告警回退 `Direct`，显式 `Detached` 明确拒绝。
 
@@ -175,7 +185,7 @@ packaging/dependencies.json 是 Node、OpenClaw、模型插件、Go 构建器、
 
 `prepare-dependencies.ps1` 只写新的隔离目录。默认按现有锁 npm ci；RefreshLock 根据明确版本重新解析候选 lock，并从 lock 提取来源/integrity 写候选清单。Node archive 必须匹配清单 SHA-256；npm 完整性由 npm ci 校验，生命周期脚本默认禁用。候选清单和 lock 经审查后才替换源码中的对应文件。支持新组件时应补该组件的包布局与验证，不把通用下载器当作兼容性保证。
 
-`verify-dependencies.ps1` 输出机器可读报告：清单/锁一致性、错误清单拒绝、完整 Go tests/vet、插件契约、可选真实模型、可选 Windows 安装/升级。缺 LiveHome/LiveAddress、PackageDirectory 或 PreviousPackageDirectory 时相应检查为 skipped，upgrade_ready 为 false。传入真实节点会消耗模型额度并在授权目录创建唯一测试文件；节点凭据只由其进程读取。
+`verify-dependencies.ps1` 输出机器可读报告：清单/锁一致性、错误清单拒绝、完整 Go tests/vet、插件契约、可选真实模型、可选 Windows 安装/升级。缺 LiveHome/LiveAddress、PackageDirectory 或 PreviousPackageDirectory 时相应检查为 skipped，upgrade_ready 为 false。传入真实节点会执行一次本机无副作用工具检查，消耗模型额度；节点凭据只由其进程读取。
 
 构建将源码摘要写入程序和 release manifest。真实验证核对该摘要；安装测试在独立中文含空格目录运行 Windows PowerShell 5.1，覆盖首次/重复安装、重复启动、运行时 doctor、旧 flat 配置迁移以及身份/凭据字节保留。包激活与数据库回滚分别处理，不承诺自动回滚；停止与安装后启动必须显式选择。
 
@@ -183,7 +193,7 @@ packaging/dependencies.json 是 Node、OpenClaw、模型插件、Go 构建器、
 
 ## 本机工具数据与升级
 
-LocalTools 缺失或没有策略修订时按默认开启处理，并补齐稳定修订；已有非空修订的明确开启或关闭保持，人工切换生成新修订。沿用 conversations/runtime-<binding>/workspace，原生 state 与 file-versions 独立保存；普通升级不改变 binding。文件插件嵌入程序，启动时写到受管 runtime 目录，仅从固定包复制缺失原生模板。未修改 Node/OpenClaw 清单版本、安装流程或旧任务项目目录。
+LocalTools 缺失或没有策略修订时按默认开启处理，并补齐稳定修订；已有非空修订的明确开启或关闭保持，人工切换生成新修订。沿用 conversations/runtime-<binding>/workspace，原生 state 与 file-versions 独立保存；普通升级不改变 binding。文件插件嵌入程序，启动时写到受管 runtime 目录，仅从固定包复制缺失原生模板。旧文件任务曾使用的用户目录不参与迁移。
 
 安装验证应覆盖旧配置缺字段或无修订的默认值迁移、明确关闭保持、开关保存、同工作区历史/记忆/版本保留及 unknown 不重放；安装/repair 不覆盖用户明确选择。具体测试和未验证项见[本机工具验证](../development/features/local-runtime-tools/validation.md)。
 

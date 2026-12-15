@@ -18,7 +18,7 @@ func (a *App) chatCommand(ctx context.Context, req workspace.PlatformRequest) (a
 	case "local_commands_list":
 		return a.chatCommandList(req.Args)
 	case "local_command_run":
-		return a.chatCommandLaunch(ctx, req.Args)
+		return a.chatCommandLaunch(ctx, req)
 	default:
 		return a.chatCommandStatus(ctx, req.Action, req.Args)
 	}
@@ -47,7 +47,8 @@ func (a *App) chatCommandList(args workspace.PlatformArgs) (any, error) {
 	})
 }
 
-func (a *App) chatCommandLaunch(ctx context.Context, args workspace.PlatformArgs) (any, error) {
+func (a *App) chatCommandLaunch(ctx context.Context, req workspace.PlatformRequest) (any, error) {
+	args := req.Args
 	if !a.Commands.ManagedAvailable() {
 		return nil, platformError("commands_unavailable")
 	}
@@ -62,8 +63,13 @@ func (a *App) chatCommandLaunch(ctx context.Context, args workspace.PlatformArgs
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	run, err := a.Commands.LaunchOperation(ctx, id, command.Revision, nil, nil)
+	watch, err := a.reserveChatWork(req, "command", id, command.Name)
+	if err != nil {
+		return nil, err
+	}
+	run, err := a.Commands.LaunchOperation(ctx, id, command.Revision, watch.commandIdentity(), nil)
 	if run == nil {
+		a.rejectChatWork(watch)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -72,6 +78,7 @@ func (a *App) chatCommandLaunch(ctx context.Context, args workspace.PlatformArgs
 		}
 		return nil, err
 	}
+	a.linkChatWork(watch, run.ID)
 	out := chatRunView(run)
 	if err != nil {
 		out["warning"] = "history_save_failed"

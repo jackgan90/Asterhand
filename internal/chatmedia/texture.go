@@ -28,21 +28,28 @@ func texture(data []byte) (*dds.File, error) {
 func isFloatFormat(data []byte) bool {
 	return bytes.HasPrefix(data, []byte{0x76, 0x2f, 0x31, 0x01}) || bytes.HasPrefix(data, []byte("#?RADIANCE")) || bytes.HasPrefix(data, []byte("#?RGBE"))
 }
-func rawTexture(data []byte, t wire.ImageTransfer) (image.Image, string, error) {
+func (job *decodeJob) rawTexture(data []byte, t wire.ImageTransfer) (image.Image, string, error) {
 	if isFloatFormat(data) {
 		if t.Face != "" || t.Mip != 0 || t.Layer != 0 || t.Slice != 0 {
 			return nil, "", invalid()
 		}
 		if data[0] == '#' {
-			im, err := decodeRGBE(data)
+			im, err := job.decodeRGBE(data)
 			return im, "hdr", err
 		}
-		im, err := decodeEXR(data)
+		im, err := job.decodeEXR(data)
 		return im, "exr", err
 	}
+	return job.ddsView(data, t, nil)
+}
+
+func (job *decodeJob) ddsView(data []byte, t wire.ImageTransfer, meta *wire.Image) (image.Image, string, error) {
 	f, err := texture(data)
 	if err != nil {
 		return nil, "", err
+	}
+	if meta != nil {
+		describeDDS(meta, f)
 	}
 	idx := t.Layer
 	if f.Faces != 0 {
@@ -67,6 +74,12 @@ func rawTexture(data []byte, t wire.ImageTransfer) (image.Image, string, error) 
 		return im, "dds", nil
 	}
 	if f.Kind() == dds.KindFloat || f.Kind() == dds.KindHalf {
+		if t.Mip < 0 || t.Mip >= f.MipLevels {
+			return nil, "", invalid()
+		}
+		if err := job.reserveFloat(max(1, f.Width>>t.Mip), max(1, f.Height>>t.Mip)); err != nil {
+			return nil, "", err
+		}
 		im, err := f.DecodeFloatSlice(idx, t.Mip, t.Slice)
 		if err != nil {
 			return nil, "", invalid()
@@ -87,15 +100,7 @@ func render(src image.Image, ev int) image.Image {
 	return src
 }
 
-func describeTexture(meta *wire.Image, data []byte) {
-	meta.HDR = meta.Format == "exr" || meta.Format == "hdr"
-	if meta.Format != "dds" {
-		return
-	}
-	f, err := texture(data)
-	if err != nil {
-		return
-	}
+func describeDDS(meta *wire.Image, f *dds.File) {
 	meta.HDR = f.Kind() == dds.KindFloat || f.Kind() == dds.KindHalf
 	meta.Texture = f.Format.String()
 	if f.Masked() {

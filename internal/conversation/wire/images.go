@@ -2,11 +2,24 @@ package wire
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 const MaxImages = 4
 const ImageChunk = 24 * 1024
+const PeerImageRange = 512 * 1024
+
+const ImageUploadTimeout = 90 * time.Second
+
+// Account for sequential uploads and leave room for the model capability
+// check and final queue receipt. A shorter caller deadline still wins.
+func ChatTimeout(action string, images int) time.Duration {
+	if action == "enqueue" && images > 0 {
+		return time.Minute + time.Duration(min(images, MaxImages))*ImageUploadTimeout
+	}
+	return 95 * time.Second
+}
 
 // Image is display metadata. Neither paths nor provider-specific locators cross IPC.
 type Image struct {
@@ -92,6 +105,9 @@ func (t ImageTransfer) Valid(upload bool) bool {
 }
 
 func (r Request) validateImages() error {
+	if r.DraftSlot != "" && (r.Action != "image_draft" || r.DraftSlot != "new" && !ValidID(r.DraftSlot)) {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
 	if r.Action == "image_generate" {
 		if len(r.ImagePrompt) > 4096 || strings.TrimSpace(r.ImagePrompt) == "" || !utf8.ValidString(r.ImagePrompt) {
 			return FailKey("invalid_prompt", "err.chatimage.prompt")
@@ -107,7 +123,7 @@ func (r Request) validateImages() error {
 	} else if r.Transfer != nil {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
-	if r.Action == "image_discard" && (len(r.ImageIDs) == 0 || r.Quality != "" || r.ImageOwner != "") {
+	if r.Action == "image_discard" && (len(r.ImageIDs) == 0 || r.Quality != "") {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	if len(r.ImageIDs) > 0 || r.Quality != "" {

@@ -2,6 +2,7 @@ import {normalizePlatformArgs, platformTools} from './platform-normalize.mjs';
 import {createHash} from 'node:crypto';
 import {allowedTools, callScope, coded, createTracker, errorCode} from './files.mjs';
 import {summarizeToolCall} from './tool-display.mjs';
+import {conversationKey} from './role.mjs';
 import {normalizeWebSearchArgs, normalizeWebFetchArgs, webDigestInput} from './web-normalize.mjs';
 
 function abortError(signal) {
@@ -210,11 +211,11 @@ export function createBatchCoordinator(client) {
   async function beforeToolCall(event, context) {
     const run = context.runId ?? event.runId;
     const nativeID = context.toolCallId ?? event.toolCallId;
-    if (!allowedTools.includes(event.toolName) || !run || !nativeID || !context.sessionKey?.startsWith('agent:main:asterhand:')) {
+    const conversation = conversationKey(context.sessionKey);
+    if (!allowedTools.includes(event.toolName) || !run || !nativeID || !conversation) {
       return {block: true, blockReason: 'Workspace tool is not authorized'};
     }
     if (context.abortSignal?.aborted) return {block: true, blockReason: 'Workspace check failed: cancelled'};
-    const conversation = context.sessionKey.slice('agent:main:asterhand:'.length);
     const batchState = q.ensureBatch(run, conversation);
     const id = createHash('sha256').update(`${run}:${nativeID}`).digest('hex');
     const inputFingerprint = createHash('sha256').update(JSON.stringify([event.toolName, event.params])).digest('hex');

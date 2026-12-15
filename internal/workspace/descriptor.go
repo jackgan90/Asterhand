@@ -313,7 +313,7 @@ func AssistantToolNames() []string {
 		readImageTool,
 		"local_commands_list", "local_command_run", "local_command_run_status",
 		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
-		"nodes_list", "node_task_submit", "node_task_status",
+		"nodes_list", "node_chat_send",
 	}
 }
 

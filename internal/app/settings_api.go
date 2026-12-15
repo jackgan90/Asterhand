@@ -3,8 +3,6 @@ package app
 import (
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
@@ -26,12 +24,11 @@ type nodeSettingsInput = struct {
 	Model        string         `json:"model"` // Legacy clients.
 	LLM          *llm.Selection `json:"llm"`
 	AgentRuntime string         `json:"agent_runtime"`
-	Root         string         `json:"root"`
 	Key          string         `json:"key"`
 	DeleteKey    bool           `json:"delete_key"`
 }
 
-func applySettingsNames(before, c config.Config, name string, nameEdited *bool, root string) config.Config {
+func applySettingsNames(before, c config.Config, name string, nameEdited *bool) config.Config {
 	if before.NameDefault && ((nameEdited != nil && !*nameEdited) || (nameEdited == nil && name == before.Name)) {
 		c.Name = before.Name
 		c.NameDefault = true
@@ -39,27 +36,18 @@ func applySettingsNames(before, c config.Config, name string, nameEdited *bool, 
 		c.Name = name
 		c.NameDefault = false
 	}
-	c.Projects = nil
-	if root != "" {
-		proj := config.DefaultWorkspaceProject(root)
-		for _, prev := range before.Projects {
-			if prev.ID == "workspace" {
-				proj.Name = prev.Name
-				proj.NameCustom = prev.NameCustom
-				break
-			}
-		}
-		c.Projects = []config.Project{proj}
-	}
 	return c
 }
 
-func (a *App) prepareNodeSettings(c config.Config, input nodeSettingsInput) (config.Config, string, error) {
+func (a *App) prepareNodeSettings(c config.Config, input nodeSettingsInput) (config.Config, error) {
 	before := c
+	if input.PeerListen != nil && strings.TrimSpace(*input.PeerListen) != before.PeerListen || input.Endpoint != "" && input.Endpoint != before.Endpoint {
+		return config.Config{}, i18n.Err("err.peer.invalid_node_identity")
+	}
 	if input.PeerListen != nil {
 		c.PeerListen = strings.TrimSpace(*input.PeerListen)
 		if err := network.ValidateOptionalListener(c.PeerListen); err != nil {
-			return config.Config{}, "", err
+			return config.Config{}, err
 		}
 	}
 	if input.LLM != nil {
@@ -71,32 +59,18 @@ func (a *App) prepareNodeSettings(c config.Config, input nodeSettingsInput) (con
 		c.AgentRuntime = input.AgentRuntime
 	}
 	if err := executor.ValidateSelection(c); err != nil {
-		return config.Config{}, "", err
-	}
-	if input.Root != "" && !filepath.IsAbs(input.Root) {
-		return config.Config{}, "", i18n.Err("err.app.root_must_be_abs")
-	}
-	root := ""
-	var err error
-	if input.Root != "" {
-		root, err = filepath.Abs(input.Root)
-		if err == nil {
-			err = executor.ValidateWorkspace(c, a.Config.Home, root)
-		}
-		if err != nil {
-			return config.Config{}, "", err
-		}
+		return config.Config{}, err
 	}
 	if input.Endpoint != "" {
 		u, parseErr := url.Parse(input.Endpoint)
 		if parseErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
-			return config.Config{}, "", i18n.Err("err.app.endpoint_format")
+			return config.Config{}, i18n.Err("err.app.endpoint_format")
 		}
 	}
-	c = applySettingsNames(before, c, input.Name, input.NameEdited, root)
-	c.Endpoint = input.Endpoint
+	c = applySettingsNames(before, c, input.Name, input.NameEdited)
+	c.Endpoint = before.Endpoint
 	c.Configured = true
-	return c, root, nil
+	return c, nil
 }
 
 func (a *App) settings(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +110,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 		reject(409, automation.Fail("conflict", "Node settings changed; retain the current form and reload its baseline"))
 		return
 	}
-	c, root, err := a.prepareNodeSettings(c, input)
+	c, err := a.prepareNodeSettings(c, input)
 	if err != nil {
 		reject(400, err)
 		return
@@ -147,12 +121,6 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if root != "" {
-		if err = os.MkdirAll(root, 0700); err != nil {
-			reject(400, err)
-			return
-		}
-	}
 	if input.Key != "" || input.DeleteKey {
 		if input.DeleteKey {
 			input.Key = ""
@@ -162,14 +130,14 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	workspaceChanged := len(before.Projects) != len(c.Projects) || len(before.Projects) == 1 && (before.Projects[0].ID != "workspace" || before.Projects[0].Root != root)
-	diagnosticChanged := input.Key != "" || input.DeleteKey || workspaceChanged || executor.ExecutionIdentity(before) != executor.ExecutionIdentity(c)
+	diagnosticChanged := input.Key != "" || input.DeleteKey || executor.ExecutionIdentity(before) != executor.ExecutionIdentity(c)
 	if diagnosticChanged {
 		c.InvalidateModelDiagnostic()
 	}
 	applySettings := func(latest config.Config) (config.Config, error) {
 		next := c
 		next.LocalTools = latest.LocalTools
+		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
 		return next, nil
 	}
 	if identity != nil {

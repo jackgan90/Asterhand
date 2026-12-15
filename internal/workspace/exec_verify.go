@@ -252,7 +252,7 @@ func inspectReferencedScripts(wsRoot, tempRoot, workdir, command string, protect
 		if sandbox.CheckElevationVerbs(text) {
 			return fail("elevation_verb_denied")
 		}
-		if _, bad := sandbox.CheckSensitiveReferences(text, wsRoot, tempRoot, protected); bad {
+		if _, bad := sandbox.CheckSensitiveReferencesAt(text, wsRoot, tempRoot, workdir, protected); bad {
 			return fail("sensitive_path_denied")
 		}
 	}
@@ -337,10 +337,10 @@ func (s *Service) verifyAndLockPreSpawn(req ExecStartRequest, extDirs []string, 
 		if sandbox.CheckElevationVerbs(req.Command) {
 			return commandInvocation{}, nil, failCode(fail("elevation_verb_denied"))
 		}
-		if _, bad := sandbox.CheckSensitiveReferences(req.Command, s.root, s.exec.tempRoot, protected); bad {
+		if _, bad := sandbox.CheckSensitiveReferencesAt(req.Command, s.root, s.exec.tempRoot, req.Workdir, protected); bad {
 			return commandInvocation{}, nil, failCode(fail("sensitive_path_denied"))
 		}
-		if err := checkEnvProtectedPaths(req.Env, s.root, s.exec.tempRoot, protected); err != nil {
+		if err := checkEnvProtectedPaths(req.Env, s.root, s.exec.tempRoot, req.Workdir, protected); err != nil {
 			return commandInvocation{}, nil, failCode(err)
 		}
 	}
@@ -409,7 +409,7 @@ func (s *Service) verifyAndLockCandidates(command, wdReal, resolvedExe string, f
 				}
 				return failAndClose(fail("elevation_verb_denied"))
 			}
-			if _, bad := sandbox.CheckSensitiveReferences(text, s.root, s.exec.tempRoot, protected); bad {
+			if _, bad := sandbox.CheckSensitiveReferencesAt(text, s.root, s.exec.tempRoot, wdReal, protected); bad {
 				if opened.file != nil {
 					_ = opened.file.Close()
 				}

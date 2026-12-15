@@ -9,6 +9,7 @@ type Image = wire.Image
 type ImageTransfer = wire.ImageTransfer
 type ImageResult = wire.ImageResult
 type Target = wire.Target
+type Author = wire.Author
 type Capabilities = wire.Capabilities
 type Descriptor = wire.Descriptor
 type Conversation = wire.Conversation

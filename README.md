@@ -4,21 +4,21 @@
 
 A personal agent system across your devices.
 
-[统一自动化、CLI 与 MCP](docs/automation/usage.md)已实现并通过用户验收，覆盖命令图、运行日志、聊天、现有任务、普通设置及未保存草稿。用户在外部客户端指定操作，Asterhand 保留原有界面；密钥、认证等管理继续使用人工入口。交付范围与验证说明见[功能计划](docs/development/features/agent-automation/plan.md)。
+[统一自动化、CLI 与 MCP](docs/automation/usage.md)已实现并通过用户验收，覆盖命令图、运行日志、聊天、普通设置及未保存草稿。用户在外部客户端指定操作，Asterhand 保留原有界面；密钥、认证等管理继续使用人工入口。交付范围与验证说明见[功能计划](docs/development/features/agent-automation/plan.md)。
 
-Asterhand 让自己的设备通过自然语言协作。A 提交任务，B 用自己的 OpenClaw、DeepSeek 凭据和授权目录执行；任务与结果保存在 B，A 下线后 B 已接收的任务继续运行。
+在快捷输入或聊天的单行开头键入 `@` 选择助手，就能跟另一台设备上的助手长期聊天。也可以让本机助手把一条消息交给对方。对方自己安排执行，完成后往原对话回信。开发时双击 [dev-nodes.cmd](dev-nodes.cmd) 在本机启动两套隔离节点，详见[开发与测试](scripts/README.md)。
 
 ## 能力与支持范围
 
-- Windows x64 完整节点：Go 持久任务服务、SQLite、OpenClaw + DeepSeek 和统一 Web。
-- 授权目录内创建和读取 UTF-8 文本，提供实际路径、文件大小、内容摘要和预览；创建操作拒绝覆盖已有文件。
-- 节点配对、远端任务、普通问答、取消、断线补读和重启后的人工对账。
+- Windows x64 完整节点：Go 节点服务、SQLite、OpenClaw + DeepSeek 和统一 Web。
+- 快捷输入默认本机新问题。快捷输入和聊天共用输入语法，`/` 查找命令，`@` 选择助手。“会话”汇集本机及配对设备来往的话题，支持未读、草稿和待审批直达。允许聊天即支持会话历史、停止当前回复和目标助手的长期记忆。新开执行默认允许你从发起设备审批本次操作，可在执行设备的配对设置单独关闭。
+- Tailscale 设备选择与双方确认。默认允许聊天，可按方向开启执行操作。对方的模型、记忆和本机授权始终由所在节点管理。
 - Windows 原生启动入口与系统托盘；桌面图标与登录后自动启动（不自动打开浏览器）可选创建，可在 Web「设置 → 通用」及 CLI/MCP 运行期切换，运行时可从托盘打开 Web 或退出节点。
 - Windows 全局快捷输入：默认 Ctrl+Alt+J 呼出多行文本面板，支持两种内置主题；在 Web「节点设置 → 快捷输入」自定义组合、检查占用并持久保存本机设置。
 - [本地快捷命令](docs/executors/local-commands.md)：在 Web 注册 bat/cmd/ps1，在快捷输入中用 `/` 按英文名或别名搜索并启动；统一脚本图与可选多实例、独立日志窗口、强制停止与可选超时，无需模型配置。
 - [本地脚本图](docs/executors/script-graphs.md)：命令可关联可编辑 DAG，按依赖串行/并行运行本机脚本；任一步骤失败停止整图，日志窗口支持合并输出、运行节点自动分屏和固定多选，每屏可独立翻页。
-- 每个节点使用自己的凭据和授权目录；Windows 使用当前用户 DPAPI 保护秘密，节点间使用 TLS 与固定证书。
-- 首版文件任务每节点一个执行槽、一个授权目录，文件最大 64 KiB；文件任务删除、模型或远程节点调用任意 shell、具体 coding harness 尚未提供。本地快捷命令可由人类或已授权的本机 agent 显式触发；所有执行随节点退出停止。
+- 每个节点使用自己的凭据和工作区；Windows 使用当前用户 DPAPI 保护秘密，节点间使用 TLS 与固定证书。
+- 后台工作由目标节点的本机命令和编程协作者承接。等待构建期间可继续聊天和发起新的请求，停止一轮回复不取消已启动的后台工作。
 
 版本与支持边界见 [平台矩阵](docs/testing/platforms.md)。当前只发布 Windows 完整包；Linux/macOS 保留扩展接口，手机远程访问尚未验证。Web 默认只绑定本机 loopback，在各自设备打开。
 
@@ -32,9 +32,9 @@ irm https://raw.githubusercontent.com/jackgan90/Asterhand/main/install.ps1 -Erro
 
 `irm` 下载脚本，`iex` 在内存中执行，无需手动保存文件。指定版本或标签的一行命令见 [安装指南](docs/installation/quickstart.md)。版本必须已公开发布；没有稳定版时，可显式选择已发布的预发布版。
 
-脚本解析目标后下载同一标签的完整包，包含 Node.js、OpenClaw 和模型插件，并补齐 Microsoft VC++ x64 运行库与 WebView2 Runtime。Tailscale 为可选跨设备组件，默认跳过；仅在需要跨 NAT 协作时显式传入 `-InstallTailscale` 安装。安装可选择创建桌面图标，也可显式传入 `-DesktopShortcut Create` 或 `Skip`；完成后退出，不启动节点、不要求模型凭据或网络登录。用户随后双击桌面图标，或运行安装目录的 `AsterhandLauncher.exe` / `start.ps1`，即可直接使用本机聊天、快捷命令与多 Harness 协作。需要跨机协作时，在 Web「设置 › 设备协作」配置监听地址（或使用 Tailscale）并完成配对。模型凭据和文件授权目录按功能需要配置，保存后可直接使用，模型与工具测试为可选诊断。桌面选择、旧包兼容和本地包模式见安装指南。
+脚本解析目标后下载同一标签的完整包，包含 Node.js、OpenClaw 和模型插件，并补齐 Microsoft VC++ x64 运行库与 WebView2 Runtime。Tailscale 为可选跨设备组件，默认跳过；需要跨设备聊天或协作时可显式传入 `-InstallTailscale` 安装。安装可选择创建桌面图标，也可显式传入 `-DesktopShortcut Create` 或 `Skip`；完成后退出，不启动节点、不要求模型凭据或网络登录。用户随后双击桌面图标，或运行安装目录的 `AsterhandLauncher.exe` / `start.ps1`，即可直接使用本机聊天、快捷命令与多 Harness 协作。需要跨机协作时，先让两台设备加入同一 Tailnet，再在两端 Web 启用设备互联，打开“配对新设备”，选择设备并核对六位数字。模型凭据和本机工具按需要配置，保存后可直接使用，模型与工具测试为可选诊断。桌面选择、旧包兼容和本地包模式见安装指南。
 
-在 A 选择 B，发送“在授权目录新建 hello-world.txt，内容精确为 hello world，不添加换行或 BOM”。成功后检查 B 的实际文件及页面显示的 11 字节结果。完整步骤见 [安装、升级与诊断](docs/installation/quickstart.md)。
+在 A 的快捷输入中直接选择 B 开始聊天。需要 B 执行工作时，在 B 上为 A 开启“允许执行操作”，并确认 B 已配置对应的命令或编程协作者。完整步骤见 [安装、升级与诊断](docs/installation/quickstart.md)。
 
 ## 开发
 

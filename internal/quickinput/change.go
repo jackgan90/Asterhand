@@ -56,7 +56,10 @@ func (c *Controller) apply(ctx context.Context, change Change) (Status, error) {
 	if c.isStopping() {
 		return before, statusError(503, "err.app.node_stopping")
 	}
-	if !before.Supported || c.registrar == nil {
+	// Test nodes have a tray and per-instance presentation preferences, but
+	// cannot register, disable or replace the user's global shortcut.
+	if !before.Supported || (c.registrar == nil && !c.trayOnly) ||
+		(c.trayOnly && (change.Reset || change.Enabled != before.Desired.Enabled || !change.Binding.Equal(before.Desired.Binding))) {
 		return before, statusError(503, "err.quickinput.no_interactive_desktop")
 	}
 	if change.Revision != before.Desired.Revision {
@@ -84,6 +87,9 @@ func (c *Controller) apply(ctx context.Context, change Change) (Status, error) {
 	next, err := next.validated()
 	if err != nil {
 		return before, wrapStatusError(400, err)
+	}
+	if c.trayOnly {
+		return c.persist(ctx, change, next, 0)
 	}
 	needsRegistration := !next.Binding.Equal(before.Desired.Binding) || (next.Enabled && c.active == 0)
 	if err := c.cleanup(); err != nil && needsRegistration {
@@ -161,7 +167,7 @@ func (c *Controller) publish(change Change, next Preferences, candidate int) {
 	c.status.Desired, c.status.LastOperation = next, change.Operation
 	c.clearErrorLocked()
 	c.record = nil
-	if next.Enabled {
+	if next.Enabled && !c.trayOnly {
 		if candidate != 0 {
 			c.active = candidate
 		}

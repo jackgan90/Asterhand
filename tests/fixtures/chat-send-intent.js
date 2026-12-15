@@ -18,7 +18,8 @@
       const request=value.chat; requests.push(request);
       const response={target,can_send:true,busy:Boolean(queue.active)};
       if (['connect','connection'].includes(request.action)) response.connection='connected';
-      if (request.action==='list') response.conversations=[{id,state:'ready'}];
+      if (request.action==='list') response.conversations=[];
+      if (request.action==='prepare') response.conversation={id,state:'ready'};
       if (request.action==='enqueue') {
         const turn={id:request.operation_id,operation_id:request.operation_id,conversation_id:id,
           delivery:'queued',run:'queued',started_at:new Date().toISOString(),updated_at:new Date().toISOString()};

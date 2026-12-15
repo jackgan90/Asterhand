@@ -142,6 +142,15 @@ func serveHostCommand(ctx context.Context, surface *nativeSurface, relay *editor
 		})
 	case hostipc.Accepted:
 		return relay.accept(m)
+	case hostipc.ReviewApprovals, hostipc.OpenWorkspace, hostipc.OpenInbox:
+		return surface.showInput(nil, m.Kind)
+	case hostipc.ChatChanged:
+		_ = surface.dispatch(ctx, func() {
+			if surface.contentVisible {
+				_ = surface.postJSON(map[string]string{"kind": string(m.Kind), "conversation_id": m.ChatID})
+			}
+		})
+		return nil
 	case hostipc.ReplyCompleted:
 		// Attention is optional: a saturated/closing UI queue must not terminate
 		// the host command loop or discard the user's in-memory draft.

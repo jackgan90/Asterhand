@@ -6,7 +6,7 @@
 
 [本机持续聊天计划](../development/features/local-node-chat/plan.md)已接入当前节点默认角色的第一阶段；产品验收和后续扩展分别记录。其[会话设计](../assistant/conversations.md)预留独立 harness adapter、Conversation / Turn / Task、稳定 node/role ID 和可替换通信；快捷输入保留多功能定位。
 
-后续可以增加工具/代码会话、多角色、单机多节点以及 `@节点/角色` 远程聊天。远程复用本地布局与操作，由目标节点授权并持有历史；网络差异通过连接和送达状态呈现。新 harness 只影响新会话默认选择，旧历史迁移需显式处理。以上扩展分别建立 feature，不提前增加远程端点、通用调度或全网历史同步。
+[会话工作区](../development/features/conversation-workspace/plan.md)已使用稳定的节点、角色和话题身份。同机开发实例用于验证跨节点行为。后续可在一个节点中增加多个拥有独立人格、记忆和能力的角色，沿用当前路由与可见范围。引入新运行时或迁移旧历史时另行设计。
 
 ## Coding harness 与项目工作区
 

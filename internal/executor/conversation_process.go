@@ -139,19 +139,38 @@ func (p *chatProcess) read() {
 		if json.Unmarshal(scanner.Bytes(), &result) != nil || result.ID == "" {
 			return
 		}
-		p.mu.Lock()
-		waiter := p.pending[result.ID]
-		delete(p.pending, result.ID)
-		p.mu.Unlock()
-		if waiter != nil {
+		if waiter := p.takeWaiter(result.ID); waiter != nil {
 			waiter <- result
 		}
 	}
 }
 
-func (p *chatProcess) call(ctx context.Context, command chatCommand, result any) error {
+func (p *chatProcess) takeWaiter(id string) chan chatResult {
 	p.mu.Lock()
-	if !p.alive() || len(p.pending) >= 16 {
+	defer p.mu.Unlock()
+	waiter := p.pending[id]
+	delete(p.pending, id)
+	return waiter
+}
+
+// The bridge terminates on its 17th concurrent command. A cancelled UI read
+// may already be running there, so count it until its reply actually arrives.
+// Keep room for connect, submit, observe and cancel even during rapid browsing.
+const (
+	bridgeConcurrency  = 16
+	bridgeHistoryLimit = bridgeConcurrency - 4
+)
+
+func (p *chatProcess) call(ctx context.Context, command chatCommand, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if p.alive() && (command.Action == "history" || command.Action == "message") && len(p.pending) >= bridgeHistoryLimit {
+		p.mu.Unlock()
+		return conversation.FailKey("busy", "err.quickinput.chat_busy_retry")
+	}
+	if !p.alive() || len(p.pending) >= bridgeConcurrency {
 		p.mu.Unlock()
 		return conversation.FailKey("unavailable", "err.conv.runtime.conn_unavailable")
 	}
@@ -160,19 +179,17 @@ func (p *chatProcess) call(ctx context.Context, command chatCommand, result any)
 	waiter := make(chan chatResult, 1)
 	p.pending[command.ID] = waiter
 	p.mu.Unlock()
-	defer func() { p.mu.Lock(); delete(p.pending, command.ID); p.mu.Unlock() }()
 	data, err := json.Marshal(command)
 	limit := 128 * 1024
 	if command.Action == "submit" && len(command.Attachments) > 0 {
 		limit = 6 << 20
 	}
 	if err != nil || len(data) >= limit {
+		p.takeWaiter(command.ID)
 		return conversation.FailKey("invalid_request", "err.conv.runtime.request_oversized")
 	}
-	err = p.writeCommand(ctx, append(data, '\n'))
-	if err != nil {
-		p.stop()
-		return conversation.FailKey("unavailable", "err.conv.runtime.conn_interrupted")
+	if err = p.writeCommand(ctx, command, append(data, '\n')); err != nil {
+		return err
 	}
 	select {
 	case reply := <-waiter:
@@ -192,21 +209,42 @@ func (p *chatProcess) call(ctx context.Context, command chatCommand, result any)
 	}
 }
 
-func (p *chatProcess) writeCommand(ctx context.Context, data []byte) error {
+func (p *chatProcess) writeCommand(ctx context.Context, command chatCommand, data []byte) error {
+	// History may also reconcile an unfinished turn (observe) or enforce its
+	// existing timeout (cancel). Losing the reader must not truncate a frame.
+	detachable := command.Action == "history" || command.Action == "message" ||
+		command.Action == "observe" || command.Action == "cancel"
 	done := make(chan error, 1)
 	go func() {
 		p.write.Lock()
 		defer p.write.Unlock()
-		_, err := p.input.Write(data)
+		if detachable {
+			if err := ctx.Err(); err != nil {
+				p.takeWaiter(command.ID)
+				done <- err
+				return
+			}
+			// Bound the write itself even if its original caller has left.
+			watchdog := time.AfterFunc(5*time.Second, p.stop)
+			defer watchdog.Stop()
+		}
+		n, err := p.input.Write(data)
+		if err != nil || n != len(data) {
+			p.stop()
+			err = conversation.FailKey("unavailable", "err.conv.runtime.conn_interrupted")
+		}
 		done <- err
 	}()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+		if detachable && ctx.Err() == context.Canceled {
+			return ctx.Err()
+		}
 		p.stop()
 		<-done
-		return ctx.Err()
+		return conversation.FailKey("unavailable", "err.conv.runtime.conn_interrupted")
 	case <-p.done:
 		<-done
 		return conversation.FailKey("unavailable", "err.conv.runtime.conn_closed")

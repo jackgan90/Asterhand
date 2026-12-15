@@ -1,7 +1,7 @@
 // Queue state lives in the node. This client restores only bounded presentation
 // snapshots, one body per IPC response, and never replays a submission.
 export function operationQueue(client, outbox) {
-  let state = null, refreshing = null;
+  let state = null, refreshing = null, generation = 0;
   const changedHistory = new Set();
   const items = () => [...state?.entries ?? [], ...state?.failures ?? []];
   function observe(next) {
@@ -23,13 +23,16 @@ export function operationQueue(client, outbox) {
   }
   async function refresh() {
     if (refreshing) return refreshing;
+    const version = generation;
     refreshing = (async () => {
       const result = await client.call('queue');
+      if (version !== generation) return;
       observe(result.queue);
       for (const item of items()) {
         if (item.kind !== 'send' || outbox.entries.get(item.operation_id)?.text || outbox.entries.get(item.operation_id)?.images?.length) continue;
         try {
           const reply = await client.call('queue_item', {conversation_id:item.conversation_id, operation_id:item.operation_id});
+          if (version !== generation) return;
           if (items().some(entry => entry.operation_id === item.operation_id)) outbox.queued(reply.queue_item);
         } catch (error) { if (error.code !== 'not_found') throw error; }
       }
@@ -37,16 +40,17 @@ export function operationQueue(client, outbox) {
         if (!entry.needsReceipt && entry.delivery !== 'unknown') continue;
         try {
           const reply = await client.call('queue_item', {conversation_id:entry.conversation, operation_id:entry.operation});
+          if (version !== generation) return;
           outbox.queued(reply.queue_item);
           if (reply.queue_item.state === 'settled') changedHistory.add(entry.conversation);
           entry.needsReceipt = false;
         } catch (error) { if (error.code !== 'not_found') throw error; }
       }
       return state;
-    })().finally(() => { refreshing = null; });
+    })().finally(() => { if (version === generation) refreshing = null; });
     return refreshing;
   }
-  return {observe, refresh,
+  return {observe, refresh, reset() { generation++; state = refreshing = null; changedHistory.clear(); },
     consumeHistoryChange(id) { return changedHistory.delete(id); },
     get enabled() { return state !== null; },
     get state() { return state; },

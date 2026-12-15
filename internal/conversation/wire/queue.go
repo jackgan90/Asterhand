@@ -3,6 +3,7 @@ package wire
 // Queue status contains identities only. Body recovery is one item per response
 // so even a maximally JSON-escaped 16,000-byte input fits the IPC frame budget.
 type QueueItem struct {
+	Author
 	Images       []Image `json:"images,omitempty"`
 	Operation    string  `json:"operation_id"`
 	Conversation string  `json:"conversation_id"`

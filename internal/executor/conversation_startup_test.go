@@ -52,6 +52,9 @@ func TestConversationStartupSurvivesFirstCallerCancellation(t *testing.T) {
 	first := make(chan error, 1)
 	go func() { _, err := r.ensure(ctx, binding); first <- err }()
 	<-entered
+	if ready, err := r.PrepareRead(t.Context(), binding); ready || err != nil {
+		t.Fatal("read did not observe pending startup", err)
+	}
 	_, attempt, err := r.beginStartup(context.Background(), binding)
 	if err != nil || attempt == nil {
 		t.Fatal("concurrent caller did not join startup", err)
@@ -69,6 +72,9 @@ func TestConversationStartupSurvivesFirstCallerCancellation(t *testing.T) {
 	process, err := r.ensure(context.Background(), binding)
 	if err != nil || process == nil || starts.Load() != 1 || closes.Load() != 0 {
 		t.Fatal("startup restarted or failed", err, starts.Load(), closes.Load())
+	}
+	if ready, err := r.PrepareRead(t.Context(), binding); !ready || err != nil || starts.Load() != 1 {
+		t.Fatal("read did not resume on the existing process", err)
 	}
 	if err = r.Close(); err != nil || closes.Load() != 1 {
 		t.Fatal("owned process was not closed", err)
@@ -129,6 +135,9 @@ func TestConversationStartupFailureIsSharedAndNextAccessCanRetry(t *testing.T) {
 	<-first.done
 	if first.err != failure {
 		t.Fatal(first.err)
+	}
+	if ready, err := r.PrepareRead(t.Context(), binding); ready || err == nil || starts.Load() != 1 {
+		t.Fatal("poll restarted a failed runtime", err)
 	}
 	if _, err = r.ensure(context.Background(), binding); err != nil || starts.Load() != 2 {
 		t.Fatal("explicit retry failed", err)

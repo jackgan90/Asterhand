@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 )
 
 func chatError(err error) error {
@@ -19,10 +20,7 @@ func chatError(err error) error {
 }
 
 func (a *App) chatRequest(action, role string) conversation.Request {
-	if role == "" {
-		role = conversation.DefaultRole
-	}
-	return conversation.Request{Action: action, Target: conversation.Target{Node: a.Config.Get().NodeID, Role: role}}
+	return conversation.Request{Action: action, Target: wire.PublishedRoles().Resolve(a.Config.Get().NodeID, role)}
 }
 
 // publicChat explicitly selects visible data. Runtime binding details, prompt
@@ -87,6 +85,7 @@ func publicTurn(turn *conversation.Turn) any {
 
 func (a *App) registerAutomationConversations(r *automation.Registry) {
 	a.registerChatImages(r)
+	a.registerChatResults(r)
 	for _, action := range []string{"connection", "connect"} {
 		automation.Register(r, automation.Definition{Name: "conversations_" + action, Description: "Inspect or explicitly establish the existing chat connection without a model request", Role: "read", Write: action == "connect"}, nil, func(p automation.Principal, v automation.ConversationTarget) error {
 			if len(p.Scopes["conversations"]) == 0 {
@@ -139,7 +138,7 @@ func (a *App) registerAutomationConversations(r *automation.Registry) {
 }
 
 func (a *App) automationConversationList(ctx context.Context, call automation.Call, v automation.ConversationList) (automation.Outcome, error) {
-	if v.Role != "" && v.Role != conversation.DefaultRole {
+	if v.Role != "" && !wire.PublishedRoles().Contains(v.Role) {
 		return automation.Outcome{}, automation.Fail("unsupported", "Role is not available")
 	}
 	limit, err := automation.PageLimit(v.Limit)
@@ -147,6 +146,12 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 		return automation.Outcome{}, err
 	}
 	binding := []any{"conversations", call.Principal.ID, call.Principal.Scopes["conversations"], v.IncludeEmpty}
+	if v.RelationNode != "" {
+		if !conversation.ValidID(v.RelationNode) {
+			return automation.Outcome{}, automation.Fail("invalid_parameters", "Invalid relation node")
+		}
+		binding = append(binding, v.RelationNode)
+	}
 	cursor, err := automation.ParseCursor(v.Cursor, binding)
 	if err != nil {
 		return automation.Outcome{}, err
@@ -158,7 +163,7 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid row cursor")
 		}
 	}
-	items, next, err := a.Chat.ListPage(before, limit, v.IncludeEmpty, func(id string) bool { return call.Principal.Allows("conversations", id) })
+	items, next, err := a.Chat.ListRelated(before, limit, v.IncludeEmpty, v.RelationNode, func(id string) bool { return call.Principal.Allows("conversations", id) })
 	nextCursor := ""
 	if next != 0 {
 		nextCursor = automation.EncodeCursor(binding, "", strconv.FormatInt(next, 10))
@@ -183,16 +188,17 @@ func (a *App) automationConversationCreate(ctx context.Context, call automation.
 
 func (a *App) automationConversationSend(ctx context.Context, call automation.Call, v automation.ConversationSend) (automation.Outcome, error) {
 	request := a.chatRequest("enqueue", v.Role)
+	request.Automation, request.JoinShared = true, v.JoinShared
 	request.Conversation, request.Operation, request.Text = v.ID, call.Identity.NativeID(), v.Text
 	if len(v.ImageIDs) != 0 {
 		request.ImageOwner = imageOwner(call.Principal, v.ID)
 	}
 	request.ImageIDs, request.Quality = v.ImageIDs, v.Quality
-	if v.Mode == "quoted_command" {
-		request.Text = automation.QuoteCommand(v.Text)
-	} else if v.Mode != "" && v.Mode != "message" {
-		return automation.Outcome{}, automation.Fail("invalid_parameters", "Unknown send mode")
+	text, err := automation.SendText(v.Mode, v.Text)
+	if err != nil {
+		return automation.Outcome{}, err
 	}
+	request.Text = text
 	if err := call.Check(); err != nil {
 		return automation.Outcome{}, err
 	}

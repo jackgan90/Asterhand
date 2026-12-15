@@ -24,7 +24,7 @@
 | AUTO-V08 日志与规模 | [编码测试](../../../../internal/localcommands/log_encoding_test.go)、[节点日志测试](../../../../internal/localcommands/node_logs_test.go)、[前端图日志测试](../../../../tests/script-graphs.test.mjs)；新增三入口文本比较 | 中文/四种编码、跨帧/页、BOM、无换行、非法字节一致；游标推进、不漏帧且响应有界 |
 | AUTO-V09 聊天收据 | [队列测试](../../../../internal/conversation/queue_test.go)、[恢复集成](../../../../internal/executor/conversation_recovery_integration_test.go)；新增公共客户端断开/重试 | queued 仅内存托管；accepted 以原生证据为准；未知不重发，正文不进入公共收据 |
 | AUTO-V10 人机聊天 | UI/CLI/MCP 交错创建、发送、历史、长正文、斜杠纯文本、切换及停止 | 当前人类选择/草稿不变；显式目标不漂移；不会切换当前窗口的会话 |
-| AUTO-V11 任务回归 | [双节点集成](../../../../internal/app/integration_test.go)、[准入](../../../../internal/app/admission_test.go)及新增 CLI/MCP 场景 | owner/outbox/attempt、去重/取消/问答/事件一致；处置不冒充执行成功或人类批准 |
+| AUTO-V11 旧任务退役 | [节点集成](../../../../internal/app/integration_test.go)、[存储迁移](../../../../internal/store/store_test.go)、[自动化清单](../../../../internal/app/automation_coverage_test.go) | 旧入口停用，原任务及专属回执清除，其他业务不受影响 |
 | AUTO-V12 设置和敏感例外 | 新增普通字段 patch、模型 busy、错误字段/批处理绕过、授权撤销；[语言 API 测试](../../../../internal/app/locale_api_test.go) | 普通修改不影响秘密/权限；语言不触发模型；敏感操作要求人类 |
 | AUTO-V13 生命周期 | 节点离线查询、显式启动、忙时拒绝停止、明确停止、重启新实例、MCP 进程退出 | 不因查询隐式启动；复用启动器和统一收尾；客户端退出不杀节点工作 |
 | AUTO-V14 批次部分完成 | 同批校验错、容量满、未知回执、节点崩溃、重复批次与逐项重试 | 每项身份/状态可查；未分派不自动续发；无隐式整体回滚或未知重做 |
@@ -61,7 +61,7 @@ AUTO-V18：在原窗口输入未保存的图、聊天、任务或设置，从外
 | CLI/MCP 实际进程 | [传输集成](../../../../internal/app/automation_transport_windows_test.go) | 受保护管道、同版 SDK stdio、CLI 创建/MCP 读取与重放、默认本机连接；用 ASTERHAND_AUTOMATION_BINARY 指向当前构建产物启用真实应用客户端 |
 | 可靠身份与容量 | [注册调度](../../../../internal/automation/registry_test.go)、[存储](../../../../internal/store/operations_test.go)、[启动器](../../../../internal/launch/automation_windows_test.go) | 严格 JSON、同 ID 冲突、断开观察、重启/过期、未知容量保护、旧启动只探测不重复拉起 |
 | 图与保留日志 | [历史](../../../../internal/localcommands/run_history_test.go)、[公开日志](../../../../internal/app/automation_logs_windows_test.go)、[公平性](../../../../internal/localcommands/graph_slots_test.go)、[编码](../../../../internal/localcommands/log_text_test.go) | 原运行权威、保留清理、容量先预留；真实隔离脚本稀疏流/控制字符/中文/EOF 与游标；固定表跨语言对照 |
-| 会话和任务适配 | [会话](../../../../internal/app/automation_conversations_test.go)、[任务](../../../../internal/app/automation_tasks_test.go)、[旧任务处置](../../../../internal/tasks/automation_test.go) | 原有人类会话服务创建后 agent 发送/读取，不重发；隔离双节点任务回答、actor/outbox/事件水位；不冒充真实在线模型或两台设备 |
+| 会话和设备适配 | [会话](../../../../internal/app/automation_conversations_test.go)、[设备](../../../../internal/app/chat_platform_nodes_test.go) | 确认会话发送与读取、节点分页和撤销可见性 |
 | 未保存编辑 | [应用](../../../../internal/app/automation_live_editors_test.go)、[编辑器](../../../../tests/live-editors.test.mjs)、[图历史](../../../../tests/graph-editor.test.mjs) | 在原窗口按修订编辑和保存；设置 `ASTERHAND_NATIVE_TEST_PACKAGE` 为当前构建的应用目录后，[真实宿主测试](../../../../internal/quickinput/live_editors_windows_test.go)从隐藏 WebView2 读写草稿并检查父进程快照；实体 IME 另行验收 |
 | 批量与大对象 | [组合](../../../../internal/app/automation_composition_test.go)、[分片](../../../../internal/app/automation_object_test.go) | 全批权限预检查、逐项身份、停止/继续、重启不续发；100 项读预算、大对象无损分片/修订拒绝 |
 

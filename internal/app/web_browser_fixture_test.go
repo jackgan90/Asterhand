@@ -20,9 +20,9 @@ func TestWebBrowserFixture(t *testing.T) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	executor := &fakeExecutor{filename: "browser-answer.txt", ask: true}
+	executor := &fakeExecutor{}
 	a := newNode(t, executor)
-	b := newNode(t, &fakeExecutor{filename: "browser-remote.txt"})
+	b := newNode(t, &fakeExecutor{})
 	for index, node := range []*testNode{a, b} {
 		cfg := node.cfg.Get()
 		cfg.Name = fmt.Sprintf("Browser fixture %c", 'A'+index)
@@ -31,13 +31,10 @@ func TestWebBrowserFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	invite, err := b.app.Peers.Invite()
-	if err != nil {
-		t.Fatal(err)
-	}
+	pairNodes(t, a, b)
 	metadata := map[string]string{
-		"url":    "http://" + a.app.Address() + "/#login=" + a.app.loginToken,
-		"invite": invite, "workspace_a": a.root, "workspace_b": b.root,
+		"url":   "http://" + a.app.Address() + "/#login=" + a.app.loginToken,
+		"url_b": "http://" + b.app.Address() + "/#login=" + b.app.loginToken,
 	}
 	data, err := json.Marshal(metadata)
 	if err != nil {

@@ -42,6 +42,9 @@ func run() error {
 		fmt.Println(config.Version)
 		return nil
 	}
+	if command == "dev-node" {
+		return runDevelopmentNode(args)
+	}
 	if command == "automation" {
 		return automation.RunCLI(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, app.AutomationDefinitions())
 	}
@@ -88,7 +91,6 @@ func run() error {
 	peers := flags.String("peer", "", i18n.T(loc, "desktop.cli.flag.peer"))
 	agent := flags.String("agent-runtime", "", i18n.T(loc, "desktop.cli.flag.agent_runtime"))
 	optionsPath := flags.String("runtime-options", "", i18n.T(loc, "desktop.cli.flag.runtime_options"))
-	delay := flags.Int("acceptance-delay", 0, i18n.T(loc, "desktop.cli.flag.acceptance_delay"))
 	open := flags.Bool("open", false, i18n.T(loc, "desktop.cli.flag.open"))
 	basic := flags.Bool("basic", false, i18n.T(loc, "desktop.cli.flag.basic"))
 	if err := flags.Parse(args); err != nil {
@@ -151,15 +153,6 @@ func run() error {
 	if *agent != "" || *optionsPath != "" {
 		cfg.InvalidateModelDiagnostic()
 	}
-	for _, project := range cfg.Projects {
-		if err = executor.ValidateWorkspace(cfg, c.Home, project.Root); err != nil {
-			return err
-		}
-	}
-	if *delay < 0 || *delay > 60 {
-		return i18n.Err("err.cli.acceptance_delay_range")
-	}
-	cfg.AcceptanceDelay = *delay
 	if err = c.Save(cfg); err != nil {
 		return err
 	}

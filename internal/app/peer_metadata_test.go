@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -107,9 +105,9 @@ func TestPeerInfoRefreshUpdatesNameAndRejectsWrongNodeID(t *testing.T) {
 	if err := b.cfg.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	info, err := a.app.Peers.Refresh(context.Background(), p.ID, "")
-	if err != nil || info["name"] != c.Name {
-		t.Fatal(info, err)
+	observed, err := a.app.Peers.Refresh(context.Background(), p.ID, "")
+	if err != nil || observed.Info.Name != c.Name {
+		t.Fatal(observed, err)
 	}
 	stored, err := a.app.Peers.Get(p.ID)
 	if err != nil || stored.Name != c.Name {
@@ -126,22 +124,7 @@ func TestPeerInfoRefreshUpdatesNameAndRejectsWrongNodeID(t *testing.T) {
 }
 
 func TestRemotePairingRejectsLocalOnlyConfiguration(t *testing.T) {
-	a, b := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
-	code, err := b.app.Peers.Invite()
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var invitation peer.Invitation
-	if err = json.Unmarshal(decoded, &invitation); err != nil {
-		t.Fatal(err)
-	}
-	invitation.Endpoint = "https://100.102.229.69:17433"
-	encoded, _ := json.Marshal(invitation)
-	if _, err = a.app.Peers.Pair(context.Background(), base64.RawURLEncoding.EncodeToString(encoded)); err == nil {
-		t.Fatal("loopback configuration accepted for remote pairing")
+	if pairSourceMatches("100.102.229.69:1123", "https://127.0.0.1:17433") {
+		t.Fatal("remote address accepted for loopback")
 	}
 }

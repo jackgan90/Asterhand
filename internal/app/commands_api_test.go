@@ -57,7 +57,7 @@ func TestLocalCommandsAPIAuthenticationCRUDAndNoExecutionRoute(t *testing.T) {
 	if out = call("POST", "/api/local-commands/delete", map[string]string{"id": saved.ID, "revision": saved.Catalog.Revision}, cookie, auth["csrf"]); out.Code != 200 {
 		t.Fatal(out.Body.String())
 	}
-	if n.app.Chat == nil || n.app.Engine == nil {
+	if n.app.Chat == nil || n.app.diagnosticExecutor == nil {
 		t.Fatal("feature altered runtime wiring")
 	}
 }

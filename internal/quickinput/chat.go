@@ -2,8 +2,8 @@ package quickinput
 
 import (
 	"context"
+	"slices"
 	"sync"
-	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -21,16 +21,28 @@ type chatController struct {
 	closing           bool
 	inflight          int
 	reads             int
+	history           []*historyRead
 	pending           map[string]*chatSubmission
 	order             uint64
 	selected          string
+	selectedNode      string
+	selectedRole      string
 	selectionKnown    bool
 	selectionRequest  string
 	selectionInFlight int
 }
 
+type historyRead struct {
+	id           string
+	target       wire.Target
+	conversation string
+	cancel       context.CancelFunc
+}
+
 type chatSubmission struct {
+	node           string
 	identity       hostipc.PendingSubmission
+	imageIDs       []string
 	digest         string
 	host           string
 	sequence       uint64
@@ -55,11 +67,43 @@ func (c *chatController) close() {
 	c.wg.Wait()
 }
 
+// A new foreground read supersedes history for another topic. A nonempty
+// select can also be a title refresh, so it does not cancel anything.
+func (c *chatController) cancelOldHistoryLocked(request wire.Request) {
+	clearSelection := request.Action == "select" && request.Conversation == ""
+	if !clearSelection && request.Action != "peer_hello" && request.Action != "history" {
+		return
+	}
+	for _, h := range c.history {
+		sameTarget := h.target.Node == request.Target.Node && chatRole(h.target.Role) == chatRole(request.Target.Role)
+		if !clearSelection && sameTarget && (request.Action == "peer_hello" || request.Conversation == h.conversation) {
+			continue
+		}
+		// Even a busy replacement invalidates the old selection. Its read
+		// still counts towards both limits until the transport returns.
+		if c.selectionRequest == h.id {
+			c.selectionRequest = ""
+		}
+		h.cancel()
+	}
+}
+
 func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Message) {
 	request := *message.Chat
-	priority := request.Action == "select" || request.Action == "prepare" || request.Action == "enqueue" || request.Action == "queue" || request.Action == "queue_item" || request.Action == "cancel" || request.Action == "approve_tool"
+	priority := request.Action == "peer_hello" || request.Action == "list" || request.Action == "select" || request.Action == "prepare" || request.Action == "enqueue" || request.Action == "queue" || request.Action == "queue_item" || request.Action == "cancel" || request.Action == "approve_tool"
 	read := request.Action == "history" || request.Action == "message" || request.Action == "reconcile"
 	c.mu.Lock()
+	c.cancelOldHistoryLocked(request)
+	// A targetless hello only discovers this node and its directory. A targeted
+	// hello selects the destination even when the peer is currently offline.
+	if request.Action == "peer_hello" && !c.selectedTarget(request.Target) {
+		c.selectedRole = request.Target.Role
+		c.selectedNode, c.selected, c.selectionKnown = request.Target.Node, "", false
+		c.selectionRequest = ""
+	}
+	if request.Action == "hello" || request.Action == "peer_hello" {
+		request.RestoreSlot = c.selected
+	}
 	if c.closing || c.inflight >= 8 || !priority && c.inflight >= 4 || read && c.reads >= 2 {
 		c.mu.Unlock()
 		_ = surface.send(hostipc.Message{Kind: hostipc.ChatResult, ChatID: message.ChatID,
@@ -96,12 +140,20 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 			return
 		}
 		c.order++
-		c.pending[request.Operation] = &chatSubmission{identity: hostipc.PendingSubmission{Operation: request.Operation, Conversation: request.Conversation},
-			digest: model.Digest([]byte(request.Text)), host: surface.session, sequence: message.Sequence, parentRevision: message.Revision, order: c.order}
+		c.pending[request.Operation] = &chatSubmission{node: request.Target.Node, identity: hostipc.PendingSubmission{Role: request.Target.Role, Operation: request.Operation, Conversation: request.Conversation},
+			imageIDs: slices.Clone(request.ImageIDs), digest: model.Digest([]byte(request.Text)),
+			host: surface.session, sequence: message.Sequence, parentRevision: message.Revision, order: c.order}
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, wire.ChatTimeout(request.Action, len(request.ImageIDs)))
+	var history *historyRead
+	if request.Action == "history" {
+		history = &historyRead{id: message.ChatID, target: request.Target, conversation: request.Conversation, cancel: cancel}
+		c.history = append(c.history, history)
 	}
 	c.mu.Unlock()
 	go func() {
 		defer func() {
+			cancel()
 			c.mu.Lock()
 			c.inflight--
 			if changesSelection {
@@ -110,12 +162,17 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 			if read {
 				c.reads--
 			}
+			if history != nil {
+				c.history = slices.DeleteFunc(c.history, func(h *historyRead) bool { return h == history })
+			}
 			c.mu.Unlock()
 			c.wg.Done()
 		}()
-		ctx, cancel := context.WithTimeout(c.ctx, 95*time.Second)
-		defer cancel()
-		response, err := c.client.Call(ctx, request)
+		var response wire.Response
+		err := ctx.Err()
+		if err == nil {
+			response, err = c.client.Call(ctx, request)
+		}
 		if err != nil {
 			response.Error = wire.PublicError(err)
 		}
@@ -128,16 +185,21 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	reply := hostipc.ChatReply{Response: response}
+	// Directory and inbox reads may address a different node or role. They
+	// never carry receipts or update the foreground editor's selection.
+	switch request.Action {
+	case "list", "pending_approvals", "approval_details", "inbox", "mark_read":
+		return reply
+	}
 	if c.selected != "" {
 		c.selectionKnown = true
 	}
-	if response.Error == nil && c.selectionRequest == requestID {
+	clearSelection := request.Action == "select" && request.Conversation == ""
+	if response.Error == nil && c.selectionRequest == requestID && (response.Conversation != nil || clearSelection) {
+		c.selectedNode, c.selectedRole = response.Target.Node, response.Target.Role
+		c.selected, c.selectionKnown = "", true
 		if response.Conversation != nil {
 			c.selected = response.Conversation.ID
-			c.selectionKnown = true
-		} else if request.Action == "select" && request.Conversation == "" {
-			c.selected = ""
-			c.selectionKnown = true
 		}
 	}
 	var receiptIntent *chatSubmission
@@ -145,7 +207,7 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 		if turn == nil {
 			return
 		}
-		if intent := c.pending[turn.Operation]; intent != nil {
+		if intent := c.pending[turn.Operation]; intent != nil && intent.matches(response.Target) && intent.identity.Conversation == turn.Conversation {
 			intent.accepted = intent.accepted || turn.Delivery == "accepted" || turn.Delivery == "queued"
 			intent.terminal = turn.Run == "completed" || turn.Run == "cancelled" || turn.Run == "failed" || turn.Run == "interrupted"
 			if receiptIntent == nil || intent.order > receiptIntent.order {
@@ -169,8 +231,15 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 	if (request.Action == "submit" || request.Action == "enqueue") && response.Turn == nil && response.Error != nil && response.Error.Code != "unavailable" && response.Error.Code != "unknown" {
 		delete(c.pending, request.Operation)
 	}
-	pending := c.latestPending()
-	if receiptIntent == nil && request.Action == "hello" {
+	if request.Action == "hello" && c.selectedNode != "" && !c.selectedTarget(response.Target) {
+		// The replacement host needs a second, targeted handshake before it can
+		// restore a selection or apply any draft/queue acknowledgements.
+		reply.SelectedNode = c.selectedNode
+		reply.SelectedRole = chatRole(c.selectedRole)
+		return reply
+	}
+	pending := c.pendingFor(response.Target)
+	if receiptIntent == nil && (request.Action == "hello" || request.Action == "peer_hello") {
 		receiptIntent = pending
 	}
 	if receiptIntent != nil && receiptIntent.accepted {
@@ -187,6 +256,25 @@ func (c *chatController) decorate(surface *remoteSurface, request wire.Request, 
 	if pending != nil {
 		identity := pending.identity
 		reply.Pending = &identity
+	}
+	if c.selectedNode != "" && !c.selectedTarget(response.Target) {
+		return reply
+	}
+	if request.Action == "hello" || request.Action == "peer_hello" {
+		for _, intent := range c.pending {
+			if intent.matches(response.Target) && !intent.accepted && !intent.terminal && len(intent.imageIDs) > 0 {
+				reply.PendingImages = append(reply.PendingImages, hostipc.PendingImageSubmission{PendingSubmission: intent.identity, ImageIDs: slices.Clone(intent.imageIDs)})
+			}
+		}
+	}
+	// A replacement host has lost its outbox. Carry the original local IDs
+	// alongside acknowledgements, even if the text draft has since changed.
+	if receiptIntent != nil {
+		for _, intent := range c.pending {
+			if intent.accepted && intent.matches(response.Target) {
+				reply.ClearImageIDs = append(reply.ClearImageIDs, intent.imageIDs...)
+			}
+		}
 	}
 	reply.Selected = c.selected
 	reply.SelectionCleared = c.selected == "" && c.selectionKnown
@@ -206,10 +294,25 @@ func (c *chatController) edited(host string, sequence, revision uint64, text str
 	}
 }
 
-func (c *chatController) latestPending() *chatSubmission {
+func chatRole(role string) string {
+	if role == "" {
+		return wire.DefaultRole
+	}
+	return role
+}
+
+func (c *chatController) selectedTarget(target wire.Target) bool {
+	return c.selectedNode == target.Node && chatRole(c.selectedRole) == chatRole(target.Role)
+}
+
+func (intent *chatSubmission) matches(target wire.Target) bool {
+	return intent.node == target.Node && chatRole(intent.identity.Role) == chatRole(target.Role)
+}
+
+func (c *chatController) pendingFor(target wire.Target) *chatSubmission {
 	var latest *chatSubmission
 	for _, pending := range c.pending {
-		if latest == nil || pending.order > latest.order {
+		if pending.matches(target) && (latest == nil || pending.order > latest.order) {
 			latest = pending
 		}
 	}

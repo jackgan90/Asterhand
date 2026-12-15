@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/llm"
@@ -19,7 +18,7 @@ func TestSettingsSelectionRejectsBeforeWritingAndInvalidatesProbe(t *testing.T) 
 	c := n.cfg.Get()
 	before := c.LLM
 	save := func(selection llm.Selection, runtime, key string) int {
-		body, _ := json.Marshal(map[string]any{"name": "contract", "root": c.Projects[0].Root, "llm": selection, "agent_runtime": runtime, "key": key})
+		body, _ := json.Marshal(map[string]any{"name": "contract", "llm": selection, "agent_runtime": runtime, "key": key})
 		response := httptest.NewRecorder()
 		n.app.settings(response, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body)))
 		return response.Code
@@ -71,38 +70,30 @@ func TestSettingsSelectionRejectsBeforeWritingAndInvalidatesProbe(t *testing.T) 
 
 func TestChatSettingsAllowNoFileWorkspace(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
-	body, _ := json.Marshal(map[string]any{"name": "chat only", "root": "", "llm": n.cfg.Get().LLM, "key": "fixture-chat-key"})
+	body, _ := json.Marshal(map[string]any{"name": "chat only", "llm": n.cfg.Get().LLM, "key": "fixture-chat-key"})
 	response := httptest.NewRecorder()
 	n.app.settings(response, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body)))
 	if response.Code != http.StatusOK {
 		t.Fatalf("chat settings: %d %s", response.Code, response.Body.String())
 	}
-	if c := n.cfg.Get(); len(c.Projects) != 0 || c.ModelVerified {
-		t.Fatal("chat-only settings granted task readiness")
+	if c := n.cfg.Get(); c.ModelVerified {
+		t.Fatal("chat settings retained stale verification")
 	}
 }
 
-func TestSettingsProtectsAdapterDirectoriesBeforeWritingKey(t *testing.T) {
+func TestSettingsRejectsRetiredWorkspaceFieldBeforeWritingKey(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
 	if err := n.cfg.SetKey(""); err != nil {
 		t.Fatal(err)
 	}
 	c := n.cfg.Get()
-	base := t.TempDir()
-	raw, _ := json.Marshal(map[string]any{"node_path": filepath.Join(base, "host", "node.exe"), "entry_path": filepath.Join(base, "agent", "entry.mjs"), "plugin_path": filepath.Join(base, "tools"), "provider_paths": map[string]string{c.LLM.Provider: filepath.Join(base, "model")}})
-	c.SetRuntimeOptions(c.AgentRuntime, raw)
-	if err := n.cfg.Save(c); err != nil {
-		t.Fatal(err)
+	body, _ := json.Marshal(map[string]any{"name": "contract", "root": t.TempDir(), "llm": c.LLM, "key": "synthetic-rejected"})
+	response := httptest.NewRecorder()
+	n.app.settings(response, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body)))
+	if response.Code != 400 {
+		t.Fatalf("retired root setting accepted: %d", response.Code)
 	}
-	for _, directory := range []string{"host", "agent", "tools", "model"} {
-		body, _ := json.Marshal(map[string]any{"name": "contract", "root": filepath.Join(base, directory, "work"), "llm": c.LLM, "key": "synthetic-rejected"})
-		response := httptest.NewRecorder()
-		n.app.settings(response, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewReader(body)))
-		if response.Code != 400 {
-			t.Fatalf("protected %s accepted: %d", directory, response.Code)
-		}
-		if _, err := n.cfg.Key(); err == nil {
-			t.Fatal("rejected directory still wrote key")
-		}
+	if _, err := n.cfg.Key(); err == nil {
+		t.Fatal("rejected directory still wrote key")
 	}
 }

@@ -19,8 +19,10 @@ export function inputEditor(bridge) {
   let submit = () => {};
   let compositionEndedAt = -Infinity;
   const send = (kind, extra = {}) => bridge.send({version:1,kind,generation,...extra});
-  const layout = new ComposerLayout(input, (height, id) => { if (generation) send('resize', {height, id}); });
-  let commands;
+  const layout = new ComposerLayout(input, (height, id, expanded) => {
+    if (generation) send('resize', {height, id, expanded});
+  });
+  let commands, navigate, typed;
   function setStatusKey(key) {
     statusState = key ? {kind:"key", key} : null;
     status.textContent = key ? t(key) : "";
@@ -54,6 +56,7 @@ export function inputEditor(bridge) {
     }
     // Hiding a submitted draft is presentation only until the host confirms receipt.
     // A real edit, including retyping identical text, starts a distinct revision.
+    const priorText = staged ? '' : previous;
     const changedAfterSend = Boolean(staged && (edited || text));
     if (changedAfterSend) staged = null;
     if (!staged && (changedAfterSend || text !== previous)) {
@@ -62,6 +65,7 @@ export function inputEditor(bridge) {
     setStatusKey("");
     layout.schedule(edited);
     if (pendingSnapshot) { send("snapshot",{id:pendingSnapshot,text:previous,revision}); pendingSnapshot = ""; }
+    if (edited) typed?.(input.value, priorText);
     commands?.changed();
   }
   listen(input, "compositionstart", () => {composing = true;});
@@ -81,6 +85,7 @@ export function inputEditor(bridge) {
   });
   listen(input, "keydown", event => {
     const action = inputKeyAction(event, composing, compositionEndedAt, performance.now());
+    if (action !== 'consume' && !composing && !event.isComposing && event.keyCode !== 229 && navigate?.(event)) {event.preventDefault(); return;}
     if (!composing && !event.isComposing && event.keyCode !== 229 && commands.key(event)) { event.preventDefault(); return; }
     if (!action) return;
     event.preventDefault();
@@ -88,6 +93,15 @@ export function inputEditor(bridge) {
     commit();
     if (action === 'send') { if (!commands.submit()) submit(); }
     else send("hide");
+  });
+  // Returning from quick input can leave focus on the page when a read-only
+  // chat has no draft. Keep Escape available without intercepting list or picker keys.
+  listen(document, "keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || !input.readOnly) return;
+    if (event.target !== document.body && !event.target.matches?.("#chat-scroll, #chat-join")) return;
+    if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
+    event.preventDefault();
+    send("hide");
   });
   listen(document, "dragover", event => event.preventDefault());
   listen(document, "drop", event => event.preventDefault());
@@ -141,10 +155,30 @@ export function inputEditor(bridge) {
     liveState() {return generation && !composing && !staged ? {text:input.value,revision} : null;},
     replaceLive(text) {
       if(!generation||composing||staged||!validDraft(text))throw Object.assign(new Error('busy'),{code:'busy'});
-      input.value=text;commit(true);
+      // A live editor supplies message text, not an assistant selection.
+      typed?.(null);
+      input.value=text;commit();
+    },
+    onNavigate(key, changed) {navigate = key; typed = changed;},
+    restoreDraft(text) {
+      if (!generation || composing || !validDraft(text)) throw Object.assign(new Error('busy'), {code:'busy'});
+      staged = null;
+      input.value = previous = text;
+      // A slot switch is a new edit even if both conversations contain the
+      // same text. A late receipt must never clear the destination draft.
+      revision++;
+      send('draft_updated', {text,revision});
+      commands.changed();
+      layout.schedule();
     },
     onSubmit(callback) { submit = callback; },
-    snapshot() { if (!generation || composing) return null; commit(); return {text: staged ? "" : previous, revision}; },
+    snapshot({imageEdit = false} = {}) {
+      if (!generation || composing) return null;
+      // A new image-only draft is an edit, even without a text input event.
+      // Give it a fresh revision so the previous receipt cannot clear it.
+      commit(imageEdit && Boolean(staged));
+      return {text: staged ? "" : previous, revision};
+    },
     stageSubmission(operation, snapshot) {
       if (composing || staged || revision !== snapshot.revision || previous !== snapshot.text) return false;
       staged = {operation, revision};
@@ -169,6 +203,11 @@ export function inputEditor(bridge) {
       return true;
     },
     setExpanded(value) { layout.setExpanded(value); },
+    prepareReveal(id) {
+      commands.prepare?.();
+      layout.flush();
+      send('input_ready', {id});
+    },
     commandSubmit() { return commands.submit(); },
   };
 }

@@ -20,13 +20,13 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 
 契约层以 fixture 验证请求身份、快照/增量衔接、目标与 runtime 隔离、错误和有界传输；服务层覆盖目录与原生持久化之间的失败窗口、重复请求、停止竞争及独立准入。锁定 OpenClaw 实测负责原生收据、重启历史、最终工具面、无模型凭据只读及进程生命周期；真实 DeepSeek 验证多轮上下文和流式回复。桌面层使用真实 Windows/WebView2/IME 验证焦点、固定显示、分页、Markdown 与隐藏成本。
 
-回归沿快捷输入桥、设置、任务引擎、托盘退出与安装升级检查；保留现有 UI 预算和未通过项，新增 Gateway 资源单列。未来 harness/远程传输的 fixture 只验证抽象契约，平台支持必须有对应真实环境证据。
+回归沿快捷输入桥、设置、设备管理、托盘退出与安装升级检查；保留现有 UI 预算和未通过项，新增 Gateway 资源单列。未来 harness/远程传输的 fixture 只验证抽象契约，平台支持必须有对应真实环境证据。
 
 [提示词与交互验证](../development/features/chat-prompt-interaction/validation.md)补充通用计划、原生插件实际输入证据、非阻断降级和有界本地发送快照。原生模式测试通过本地模型端点检查最终工具列表与可见正文；真实模型检查实际提示词应用状态。按键测试与实体输入法验收分层，历史截断只对可见正文下结论。
 
 ## 已有测试框架
 
-状态：已有可执行 Go 测试和本机真实模型验证；尚未添加 CI workflow。完整故障注入框架仍是后续设计。
+状态：已有可执行 Go 测试和本机真实模型验证；完整故障注入框架仍是后续设计。
 
 ## 分层与运行条件
 
@@ -36,21 +36,21 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 | 单机多节点 | Windows 独立 A/B/C 进程 | HTTP、SQLite、SSE、断线、重试、崩溃 | 日常回归 |
 | 跨 OS | Windows + WSL2 / Linux | 路径、权限、网络、进程、部署 | 平台代码变化 |
 | Adapter 契约 | 协议 fixture + 真实 OpenClaw | 消息、工具、问答、审批、取消、恢复限制 | adapter / 依赖变化 |
-| Web | Playwright | 安装向导、聊天派发、任务卡片、回答、重连 | 相关 UI 变化 |
-| 真实产品 | 两 Windows + DeepSeek | [安装、文件、离线与交互验收](acceptance.md) | 功能验收 / 发布前 |
+| Web | Playwright | 设备列表、配对确认、设置、重连 | 相关 UI 变化 |
+| 真实产品 | 两 Windows + DeepSeek | [安装、聊天、离线与权限验收](acceptance.md) | 功能验收 / 发布前 |
 | 安装 | 干净 VM 或独立测试环境 | 新安装、已有依赖、中断重试、升级边界 | 发布前 |
 
-基础命令为 go test ./... 和 go vet ./...，完整门槛由 scripts/verify-dependencies.ps1 编排；依赖锁定见 packaging/dependencies.json。功能验证方法见 [助手基础](../development/features/windows-assistant/validation.md) 与 [双节点交互](../development/features/two-node-usability/validation.md)。
+基础命令为 go test ./... 和 go vet ./...，完整门槛由 scripts/verify-dependencies.ps1 编排；依赖锁定见 packaging/dependencies.json。功能验证方法见[多节点网络](../development/features/agent-node-network/plan.md)与[单机实例](../development/features/local-node-instances/plan.md)。
 
 ## Test controller
 
-控制器创建临时根目录，为节点分配独立身份、配置、数据库、授权目录、运行时 home 和动态端口。提供启动、停止、等待检查点、断链和证据收集。
+控制器创建临时根目录，为节点分配独立身份、配置、数据库、聊天工作区、运行时 home 和动态端口。提供启动、停止、等待检查点、断链和证据收集。
 
 清理只针对本次创建的根目录和进程；保留失败证据。不能复用真实个人 OpenClaw home 或用户目录。单机节点隔离是逻辑隔离，需要验证 OS 权限边界时使用 VM / WSL，并明确宿主挂载权限。
 
 ## FakeExecutor 与 fixture
 
-按场景脚本确定地产生执行、进度、问答、审批、失败、挂起、取消确认和查询结果；提供独立子进程形式验证进程退出和残留。
+[节点集成测试](../../internal/app/integration_test.go)使用独立的运行时夹具和本机模型检查替身，真实走 HTTP/TLS、待确认配对和撤销。开发脚本提供独立进程，按[单机多节点计划](../development/features/local-node-instances/plan.md)检查进程和数据隔离。
 
 单元测试可使用内存 fake，故障测试使用真实进程和 SQLite。OpenClaw 协议 fixture 应来自已验证版本的脱敏交互，并与真实 adapter 契约测试交叉验证，防止实现与模拟器共同漂移。
 
@@ -86,26 +86,24 @@ passed / failed / skipped / blocked 为执行状态；计划未执行的用例�
 
 ## 契约与升级门槛
 
-增加提供者中立契约：异名 fixture 的受保护路径与目录别名拒绝、逐一包目标分派及失败传播、通用依赖集合/未知安装技术拒绝、旧配置迁移与 JSON 快照隔离、CLI 无效选择在持久化前拒绝、设置接口保护全部 adapter 目录。真实模型仍使用生产唯一实现；旧候选升级必须保留身份、凭据字节和工作数据，未支持提供者不计为已验证。
+增加提供者中立契约：异名 fixture 的受保护路径与目录别名拒绝、逐一包目标分派及失败传播、通用依赖集合/未知安装技术拒绝、旧配置迁移与 JSON 快照隔离、CLI 无效选择在持久化前拒绝、设置接口拒绝已退役的文件任务目录字段。真实模型仍使用生产唯一实现；旧候选升级必须保留身份、凭据字节和工作数据，未支持提供者不计为已验证。
 
 模型契约覆盖当前模型列表、未知 provider、跨 provider 模型与未支持 endpoint。配置契约覆盖 flat model 迁移、原位 DPAPI 保留、凭据引用路径拒绝、不同引用隔离；设置 API 测试保证拒绝发生在凭据写入前、设置修改使就绪失效且不返回密钥。
 
-runtime 契约用真实子进程 fixture 验证 JSON 成功/失败/无效输出、凭据脱敏、运行中取消、stdin 阻塞取消；工具模式同时在 Go 配置和 JS 注册测试中检查。现有 OS 进程树及任务服务问答/恢复测试保留。原生 resume/审批/事件能力声明为 false，Fake 不参与真实模型通过判定。
+runtime 契约用真实子进程 fixture 验证 JSON 成功/失败/无效输出、凭据脱敏、运行中取消、stdin 阻塞取消；工具模式同时在 Go 配置和 JS 注册测试中检查。检查诊断插件仅在本机 probe 模式注册，旧执行和路由模式均不再可用。原生 resume/审批/事件能力声明为 false，Fake 不参与真实模型通过判定。
 
-统一入口 `scripts/verify-dependencies.ps1`；真实层 `verify-live.ps1` 通过本机 API 执行 probe、文件、执行阶段问答、等待问答时取消，检查实际文件字节与持久产物摘要。每次使用唯一文件名并保留证据；失败只取消本次创建任务。安装层 `test-install.ps1` 使用合成凭据检查旧候选到新候选的数据保留，绝不复制用户模型 key。
+统一入口 `scripts/verify-dependencies.ps1`；真实层 `verify-live.ps1` 核对运行版本，使用本机 API 调用一次无副作用模型诊断。跨节点聊天另按[人工验收](acceptance.md)验证。安装层 `test-install.ps1` 使用合成凭据检查旧候选到新候选的数据保留，绝不复制用户模型 key。
 
 报告绑定源码、依赖清单、lock 摘要；未运行条件标 skipped，全部必要工程层通过才允许 upgrade_ready=true。这是本机候选工程状态，双 Windows/NAT、用户验收和发布仍单独记录。
 
 ## 审计回归
 
-Web 维护性回归分为可注入客户端与生命周期、模拟 DOM 操作序列、真实嵌入资源和真实宿主四层。任务 pending/答案去重由业务控制器测试，连接资源用可控事件源与时钟验证；主输入与回答焦点保护由操作序列和浏览器分别确认。资源测试从 HTML 沿静态 import 检查完整闭包，主 Web 验证 GET/HEAD/MIME/nosniff，浮层验证原生 GET 白名单与禁网。独立 fixture 使用真实 App/SQLite/TLS 和 FakeExecutor，单独 opt-in，不调用模型、不读现有节点数据；[可执行方法与浏览器步骤](../development/features/web-ui-maintainability/validation.md)明确各层证据和未验证平台边界。
+Web 维护性回归分为可注入客户端与生命周期、模拟 DOM 操作序列、真实嵌入资源和真实宿主四层。连接资源用可控事件源与时钟验证，页面操作测试确认不再读取旧任务或发件箱。资源测试从 HTML 沿静态 import 检查完整闭包，主 Web 验证 GET/HEAD/MIME/nosniff，浮层验证原生 GET 白名单与禁网。独立 fixture 使用真实 App/SQLite/TLS 和 FakeExecutor，单独 opt-in，不调用模型、不读现有节点数据；[可执行方法与浏览器步骤](../development/features/web-ui-maintainability/validation.md)明确各层证据和未验证平台边界。
 
 安装入口专项回归见 [路径解析说明](../development/features/installer-path-resolution/plan.md)：PS5.1 内先 Set-Location，再人为设置不同的进程 CurrentDirectory，使用真实 ZIP 验证相对包/清单/程序/数据路径。绝对路径测试不能覆盖此交互式安装行为。test-install-paths.ps1 负责该场景，已接入 test-install.ps1，随完整安装/升级门槛运行。
 
-- 真实 SQLite 填到普通日志边界，完成最后一次文件写入后仍有产物证据，后续写入/委派在副作用前拒绝；控制日志保留硬上限。
-- 用 SQLite 触发器注入事件提交失败，确认 operation 与任务产物一起回滚；恢复旧已完成操作的分步证据，满日志节点真实 App 重启进入待核对并可处置。
-- 重复取消、答案和文件结果不会消耗收尾空间；持久化失败从执行循环返回，停止节点和后续调度。
-- 确定性构造问答请求/答案交付与取消的交错，断言取消仍为权威状态；现有普通问答、重复/不同回答和过期 attempt 契约继续执行。
+- 在临时 SQLite 中构造旧任务、未发队列、配对、混合自动化回执及其他业务数据，验证[迁移](../../internal/store/store_test.go)只清理目标数据。触发器制造失败时应回滚，成功升级后重开保留新配对。
+- [节点测试](../../internal/app/integration_test.go)确认本机与对端旧接口无法再派单，[平台工具测试](../../internal/app/chat_platform_nodes_test.go)确认节点分页仍可用、已撤销节点不可见，旧工具请求直接拒绝。
 - 配置通过保存、重新打开、发现、验证失效检查，覆盖显式自定义路径、显式完整其他包、旧自定义路径、旧完整包与新自动包迁移。执行选项/模型变化、缺少旧验证摘要必须重新 probe，不相关 runtime 选项不影响当前验证。
 - Windows PS5.1 新装、重复与上一兼容版本升级分别执行。付费模型、两机/NAT 与平台实测按实际执行状态记录。
 
@@ -113,14 +111,14 @@ Web 维护性回归分为可注入客户端与生命周期、模拟 DOM 操作�
 
 快捷输入覆盖本地配置事务故障、注册冲突、录制租约、草稿版本与字节边界、认证 API、静态模块入包、真实 WebView2 与隔离供应商安装边界。桌面测试须显式启用；普通回归不将桌面 skipped 计为通过。入口和成本预算见[快捷输入验证](../development/features/global-hotkey-quick-input/validation.md)。
 
-Go 用真实 HTTP/TLS 双实例验证改名不撤销模型就绪、单向地址通知恢复、身份/固定证书/撤销/不可达地址拒绝以及监听变更提示。MIME 测试强制 Windows 风格的 text/plain 文件关联，覆盖 GET/HEAD 和 nosniff；慢连接测试覆盖 2.2 秒信息响应与 6 秒元数据回查。JS 验证新远端任务在 18 条历史本机任务之前、路由转执行保持排序并去重，以及空输入/未就绪/实际提交中的按钮状态。真实双机升级后的双向任务和名字传播仍单独验收，单机 fixture 不替代该结果。
+Go 用独立 HTTP/TLS 双实例覆盖节点改名、身份、固定证书、双向确认、撤销与连接失败。开发日常使用回环实例，物理双机另行验收 Tailscale 发现、权限和断线恢复。
 
 ## 国际化契约与守卫回归
 
 国际化回归分为静态守卫层、语言状态与故障隔离层、无损局部刷新层及升级兼容层：
 - **静态守卫层**：`scripts/sync-i18n.mjs --check`、`tests/i18n-guard.test.mjs` 与 `internal/i18n/guard_test.go` 基于 `internal/i18n/guard-rules.json` 校验注册表与词表对称性、`disallow_cjk` 语种脚本约束、全栈双向键引用、HTML 静态绑定及受检源码 UI 字面量，并模拟第三语言扩展（含汉字语种）免改代码通过验证。
 - **语言状态与故障隔离层**：覆盖系统优先/浏览器次选/`en-US` 回退、未登录 `sessionStorage` 隔离、`POST /api/desktop/locale` 在无交互桌面/宿主失败/热键冲突/录制租约下的独立提交、跨页面并发 `formBaseline` 保护、写盘后响应丢失对账，以及延迟旧请求在服务端被 `expected_revision` 以 `409` 拦截的确定性时序。
-- **无损局部刷新与升级兼容层**：验证任务问答输入、本地命令编辑、热键录制、IME 组合、多行草稿、历史分页、流式回复与默认设备名未编辑保存期间切换语言不丢失状态且不重跑数学公式排版；验证旧版 `desktop-settings.json`、`config.json`、SQLite `Job`/`Outbox`、旧节点 `/v1/*` 响应与 `TaskRejection` 摘要证明的双向兼容。
+- **无损局部刷新与升级兼容层**：验证设备管理、本地命令编辑、热键录制、IME 组合、多行草稿、历史分页、流式回复与默认设备名未编辑保存期间切换语言不丢失状态且不重跑数学公式排版；验证保留桌面配置与现有节点身份。首次升级清除旧文件任务、队列与配对，旧版提交和回答均被拒绝。
 
 ## 本机工具测试层
 

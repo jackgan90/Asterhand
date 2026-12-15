@@ -79,6 +79,17 @@ test('stream ignores duplicates, retains bounded runs, and requires stop proof',
   assert.equal(observation(history, 'run', 100, 200, {terminal: 'final'}).stopped, false);
 });
 
+test('only the saved final answer supplies text for the conversation preview', () => {
+  const message = {role:'assistant', stopReason:'stop', __openclaw:{id:'final', runId:'run'}, content:[
+    {type:'thinking',text:'internal'}, {type:'tool',text:'private'}, {type:'text',text:'Hello'},
+  ]};
+  const history = {sessionInfo:{hasActiveRun:false}, messages:[message]};
+  assert.equal(observation(history,'run',200,100,null).preview, 'Hello');
+  history.sessionInfo.hasActiveRun = true;
+  assert.equal(observation(history,'run',200,100,null).preview, undefined);
+  assert.equal(observation(history,'other',200,100,{text:'uncommitted'}).preview, undefined);
+});
+
 test('an intermediate assistant tool-call message cannot finish a tool turn',()=>{
  const history={sessionInfo:{hasActiveRun:false},messages:[{role:'assistant',stopReason:'toolUse',content:'Editing the file',__openclaw:{id:'mid',runId:'run'}}]};
  assert.equal(observation(history,'run',200,100,null).stopped,false);
@@ -88,10 +99,11 @@ test('an intermediate assistant tool-call message cannot finish a tool turn',()=
  assert.equal(observation(history,'run',200,100,{terminal:'final'}).stopped,false);
 });
 
-test('closed client preserves operation identity and processes a late durable receipt', async () => {
+test('client applies the matching receipt but ignores an untracked late reply', async () => {
   let receive;
-  const posts = [], envelopes = [];
-  const client = conversationClient({subscribe(fn) { receive = fn; return () => {}; }}, {post(kind, value) { posts.push({kind, ...value}); }}, value => envelopes.push(value));
+  const posts = [], envelopes = [], receipts = [];
+  const client = conversationClient({subscribe(fn) { receive = fn; return () => {}; }}, {post(kind, value) { posts.push({kind, ...value}); }},
+    value => envelopes.push(value), value => receipts.push(value));
   const hello = client.call('hello');
   receive({kind: 'chat_result', id: posts[0].id, reply: {response: {target: {node_id: 'node', role_id: 'default'}}}});
   await hello;
@@ -100,8 +112,15 @@ test('closed client preserves operation identity and processes a late durable re
   receive({kind: 'chat_result', id: posts[1].id, reply: {clear_sequence: 7, response: {turn: {delivery: 'accepted'}}}});
   await pending;
   receive({kind: 'chat_result', id: 'late-id', reply: {clear_sequence: 6, response: {}}});
-  assert.equal(envelopes.length, 3);
+  assert.equal(envelopes.length, 2);
+  assert.equal(envelopes.at(-1).clear_sequence, 7);
   assert.equal(posts.length, 2);
+  const poll = client.call('connection');
+  receive({kind:'chat_result',id:posts[2].id,reply:{clear_image_ids:['sent'],response:{connection:'connected'}}});
+  await poll;
+  assert.equal(receipts.length,2);
+  assert.deepEqual(receipts.at(-1).clear_image_ids,['sent']);
+  assert.equal(envelopes.length,2);
   client.dispose();
 });
 
@@ -185,7 +204,7 @@ test('older delivery replies cannot downgrade accepted or terminal presentation'
   assert.equal(box.entries.get('op').delivery,'accepted');assert.equal(box.entries.get('op').run,'failed');
   assert.equal(box.pending('A'),null);
   box.begin('preflight','A','not written');box.fail('preflight',true,{notDispatched:true});
-  assert.equal(box.entries.get('preflight').delivery,'rejected');
+  assert.equal(box.entries.has('preflight'),false);
 });
 
 
@@ -209,4 +228,32 @@ test('late image in the same reply preserves its expanded fragment and paging cu
   assert.deepEqual(view.messages[0].blocks,[reply.blocks[0],{type:'text',text:'full text'}]);
   assert.equal(view.fragmentNext('reply'),70);
   assert.deepEqual([view.cursor,view.next,view.hasMore],['original',50,true]);
+});
+
+test('a finished tool survives a delayed history page until the same call arrives',()=>{
+  const view=new ChatWindow(), turn={id:'turn-a'};
+  const call={turn_id:turn.id,id:'call-a',state:'started'};
+  view.mergeActivities([call],turn.id);
+  const done={...call,state:'completed'};
+  view.mergeActivities([done],turn.id);
+  view.apply({messages:[]},false,turn);
+  assert.equal(view.messages[0].blocks[0].tool.state,'completed');
+  const row={id:'persisted',role:'assistant',turn_id:turn.id,blocks:[{type:'tool',tool:done}]};
+  view.apply({messages:[row]},false,turn);
+  assert.deepEqual(view.messages,[row]);
+});
+
+test('a live reply survives an incomplete history until text lands in its own turn',()=>{
+  const view=new ChatWindow();
+  const turn={id:'turn-a',run:'running'};
+  const live={id:'streaming',role:'assistant',transient:true,turn_id:turn.id,blocks:[{type:'text',text:'stream'}]};
+  const old={...live,id:'prior',turn_id:'previous',transient:false};
+  view.live(live);
+  view.apply({messages:[old]},false,turn);
+  assert.equal(view.messages.at(-1),live);
+  view.apply({messages:[{...old,turn_id:turn.id}]},false,turn);
+  assert.deepEqual(view.messages.map(m=>m.id),['prior']);
+  view.live(live);
+  view.apply({messages:[]},false,{id:'turn-b'});
+  assert.deepEqual(view.messages,[]);
 });

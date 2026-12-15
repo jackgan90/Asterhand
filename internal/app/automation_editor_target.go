@@ -31,16 +31,6 @@ func (a *App) validateLiveTarget(kind string, t drafts.Target) error {
 		if t.Baseline == "" || t.Settings != "node" && t.Settings != "desktop" {
 			return automation.Fail("invalid_parameters", "Settings require an object and baseline")
 		}
-	case "task_goal":
-		want.Project = t.Project
-		if t.Project == "" {
-			return automation.Fail("invalid_parameters", "Task project is required")
-		}
-	case "task_answer":
-		want.Project, want.Task, want.TaskKind, want.Attempt, want.Interaction = t.Project, t.Task, t.TaskKind, t.Attempt, t.Interaction
-		if t.Project == "" || t.Task == "" || t.Attempt == "" || t.Interaction == "" || t.TaskKind != "job" && t.TaskKind != "outbox" {
-			return automation.Fail("invalid_parameters", "Task answer must identify the exact attempt and question")
-		}
 	default:
 		return automation.Fail("invalid_parameters", "Unknown draft type")
 	}

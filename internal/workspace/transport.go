@@ -186,7 +186,19 @@ func (t *Transport) verifyTurn(req bridgeRequest) (Scope, error) {
 
 func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 	s := t.service
+	if err := s.permitBridge(req); err != nil {
+		if req.Action == "acquire" {
+			if scope, verifyErr := t.verifyTurn(req); verifyErr == nil {
+				s.releaseDeniedPoll(scope, req)
+			}
+		}
+		return nil, err
+	}
 	switch req.Action {
+	case "chat/policy":
+		return s.chatPolicy(), nil
+	case "chat/results":
+		return s.recentChatResults(req)
 	case "platform/call":
 		return s.callPlatform(ctx, req)
 	case "register":

@@ -18,39 +18,23 @@ func chatFingerprint(c config.Config, options openClawOptions, key string) strin
 	}{options, c.LLM.Provider, c.LLM.Model, model.Digest([]byte(key)), c.LocalTools.Enabled, c.LocalTools.Revision})
 }
 
-// Connection never submits a model message. Only an explicit connect may start
-// the shared runtime; subsequent snapshots cannot retry a failed startup.
+// Connection never submits a model message. Only an explicit connect may
+// cold-start the shared runtime or retry a failed startup.
 func (r *ConversationRuntime) Connection(ctx context.Context, connect bool) string {
 	descriptor, err := r.Describe()
 	if err != nil || !descriptor.CanSend || r.ctx.Err() != nil {
 		return "unavailable"
 	}
+	intent := refreshRunning
 	if connect {
-		_, attempt, err := r.beginStartup(ctx, conversation.Binding{Runtime: "openclaw", Generation: chatBindingID()})
-		if err != nil {
-			return "unavailable"
-		}
-		if attempt != nil {
-			return "connecting"
-		}
+		intent = startOnDemand
 	}
-	select {
-	case r.gate <- struct{}{}:
-	case <-ctx.Done():
-		return "unavailable"
-	case <-r.ctx.Done():
+	process, attempt, err := r.beginStartupFor(ctx, conversation.Binding{Runtime: "openclaw", Generation: chatBindingID()}, intent)
+	if err != nil {
 		return "unavailable"
 	}
-	process, starting, fingerprint := r.process, r.startup != nil, r.fingerprint
-	<-r.gate
-	if starting {
+	if attempt != nil {
 		return "connecting"
-	}
-	c := r.config.Get()
-	options, err := clawOptions(c)
-	key, _ := r.config.Credential(c.LLM.CredentialRef)
-	if err != nil || process == nil || !process.alive() || fingerprint != chatFingerprint(c, options, key) {
-		return "unavailable"
 	}
 	snapshot := struct {
 		State string `json:"state"`

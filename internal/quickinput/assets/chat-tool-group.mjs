@@ -33,8 +33,7 @@ const TOOL_CATEGORY = Object.freeze({
   coding_worker_send: 'command',
   coding_worker_wait: 'command',
   nodes_list: 'view',
-  node_task_submit: 'command',
-  node_task_status: 'command',
+  node_chat_send: 'command',
   progress_card: 'progress',
 });
 
@@ -69,8 +68,7 @@ const RUNNING_KEY = Object.freeze({
   coding_worker_send: 'quickinput.tools.running.coding_worker_send',
   coding_worker_wait: 'quickinput.tools.running.coding_worker_wait',
   nodes_list: 'quickinput.tools.running.nodes_list',
-  node_task_submit: 'quickinput.tools.running.node_task_submit',
-  node_task_status: 'quickinput.tools.running.node_task_status',
+  node_chat_send: 'quickinput.tools.running.node_chat_send',
   progress_card: 'quickinput.tools.running.progress_card',
 });
 
@@ -103,8 +101,7 @@ const DONE_SINGLE_KEY = Object.freeze({
   coding_worker_send: 'quickinput.tools.done_single.coding_worker_send',
   coding_worker_wait: 'quickinput.tools.done_single.coding_worker_wait',
   nodes_list: 'quickinput.tools.done_single.nodes_list',
-  node_task_submit: 'quickinput.tools.done_single.node_task_submit',
-  node_task_status: 'quickinput.tools.done_single.node_task_status',
+  node_chat_send: 'quickinput.tools.done_single.node_chat_send',
   progress_card: 'quickinput.tools.done_single.progress_card',
 });
 
@@ -273,6 +270,8 @@ function issueSummary(tools, stats) {
 export function formatGroupSummary(tools = [], elapsedMs = 0) {
   const stats = classifyGroupState(tools);
   if (stats.tone === 'awaiting') {
+    // A peer can report a wait without sharing its local approval card.
+    if (!stats.awaiting.some(isPendingApproval)) return t('common.workspace.state.awaiting_approval');
     return stats.done
       ? t('quickinput.tools.summary.awaiting_with_done', {done: stats.done})
       : t('quickinput.tools.summary.awaiting');

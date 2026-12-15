@@ -18,10 +18,6 @@ const actionDefaults = {
   ],
   coding_worker_send: [{action: 'send'}],
   coding_worker_wait: [{action: 'wait'}],
-  node_task_status: [
-    {action: 'get', when: a => !!a.task_id, condition: 'when task_id is provided and non-empty'},
-    {action: 'list'},
-  ],
 };
 
 export function defaultPlatformAction(tool, a) {
@@ -31,8 +27,7 @@ export function defaultPlatformAction(tool, a) {
 function toolField(tool, name) {
   switch (name) {
     case 'action': return {type: 'string', enum: Object.keys(tools[tool].actions)};
-    case 'part': return {type: 'string', enum: tool === 'node_task_status'
-      ? ['summary', 'result', 'goal', 'error', 'question', 'artifacts'] : ['answer', 'prompt']};
+    case 'part': return {type: 'string', enum: ['answer', 'prompt']};
     case 'cursor':
       if (tool === 'coding_worker_wait') return {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
       break;
@@ -70,15 +65,6 @@ function fieldConstraint(field) {
     case 'object': return 'an object with 1 to ' + field.maxProperties +
       ' non-empty keys of at most 512 UTF-8 bytes and values each matching ' + fieldConstraint(field.additionalProperties);
   }
-}
-
-function validRFC3339(value) {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(?:Z|([+-])(\d\d):(\d\d))$/.exec(value);
-  if (!m || !Number.isFinite(Date.parse(value))) return false;
-  const [, y, month, day, hour, minute, second, , tzHour = '0', tzMin = '0'] = m;
-  const leap = +y % 4 === 0 && (+y % 100 !== 0 || +y % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return +day > 0 && +day <= days[+month - 1] && +hour < 24 && +minute < 60 && +second < 60 && +tzHour < 24 && +tzMin < 60;
 }
 
 function normalizeOptions(tool, action, a) {
@@ -146,14 +132,7 @@ function normalizeOptions(tool, action, a) {
     case 'coding_worker_wait':
       if (action === 'wait' && a.wait_seconds === 0 || has(a, 'after_seq') && has(a, 'before_seq')) throw invalid(rule);
       break;
-    case 'node_task_status':
-      if (action === 'get' && has(a, 'cursor') && (a.part ?? 'summary') === 'summary') throw invalid(rule);
-      break;
-    case 'node_task_submit':
-      if (has(a, 'start_before') && !validRFC3339(a.start_before)) {
-        throw invalid('Use an RFC 3339 date-time with a timezone for start_before, such as 2030-01-01T12:00:00Z.');
-      }
-      break;
+
   }
 }
 

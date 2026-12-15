@@ -2,7 +2,8 @@ import {registerSandboxBackend} from 'openclaw/plugin-sdk/sandbox';
 import {declareAgentWorkspaceAccess, registerAgentWorkspaceAccess} from 'openclaw/plugin-sdk/agent-workspace-runtime';
 import {buildImageResizeSideGrid, getImageMetadata} from 'openclaw/plugin-sdk/media-runtime';
 import {optimizeImageToJpeg, optimizeImageToPng} from 'openclaw/plugin-sdk/web-media';
-import {allowedTools, fileClient} from './files.mjs';
+import {fileClient} from './files.mjs';
+import {turnPrompt} from './turn-prompt.mjs';
 import {memoryFiles} from './memory.mjs';
 import {createBatchCoordinator} from './batch.mjs';
 import {createWorkspaceTools} from './tools.mjs';
@@ -40,7 +41,7 @@ export default {
     for (const tool of createWorkspaceTools({api, client, memory, coordinator, mediaSDK})) {
       api.registerTool(tool);
     }
-    api.on('before_prompt_build', () => ({toolsAllow: [...allowedTools]}));
+    api.on('before_prompt_build', (_event, context) => turnPrompt(client, context));
     api.on('before_tool_call', (event, context) => coordinator.beforeToolCall(event, context));
     api.on('after_tool_call', (event, context) => coordinator.afterToolCall(event, context));
     api.on('gateway_stop', () => {

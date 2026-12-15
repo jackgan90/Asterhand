@@ -6,12 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 type failingLogWindowHost struct {
@@ -41,39 +37,10 @@ func TestCloseReportsLogHostExitFailure(t *testing.T) {
 	}
 }
 
-func exitRequest() model.Request {
-	return model.Request{RequestID: model.ID(), ProjectID: "workspace", Goal: "write after gate", Mode: "execute", StartBefore: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
-}
-
-func TestBusyExitRequiresConfirmationAndPersistsReconciliation(t *testing.T) {
-	f := &fakeExecutor{started: make(chan struct{}), gate: make(chan struct{}), filename: "exit.txt"}
-	n := newNode(t, f)
-	j, err := n.app.Engine.Accept(n.cfg.Get().NodeID, exitRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-f.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("execution never started")
-	}
-	if n.app.RequestStop(false) || n.app.Stopping() {
-		t.Fatal("busy tray click stopped work before confirmation")
-	}
-	select {
-	case <-n.app.Done():
-		t.Fatal("declined confirmation cancelled the app")
-	default:
-	}
-	queued, err := n.app.Engine.Accept(n.cfg.Get().NodeID, exitRequest())
-	if err != nil {
-		t.Fatal("declined exit changed admission", err)
-	}
+func TestConfirmedExitClosesBothListeners(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
 	if !n.app.RequestStop(true) {
 		t.Fatal("confirmed stop refused")
-	}
-	if _, err = n.app.Engine.Accept(n.cfg.Get().NodeID, exitRequest()); err == nil {
-		t.Fatal("accepted work after stop")
 	}
 	webAddress, peerAddress := n.app.Address(), n.app.PeerAddress()
 	n.close()
@@ -83,17 +50,7 @@ func TestBusyExitRequiresConfirmationAndPersistsReconciliation(t *testing.T) {
 			t.Fatal("listener survived exit", address)
 		}
 	}
-	s, err := store.Open(filepath.Join(n.cfg.Home, "asterhand.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err = s.Get("job", j.ID, &j); err != nil || j.State != "reconciliation_required" {
-		t.Fatal("in-flight work not durably reconciled", j.State, err)
-	}
-	if err = s.Get("job", queued.ID, &queued); err != nil || queued.State != "queued" {
-		t.Fatal("exit destroyed queued work", queued.State, err)
-	}
+
 }
 
 func TestCloseWaitsForAdmittedHandlersBeforeClosingStore(t *testing.T) {

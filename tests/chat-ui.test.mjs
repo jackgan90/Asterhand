@@ -49,6 +49,7 @@ test('empty expanded chat connects once; visibility stops polling and discards d
   const h = harness(true);
   try {
     h.setRunning(false);
+    h.restore('');
     h.override('list', () => ({conversations:[]}));
     await h.open();
     assert.equal(h.elements.get('chat-connection').textContent, '已连接');
@@ -68,7 +69,7 @@ test('empty expanded chat connects once; visibility stops polling and discards d
   } finally { h.close(); }
 });
 
-test('collapsed active replies reconcile completion without reading history and resume after hiding', async () => {
+test('quick input stays independent of a previous active reply and reads its history only on resume', async () => {
   const h = harness();
   try {
     await h.open();
@@ -78,9 +79,9 @@ test('collapsed active replies reconcile completion without reading history and 
     await assert.rejects(h.tick(), /expected scheduled reconciliation/);
     h.setRunning(false);
     h.bridge.emit({kind:'visibility', visible:true});
-    await h.tick();
-    assert.equal(h.elements.get('chat-status').textContent, '');
-    assert.equal(h.elements.get('chat-send').disabled, false);
+    await assert.rejects(h.tick(), /expected scheduled reconciliation/);
+    assert.equal(h.panel.liveTarget().conversation_id,'');
+    assert.equal(h.panel.liveTarget().remote,false);
     assert.equal(h.requests.filter(request => request.action === 'history').length, historyReads);
     await h.elements.get('chat-expand').fire('click'); await flush();
     assert.equal(h.requests.filter(request => request.action === 'history').length, historyReads + 1);

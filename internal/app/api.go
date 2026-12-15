@@ -1,49 +1,36 @@
 package app
 
 import (
-	"encoding/json"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/network"
 )
 
-func decode(b []byte, v any) error { return json.Unmarshal(b, v) }
-
-func (a *App) info(projects []string) map[string]any {
-	return a.infoFor(projects, projects != nil, i18n.Effective())
-}
-
-func (a *App) infoFor(projects []string, filterProjects bool, locale string) map[string]any {
+func (a *App) infoFor(locale string) map[string]any {
 	if !i18n.ValidLocale(locale) {
 		locale = i18n.Effective()
 	}
 	c := a.Config.Get()
-	visible := []config.Project{}
-	for _, p := range c.Projects {
-		if !filterProjects || contains(projects, p.ID) {
-			visible = append(visible, p)
-		}
-	}
 	warningKey := a.peerNetworkWarningKey(c.Endpoint, c.PeerListen)
 	warning := ""
 	if warningKey != "" {
 		warning = i18n.T(locale, warningKey)
 	}
 	_, _, listenState, listenErr := a.peerListenSnapshot()
+	_, dev := devnodes.Current()
 	out := map[string]any{
+		"development":         dev,
 		"node_id":             c.NodeID,
 		"name":                c.Name,
 		"name_default":        c.NameDefault,
 		"version":             config.Version,
 		"ready":               c.ModelVerified,
 		"capabilities":        executor.ConfiguredCapabilities(a.Config, c).Localize(locale),
-		"projects":            visible,
 		"endpoint":            c.Endpoint,
 		"model":               c.LLM.Model,
 		"agent_runtime":       c.AgentRuntime,
@@ -80,7 +67,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
 	switch r.URL.Path {
 	case "/api/info":
-		send(w, 200, a.infoFor(nil, false, reqLocale))
+		send(w, 200, a.infoFor(reqLocale))
 	case "/api/stop":
 		if r.Method != "POST" {
 			w.WriteHeader(405)
@@ -88,12 +75,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, 202, map[string]bool{"stopping": true})
 		time.AfterFunc(100*time.Millisecond, func() { a.RequestStop(true) })
-	case "/api/network":
-		_, port, _ := net.SplitHostPort(a.Config.Get().PeerListen)
-		if port == "" {
-			port = "17433"
-		}
-		send(w, 200, network.Inspect(r.Context(), port).Localize(reqLocale))
 	case "/api/settings":
 		a.settings(w, r)
 	case "/api/settings/credential":
@@ -106,25 +87,13 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.probe(w, r)
 	case "/api/peers":
 		a.peersAPI(w, r)
-	case "/api/invite":
-		a.inviteAPI(w, r)
+	case "/api/pair/window", "/api/pair/candidates", "/api/pair/decision", "/api/pair/status", "/api/network/switch":
+		a.pairAPI(w, r)
 	case "/api/pair":
 		a.pairAPI(w, r)
-	case "/api/jobs":
-		a.jobsAPI(w, r)
-	case "/api/outbox":
-		a.outboxAPI(w, r, reqLocale)
 	case "/api/stream":
 		a.stream(w, r)
 	default:
-		if strings.HasPrefix(r.URL.Path, "/api/jobs/") {
-			a.jobAPI(w, r, "local", true)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/remote/") {
-			a.remoteAPI(w, r)
-			return
-		}
 		http.NotFound(w, r)
 	}
 }

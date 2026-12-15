@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title data-i18n="brand.page_title">Asterhand · 星伴</title>
     <link rel="stylesheet" href="/style.css" />
-    <link rel="stylesheet" href="/tasks.css" />
+    <link rel="stylesheet" href="/node-network.css" />
     <link rel="stylesheet" href="/dialogs.css" />
     <link rel="stylesheet" href="/settings.css" />
     <link rel="stylesheet" href="/local-commands.css" />
@@ -53,27 +53,54 @@
       </aside>
       <section class="work-area">
         <div class="hero">
-          <p class="eyebrow" data-i18n="web.hero.eyebrow">你的设备，协同工作</p>
-          <h1 data-i18n="web.hero.title">今天想完成什么？</h1>
+          <p class="eyebrow" id="node-kind"></p>
+          <h1 id="node-title"></h1>
+          <div id="node-summary" role="status"></div>
         </div>
         <p id="node-warning" class="status-box warn" role="status" hidden></p>
-        <form id="task-form" class="composer glass">
-          <textarea name="goal" id="goal" rows="4" required maxlength="16000" placeholder="描述你想完成的事…" data-i18n-placeholder="web.composer.placeholder" aria-label="任务内容" data-i18n-aria-label="web.composer.goal_aria"></textarea>
-          <div class="composer-bar">
-            <div class="composer-target">
-              <label class="chip"><span data-i18n="web.composer.device_label">设备</span><select id="target" name="target"></select></label>
-              <label class="chip"><span data-i18n="web.composer.project_label">目录</span><select id="project" name="project"></select></label>
+        <section id="local-network" class="device-panel glass">
+          <div class="device-row">
+            <div>
+              <h2 data-i18n="web.device.network">设备互联</h2>
+              <p id="network-status"></p>
             </div>
-            <button id="submit-task" data-i18n="web.composer.submit">发送</button>
+            <input id="network-switch" class="switch" type="checkbox" role="switch" aria-label="通过 Tailscale 联网" data-i18n-aria-label="web.device.switch" hidden />
           </div>
-          <div class="composer-hint"><span id="target-hint"></span><span id="submit-status" role="status"></span></div>
-        </form>
-        <div class="section-title">
-          <h2 data-i18n="web.tasks.heading">任务</h2>
-        </div>
-        <div id="tasks">
-          <div class="empty" data-i18n="web.tasks.empty_initial">还没有任务</div>
-        </div>
+          <div class="device-row">
+            <div>
+              <h3 data-i18n="web.device.chat">打开聊天</h3>
+              <p id="node-chat-hint"></p>
+            </div>
+          </div>
+        </section>
+        <section id="peer-permissions" class="device-panel glass" hidden>
+          <div class="device-row">
+            <div>
+              <h2 data-i18n="web.device.access">访问本机助手</h2>
+              <p id="peer-permission-hint"></p>
+            </div>
+            <select id="peer-access" aria-label="对方的访问权限" data-i18n-aria-label="web.device.access_label">
+              <option value="none" data-i18n="web.device.blocked">禁止访问</option>
+              <option value="chat" data-i18n="web.device.chat_only">聊天和记忆</option>
+              <option value="execute" data-i18n="web.device.execute">聊天、记忆和工具</option>
+            </select>
+          </div>
+          <p id="peer-remote-access" class="device-row" hidden></p>
+          <div class="device-row" id="peer-approval-row" hidden>
+            <div>
+              <h3 id="peer-approval-label" data-i18n="web.device.allow_approve">允许从这台设备审批</h3>
+              <p id="peer-approval-hint"></p>
+            </div>
+            <input id="peer-approve" class="switch" type="checkbox" role="switch" aria-labelledby="peer-approval-label" aria-describedby="peer-approval-hint" />
+          </div>
+          <div class="device-row">
+            <div>
+              <h3 data-i18n="web.device.trust">设备配对</h3>
+              <p data-i18n="web.device.revoke_hint">解除后，需要再次配对才能恢复连接。</p>
+            </div>
+            <button id="peer-revoke" type="button" class="danger" data-i18n="web.node.revoke">解除配对</button>
+          </div>
+        </section>
       </section>
     </main>
 
@@ -88,7 +115,6 @@
           <button type="button" class="settings-tab" data-tab-target="model" data-i18n="web.settings.tab.model">助手</button>
           <button type="button" class="settings-tab" data-tab-target="hotkey" data-i18n="web.settings.tab.hotkey">快捷输入</button>
           <button type="button" class="settings-tab" data-tab-target="harnesses" data-i18n="web.settings.tab.harnesses">编程智能体</button>
-          <button type="button" class="settings-tab" data-tab-target="legacy-network" data-i18n="web.settings.tab.legacy_network">跨设备任务（旧版）</button>
           <button type="button" class="settings-tab" data-tab-target="about" data-i18n="web.settings.tab.about">关于</button>
         </nav>
         <div class="settings-panes">
@@ -141,7 +167,7 @@
                   <span data-i18n="web.harnesses.refresh">刷新</span>
                 </button>
               </div>
-              <p data-i18n="web.harnesses.lead">控制各编程智能体的协作权限，并管理活跃委派轮次。任意本地项目目录可直接协作，系统与凭据目录自动受保护。</p>
+              <p id="harnesses-lead" data-i18n="web.harnesses.lead">控制各编程智能体的协作权限，并管理活跃委派轮次。任意本地项目目录可直接协作，系统与凭据目录自动受保护。</p>
             </div>
             <div id="harnesses-status" class="status-line" role="status"></div>
             <div class="harness-section">
@@ -268,32 +294,6 @@
             </div>
           </section>
 
-          <section class="pane" data-pane="legacy-network">
-            <div class="pane-head">
-              <h3 data-i18n="web.settings.tab.legacy_network">跨设备任务（旧版）</h3>
-              <p data-i18n="web.settings.legacy.lead">旧版任务派发功能，后续版本将调整。仅在需要让其他设备向这台电脑派发任务时配置；只在本机使用时可全部留空。</p>
-            </div>
-            <form id="legacy-network-form">
-              <div class="network-row">
-                <div id="network-status" class="status-line" data-i18n="web.settings.network.detecting">正在检测网络…</div>
-                <button type="button" id="use-tailnet" class="secondary" hidden data-i18n="web.settings.network.use_tailnet">使用 Tailscale 地址</button>
-              </div>
-              <label class="field"><span data-i18n="web.settings.network.endpoint_label">访问地址</span><input id="legacy-endpoint" name="endpoint" placeholder="https://100.x.x.x:17433" /></label>
-              <details class="advanced">
-                <summary data-i18n="web.settings.model.advanced">高级</summary>
-                <label class="field"><span data-i18n="web.settings.network.listen_label">监听地址</span><input id="legacy-peer-listen" name="peer_listen" placeholder="100.x.x.x:17433" />
-                  <small data-i18n="web.settings.network.listen_hint">留空可关闭跨设备网络监听（仅本机运行）；两台设备协作需在同一 Tailscale 网络或局域网内，修改后需重启。</small></label>
-              </details>
-              <label class="field"><span data-i18n="web.settings.general.root_label">文件任务目录</span><input id="legacy-root" name="root" placeholder="例如 D:\AsterhandWorkspace" data-i18n-placeholder="web.settings.general.root_placeholder" />
-                <small data-i18n="web.settings.general.root_hint">仅用于文件任务。聊天工具使用助手自己的文件夹，无需填写。</small></label>
-              <div class="actions legacy-actions">
-                <button type="submit" id="legacy-network-save" disabled data-i18n="web.settings.legacy.save">保存</button>
-                <span id="legacy-network-dirty" class="dirty-note" hidden data-i18n="web.settings.legacy.unsaved">有未保存的修改</span>
-                <div id="legacy-network-status" class="status-line" role="status"></div>
-              </div>
-            </form>
-          </section>
-
           <section class="pane" data-pane="about">
             <div class="pane-head">
               <h3 data-i18n="web.settings.tab.about">关于</h3>
@@ -312,6 +312,17 @@
       </div>
     </dialog>
 
+    <dialog id="harness-confirm" aria-labelledby="harness-confirm-title" aria-describedby="harness-confirm-hint">
+      <div class="dialog-head">
+        <h2 id="harness-confirm-title"></h2>
+      </div>
+      <p class="dialog-lead" id="harness-confirm-hint" data-i18n="web.harnesses.dev_confirm_hint">同一台设备上的多个节点可能共用登录账号和使用额度。仍要在当前节点启用吗？</p>
+      <div class="actions">
+        <button type="button" id="harness-confirm-cancel" class="secondary" autofocus data-i18n="web.harnesses.dev_cancel">取消</button>
+        <button type="button" id="harness-confirm-enable" data-i18n="web.harnesses.dev_enable">仍然启用</button>
+      </div>
+    </dialog>
+
     <dialog id="pair" class="pair-dialog">
       <div class="dialog-head">
         <div>
@@ -320,34 +331,27 @@
         </div>
         <button type="button" data-close="pair" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
       </div>
-      <div class="pair-grid">
-        <section class="pair-card">
-          <span class="step">1</span>
-          <h3 data-i18n="web.pair.step1_title">邀请其他设备</h3>
-          <p data-i18n="web.pair.step1_desc">生成配对码，复制到另一台设备。10 分钟内有效，只发给自己的设备。</p>
-          <button id="make-invite" type="button" class="secondary" data-i18n="web.pair.make_invite">生成配对码</button>
-          <textarea id="invite" rows="3" readonly placeholder="配对码将显示在这里" data-i18n-placeholder="web.pair.invite_placeholder" aria-label="本机配对码" data-i18n-aria-label="web.pair.invite_aria"></textarea>
-          <button id="copy-invite" type="button" class="quiet" data-i18n="web.pair.copy_invite">复制配对码</button>
-        </section>
-        <section class="pair-card">
-          <span class="step">2</span>
-          <h3 data-i18n="web.pair.step2_title">连接到其他设备</h3>
-          <p data-i18n="web.pair.step2_desc">粘贴另一台设备生成的配对码。</p>
-          <form id="pair-form">
-            <textarea name="code" rows="4" required aria-label="对方的配对码" data-i18n-aria-label="web.pair.peer_code_aria" placeholder="粘贴配对码" data-i18n-placeholder="web.pair.peer_code_placeholder"></textarea>
-            <button data-i18n="web.pair.submit">添加设备</button>
-          </form>
-        </section>
-      </div>
+      <section id="pair-find">
+        <p id="pair-guide" class="dialog-lead"></p>
+        <button type="button" id="pair-enable" hidden data-i18n="web.device.switch">通过 Tailscale 联网</button>
+        <div id="pair-candidates"></div>
+        <div class="pair-footer">
+          <span id="pair-window" role="status"></span>
+          <button type="button" id="pair-refresh" class="secondary" data-i18n="web.pair.refresh">刷新</button>
+        </div>
+      </section>
+      <section id="pair-check" hidden>
+        <p id="pair-peer"></p>
+        <strong id="pair-number" dir="ltr" aria-live="polite"></strong>
+        <p id="pair-instruction"></p>
+        <div class="pair-actions">
+          <button type="button" id="pair-reject" class="secondary" data-i18n="web.pair.reject">拒绝</button>
+          <button type="button" id="pair-confirm" data-i18n="web.pair.confirm">数字一致，确认配对</button>
+        </div>
+      </section>
+      <p class="error-text" id="pair-error" role="alert" hidden></p>
     </dialog>
 
-    <dialog id="detail">
-      <div class="dialog-head">
-        <h2 data-i18n="web.detail.title">任务详情</h2>
-        <button type="button" data-close="detail" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
-      </div>
-      <div id="detail-content"></div>
-    </dialog>
 
     <dialog id="local-commands">
       <div class="dialog-head">

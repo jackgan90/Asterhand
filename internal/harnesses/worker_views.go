@@ -13,7 +13,7 @@ func (s *Service) WorkerViews() StatusView {
 	views := make([]HarnessView, 0, len(KnownHarnessIDs()))
 	for _, id := range KnownHarnessIDs() {
 		p := policies[id]
-		caps, _ := StaticCapabilities(id)
+		caps := s.capabilities(id)
 		exe, detected := s.resolveExecutable(id, p.ManualPath)
 		views = append(views, HarnessView{
 			ID: id, Capabilities: caps, Detected: detected, ExecutablePath: exe, ManualPath: p.ManualPath,

@@ -60,7 +60,7 @@ func (a *App) executeProbe(token string, state *operations.State) {
 	defer a.wg.Done()
 	ctx, cancel := context.WithTimeout(a.ctx, 3*time.Minute)
 	defer cancel()
-	_, err := a.Engine.Executor.Execute(ctx, executor.Run{ID: model.ID(), Mode: "probe", Callback: a.Engine.Callback, Token: token, Goal: "Call asterhand_probe exactly once to check this node. This tool has no side effects. Then reply with a short readiness confirmation. Do not use any other tools."})
+	_, err := a.diagnosticExecutor.Execute(ctx, executor.Run{ID: model.ID(), Mode: "probe", Callback: "http://" + a.webAddress + "/internal/tool", Token: token, Goal: "Call asterhand_probe exactly once to check this node. This tool has no side effects. Then reply with a short readiness confirmation. Do not use any other tools."})
 	a.mu.Lock()
 	called := a.probeTokens[token]
 	delete(a.probeTokens, token)

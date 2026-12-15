@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
 // DefaultProtectedDirs collects symbolic labels and normalized host paths for
@@ -20,40 +22,18 @@ func DefaultProtectedDirs(homeRoot string) []ProtectedDir {
 		if err != nil {
 			return
 		}
-		out = append(out, ProtectedDir{Label: label, Path: resolveRealish(abs)})
-	}
-	if homeRoot != "" {
-		add("asterhand-home", homeRoot)
-	}
-	userHome, _ := os.UserHomeDir()
-	appData := os.Getenv("APPDATA")
-	localAppData := os.Getenv("LOCALAPPDATA")
-	if userHome != "" {
-		for _, sub := range []struct{ label, rel string }{
-			{"~/.ssh", ".ssh"},
-			{"~/.aws", ".aws"},
-			{"~/.gnupg", ".gnupg"},
-			{"~/.kube", ".kube"},
-			{"~/.docker", ".docker"},
-			{"~/.npmrc", ".npmrc"},
-			{"~/.pypirc", ".pypirc"},
-			{"~/.netrc", ".netrc"},
-			{"~/.git-credentials", ".git-credentials"},
-			{"~/.vault-token", ".vault-token"},
-			{"~/.config/gh", filepath.Join(".config", "gh")},
-			{"~/.config/gcloud", filepath.Join(".config", "gcloud")},
-			{"~/Library/Keychains", filepath.Join("Library", "Keychains")},
-			{"~/.local/share/keyrings", filepath.Join(".local", "share", "keyrings")},
-		} {
-			add(sub.label, filepath.Join(userHome, sub.rel))
+		out = append(out, ProtectedDir{Label: label, Path: abs})
+		if real := resolveRealish(abs); !strings.EqualFold(real, abs) {
+			out = append(out, ProtectedDir{Label: label, Path: real})
 		}
 	}
-	if appData != "" {
-		add("%APPDATA%/GitHub CLI", filepath.Join(appData, "GitHub CLI"))
-		add("%APPDATA%/gcloud", filepath.Join(appData, "gcloud"))
+	for _, root := range privatedirs.Common(homeRoot) {
+		add(root.Label, root.Path)
 	}
-	if localAppData != "" {
-		add("%LOCALAPPDATA%/gcloud", filepath.Join(localAppData, "gcloud"))
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, name := range privatedirs.HarnessHomes() {
+			add("~/"+name, filepath.Join(home, name))
+		}
 	}
 	return out
 }
@@ -134,10 +114,14 @@ func sampleVariants(text string) []string {
 	return []string{text, expanded}
 }
 
-// CheckSensitiveReferences inspects a command string or env value for literal,
-// tilde/env-expanded, file://, or short-name path references targeting protected
-// directories outside workspaceRoot and tempRoot.
+// CheckSensitiveReferences uses the workspace as the default working directory.
 func CheckSensitiveReferences(text, workspaceRoot, tempRoot string, protected []ProtectedDir) (string, bool) {
+	return CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, "", protected)
+}
+
+// CheckSensitiveReferencesAt resolves literal relative paths against the same
+// directory used to launch the command. Keep the workspace grant independent.
+func CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, workdir string, protected []ProtectedDir) (string, bool) {
 	if strings.TrimSpace(text) == "" || len(protected) == 0 {
 		return "", false
 	}
@@ -147,6 +131,14 @@ func CheckSensitiveReferences(text, workspaceRoot, tempRoot string, protected []
 	}
 	wsNorm := normalizeForCompare(resolveRealish(workspaceRoot))
 	tmpNorm := normalizeForCompare(resolveRealish(tempRoot))
+	workdir = strings.TrimSpace(workdir)
+	if !filepath.IsAbs(workdir) {
+		workdir = filepath.Join(workspaceRoot, workdir)
+	}
+	workdir = resolveRealish(workdir)
+	if label, bad := protectedTarget(workdir, workdir, wsNorm, tmpNorm, norms); bad {
+		return label, true
+	}
 	wsLower := strings.ToLower(wsNorm)
 	tmpLower := strings.ToLower(tmpNorm)
 
@@ -161,7 +153,7 @@ func CheckSensitiveReferences(text, workspaceRoot, tempRoot string, protected []
 		}
 		// Inspect tokenized path candidates for ~/, short 8.3 names, or symlinks.
 		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm) {
-			if label, bad := checkTokenCandidate(tok, wsNorm, tmpNorm, norms); bad {
+			if label, bad := checkTokenCandidate(tok, wsNorm, tmpNorm, workdir, norms); bad {
 				return label, true
 			}
 		}
@@ -169,21 +161,41 @@ func CheckSensitiveReferences(text, workspaceRoot, tempRoot string, protected []
 	return "", false
 }
 
-func checkTokenCandidate(tok, wsNorm, tmpNorm string, protected []normProtected) (string, bool) {
+func checkTokenCandidate(tok, wsNorm, tmpNorm, workdir string, protected []normProtected) (string, bool) {
 	abs, norm, ok := normalizeTokenPath(tok)
 	if !ok {
-		return "", false
-	}
-	if pathWithin(norm, wsNorm) || (tmpNorm != "" && pathWithin(norm, tmpNorm)) {
-		return "", false
-	}
-	absNorm := normalizeForCompare(abs)
-	for _, p := range protected {
-		if pathWithin(norm, p.norm) || pathWithin(absNorm, p.norm) {
-			return p.label, true
+		tok = trimTokenEnclosure(tok)
+		if workdir == "" || len(tok) > 4096 || !strings.ContainsAny(tok, `/\`) || strings.Contains(tok, "://") || filepath.IsAbs(tok) {
+			return "", false
 		}
+		abs = filepath.Join(workdir, tok)
+		norm = resolveRealish(abs)
+	}
+	return protectedTarget(abs, norm, wsNorm, tmpNorm, protected)
+}
+
+// An explicitly granted workspace within a node's own home remains usable.
+// A broader repository grant cannot override a private root inside the repo.
+func protectedTarget(abs, real, wsNorm, tmpNorm string, protected []normProtected) (string, bool) {
+	raw, norm := normalizeForCompare(abs), normalizeForCompare(real)
+	for _, p := range protected {
+		if !withinNormalized(norm, p.norm) && !withinNormalized(raw, p.norm) {
+			continue
+		}
+		if grantedChild(norm, wsNorm, p.norm) || grantedChild(norm, tmpNorm, p.norm) {
+			continue
+		}
+		return p.label, true
 	}
 	return "", false
+}
+
+func withinNormalized(candidate, base string) bool {
+	return base != "" && (candidate == base || strings.HasPrefix(candidate, base+"/"))
+}
+
+func grantedChild(candidate, grant, private string) bool {
+	return grant != private && withinNormalized(grant, private) && withinNormalized(candidate, grant)
 }
 
 func normalizeTokenPath(tok string) (string, string, bool) {
@@ -303,7 +315,7 @@ func expandKnownPathTokens(s string) string {
 			if home != "" {
 				return home, true
 			}
-		case "APPDATA", "LOCALAPPDATA":
+		case "APPDATA", "LOCALAPPDATA", "PROGRAMDATA":
 			if v := os.Getenv(strings.ToUpper(name)); v != "" {
 				return v, true
 			}
@@ -485,7 +497,7 @@ func containsProtectedOutsideAllowed(haystackSlash, needleNorm, wsNorm, tmpNorm 
 		afterOK := endPos == len(haystackSlash) || haystackSlash[endPos] == '/' || !isIdentChar(haystackSlash[endPos])
 		if beforeOK && afterOK {
 			span := extractPathSpanAt(haystackSlash, absPos, len(needleNorm), wsNorm, tmpNorm)
-			if (wsNorm == "" || !pathWithin(span, wsNorm)) && (tmpNorm == "" || !pathWithin(span, tmpNorm)) {
+			if !grantedChild(normalizeForCompare(span), wsNorm, needleNorm) && !grantedChild(normalizeForCompare(span), tmpNorm, needleNorm) {
 				return true
 			}
 		}
@@ -725,21 +737,11 @@ func PathWithin(child, parent string) bool {
 	return pathWithin(child, parent)
 }
 
-// PathTargetsProtected reports whether candidate lies inside a protected directory outside workspace/temp.
+// PathTargetsProtected checks the original and resolved target.
 func PathTargetsProtected(candidate, workspaceRoot, tempRoot string, protected []ProtectedDir) (string, bool) {
-	norm := normalizeForCompare(resolveRealish(candidate))
 	wsNorm := normalizeForCompare(resolveRealish(workspaceRoot))
 	tmpNorm := normalizeForCompare(resolveRealish(tempRoot))
-	if norm == "" || pathWithin(norm, wsNorm) || (tmpNorm != "" && pathWithin(norm, tmpNorm)) {
-		return "", false
-	}
-	for _, p := range protected {
-		pNorm := normalizeForCompare(p.Path)
-		if pNorm != "" && pathWithin(norm, pNorm) {
-			return p.Label, true
-		}
-	}
-	return "", false
+	return protectedTarget(candidate, resolveRealish(candidate), wsNorm, tmpNorm, prenormalizeProtected(protected))
 }
 
 // ExtractExternalPathCandidates extracts resolved host paths from text that fall outside workspaceRoot and tempRoot.
@@ -818,13 +820,13 @@ func ResolveEscalatedWorkdir(workspaceRoot, rawWorkdir string, allowedExternalDi
 	if err != nil {
 		return "", fail("sensitive_path_denied")
 	}
+	if _, bad := PathTargetsProtected(candidate, workspaceRoot, "", protected); bad {
+		return "", fail("sensitive_path_denied")
+	}
 	if pathWithin(realTarget, wsReal) {
 		return realTarget, nil
 	}
 	if isRelative {
-		return "", fail("sensitive_path_denied")
-	}
-	if _, bad := PathTargetsProtected(realTarget, workspaceRoot, "", protected); bad {
 		return "", fail("sensitive_path_denied")
 	}
 	if allowAnyNonProtected {

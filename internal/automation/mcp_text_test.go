@@ -9,6 +9,22 @@ import (
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
+func TestNodeChatMCPTextIncludesRemoteIdentitiesAndMessages(t *testing.T) {
+	for _, name := range []string{"node_chat_send", "node_chat_stop", "nodes_list"} {
+		text := formatMCPText(name, Response{Data: map[string]string{"target_node_id": "paired-node-0001"}})
+		if !strings.Contains(text, "paired-node-0001") {
+			t.Fatalf("%s: %s", name, text)
+		}
+	}
+	for _, name := range []string{"conversation_results", "node_chat_read"} {
+		code := strings.Repeat("<", 8192)
+		out := formatMCPText(name, Response{Data: map[string]any{"items": []string{code}, "next": 1}})
+		if len(out) > maxMCPTextBytes || !json.Valid([]byte(out)) || !strings.Contains(out, code) || !strings.Contains(out, `"next":1`) {
+			t.Fatalf("%s: result not readable", name)
+		}
+	}
+}
+
 func TestFormatMCPTextHarnessesModelsOverBudget(t *testing.T) {
 	models := make([]map[string]any, 0, 80)
 	longDesc := strings.Repeat("x", 900)

@@ -16,7 +16,7 @@ import (
 )
 
 func (o *OpenClaw) Describe() Descriptor {
-	return Descriptor{ID: "openclaw", Name: "OpenClaw", Providers: []string{"deepseek"}, Capabilities: Capabilities{Modes: []string{"route", "execute", "probe"}, ToolCallbacks: true, UserQuestions: true, ProcessCancellation: true}}
+	return Descriptor{ID: "openclaw", Name: "OpenClaw", Providers: []string{"deepseek"}, Capabilities: Capabilities{Modes: []string{"probe"}, ToolCallbacks: true, ProcessCancellation: true}}
 }
 func (o *OpenClaw) Validate(c config.Config) error {
 	if _, err := clawOptions(c); err != nil {

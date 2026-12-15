@@ -17,7 +17,9 @@ const (
 	wmTray            = 0x8001
 	wmDispose         = 0x8002
 	wmInputCommand    = 0x8003
+	wmChatApproval    = 0x8004
 	ninKeySelect      = 0x0401
+	ninBalloonClick   = 0x0405 // NIN_BALLOONUSERCLICK
 	nimAdd            = 0
 	nimModify         = 1
 	nimDelete         = 2
@@ -25,6 +27,9 @@ const (
 	menuOpen          = 1
 	menuLogs          = 2
 	menuExit          = 3
+	menuApprovals     = 5
+	menuInbox         = 6
+	menuWorkspace     = 7
 )
 
 type point struct{ X, Y int32 }

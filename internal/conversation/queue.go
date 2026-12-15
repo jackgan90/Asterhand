@@ -14,13 +14,24 @@ type queuedOperation struct {
 	request Request
 	item    QueueItem
 	turn    Turn
+	// Keep the original request intact for idempotency even after revocation.
+	imagesRevoked bool
 }
 
 // Only metadata is durable. A queued body is never dispatched unless its normal
 // chat-turn reservation was durably written by submit first.
 type queueIntent struct {
-	Digest string `json:"digest"`
-	Turn   Turn   `json:"turn"`
+	Source          string `json:"source,omitempty"`
+	DelegationDepth uint8  `json:"delegation_depth,omitempty"`
+	Digest          string `json:"digest"`
+	Turn            Turn   `json:"turn"`
+}
+
+func (s *Service) saveQueueIntent(request Request, turn Turn) error {
+	return s.catalog.store.Put("chat-intent", request.Operation, queueIntent{
+		Source: request.Source, DelegationDepth: request.DelegationDepth,
+		Digest: requestDigest(request), Turn: turn,
+	})
 }
 
 func (s *Service) recoverQueueIntents() {
@@ -57,11 +68,28 @@ func (s *Service) queueCall(request Request, response Response) (Response, error
 	case "enqueue":
 		turn, err := s.enqueue(request)
 		response.Turn = turn
+		if err == nil && turn != nil && turn.Delivery == "queued" {
+			s.changed(request.Conversation)
+		}
+		// The editor needs the queue owner's IDs immediately, even if the
+		// queue starts dispatching before the first queue_item poll.
+		if err == nil && turn != nil && len(request.ImageIDs) > 0 && (turn.Delivery == "queued" || turn.Delivery == "accepted") {
+			response.QueueItem = &QueueItem{Operation: turn.Operation, Conversation: turn.Conversation,
+				Kind: "send", State: turn.Delivery, Turn: turn, Images: s.queueImages(request)}
+		}
 		return response, err
 	case "queue_item":
 		return s.readQueueItem(request, response)
 	}
 	return response, nil
+}
+
+func (s *Service) queueImages(r Request) []Image {
+	if s.media == nil || len(r.ImageIDs) == 0 {
+		return nil
+	}
+	files, _ := s.media.Resolve(r.ImageOwner, r.ImageIDs)
+	return imagesOf(files)
 }
 
 func (s *Service) readQueueItem(request Request, response Response) (Response, error) {
@@ -76,10 +104,7 @@ func (s *Service) readQueueItem(request Request, response Response) (Response, e
 		}
 		item := s.queueItemLocked(entry)
 		item.Text = entry.request.Text
-		if len(entry.request.ImageIDs) > 0 {
-			files, _ := s.media.Resolve(entry.request.ImageOwner, entry.request.ImageIDs)
-			item.Images = imagesOf(files)
-		}
+		item.Images = s.queueImages(entry.request)
 		response.QueueItem = &item
 		return response, nil
 	}
@@ -140,6 +165,9 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 	if s.stopping || s.configuring {
 		return nil, FailKey("busy", "err.conv.busy_draft_kept")
 	}
+	if err := s.catalog.checkJoin(request); err != nil {
+		return nil, err
+	}
 	descriptor, err := s.runtime.Describe()
 	if err != nil {
 		return nil, err
@@ -180,11 +208,13 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 	}
 	now := time.Now().UTC()
 	turn := Turn{ID: model.ID(), Operation: request.Operation, Conversation: request.Conversation, Delivery: "queued", Run: "queued", Persistence: "pending", Provider: descriptor.Provider, Model: descriptor.Model, StartedAt: now, UpdatedAt: now}
-	if err := s.catalog.store.Put("chat-intent", request.Operation, queueIntent{Digest: requestDigest(request), Turn: turn}); err != nil {
+	turn.Author = turnAuthor(request.Target, request.Source, request.DelegationDepth, request.Automation)
+	if err := s.saveQueueIntent(request, turn); err != nil {
 		return nil, err
 	}
+	s.catalog.people.remember(turn)
 	if needsCreation {
-		s.queue = append(s.queue, &queuedOperation{item: QueueItem{Operation: model.ID(), Conversation: request.Conversation, Kind: "create", State: "queued"}})
+		s.queue = append(s.queue, &queuedOperation{request: Request{Source: request.Source}, item: QueueItem{Operation: model.ID(), Conversation: request.Conversation, Kind: "create", State: "queued"}})
 	}
 	s.queue = append(s.queue, &queuedOperation{request: request, turn: turn, item: QueueItem{Operation: request.Operation, Conversation: request.Conversation, Kind: "send", State: "queued"}})
 	if len(request.ImageIDs) > 0 {
@@ -207,6 +237,7 @@ func (s *Service) queueItemLocked(entry *queuedOperation) QueueItem {
 	item := entry.item
 	if item.Kind == "send" {
 		turn := entry.turn
+		item.Author = turn.Author
 		item.Turn = &turn
 	}
 	return item
@@ -246,7 +277,7 @@ func (s *Service) finishedQueueItemLocked(request Request, response Response) (R
 func (s *Service) rejectQueuedLocked(entry *queuedOperation) error {
 	turn := entry.turn
 	turn.Delivery, turn.Run, turn.UpdatedAt = "rejected", "cancelled", time.Now().UTC()
-	return s.catalog.store.Put("chat-intent", entry.request.Operation, queueIntent{Digest: requestDigest(entry.request), Turn: turn})
+	return s.saveQueueIntent(entry.request, turn)
 }
 
 func (s *Service) discardQueueLocked() {

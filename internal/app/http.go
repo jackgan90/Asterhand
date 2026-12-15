@@ -6,15 +6,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/peer"
-	"github.com/jackgan90/Asterhand/internal/tasks"
 	"github.com/jackgan90/Asterhand/web"
 )
 
@@ -69,25 +66,6 @@ func (a *App) fail(w http.ResponseWriter, r *http.Request, status int, err error
 	failLocale(w, a.requestLocale(r), status, err)
 }
 
-func localizeJob(locale string, j model.Job) model.Job {
-	j.ErrorArgs = i18n.CloneArgs(j.ErrorArgs)
-	if j.ErrorKey != "" {
-		j.Error = i18n.LocalizeMessage(locale, j.ErrorKey, j.ErrorArgs, j.Error)
-	}
-	return j
-}
-
-func localizeOutbox(locale string, o model.Outbox) model.Outbox {
-	o.ErrorArgs = i18n.CloneArgs(o.ErrorArgs)
-	if o.ErrorKey != "" {
-		o.Error = i18n.LocalizeMessage(locale, o.ErrorKey, o.ErrorArgs, o.Error)
-	}
-	if o.Job != nil {
-		copyJob := localizeJob(locale, *o.Job)
-		o.Job = &copyJob
-	}
-	return o
-}
 func read(w http.ResponseWriter, r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
 	d := json.NewDecoder(r.Body)
@@ -197,11 +175,11 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	a.sessions[id] = s
 	a.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "asterhand_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
+	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
 	send(w, 200, map[string]string{"csrf": s.csrf})
 }
 func (a *App) authorize(r *http.Request) (session, bool) {
-	c, err := r.Cookie("asterhand_session")
+	c, err := r.Cookie(a.sessionCookieName())
 	if err != nil {
 		return session{}, false
 	}
@@ -216,7 +194,11 @@ func (a *App) tool(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
-	var call tasks.ToolCall
+	var call struct {
+		Tool        string          `json:"tool"`
+		OperationID string          `json:"operation_id"`
+		Arguments   json.RawMessage `json:"arguments"`
+	}
 	if err := read(w, r, &call); err != nil {
 		a.fail(w, r, 400, err)
 		return
@@ -231,32 +213,12 @@ func (a *App) tool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Unlock()
-	result, err := a.Engine.Tool(r.Context(), token, call)
-	if err != nil {
-		a.fail(w, r, 409, err)
-		return
-	}
-	send(w, 200, result)
+	w.WriteHeader(http.StatusForbidden)
 }
 func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w)
-	if r.URL.Path == "/v1/pair" && r.Method == "POST" {
-		var input peer.PairRequest
-		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
-			return
-		}
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && network.LoopbackEndpoint(input.Node.Endpoint) {
-			a.fail(w, r, 400, i18n.Err("err.http.pair_loopback_forbidden"))
-			return
-		}
-		result, err := a.Peers.AcceptPair(input)
-		if err != nil {
-			a.fail(w, r, 403, err)
-			return
-		}
-		send(w, 200, result)
+	if strings.HasPrefix(r.URL.Path, "/v2/pair/") {
+		a.receivePair(w, r)
 		return
 	}
 	p, err := a.Peers.Authenticate(bearer(r))
@@ -264,164 +226,30 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, 401, err)
 		return
 	}
+	if r.URL.Path == "/v2/chat/approvals" {
+		a.receivePeerApproval(w, r, p)
+		return
+	}
+	if r.URL.Path == "/v2/chat/replies" {
+		a.receivePeerReplies(w, r, p)
+		return
+	}
+	if r.URL.Path == "/v2/chat/images" {
+		a.receivePeerImage(w, r, p)
+		return
+	}
+	if r.URL.Path == "/v2/chat" {
+		a.receiveChat(w, r, p)
+		return
+	}
 	if r.URL.Path == "/v1/info" && r.Method == "GET" {
-		send(w, 200, a.infoFor(p.Projects, true, a.requestLocale(r)))
+		c := a.Config.Get()
+		send(w, 200, peer.Info{NodeID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint, Protocol: peer.ProtocolVersion, Chat: p.Chat, Execute: p.Execute})
 		return
 	}
 	if r.URL.Path == "/v1/metadata" {
 		a.receiveMetadata(w, r, p)
 		return
 	}
-	if r.URL.Path == "/v1/jobs" && r.Method == "POST" {
-		var req model.Request
-		if err := read(w, r, &req); err != nil {
-			a.fail(w, r, 400, err)
-			return
-		}
-		if !contains(p.Projects, req.ProjectID) || req.Mode != "execute" {
-			a.fail(w, r, 403, i18n.Err("err.http.peer_unauthorized_project"))
-			return
-		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		j, err := a.Engine.Accept(p.ID, req)
-		if err != nil {
-			failAdmission(w, a.requestLocale(r), req, err)
-			return
-		}
-		send(w, 202, localizeJob(a.requestLocale(r), j))
-		return
-	}
-	if r.URL.Path == "/v1/cancel-request" && r.Method == "POST" {
-		var input struct {
-			RequestID string `json:"request_id"`
-		}
-		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
-			return
-		}
-		if len(input.RequestID) < 8 {
-			a.fail(w, r, 400, i18n.Err("err.http.invalid_request_id"))
-			return
-		}
-		if err := a.Store.Cancel(p.ID, input.RequestID); err != nil {
-			a.fail(w, r, 500, err)
-			return
-		}
-		var jobs []model.Job
-		if err := a.Store.List("job", &jobs); err != nil {
-			a.fail(w, r, 500, err)
-			return
-		}
-		for _, j := range jobs {
-			if j.Origin == p.ID && j.Request.RequestID == input.RequestID && !model.Terminal(j.State) {
-				a.Engine.Cancel(j.ID)
-			}
-		}
-		send(w, 200, map[string]bool{"registered": true})
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/v1/jobs/") {
-		a.jobAPI(w, r, p.ID, false)
-		return
-	}
 	http.NotFound(w, r)
-}
-func contains(items []string, value string) bool {
-	for _, s := range items {
-		if s == value {
-			return true
-		}
-	}
-	return false
-}
-func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, actor string, local bool) {
-	reqLocale := a.requestLocale(r)
-	path := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/jobs/"), "/v1/jobs/")
-	parts := strings.Split(path, "/")
-	var j model.Job
-	if err := a.Store.Get("job", parts[0], &j); err != nil {
-		if !local && r.Method == "POST" && len(parts) == 2 && parts[1] == "answer" {
-			a.failPeerAnswer(w, r, parts[0], err)
-			return
-		}
-		a.fail(w, r, 404, err)
-		return
-	}
-	if !local && j.Origin != actor {
-		a.fail(w, r, 403, i18n.Err("err.http.job_origin_only"))
-		return
-	}
-	if len(parts) == 1 && r.Method == "GET" {
-		send(w, 200, localizeJob(reqLocale, j))
-		return
-	}
-	if len(parts) != 2 {
-		http.NotFound(w, r)
-		return
-	}
-	switch parts[1] {
-	case "events":
-		if r.Method != "GET" {
-			w.WriteHeader(405)
-			return
-		}
-		after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		if err != nil || after < 0 || after > j.Seq {
-			a.fail(w, r, 409, i18n.Err("err.http.invalid_cursor_resync"))
-			return
-		}
-		limit := 200
-		if raw := r.URL.Query().Get("limit"); raw != "" {
-			limit, err = strconv.Atoi(raw)
-			if err != nil || limit < 1 || limit > 200 {
-				a.fail(w, r, 400, i18n.Err("err.http.invalid_cursor_resync"))
-				return
-			}
-		}
-		events, err := a.Store.EventsLimit(j.ID, after, limit)
-		if err != nil {
-			a.fail(w, r, 500, err)
-			return
-		}
-		send(w, 200, map[string]any{"events": events, "watermark": j.Seq})
-	case "cancel":
-		if r.Method != "POST" {
-			w.WriteHeader(405)
-			return
-		}
-		var err error
-		if local {
-			j, err = a.cancelLocalJobWithOutbox(r.Context(), j.ID, "", nil)
-		} else {
-			j, err = a.Engine.Cancel(j.ID)
-		}
-		if err != nil {
-			a.fail(w, r, 409, err)
-			return
-		}
-		send(w, 202, localizeJob(reqLocale, j))
-	case "answer":
-		a.jobAnswer(w, r, j.ID, actor, reqLocale, local)
-	case "resolve":
-		if !local || r.Method != "POST" {
-			w.WriteHeader(403)
-			return
-		}
-		var input struct {
-			Reason string `json:"reason"`
-		}
-		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
-			return
-		}
-		j, err := a.Engine.Resolve(j.ID, input.Reason)
-		if err != nil {
-			a.fail(w, r, 409, err)
-			return
-		}
-		send(w, 200, localizeJob(reqLocale, j))
-	default:
-		http.NotFound(w, r)
-	}
 }

@@ -80,7 +80,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Go regression tests failed.' }
         & $builderGo -C $repo vet ./... 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'go-vet.log')
         if ($LASTEXITCODE -ne 0) { throw 'Go vet failed.' }
-        & $prepared.node_executable --test (Join-Path $repo 'tests/plugin-contract.test.mjs') (Join-Path $repo 'tests/web-state.test.mjs') 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'node-tests.log')
+        $nodeTests = foreach ($file in @('plugin-contract', 'web-node-settings', 'web-node-pairing', 'web-settings-concurrency', 'web-interactions', 'web-credentials', 'web-dev-harnesses')) {
+            $testPath = Join-Path $repo "tests/$file.test.mjs"
+            if (-not (Test-Path -LiteralPath $testPath -PathType Leaf)) { throw "Missing release test: $testPath" }
+            $testPath
+        }
+        & $prepared.node_executable --test @nodeTests 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'node-tests.log')
         if ($LASTEXITCODE -ne 0) { throw 'Node contract tests failed.' }
         & (Join-Path $PSScriptRoot 'test-release.ps1') -OutputDirectory (Join-Path $workspace 'release-contract') | Out-Host
         & (Join-Path $PSScriptRoot 'test-installer-system-dependencies.ps1') -OutputDirectory (Join-Path $workspace 'system-dependency-contract') | Out-Host

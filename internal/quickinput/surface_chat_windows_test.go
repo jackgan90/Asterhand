@@ -198,19 +198,21 @@ func runNativeChatPanel(t *testing.T, images bool) {
 	}
 	surface.Toggle()
 	waitChatScript(t, surface, `!document.querySelector('#chat-send').disabled`)
-	waitChatScript(t, surface, `document.querySelector('#chat-conversation-name').textContent.startsWith('对话 ')`)
+	waitChatScript(t, surface, `document.querySelector('#chat-conversation-name').textContent==='新对话'`)
 	fixture.mu.Lock()
 	historyCalls := fixture.historyCalls
 	fixture.mu.Unlock()
 	if historyCalls != 0 {
 		t.Fatal("collapsed input loaded native history", historyCalls)
 	}
-	evaluate(t, surface, `document.querySelector('#chat-expand').click();true`)
+	evaluate(t, surface, `document.querySelector('#chat-history').click();true`)
+	waitChatScript(t, surface, `!!document.querySelector('.chat-conv-item')`)
+	evaluate(t, surface, `document.querySelector('.chat-conv-item').click();true`)
 	waitChatScript(t, surface, `document.querySelector('#chat-messages').children.length===1`)
 	if result := evaluate(t, surface, `!window.__unsafe && document.querySelectorAll('#chat-messages script,#chat-messages a,#chat-messages img').length===0 && document.querySelector('#chat-messages code').textContent.includes('<img')`); result != "true" {
 		t.Fatal("unsafe rendering", result)
 	}
-	evaluate(t, surface, `document.querySelector('#chat-expand').click();true`)
+	// Keep replying to the explicitly selected conversation.
 	evaluate(t, surface, `document.querySelector('#input').value='first 中文';document.querySelector('#input').dispatchEvent(new Event('input'));document.querySelector('#input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));true`)
 	select {
 	case request := <-fixture.submitted:
@@ -270,21 +272,31 @@ func runNativeChatPanel(t *testing.T, images bool) {
 	}
 	waitChatScript(t, surface, `[...document.querySelectorAll('.chat-delivery-status')].some(node=>node.textContent.includes('消息未送达'))`)
 	evaluate(t, surface, `document.querySelector('#chat-new').click();true`)
-	waitChatScript(t, surface, `!document.querySelector('#chat-draft-decision').hidden`)
-	evaluate(t, surface, `document.querySelector('#chat-draft-cancel').click();true`)
-	if result := evaluate(t, surface, `document.querySelector('#input').value`); result != `"newer draft"` {
-		t.Fatal("switch cancellation changed draft", result)
+	waitChatScript(t, surface, `document.querySelector('#input').value===''`)
+	evaluate(t, surface, `document.querySelector('#input').value='later revision';document.querySelector('#input').dispatchEvent(new Event('input'));true`)
+	if evaluate(t, surface, `matchMedia('(min-width: 620px)').matches`) == "true" {
+		evaluate(t, surface, `document.querySelector('#chat-history').click();true`)
+		waitChatScript(t, surface, `document.querySelector('#chat-sidebar').hidden &&
+          document.querySelector('#chat-thread').clientWidth===document.querySelector('#chat-panel').clientWidth &&
+          document.querySelector('#input').value==='later revision'`)
 	}
-	evaluate(t, surface, `document.querySelector('#chat-new').click();document.querySelector('#input').value='later revision';document.querySelector('#input').dispatchEvent(new Event('input'));document.querySelector('#chat-draft-discard').click();true`)
-	waitChatScript(t, surface, `document.querySelector('#chat-status').textContent.includes('草稿已变化')`)
+	evaluate(t, surface, `document.querySelector('#chat-history').click();true`)
+	waitChatScript(t, surface, `document.querySelector('.chat-conv-item')?.offsetWidth>0`)
+	evaluate(t, surface, `document.querySelector('.chat-conv-item').click();true`)
+	waitChatScript(t, surface, `document.querySelector('#input').value==='newer draft'`)
+	if result := evaluate(t, surface, `document.querySelector('#input').value`); result != `"newer draft"` {
+		t.Fatal("switching back changed draft", result)
+	}
+	evaluate(t, surface, `document.querySelector('#chat-new').click();true`)
+	waitChatScript(t, surface, `document.querySelector('#input').value==='later revision'`)
 	if result := evaluate(t, surface, `document.querySelector('#input').value`); result != `"later revision"` {
-		t.Fatal("late discard lost newer revision", result)
+		t.Fatal("new conversation lost its own draft", result)
 	}
 	fixture.mu.Lock()
 	createCalls := fixture.createCalls
 	fixture.mu.Unlock()
 	if createCalls != 0 {
-		t.Fatal("cancelled switch created conversation", createCalls)
+		t.Fatal("switching drafts created a conversation", createCalls)
 	}
 	if result := evaluate(t, surface, `[localStorage.length,sessionStorage.length]`); result != "[0,0]" {
 		t.Fatal("chat persisted browser state", result)
@@ -464,7 +476,9 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
 	checkImageNavigation(t, s)
 	evaluate(t, s, `document.querySelector('#image-viewer').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
 	waitChatScript(t, s, `!document.querySelector('#image-viewer').open`)
-	evaluate(t, s, `document.querySelector('#image-draft select').value='high';document.querySelector('#image-draft select').dispatchEvent(new Event('change'));document.querySelector('#chat-send').click();true`)
+	evaluate(t, s, `document.querySelector('#image-draft select').value='high';document.querySelector('#image-draft select').dispatchEvent(new Event('change'));true`)
+	waitChatScript(t, s, `!document.querySelector('#chat-send').disabled`)
+	evaluate(t, s, `document.querySelector('#chat-send').click();true`)
 	select {
 	case req := <-fixture.submitted:
 		if req.Text != "" || req.Quality != "high" || len(req.ImageIDs) != 2 || req.ImageIDs[0] == req.ImageIDs[1] {

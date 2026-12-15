@@ -31,10 +31,10 @@ pwsh -NoProfile -File ./scripts/check-i18n.ps1
 <h2 data-i18n="web.settings.title">设置</h2>
 <input
   type="text"
-  placeholder="描述你想完成的事…"
-  data-i18n-placeholder="web.composer.placeholder"
-  aria-label="任务内容"
-  data-i18n-aria-label="web.composer.goal_aria"
+  placeholder="例如书房电脑"
+  data-i18n-placeholder="web.settings.general.name_placeholder"
+  aria-label="设备名称"
+  data-i18n-aria-label="web.settings.general.name_label"
 />
 <button title="关闭" data-i18n-title="web.common.close">×</button>
 ```
@@ -46,10 +46,10 @@ pwsh -NoProfile -File ./scripts/check-i18n.ps1
 
 ```js
 const stateKeys = {
-  queued: "web.task.state.queued",
-  running: "web.task.state.running",
+  failed: "web.settings.probe.failed",
+  running: "web.settings.probe.running",
 };
-badge.textContent = stateKeys[job.state] ? t(stateKeys[job.state]) : job.state;
+badge.textContent = stateKeys[probe.state] ? t(stateKeys[probe.state]) : probe.state;
 ```
 
 - 展示后端结构化消息或异常：优先使用 `localizeMessage(item.error_key, item.error_args, item.error || "")` 与 `localizeError(error)`；桥接层构造协议错误时保留稳定机器码并附带真实 `message_key` 与英文兜底文本（如 `failure("unavailable", "err.chatbridge.binding_unconfirmed", "Conversation binding is not yet confirmed.")`）。
@@ -68,18 +68,18 @@ label := i18n.T(locale, "desktop.tray.title_with_name", map[string]string{
 
 1. **保留业务错误类型与链式判定**：
    - 纯展示错误可用 `i18n.Err("err.app.name_required")` 或 `i18n.ErrArgs("err.llm.model_unsupported", map[string]string{"model": model})`（见 [errors.go](../../internal/i18n/errors.go)）。
-   - 当底层错误承担重试、排队、冲突或拒绝凭据等业务语义（如 `conversation.ErrBusy`、热键冲突错误、`TaskRejection`）时，**必须使用 `i18n.Wrap("err.conv.busy_draft_kept", nil, conversation.ErrBusy)` 包装底层错误**，或让自定义错误类型实现 `I18nKey() (string, map[string]string)`。`i18n.Wrap` 实现 `Unwrap() error`，保证 `errors.Is` / `errors.As` 行为不变。
+   - 当底层错误承担重试、排队、冲突或拒绝凭据等业务语义（如 `conversation.ErrBusy`、热键冲突错误）时，**必须使用 `i18n.Wrap("err.conv.busy_draft_kept", nil, conversation.ErrBusy)` 包装底层错误**，或让自定义错误类型实现 `I18nKey() (string, map[string]string)`。`i18n.Wrap` 实现 `Unwrap() error`，保证 `errors.Is` / `errors.As` 行为不变。
 2. **持久化与跨节点传输（延迟本地化）**：
-   - `Job`、`Outbox`、`wire.Error` 及桌面状态快照不得只存写死某一种语言的字符串；应持久化可选 `error_key` + `error_args`（或传输 `message_key` + `message_args`），同时写入英文或兼容兜底 `error` / `message` 字段。
-   - 展示边界（API 输出或前端渲染）使用 `i18n.LocalizeMessage(locale, key, args, fallback)` / `localizeMessage(...)` 按查看者当前语言实时解析；遇到历史旧记录（无 `error_key`）或未知新键时自动回退兜底文本，且不得把动态语言文本混入 `TaskRejection` 签名摘要。
+   - `wire.Error` 和桌面状态快照不得只存写死某一种语言的字符串；应持久化可选 `error_key` + `error_args`（或传输 `message_key` + `message_args`），同时写入英文或兼容兜底 `error` / `message` 字段。
+   - 展示边界（API 输出或前端渲染）使用 `i18n.LocalizeMessage(locale, key, args, fallback)` / `localizeMessage(...)` 按查看者当前语言实时解析；遇到历史旧记录（无 `error_key`）或未知新键时自动回退兜底文本。业务判断使用稳定错误码。
 
 ## 4. 动态视图无损刷新（`relocalize()`）要求
 
 每个动态组件必须提供 `relocalize()` 钩子并在语言变化时**原位更新文案与属性**，遵守以下红线：
 
-1. **禁止整棵销毁重建活跃交互控件**：任务问答表单、设置表单、本地命令编辑区在切换语言时必须保留原有 `<form>`、`<input>` / `<textarea>` 与 `<button>` DOM 节点，不得丢失未提交草稿、焦点与光标选区、IME 组合输入态，或正在提交期间的 `button.disabled` 防重入状态。
+1. **禁止整棵销毁重建活跃交互控件**：聊天输入框、设置表单和本地命令编辑区在切换语言时必须保留原有 `<form>`、`<input>` / `<textarea>` 与 `<button>` DOM 节点，不得丢失未提交草稿、焦点与光标选区、IME 组合输入态，或正在提交期间的 `button.disabled` 防重入状态。
 2. **禁止重跑高开销正文排版**：快捷输入聊天记录切换语言时仅原位更新角色标签、时间、送达提示与复制/展开按钮文本，保留已渲染的 `.chat-message-body` Markdown DOM、KaTeX `<math>` 节点及列表滚动位置。
-3. **默认名称标志保护**：内置默认节点名（`name_default: true`）与默认工作区名（`name_custom: false`）在界面按当前语言展示译名，但用户在设置表单中未手动编辑名称字段时，提交保存必须保留原持久化值与标志位，防止保存模型或目录配置时误把译名固化为用户自定义名称。
+3. **默认名称标志保护**：内置默认节点名（`name_default: true`）在界面按当前语言展示译名，但用户在设置表单中未手动编辑名称字段时，提交保存必须保留原持久化值与标志位，防止保存其他配置时误把译名固化为用户自定义名称。
 4. **并发与跨标签页权威**：桌面状态读取必须按单调请求序号丢弃迟到旧快照；登录前临时语言仅保存在当前标签页 `sessionStorage`，不受其他标签页 `localStorage` 事件覆盖；已登录标签页收到缓存变更时向服务端对账权威状态。
 
 ## 5. 守卫配置与豁免登记方法
@@ -98,9 +98,9 @@ label := i18n.T(locale, "desktop.tray.title_with_name", map[string]string{
 ### 明确不翻译的文本
 
 1. **安装、打包与工程维护脚本**：`install.ps1`、`install.sh`、`install-local.cmd`、`packaging/*.ps1`、`scripts/*.ps1`。
-2. **模型系统提示词与插件契约**：`internal/prompt/`、`internal/tasks/engine.go` 内置执行/路由提示词、`plugins/` 工具描述与参数 schema。
+2. **模型系统提示词与插件契约**：`internal/prompt/` 内置提示词、`plugins/` 工具描述与参数 schema。
 3. **协议机器码与内部诊断键**：`/v1/*` 协议枚举（如 `busy`、`rejected`、`waiting_input`）、签名输入、内部结构化日志字段名。
-4. **用户与模型自由文本**：用户自定义节点名/目录名/命令名、任务目标与回答、聊天消息与模型生成正文、外部进程原始 `stderr`。
+4. **用户与模型自由文本**：用户自定义节点名/目录名/命令名、聊天消息与模型生成正文、外部进程原始 `stderr`。
 
 ### 静态守卫覆盖不到的情况（代码审查与验收必查）
 

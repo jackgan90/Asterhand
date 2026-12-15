@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/llm"
@@ -14,7 +13,7 @@ import (
 func saveNodeSettings(t *testing.T, n *testNode, change func(map[string]any)) *httptest.ResponseRecorder {
 	t.Helper()
 	c := n.cfg.Get()
-	input := map[string]any{"name": c.Name, "endpoint": c.Endpoint, "root": c.Projects[0].Root, "llm": c.LLM, "agent_runtime": c.AgentRuntime}
+	input := map[string]any{"name": c.Name, "llm": c.LLM, "agent_runtime": c.AgentRuntime}
 	change(input)
 	body, err := json.Marshal(input)
 	if err != nil {
@@ -25,18 +24,16 @@ func saveNodeSettings(t *testing.T, n *testNode, change func(map[string]any)) *h
 	return response
 }
 
-func TestMetadataSettingsPreserveReadinessAndExplainRestart(t *testing.T) {
+func TestMetadataSettingsPreserveReadinessAcrossRestart(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
 	response := saveNodeSettings(t, n, func(v map[string]any) {
 		v["name"] = "renamed"
-		v["endpoint"] = "https://100.121.127.89:17433"
-		v["peer_listen"] = "100.121.127.89:17433"
 	})
 	var result struct {
 		Ready           bool `json:"ready"`
 		RestartRequired bool `json:"restart_required"`
 	}
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || !result.Ready || !result.RestartRequired {
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || !result.Ready || result.RestartRequired {
 		t.Fatal(response.Code, response.Body.String())
 	}
 	if !n.cfg.Get().ModelVerified {
@@ -47,25 +44,15 @@ func TestMetadataSettingsPreserveReadinessAndExplainRestart(t *testing.T) {
 	if !bytes.Contains(probe.Body.Bytes(), []byte(`"passed"`)) {
 		t.Fatal(probe.Body.String())
 	}
-	if n.app.info(nil)["network_warning"] == "" {
-		t.Fatal("pending listener not visible")
-	}
 	n.close()
-	// The next start actually applies the saved listener; use a free local socket
-	// in this isolated fixture instead of binding the developer's Tailscale IP.
-	c := n.cfg.Get()
-	c.PeerListen = "127.0.0.1:0"
-	if err := n.cfg.Save(c); err != nil {
-		t.Fatal(err)
-	}
 	n.start(t, &fakeExecutor{})
-	if n.app.info(nil)["restart_required"] != false || !n.cfg.Get().ModelVerified {
+	if n.app.infoFor("")["restart_required"] != false || !n.cfg.Get().ModelVerified {
 		t.Fatal("restart lost preserved readiness")
 	}
 }
 
 func TestExecutionSettingsInvalidateAndClearStaleProbe(t *testing.T) {
-	for _, kind := range []string{"root", "model", "credential-ref", "key", "delete-key"} {
+	for _, kind := range []string{"model", "credential-ref", "key", "delete-key"} {
 		t.Run(kind, func(t *testing.T) {
 			n := newNode(t, &fakeExecutor{})
 			n.app.mu.Lock()
@@ -86,8 +73,6 @@ func TestExecutionSettingsInvalidateAndClearStaleProbe(t *testing.T) {
 						}
 					}
 					v["llm"] = selection
-				case "root":
-					v["root"] = filepath.Join(t.TempDir(), "another")
 				case "credential-ref":
 					selection := n.cfg.Get().LLM
 					selection.CredentialRef = "alternate"

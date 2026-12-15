@@ -4,7 +4,6 @@ package quickinput
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log"
 	"os"
@@ -34,12 +33,14 @@ func (w logTestOutput) Write(data []byte) (int, error) {
 	return w.writer.Write(data)
 }
 
-func desktopLogHost(t *testing.T, home string) (*logHost, <-chan struct{}) {
+func desktopLogHost(t *testing.T, home, commandID string) (*logHost, <-chan struct{}) {
 	t.Helper()
 	directory := os.Getenv("ASTERHAND_INPUT_HOST_TEST_DIRECTORY")
 	if os.Getenv("ASTERHAND_DESKTOP_TEST") != "1" || directory == "" {
 		t.Skip("requires isolated host and interactive Windows desktop")
 	}
+	// The page requests status only after the runs list identifies a run.
+	fixture := newNativeLogFixture(commandID)
 	status := make(chan struct{}, 64)
 	h := newLogWindowHost(home, func(_ context.Context, request commandswire.Request) commandswire.Response {
 		if request.Action == "status" {
@@ -48,7 +49,7 @@ func desktopLogHost(t *testing.T, home string) (*logHost, <-chan struct{}) {
 			default:
 			}
 		}
-		return commandswire.Response{Run: json.RawMessage(`null`)}
+		return fixture.reply(request)
 	}, func() (hostProcess, error) { return launchWindowsHostMode(directory, true) }).(*logHost)
 	t.Cleanup(func() {
 		if err := h.Close(); err != nil {
@@ -63,26 +64,31 @@ func visibleLogWindow(t *testing.T, h *logHost) uintptr {
 	h.mu.Lock()
 	p := h.connection.process.(*windowsHostProcess)
 	h.mu.Unlock()
+	result := quickInputHostWindow(p.pid, true)
+	if result == 0 {
+		t.Fatal("Open succeeded without a visible native window")
+	}
+	return result
+}
+
+func quickInputHostWindow(hostPID uint32, visibleOnly bool) uintptr {
 	var result uintptr
 	callback := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
 		var pid uint32
 		uiDLL.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-		if pid != p.pid {
+		if pid != hostPID {
 			return 1
 		}
 		var name [256]uint16
 		uiDLL.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&name[0])), 256)
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
-		if visible != 0 && strings.HasPrefix(windows.UTF16ToString(name[:]), "Asterhand.QuickInput.") {
+		if (!visibleOnly || visible != 0) && strings.HasPrefix(windows.UTF16ToString(name[:]), "Asterhand.QuickInput.") {
 			result = hwnd
 			return 0
 		}
 		return 1
 	})
 	uiDLL.NewProc("EnumWindows").Call(callback, 0)
-	if result == 0 {
-		t.Fatal("Open succeeded without a visible native window")
-	}
 	return result
 }
 
@@ -118,8 +124,8 @@ func waitLogHidden(t *testing.T, hwnd uintptr) {
 }
 
 func TestManagedLogReusesWindowAndRestoresMinimized(t *testing.T) {
-	h, status := desktopLogHost(t, t.TempDir())
 	id := model.ID()
+	h, status := desktopLogHost(t, t.TempDir(), id)
 	hwnd := openDesktopLog(t, h, id, nil)
 	select {
 	case <-status:
@@ -167,8 +173,8 @@ func TestManagedLogInitializationFailureCanRebuild(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("profile creation failure fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, status := desktopLogHost(t, home)
 	id := model.ID()
+	h, status := desktopLogHost(t, home, id)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = h.Open(ctx, id) // The error may race the native-show ACK; both must be prompt.
 	cancel()
@@ -218,8 +224,8 @@ func TestManagedLogFollowsRealMonitors(t *testing.T) {
 	if len(monitors) < 2 {
 		t.Skip("requires two physical display work areas")
 	}
-	h, _ := desktopLogHost(t, t.TempDir())
 	id := model.ID()
+	h, _ := desktopLogHost(t, t.TempDir(), id)
 	var hwnd uintptr
 	for _, index := range []int{1, 0, 1} {
 		info, ok := monitorDetails(monitors[index])

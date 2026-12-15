@@ -235,7 +235,10 @@ export function observation(history, runID, startedAt, processStarted, stream) {
     id: 'live-' + runID, role: 'assistant', turn_id: runID, blocks: [{type: 'text', text: stream.text}],
     transient: true, truncated: stream.truncated,
   } : null;
-  return {...inputReceipt(history, runID),
+  // Only final visible text belongs in the directory. Never include tool
+  // arguments, reasoning, streams, command output or metadata in the snippet.
+  const preview = run === 'completed' ? textOf(assistant).slice(0, 256) : '';
+  return {...inputReceipt(history, runID), ...(preview ? {preview} : {}),
     assistant_message: assistant?.__openclaw?.id ?? '', stopped, run, saved: Boolean(assistant), live};
 }
 

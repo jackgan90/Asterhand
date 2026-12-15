@@ -14,6 +14,9 @@ func (s Status) MenuLabel() string {
 	if !s.Desired.Enabled {
 		return i18n.T(locale, "desktop.quickinput.menu.disabled")
 	}
+	if s.Registration == "disabled" {
+		return i18n.T(locale, "desktop.quickinput.menu.manual")
+	}
 	if s.Registration == "recovering" {
 		return i18n.T(locale, "desktop.quickinput.menu.recovering")
 	}

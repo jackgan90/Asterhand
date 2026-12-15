@@ -1,4 +1,4 @@
-import {formatDateTime, t} from './i18n.mjs';
+import {formatDateTime, getLocale, t} from './i18n.mjs';
 
 const FALLBACK_MAX_WIDTH = 36;
 
@@ -113,56 +113,127 @@ export function conversationHeaderState({selected, meta, localTitle = '', pendin
   return {text: t('quickinput.default_assistant'), tooltip: ''};
 }
 
-export function renderConversationList(list, state, {selected, localTitles, activeDelivery, onSelect, onClose, onMore}) {
-  if (!state) return;
-  const {entries, activeConversation, hasMore} = state;
-  list.replaceChildren();
-  for (const entry of entries) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'chat-conv-item';
-    if (entry.id === selected) button.setAttribute('aria-current', 'true');
-    const title = conversationTitle(entry, localTitles?.get(entry.id) || '');
-    const formattedTime = formatDateTime(entry.updated_at);
-    button.setAttribute('title', t('quickinput.ui.list_item_tooltip', {
-      title,
-      time: formattedTime,
-      id: entry.id.slice(0, 8),
-    }));
+// Bind the click to the latest data for a stable button. A refresh can
+// change the topic's permissions or activity without changing its label.
+function conversationRow(key, onSelect, onClose) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chat-conv-item';
+  button.dataset.key = key;
+  const row = {button, current:false};
+  button.addEventListener('click', () => {
+    if (row.current && !row.entry.unread) onClose?.();
+    else onSelect?.(row.entry);
+  });
+  return row;
+}
 
-    const titleEl = document.createElement('span');
-    titleEl.className = 'chat-conv-title';
-    titleEl.textContent = title;
+function updateRow(row, entry, {selected, localTitles, activeDelivery}, people) {
+  const same = people.same(entry.address);
+  const current = !!entry.id && entry.id === selected && same;
+  row.entry = entry;
+  if (row.current !== current) {
+    row.current = current;
+    if (current) row.button.setAttribute('aria-current', 'true');
+    else row.button.removeAttribute('aria-current');
+  }
+  const display = {
+    locale:getLocale(), title:conversationTitle(entry, same && localTitles?.get(entry.id) || ''),
+    time:entry.last_activity_at || entry.updated_at,
+    unread:entry.unread, preview:entry.preview,
+    badge:entry.approval ? 'quickinput.nav.pending' : entry.draft ? 'quickinput.nav.draft' : '',
+    activity:entry.active ? (same && activeDelivery === 'unknown' ? 'quickinput.ui.list_badge_unknown' : 'quickinput.ui.list_badge_replying') : '',
+    summary:people.summary(entry, entry.address), route:people.route(entry, entry.address),
+    audience:people.audience(entry, entry.address),
+  };
+  if (row.display && Object.keys(display).every(field => display[field] === row.display[field])) return;
+  row.display = display;
+  paintRow(row.button, entry.id, display);
+}
 
-    const metaEl = document.createElement('span');
-    metaEl.className = 'chat-conv-meta';
-    if (entry.id === activeConversation) {
-      const badgeEl = document.createElement('span');
-      badgeEl.className = 'chat-conv-badge';
-      badgeEl.textContent = t(activeDelivery === 'unknown' ? 'quickinput.ui.list_badge_unknown' : 'quickinput.ui.list_badge_replying');
-      metaEl.append(badgeEl);
+function paintRow(button, id, {title, time, unread, preview, badge, activity, summary, route, audience}) {
+  const formattedTime = time ? formatDateTime(time) : '';
+  button.setAttribute('title', t('quickinput.ui.list_item_tooltip', {title,time:formattedTime,id:id.slice(0,8)}));
+  if (unread) {
+    button.dataset.unread = 'true';
+    button.setAttribute('aria-label', t('quickinput.nav.unread', {count:1}) + ' · ' + title + ' · ' + route);
+  } else {
+    delete button.dataset.unread;
+    button.removeAttribute('aria-label');
+  }
+  const titleEl = document.createElement('span');
+  titleEl.className = 'chat-conv-title';
+  const topic = document.createElement('strong');
+  topic.textContent = title;
+  titleEl.append(topic);
+  if (badge) {
+    const state = document.createElement('span');
+    state.className = 'chat-conv-state';
+    state.textContent = t(badge);
+    titleEl.append(state);
+  }
+  const routeEl = document.createElement('span');
+  routeEl.className = 'chat-conv-route';
+  routeEl.textContent = summary;
+  routeEl.title = route + ' · ' + audience;
+  titleEl.append(routeEl);
+  if (preview) {
+    const previewEl = document.createElement('span');
+    previewEl.className = 'chat-conv-preview';
+    previewEl.textContent = preview;
+    titleEl.append(previewEl);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'chat-conv-meta';
+  if (activity) {
+    const status = document.createElement('span');
+    status.className = 'chat-conv-badge';
+    status.textContent = t(activity);
+    meta.append(status);
+  }
+  const timeEl = document.createElement('time');
+  timeEl.className = 'chat-conv-time';
+  if (time) timeEl.dateTime = time;
+  timeEl.textContent = timeEl.title = formattedTime;
+  meta.append(timeEl);
+  button.replaceChildren(titleEl, meta);
+}
+
+export function createConversationListView(list, {people, onSelect, onClose, onMore}) {
+  const more = document.createElement('button');
+  more.id = 'chat-list-more';
+  more.type = 'button';
+  more.className = 'chat-conv-more';
+  more.addEventListener('click', onMore);
+  let rows = new Map();
+  return ({entries, hasMore, busy, empty}, view) => {
+    const next = new Map();
+    for (const entry of entries) {
+      const key = JSON.stringify([entry.address.node_id, entry.address.role_id || 'default', entry.id, !!entry.quick]);
+      const row = rows.get(key) ?? conversationRow(key, onSelect, onClose);
+      updateRow(row, entry, view, people);
+      next.set(key, row);
     }
-    const timeEl = document.createElement('time');
-    timeEl.className = 'chat-conv-time';
-    if (entry.updated_at) timeEl.dateTime = entry.updated_at;
-    timeEl.textContent = formattedTime;
-    metaEl.append(timeEl);
-
-    button.append(titleEl, metaEl);
-    button.addEventListener('click', () => {
-      if (entry.id === selected) onClose?.();
-      else onSelect?.(entry);
-    });
-    list.append(button);
-  }
-  if (hasMore) {
-    const moreButton = document.createElement('button');
-    moreButton.id = 'chat-list-more';
-    moreButton.type = 'button';
-    moreButton.className = 'chat-conv-more';
-    moreButton.textContent = t('quickinput.ui.more_conversations');
-    moreButton.addEventListener('click', () => onMore?.());
-    list.append(moreButton);
-  }
-  if (!list.children.length) list.textContent = t('quickinput.ui.no_conversations');
+    // Remove missing rows before reconciling order. Reading one item then
+    // requires one removal and no moves for any of its neighbours.
+    for (const [key, row] of rows) if (!next.has(key)) row.button.remove();
+    rows = next;
+    if (!hasMore) more.remove();
+    if (!rows.size && !hasMore) {
+      if (list.textContent !== empty) list.textContent = empty;
+      return;
+    }
+    if (!list.children.length && list.textContent) list.textContent = '';
+    let index = 0;
+    for (const {button} of rows.values()) {
+      const existing = list.children[index++];
+      if (existing !== button) list.insertBefore(button, existing ?? null);
+    }
+    if (hasMore) {
+      const label = t('quickinput.ui.more_conversations');
+      if (label !== more.textContent) more.textContent = label;
+      more.disabled = busy;
+      if (list.children[index] !== more) list.append(more);
+    }
+  };
 }

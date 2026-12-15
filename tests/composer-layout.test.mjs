@@ -7,8 +7,8 @@ function harness(t, extraRows = 0, applyResize = true) {
   const dom = composerFixture(), heights = [], requests = [];
   globalThis.document = dom.document;
   globalThis.window = dom.view;
-  const layout = new ComposerLayout(dom.input, (height, id) => {
-    heights.push(height); requests.push({height, id});
+  const layout = new ComposerLayout(dom.input, (height, id, expanded) => {
+    heights.push(height); requests.push({height, id, expanded});
     if (applyResize) {
       dom.view.innerHeight = height;
       layout.applied(id, height);
@@ -45,6 +45,39 @@ test('layout grows and shrinks, deduplicates resize and keeps desired height sep
   const count = h.heights.length;
   h.layout.flush();
   assert.equal(h.heights.length, count);
+});
+
+test('a view change reaches the host even when the launcher and workspace measure the same height', t => {
+  const h = harness(t);
+  h.layout.requestHeight(760);
+  h.layout.setExpanded(true);
+  h.layout.flush();
+  assert.deepEqual(h.requests.map(r => [r.height,r.expanded]), [[760,false],[760,true]]);
+});
+
+test('a measured picker waits for the latest actual viewport even at the native size cap', t => {
+  const h = harness(t, 0, false);
+  h.layout.flush();
+  const first = h.requests.at(-1);
+  h.view.innerHeight = first.height;
+  const panel = h.select('#chat-roles');
+  panel.hidden = false;
+  panel.dataset.layoutPending = 'true';
+  panel.getBoundingClientRect = () => ({height:200});
+  h.select('main').children.push(panel);
+  h.setRows(10); h.input.value = 'wrap';
+  h.select('header').getBoundingClientRect = () => ({height:260});
+  h.layout.flush();
+  const growth = h.requests.at(-1);
+  assert.equal(growth.height,800);
+  h.layout.applied(first.id,first.height); h.layout.flush();
+  assert.equal(panel.dataset.layoutPending,'true');
+  h.layout.applied(growth.id,520); h.layout.flush();
+  assert.equal(panel.dataset.layoutPending,'true');
+  h.view.innerHeight = 520;
+  h.layout.flush();
+  assert.equal(panel.dataset.layoutPending,undefined);
+  assert.equal(h.input.style.overflowY,'auto');
 });
 
 test('expanded layout removes compact overrides and auxiliary controls change only compact window height', t => {

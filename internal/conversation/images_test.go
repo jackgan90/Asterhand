@@ -92,6 +92,31 @@ func TestReplacingDraftReleasesUploads(t *testing.T) {
 	}
 }
 
+func TestImageDraftSlotsFollowTopicsAndReceipts(t *testing.T) {
+	s, _ := imageService(t)
+	for _, owner := range []string{"", "outgoing-pair"} {
+		a, b := uploadDraft(t, s, owner), uploadDraft(t, s, owner)
+		topic := model.ID()
+		for slot, id := range map[string]string{"": a, topic: b} {
+			queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, DraftSlot: slot, ImageIDs: []string{id}, Quality: "high"})
+		}
+		s.ClearSentImages(owner, []string{a})
+		if got, _ := s.ImageDraft(owner); len(got) != 0 {
+			t.Fatal("confirmed image retained", got)
+		}
+		if got, q := s.DraftForSlot(owner, topic); len(got) != 1 || got[0].ID != b || q != "high" {
+			t.Fatal("late acknowledgement crossed topics", got)
+		}
+		if _, err := s.media.Resolve(owner, []string{b}); err != nil {
+			t.Fatal("other draft lost its image", err)
+		}
+		queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, DraftSlot: topic})
+		if _, err := s.media.Resolve(owner, []string{b}); err == nil {
+			t.Fatal("cleared image stayed live")
+		}
+	}
+}
+
 func TestRemovedDraftCannotDiscardQueuedImage(t *testing.T) {
 	s, rt, _ := queueFixture(t)
 	s.EnableImages(t.TempDir())
@@ -101,7 +126,10 @@ func TestRemovedDraftCannotDiscardQueuedImage(t *testing.T) {
 	id := uploadDraft(t, s, "")
 	ids := []string{id}
 	queueCallOK(t, s, Request{Action: "image_draft", ImageIDs: ids})
-	queueCallOK(t, s, Request{Action: "enqueue", Operation: model.ID(), Conversation: conv, ImageIDs: ids})
+	resp := queueCallOK(t, s, Request{Action: "enqueue", Operation: model.ID(), Conversation: conv, ImageIDs: ids})
+	if resp.QueueItem == nil || len(resp.QueueItem.Images) != 1 || resp.QueueItem.Images[0].ID != id {
+		t.Fatal("queued attachment missing from local acknowledgement")
+	}
 	queueCallOK(t, s, Request{Action: "image_draft", ImageIDs: ids})
 	queueCallOK(t, s, Request{Action: "image_draft"})
 	queueCallOK(t, s, Request{Action: "image_discard", ImageIDs: ids})
@@ -114,4 +142,33 @@ func TestRemovedDraftCannotDiscardQueuedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	completeQueueTurn(t, s, rt)
+}
+
+func TestImageFailureEvictionReleasesOnlyUnreferencedOwnerUploads(t *testing.T) {
+	s, _ := imageService(t)
+	const owner = "peer-pair.thread"
+	discard, keep, other := uploadDraft(t, s, owner), uploadDraft(t, s, owner), uploadDraft(t, s, "other")
+	queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, ImageIDs: []string{keep}})
+	removed := &queuedOperation{request: Request{ImageOwner: owner, ImageIDs: []string{discard, keep, other}}}
+	s.mu.Lock()
+	s.queueFailures = []*queuedOperation{removed}
+	for i := 1; i < QueueMessageLimit; i++ {
+		s.queueFailures = append(s.queueFailures, &queuedOperation{})
+	}
+	failed := &queuedOperation{item: QueueItem{Kind: "send", State: "failed"}}
+	s.queue = []*queuedOperation{failed}
+	settled := s.settleQueueFailureLocked(failed)
+	s.mu.Unlock()
+	if !settled {
+		t.Fatal("failed item not retained")
+	}
+	if _, err := s.media.Resolve(owner, []string{discard}); err == nil {
+		t.Fatal("evicted image still staged")
+	}
+	if _, err := s.media.Resolve(owner, []string{keep}); err != nil {
+		t.Fatal("draft reference lost")
+	}
+	if _, err := s.media.Resolve("other", []string{other}); err != nil {
+		t.Fatal("unrelated owner image discarded")
+	}
 }

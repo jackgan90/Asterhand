@@ -1,5 +1,11 @@
+import {chatNavigation} from './chat-navigation.mjs';
+import {chatUnread} from './chat-unread.mjs';
+import {conversationDrafts} from './chat-drafts.mjs';
 import {chatImages} from './chat-images.mjs';
+import {backgroundResults} from './chat-results.mjs';
 import {conversationClient} from './chat-client.mjs';
+import {conversationAccess, participants, targetKey} from './chat-participants.mjs';
+import {chatAttention} from './chat-attention.mjs';
 import {ChatWindow, awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
 import {messageRenderer} from './chat-renderer.mjs';
 import {ChatOutbox} from './chat-outbox.mjs';
@@ -18,21 +24,22 @@ export function chatPanel(bridge, editor) {
   const windowState = new ChatWindow();
   const outbox = new ChatOutbox();
   let sendingOperation = '';
-  let connecting = null;
+  let connecting = null, destination = 0;
   const list = query('chat-conversations');
   const sendButton = query('chat-send'), stopButton = query('chat-stop'), olderButton = query('chat-older');
   let selected = '', turn = null, pending = null, expanded = false, visible = false, ready = false;
-  let sending = false, polling = false, loading = false, timer = null, selection = 0, nodeBusy = false;
+  let sending = false, polling = false, timer = null, selection = 0, nodeBusy = false;
   let stoppingOperation = '';
   let createOperation = '';
   let creatingRequest = null;
-  let draftDecision = null, historyLoaded = false, historyLoading = -1, readingOlder = false, refreshHistory = false;
+  let started = false, quick = false, restoring = false, jumpLatest = false;
+  let historyLoaded = false, historyLoading = -1, readingOlder = false, refreshHistory = false;
   let executionMode = '';
   let activityOffset = 0, activityOp = '';
   let lastStatus = {kind: 'key', key: 'quickinput.chat_hint'};
   let pendingPreview = '', inNewDraft = false, canSend = true;
-  let explicitTarget = false;
-  let lateMedia, mediaOperation = '';
+  let explicitTarget = false, focusApproval = '', changedDuringRead = -1;
+  let lateMedia, startupRetry, mediaOperation = '';
 
   function updateConversationName() {
     const headerName = query('chat-conversation-name');
@@ -63,9 +70,10 @@ export function chatPanel(bridge, editor) {
   statusView.message(t('quickinput.chat_hint'), false, true);
   const sayKey = (key, args) => {
     lastStatus = {kind: 'key', key, args};
-    return statusView.message(t(key, args), false, key === 'quickinput.chat_hint');
+    return statusView.message(t(key, args), false, key === 'quickinput.chat_hint' || key === 'quickinput.ui.start_new_hint');
   };
   const sayError = (err, fallbackKey = '') => {
+    if (err?.code === 'switched') return;
     lastStatus = {kind: 'error', err, fallbackKey};
     return statusView.message(localizeError(err, fallbackKey));
   };
@@ -91,18 +99,31 @@ export function chatPanel(bridge, editor) {
     lastStatus = {kind: 'turn', suffixKey};
     statusView.turn(turn, suffix, sending && turn?.operation_id !== sendingOperation);
   };
+  const canSubmit = (asText = false) => ready && !access.locked() && !sending && !images?.busy && (asText || !navigation.picking) &&
+    (queue.enabled || (!nodeBusy && !unsettled(turn) && !outbox.pending(selected)));
+  const otherSender = active => client.remote && active?.author_node_id && active.author_node_id !== client.local;
   const updateButtons = () => {
-    sendButton.disabled = !ready || sending || Boolean(images?.busy) || (!queue.enabled && (nodeBusy || unsettled(turn) || Boolean(outbox.pending(selected)))) || Boolean(draftDecision);
+    sendButton.disabled = !canSubmit();
+    if (query('chat-role-as-text')) query('chat-role-as-text').disabled = !canSubmit(true);
+    if (query('input')) query('input').readOnly = access.locked();
+    if (query('image-add')) query('image-add').disabled = access.locked();
+    if (query('image-generate')) query('image-generate').disabled = access.locked() || Boolean(images?.busy || images?.items.length >= 4);
     const active = queue.enabled ? queue.state.active : turn;
     stopButton.hidden = active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active);
-    stopButton.disabled = Boolean(stoppingOperation);
+    stopButton.disabled = Boolean(stoppingOperation || otherSender(active));
     olderButton.hidden = !windowState.hasMore;
   };
 
-  function envelope(value) {
+  function receipt(value) {
+    drafts.receipt(value.clear_image_ids);
     if (value.clear_sequence !== undefined) editor.clearIfRevision(value.clear_sequence);
+    images?.submitted(value.clear_image_ids);
+  }
+
+  function envelope(value) {
     const response = value.response ?? {};
     queue.observe(response.queue);
+    if (response.queue_item?.images?.length) outbox.queued(response.queue_item);
     const observed = response.turn ?? response.queue?.active;
     if (observed?.conversation_id === selected && (awaitingReply(observed) || unsettled(observed))) {
       mediaOperation = observed.operation_id;
@@ -132,14 +153,26 @@ export function chatPanel(bridge, editor) {
       }
     }
     if (response.execution_mode) updateExecutionMode(response.execution_mode);
-    if (response.target?.node_id) ready = true;
     connection.visible(visible && expanded && ready);
     updateButtons();
     paint();
   }
-  const client = conversationClient(bridge, editor, envelope);
+  const client = conversationClient(bridge, editor, envelope, receipt);
+  const draftsByNode = new Map();
+  const people = participants(client);
+  const access = conversationAccess(people, client, query);
+  function fillNodes(choices) {
+    people.populate(choices);
+    historyList.directoryChanged();
+    access.show();
+    navigation.update();
+    unread.visible();
+  }
   const queue = operationQueue(client, outbox);
-  const connection = connectionView(query('chat-connection'), client);
+  const isBusy = () => Boolean(sending || nodeBusy || unsettled(turn) || outbox.pending(selected) || queue.waiting);
+  const results = backgroundResults(client, () => paint(readingOlder), isBusy, changed, (id, version, seq) => unread.results(id,version,seq));
+  cleanup.push(results.clear);
+  const connection = connectionView(query('chat-connection'), client, isBusy);
 
   const titles = createTitleRefresh({
     getSelection: () => ({selected, selection}),
@@ -148,12 +181,53 @@ export function chatPanel(bridge, editor) {
     updateConversationName,
     updateList: conversation => historyList.updateTitle(conversation),
   });
+  const images = chatImages(client, {conversation:()=>selected,sending:()=>sending,locked:access.locked,show:()=>setExpanded(true),
+    report:error=>sayError(error),changed:updateButtons,connect:()=>ready ? Promise.resolve() : connect()});
+  const drafts = conversationDrafts({editor,images});
   const historyList = createHistoryList({
-    list, button: query('chat-history'), client, setExpanded, safely,
+    list, button: query('chat-history'), client, people, listen, setExpanded, safely,
     isVisible: () => visible,
     getView: () => ({selected, localTitles: titles.localTitles, activeDelivery: queue.state?.active?.delivery || ''}),
-    onSelect: entry => requestSwitch(() => select(entry.id, entry)),
+    drafts, onSelect: entry => openAddress(entry.address, entry.id ? entry : null, '', {quick:entry.quick, latest:entry.unread}),
+    onReveal:confirmVisible, preserveReading,
   });
+  const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons,
+    preserveReading, submit, view:() => ({expanded,ready,started,quick,id:selected})});
+  const unread = chatUnread({client, people, button:query('chat-unread'), listen, historyList, changed, openAddress,
+    current:() => ({id:selected,selection,visible,reading:visible && expanded && !historyList.covering && followsLatest()})});
+  cleanup.push(unread.pause);
+  const attention = chatAttention({client, bridge, jump, changed, onItems:historyList.approvals, approve:approveTool, nodeName:people.nodeName,
+    expand:() => setExpanded(true), refreshInbox:() => {historyList.refresh(people.current());unread.visible();}});
+  cleanup.push(attention.dispose);
+
+  function changed(id) {
+    if (!id || selected !== id) return;
+    historyLoaded = false;
+    if (!visible || !expanded || !ready) return;
+    if (historyLoading === selection) {
+      changedDuringRead = selection;
+      return;
+    }
+    // Refresh permissions even when the operator is reading older pages.
+    // A newly active turn also needs to start reconciliation immediately.
+    void safely(() => history(false, !followsLatest() && !focusApproval)).finally(schedule);
+  }
+  function jump({conversation_id:id, approval_id, source_node_id, target}) {
+    if (!id || !client.local) return false;
+    const address = {node_id:target?.node_id || client.local, role_id:target?.role_id || 'default'};
+    // Remote cards live in the dedicated approvals panel, not in messages.
+    if (address.node_id !== client.local) approval_id = '';
+    setExpanded(true);
+    if (selected === id && people.same(address)) {
+      focusApproval = approval_id;
+      historyList.close();
+      readingOlder = false;
+      scroll.scrollTop = scroll.scrollHeight;
+      paint(); changed(id);
+      return true;
+    }
+    return openAddress(address, {id, shared:Boolean(source_node_id), source_node_id}, approval_id);
+  }
 
   function applyActivitiesPage(page) {
     if (!page) return false;
@@ -163,14 +237,18 @@ export function chatPanel(bridge, editor) {
     }
     return windowState.mergeActivities(page.items ?? [], turn?.id || '');
   }
-  async function approveTool(approvalID, decision) {
+  async function approveTool(approvalID, decision, operationID) {
     const id = selected, version = selection;
+    if (client.remote && (!operationID || !['deny','allow_once'].includes(decision))) return;
     const response = await client.call('approve_tool', {
       conversation_id: id,
       approval_id: approvalID,
       decision,
-      ...(turn?.operation_id ? {operation_id: turn.operation_id} : {}),
-    });
+      ...((operationID || turn?.operation_id) ? {operation_id:operationID || turn.operation_id} : {}),
+    }).catch(err => {
+      if (version === selection) sayError(err);
+      throw err;
+    }).finally(() => { if (version === selection) attention.refresh(); });
     if (id !== selected || version !== selection) return;
     if (response.execution_mode) updateExecutionMode(response.execution_mode);
     applyActivitiesPage(response.activities);
@@ -178,103 +256,188 @@ export function chatPanel(bridge, editor) {
     updateButtons();
     schedule();
   }
-  const images = chatImages(client, {conversation:()=>selected,sending:()=>sending,show:()=>setExpanded(true),
-    report:error=>sayError(error),changed:updateButtons,connect:()=>ready ? Promise.resolve() : connect()});
-  const render = messageRenderer(query('chat-messages'), {imageView:images?.imageView,copy, expand: expandMessage, approve: (approvalID, decision) => approveTool(approvalID, decision)});
+  const render = messageRenderer(query('chat-messages'), {author:access.author,imageView:images?.imageView,copy, expand: expandMessage, approve: (approvalID, decision) => approveTool(approvalID, decision)});
 
   const atBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
   const followsLatest = () => !readingOlder && atBottom();
 
-  function paint(older = false) {
-    if (!visible || !expanded) return;
+  function confirmVisible() {
+    if (ready && selected && historyLoaded) results.confirm(selected,selection,unread.readySequence());
+  }
+  listen(scroll,'scroll',confirmVisible);
+  function preserveReading(update, older = false) {
     const top = scroll.scrollTop, follow = !older && followsLatest();
+    if (follow) {update(); scroll.scrollTop = scroll.scrollHeight; return;}
     const edge = scroll.getBoundingClientRect().top;
     const nodes = [...query('chat-messages').children];
     const anchor = nodes.find(node => node.getBoundingClientRect().bottom > edge);
     const offset = anchor?.getBoundingClientRect().top - edge;
-    outbox.reconcile(windowState.messages, selected);
-    windowState.reserve(outbox.reservedBytes);
-    render(outbox.merge(windowState.messages, selected));
+    update();
     const retained = anchor && [...query('chat-messages').children].find(node => node.dataset.messageId === anchor.dataset.messageId);
-    if (follow) scroll.scrollTop = scroll.scrollHeight;
-    else if (retained) scroll.scrollTop = top + retained.getBoundingClientRect().top - edge - offset;
+    if (retained) scroll.scrollTop += retained.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
     else scroll.scrollTop = top;
+  }
+  function paint(older = false) {
+    if (!visible) return;
+    if (client.local) attention.show(expanded ? selected : '', client.generation);
+    if (!expanded) return;
+    results.show(ready ? selected : '', selection);
+    preserveReading(() => {
+      outbox.reconcile(windowState.messages, selected);
+      windowState.reserve(outbox.reservedBytes);
+      render(results.merge(outbox.merge(windowState.messages, selected), readingOlder));
+    }, older);
+    if (focusApproval) {
+      const cards = query('chat-messages').querySelectorAll?.('[data-approval-id]') ?? [];
+      const card = Array.from(cards).find(el => el.dataset.approvalId === focusApproval);
+      if (card) {
+        focusApproval = '';
+        card.scrollIntoView({block:'center'});
+        card.focus({preventScroll:true});
+      }
+    }
     updateButtons();
   }
 
   function setExpanded(value) {
     expanded = value;
+    if (!value) results.pause();
+    if (visible && client.local) attention.show(value ? selected : '', client.generation);
     panel.hidden = !value;
-    query('chat-expand').textContent = t(value ? 'quickinput.collapse' : 'quickinput.expand');
+    navigation.update();
     query('chat-expand').setAttribute('aria-expanded', String(value));
     editor.setExpanded(value);
     connection.visible(visible && expanded && ready);
-    if (!value) historyList.close();
-    if (value) { paint(); if (selected && !historyLoaded) void safely(() => history()); }
+    historyList.workspace(value);
+    if (value) { paint(); if (ready && selected && !historyLoaded) void safely(() => history()); }
     schedule();
   }
 
   function connect() {
-    if (!connecting) connecting = connectOnce().finally(() => { connecting = null; });
+    const version = destination;
+    if (!connecting) connecting = connectOnce(version).finally(() => {
+      if (destination === version) connecting = null;
+    });
     return connecting;
   }
 
-  async function connectOnce() {
-    loading = true;
+  async function connectOnce(version) {
     if (sending) sayTurn(); else sayKey('quickinput.ui.connecting');
     try {
-      const hello = await client.call('hello');
-      ready = true;
+      let hello = await client.call('hello');
+      if (destination !== version) return;
+      if (hello.restoreTarget) {
+        fillNodes(hello.nodes);
+        if (expanded && visible && client.local) attention.show(selected, client.generation);
+        hello = await client.call('hello');
+        if (destination !== version) return;
+      }
+      fillNodes(hello.nodes);
+      if (!started) {
+        const id = hello.envelope.selection_cleared ? '' : hello.envelope.selected || hello.envelope.pending?.conversation_id || '';
+        quick = !expanded && !id;
+        drafts.start({address:people.current(),id,quick});
+      }
       canSend = hello.can_send !== false;
-      images?.restore(hello.draft_images,hello.draft_quality,hello.generation_enabled);
+      images?.restore(hello.draft_images,hello.draft_quality,hello.generation_enabled,hello.capabilities);
+      images?.submitted(hello.envelope.clear_image_ids);
       const conversations = await client.call('list');
+      if (destination !== version) return;
       if (queue.enabled) {
+        for (const receipt of hello.envelope.pending_images ?? []) outbox.holdImages(receipt);
         const intent = hello.envelope.pending;
         if (intent) {
           titles.trackTurnOp(intent.operation_id);
-          try { outbox.queued((await client.call('queue_item', intent)).queue_item); }
+          try {
+            const receipt = await client.call('queue_item', {conversation_id:intent.conversation_id, operation_id:intent.operation_id});
+            if (destination !== version) return;
+            if (receipt.queue_item) outbox.queued(receipt.queue_item);
+          }
           catch (error) { if (error.code !== 'not_found') throw error; }
         }
         await queue.refresh();
+        if (destination !== version) return;
       }
       const explicitPending = hello.envelope.pending?.conversation_id || '';
       const explicitSelected = hello.envelope.selected || '';
       const cleared = hello.envelope.selection_cleared === true;
-      const draftText = editor.snapshot()?.text || images?.items.length || '';
-      const firstEntry = conversations.conversations?.[0];
       if (explicitTarget) {
         if (!selected && inNewDraft) {
           void safely(() => client.call('select', {conversation_id: ''}));
-        } else if (selected && expanded) {
-          await history();
+          sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+        } else if (selected) {
+          const response = await client.call('select', {conversation_id:selected});
+          if (destination !== version) return;
+          syncMeta(response.conversation);
         }
       } else {
-        const restored = explicitSelected || (cleared ? '' : (explicitPending || (!draftText ? firstEntry?.id : '')));
+        // Recent activity may be a remote user's request. Only an explicit
+        // host selection or our pending operation can resume a conversation.
+        const restored = cleared ? '' : (explicitSelected || explicitPending);
         if (restored && restored !== selected) {
           const matched = (conversations.conversations ?? []).find(item => item.id === restored) ?? null;
           await select(restored, matched, false);
-        } else if (selected && expanded) {
-          await history();
         } else if (!restored && !selected) {
           inNewDraft = true;
           updateConversationName();
           if (sending) sayTurn();
           else sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
-        } else if (sending) {
+        } else if (sending || selected) {
           sayTurn();
         } else {
           sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
         }
       }
+      if (destination !== version) return;
+      ready = started = true;
+      navigation.ready();
+      if (destination !== version) return;
+      connection.visible(visible && expanded);
+      if (selected && lastStatus.key === 'quickinput.ui.connecting') sayTurn();
+      updateConversationName();
+      paint();
+      // History can wait for a cold runtime. It does not decide whether
+      // we have a destination, may send or should poll connection status.
+      if (visible && expanded && selected && !queue.creating(selected)) void safely(() => history());
       titles.resumePendingTitleRefresh();
-    } catch (error) { if (!ready) connection.unavailable(); sayError(error); }
-    finally { loading = false; updateButtons(); schedule(); }
+    } catch (error) {
+      if (destination !== version) return;
+      if (error.code === 'switched') {
+        // A hide/show can race the rejection of a suspended retry. The
+        // focus handler may still be sharing this very connect promise.
+        if (visible && !ready) return connectOnce(version);
+        return;
+      }
+      if (!ready) connection.unavailable();
+      if (visible && client.local) {
+        attention.show(expanded ? selected : '', client.generation);
+        if (!started && client.node) {
+          drafts.start({address:people.current(),id:selected,quick});
+          started = true;
+          navigation.ready();
+        }
+      }
+      sayError(error);
+    } finally {
+      if (destination === version) { updateButtons(); schedule(); }
+    }
+  }
+
+  function leaveTopic() {
+    client.leaveTopic();
+    clearTimeout(startupRetry);
+    clearTimeout(lateMedia);
+    selection++;
   }
 
   function enterNewDraft(notifyHost = true) {
     explicitTarget = true;
-    selection++;
+    leaveTopic();
+    stoppingOperation = '';
     selected = '';
+    focusApproval = '';
+    access.reset(null);
+    navigation.update();
     pendingPreview = '';
     inNewDraft = true;
     createOperation = '';
@@ -296,11 +459,26 @@ export function chatPanel(bridge, editor) {
     schedule();
   }
 
-  async function select(id, meta = null, userAction = true) {
+  function syncMeta(meta) {
+    if (!meta || meta.id !== selected) return;
+    access.sync(meta);
+    navigation.remember(people.current(), titles.meta?.title ? {...meta,title:titles.meta.title} : meta);
+    titles.syncConversationMeta(meta);
+    updateButtons();
+  }
+
+  async function select(id, meta = null, userAction = true, approvalID = '', defer = false) {
     if (userAction) explicitTarget = true;
-    selection++;
+    leaveTopic();
+    stoppingOperation = '';
     selected = id;
+    quick = false;
+    restoring = !sendingOperation;
+    navigation.remember(people.current(), meta || {id});
+    focusApproval = approvalID;
+    access.reset(meta || {id}, !meta || Boolean(approvalID) || Boolean(jumpLatest) || !userAction);
     inNewDraft = false;
+    navigation.update();
     titles.select(id, meta);
     const version = selection;
     if (sendingOperation) outbox.bind(sendingOperation, id);
@@ -315,12 +493,13 @@ export function chatPanel(bridge, editor) {
     historyList.close();
     updateConversationName();
     paint();
+    if (defer) return;
     if (queue.enabled) sayTurn();
     void safely(async () => {
       const response = await client.call('select', {conversation_id: id});
-      titles.syncConversationMeta(response.conversation);
+      if (selected === id && version === selection) syncMeta(response.conversation);
     });
-    if (expanded && !queue.creating(id)) {
+    if (ready && expanded && !queue.creating(id)) {
       if (queue.enabled) void safely(() => history()); else await history();
     }
     if (selected === id && selection === version) titles.resumePendingTitleRefresh();
@@ -348,23 +527,26 @@ export function chatPanel(bridge, editor) {
     }, 1400);
   }
 
-  async function history(older = false) {
+  async function history(older = false, preserve = false) {
     if (!selected) return;
     const version = selection, id = selected;
-    if (historyLoading !== -1) {
-      if (historyLoading !== version) refreshHistory = true;
-      return;
-    }
+    if (historyLoading === version) return;
     historyLoading = version;
     try {
       const response = await client.call('history', {conversation_id: id,
         ...(older ? {offset: windowState.next, cursor: windowState.cursor} : {})});
       if (version !== selection || id !== selected) return;
-      titles.syncConversationMeta(response.conversation);
+      if (!older) results.seed(id, response.conversation_version);
+      syncMeta(response.conversation);
       const incoming = response.turn ?? null;
       const latest = newerTurn(turn, incoming);
       const stale = latest !== incoming;
       turn = latest;
+      if (preserve && !followsLatest() && !focusApproval) {
+        sayTurn('quickinput.ui.jump_latest_hint');
+        updateButtons();
+        return;
+      }
       // A newer completion may have arrived while this history read was pending.
       // Preserve its visible page and fetch fresh content once this read releases.
       if (stale && !older) {
@@ -375,20 +557,47 @@ export function chatPanel(bridge, editor) {
       historyLoaded = response.conversation?.state !== 'creating';
       refreshHistory = false;
       readingOlder = older && !response.page?.reset;
-      windowState.apply(response.page ?? {messages: []}, older);
+      windowState.apply(response.page ?? {messages: []}, older, turn);
       if (!older && turn?.run === 'completed' && mediaOperation && mediaOperation === turn.operation_id) {
         mediaOperation = '';
         if (response.capabilities?.image_output) checkLateImages(turn, version);
       }
       if (response.page?.reset && !sending) sayKey('quickinput.ui.history_reset');
       else sayTurn();
+      if (restoring && !older) render.restoreGroups(navigation.groups(people.current(),id));
       paint(readingOlder);
+      if (restoring && expanded && !older && !focusApproval) {
+        navigation.restorePosition(people.current(),id,scroll,jumpLatest);
+        restoring = jumpLatest = false;
+      }
+      if (!older) {
+        const seq = unread.viewed(response.conversation);
+        results.confirm(id,version,seq);
+      }
       updateButtons();
       titles.observeTurnTitleState(id, version, turn);
       if (!older && response.page?.has_more) titles.requestBackfill(id, version);
+      clearTimeout(startupRetry);
+    } catch (error) {
+      if (version !== selection || id !== selected) return;
+      if (error.code === 'switched') {
+        if (visible && expanded && !historyLoaded) changedDuringRead = version;
+        return;
+      }
+      if (error.messageKey !== 'err.conv.runtime.starting_draft_kept' || error.response?.connection !== 'connecting') throw error;
+      // Startup is distinct from going offline. Retry this read only, never
+      // create a new conversation or replay the preceding submission.
+      historyLoaded = false;
+      clearTimeout(startupRetry);
+      startupRetry = setTimeout(() => {
+        if (visible && expanded && version === selection && id === selected) void safely(() => history(older));
+      }, 1500);
     } finally {
       if (historyLoading === version) historyLoading = -1;
-      if (refreshHistory) schedule();
+      if (version === selection && changedDuringRead === selection) {
+        changedDuringRead = -1;
+        changed(selected);
+      } else if (version === selection && refreshHistory) schedule();
     }
   }
 
@@ -406,6 +615,7 @@ export function chatPanel(bridge, editor) {
     }
     createOperation = '';
     if (typeof expectedSelection === 'number' && selection !== expectedSelection) throw editorConflict();
+    await drafts.claim(people.current(),response.conversation.id,quick);
     await select(response.conversation.id, response.conversation);
     return response.conversation.id;
   }
@@ -416,23 +626,22 @@ export function chatPanel(bridge, editor) {
     const expectedSelection = selection;
     if (external && creatingRequest) throw Object.assign(new Error('Creating conversation'), {code:'busy'});
     if (external && expectedConversation !== selected) throw editorConflict();
+    if (access.locked() || external && access.shared) return;
     if (!external && !images?.items.length && editor.commandSubmit?.()) return;
-    const snapshot = editor.snapshot();
-    const attachments = images?.items ?? [];
-    const quality = images?.quality;
+    if (!canSubmit()) return;
+    const attachments = (images?.items ?? []).filter(image => !outbox.heldImage(image.id));
+    const imageRevision = images?.revision;
+    const snapshot = editor.snapshot({imageEdit:attachments.length > 0});
+    const quality = attachments.length ? images.quality : '';
     if (external && (images?.busy || attachments.length)) throw editorConflict();
-    if (images?.busy || !snapshot || (!snapshot.text.trim() && !attachments.length) || sending || (!queue.enabled && (nodeBusy || unsettled(turn) || outbox.pending(selected))) || draftDecision) return;
+    if (!snapshot || (!snapshot.text.trim() && !attachments.length)) {
+      if (images?.items.length) sayKey('err.quickinput.chat_reconcile_first');
+      return;
+    }
     const operation = external ? externalID : crypto.randomUUID();
-    if (!editor.stageSubmission(operation, snapshot)) return;
     sendingOperation = operation;
     sending = true;
     let dispatched = false;
-    if (!outbox.begin(operation, selected, snapshot.text, attachments)) {
-      editor.restoreSubmission(operation);
-      sendingOperation = ''; sending = false;
-      sayKey('quickinput.ui.pending_queue_full');
-      updateButtons(); return;
-    }
     const draftPreview = (!selected || !titles.meta?.title) ? fallbackTitlePreview(snapshot.text || attachments[0]?.name || '') : '';
     let targetConvID = selected;
     if (draftPreview && !selected) {
@@ -446,7 +655,10 @@ export function chatPanel(bridge, editor) {
     scroll.scrollTop = scroll.scrollHeight;
     sayTurn();
     try {
-      if (!ready) await connect();
+      if (client.remote && (!ready || !queue.enabled)) {
+        throw Object.assign(new Error(t('quickinput.node.offline')), {notDispatched:true, messageKey:'quickinput.node.offline'});
+      }
+      if (attachments.length && queue.enabled) await images.checkTarget();
       if (external) {
         if (selection !== expectedSelection || selected !== expectedConversation) throw editorConflict();
         if (creatingRequest) throw Object.assign(new Error('Creating conversation'), {code:'busy'});
@@ -460,19 +672,33 @@ export function chatPanel(bridge, editor) {
       }
       const id = selected, version = selection;
       targetConvID = id;
+      // Preparation may outlive a keystroke or paste. Never stage the edited
+      // draft, and never publish an unsent bubble on a failed preflight.
+      if (access.locked() || external && access.shared || images?.busy || images?.revision !== imageRevision || !editor.stageSubmission(operation, snapshot)) {
+        if (external) throw editorConflict();
+        sayKey('quickinput.ui.draft_changed_reselect');
+        return;
+      }
+      if (!outbox.begin(operation, id, snapshot.text, attachments, true)) {
+        editor.restoreSubmission(operation);
+        sayKey('quickinput.ui.pending_queue_full');
+        return;
+      }
       titles.preview(id, draftPreview, operation);
       pendingPreview = '';
       updateConversationName();
-      outbox.bind(operation, id);
+      paint();
+      scroll.scrollTop = scroll.scrollHeight;
       pending = {operation_id: operation, conversation_id: id};
       dispatched = true;
       outbox.dispatched(operation);
       titles.trackTurnOp(operation);
       const response = await client.call(queue.enabled ? 'enqueue' : 'submit', {conversation_id: id, operation_id: operation,
         text: snapshot.text, draft_revision: snapshot.revision,
+        ...(external ? {automation:true} : access.submission()),
         ...(attachments.length ? {image_ids:attachments.map(image=>image.id),quality} : {})});
-      if (attachments.length && ['queued','accepted'].includes(response.turn?.delivery)) images.submitted(attachments);
       outbox.observe(response.turn);
+      historyList.refresh(people.current());
       if (selected === id && selection === version) {
         turn = newerTurn(turn, response.turn);
         sayTurn();
@@ -497,7 +723,7 @@ export function chatPanel(bridge, editor) {
         if (!dispatched && (error.code === 'busy' || error.code === 'conflict')) throw error;
         throw Object.assign(error, {code:rejected ? 'operation_failed' : 'result_unknown'});
       }
-    } finally { sendingOperation = ''; sending = false; updateButtons(); schedule(); }
+    } finally { pendingPreview = ''; sendingOperation = ''; sending = false; updateButtons(); schedule(); }
   }
 
   function schedule() {
@@ -552,7 +778,7 @@ export function chatPanel(bridge, editor) {
         ...(curOp ? {operation_id: curOp} : {}),
         ...(activityOffset > 0 ? {offset: activityOffset} : {})});
       if (id !== selected || version !== selection) return;
-      titles.syncConversationMeta(response.conversation);
+      syncMeta(response.conversation);
       turn = newerTurn(turn, response.turn);
       const activitiesChanged = applyActivitiesPage(response.activities);
       const hasAwaiting = (response.activities?.items ?? []).some(item => item.state === 'awaiting_approval' && item.approval?.status === 'pending');
@@ -613,80 +839,105 @@ export function chatPanel(bridge, editor) {
   }
 
   async function safely(action) { try { await action(); } catch (error) { sayError(error); } }
-  function requestSwitch(action) {
-    if (sending) { sayKey('quickinput.ui.sending_wait_switch'); return; }
+  function openAddress(address, entry = null, approvalID = '', options = {}) {
+    if (sending || creatingRequest) { sayKey('quickinput.ui.sending_wait_switch'); return false; }
     const snapshot = editor.snapshot();
-    if (!snapshot) { sayKey('quickinput.ui.ime_wait_switch'); return; }
-    if (images?.busy) return;
-    if (!snapshot.text && !images?.items.length) { void safely(action); return; }
-    draftDecision = {action, revision: snapshot.revision, images:images?.revision};
-    query('chat-draft-decision').hidden = false;
-    query('chat-draft-cancel').focus();
-    updateButtons();
+    if (!snapshot) { sayKey('quickinput.ui.ime_wait_switch'); return false; }
+    if (images?.busy) {sayKey('quickinput.node.busy'); return false;}
+    const beforeMention = navigation.close();
+    const from = {address:people.current(),id:selected,quick};
+    const to = {address,id:entry?.id || '',quick:Boolean(options.quick)};
+    navigation.savePosition(from.address,selected,scroll,render.expandedGroups());
+    void safely(async () => {
+      const change = !people.same(address) || !ready;
+      if (to.quick) setExpanded(false);
+      if (change) switchTarget(address);
+      drafts.switchTo(from,to,snapshot,beforeMention);
+      quick = to.quick;
+      jumpLatest = Boolean(options.latest || approvalID);
+      // Install the next id and reset join state before painting either pane.
+      if (entry) void select(entry.id, entry, true, approvalID, true);
+      else {
+        if (!quick) navigation.rememberDraft(address);
+        enterNewDraft(!change);
+      }
+      setExpanded(!quick);
+      if (change) await connect();
+      else if (entry) {
+        const version = selection;
+        const response = await client.call('select', {conversation_id:entry.id});
+        if (selection === version) syncMeta(response.conversation);
+      }
+    });
+    return true;
   }
-  function dismissDecision() {
-    draftDecision = null;
-    query('chat-draft-decision').hidden = true;
-    updateButtons();
+
+  function switchTarget(address) {
+    destination++;
+    connecting = null;
+    clearTimeout(timer);
+    attention.pause();
+    results.clear();
+    connection.visible(false);
+    connection.switching();
+    titles.clearTitleRefresh();
+    draftsByNode.set(targetKey(people.current()), outbox.entries);
+    outbox.entries = draftsByNode.get(targetKey(address)) ?? new Map();
+    client.choose(address.node_id, address.role_id);
+    fillNodes();
+    queue.reset();
+    pending = null;
+    ready = nodeBusy = false;
+    if (query('chat-turbo-badge')) query('chat-turbo-badge').hidden = true;
+    images?.switchTarget();
+    render([]);
   }
-  listen(query('chat-draft-cancel'), 'click', dismissDecision);
-  listen(query('chat-draft-discard'), 'click', () => {
-    const decision = draftDecision, snapshot = editor.snapshot();
-    dismissDecision();
-    if (!decision) return;
-    if (!snapshot || images?.busy || images?.revision !== decision.images || snapshot.revision !== decision.revision || !editor.clearIfRevision(decision.revision)) {
-      sayKey('quickinput.ui.draft_changed_reselect'); return;
-    }
-    if (images?.items.length) images.clear();
-    void safely(decision.action);
+  if (query('chat-join')) listen(query('chat-join'), 'click', () => {
+    if (!ready || sending || query('chat-join').hidden) return;
+    preserveReading(() => {
+      access.join();
+      updateButtons();
+    });
+    query('input')?.focus({preventScroll:true});
   });
   listen(sendButton, 'click', submit);
-  listen(query('chat-expand'), 'click', () => setExpanded(!expanded));
-  listen(query('chat-history'), 'click', () => historyList.toggle({expanded, ready, connect}));
-  listen(query('chat-new'), 'click', () => {
-    if (!selected) {
-      explicitTarget = true;
-      if (!inNewDraft) {
-        setExpanded(true);
-        enterNewDraft(true);
-      } else {
-        setExpanded(true);
-        historyList.close();
-      }
-      return;
-    }
-    requestSwitch(async () => {
-      setExpanded(true);
-      if (!ready) await connect();
-      enterNewDraft(true);
-    });
+  listen(query('chat-refresh'), 'click', () => {
+    connection.refresh();
+    images?.retryFailedThumbnails();
+    return safely(() => ready && selected ? history().then(schedule) : connect());
   });
-  listen(query('chat-refresh'), 'click', () => { connection.refresh(); return safely(() => ready && selected ? history().then(schedule) : connect()); });
-  listen(query('chat-latest'), 'click', () => safely(async () => { await history(); scroll.scrollTop = scroll.scrollHeight; schedule(); }));
+  listen(query('chat-latest'), 'click', () => safely(async () => { await history(); scroll.scrollTop = scroll.scrollHeight; confirmVisible(); schedule(); }));
   listen(olderButton, 'click', () => safely(() => history(true)));
   listen(stopButton, 'click', () => safely(async () => {
     const active = queue.enabled ? queue.state.active : turn;
-    if (stoppingOperation || active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active)) return;
+    if (stoppingOperation || otherSender(active) || active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active)) return;
     const id = selected, version = selection;
     stoppingOperation = active.operation_id;
     sayKey('quickinput.ui.stopping'); updateButtons();
     try {
       const response = await client.call('cancel', {conversation_id: id, operation_id: active.operation_id});
       if (id === selected && version === selection) turn = newerTurn(turn, response.turn);
+    } catch (error) {
+      if (version === selection) throw error;
     } finally {
-      stoppingOperation = ''; sayTurn(); updateButtons(); schedule();
+      if (version === selection) {
+        stoppingOperation = ''; sayTurn(); updateButtons(); schedule();
+      }
     }
   }));
   function relocalize() {
-    query('chat-expand').textContent = t(expanded ? 'quickinput.collapse' : 'quickinput.expand');
+    navigation.update();
+    unread.render();
     updateConversationName();
     const turboBadge = query('chat-turbo-badge');
     if (turboBadge) {
       turboBadge.textContent = t('quickinput.turbo_badge');
       turboBadge.title = t('quickinput.turbo_badge_hint');
     }
+    fillNodes();
     connection.relocalize();
     render.relocalize(); images?.paint();
+    paint(readingOlder);
     historyList.relocalize();
     if (lastStatus?.kind === 'key') sayKey(lastStatus.key, lastStatus.args);
     else if (lastStatus?.kind === 'error') sayError(lastStatus.err, lastStatus.fallbackKey);
@@ -695,14 +946,31 @@ export function chatPanel(bridge, editor) {
   const unsubscribeLocale = onLocaleChange(relocalize);
   editor.onSubmit(submit);
   const unsubscribe = bridge.subscribe(message => {
+    if (message.kind === 'quick_input' || message.kind === 'open_workspace') navigation.activate(message);
+    if (message.kind === 'open_inbox') unread.open();
     if (message.kind === 'focus' || message.kind === 'visibility' && message.visible) {
       visible = true;
+      client.resume();
       statusView.visible(true);
       render.visible?.(true);
       connection.visible(expanded && ready);
-      if (!ready) void connect(); else { paint(); schedule(); titles.resumePendingTitleRefresh(); }
+      if (!ready) void connect(); else {
+        historyList.workspace(expanded);
+        unread.visible();
+        if (client.node) void client.call('nodes').then(fillNodes).catch(() => {});
+        if (expanded && selected && !historyLoaded && !queue.creating(selected)) void safely(() => history());
+        paint(); schedule(); titles.resumePendingTitleRefresh();
+      }
     } else if (message.kind === 'visibility' && !message.visible) {
       visible = false;
+      client.pause();
+      attention.pause();
+      access.leave();
+      updateButtons();
+      historyList.workspace(false);
+      unread.pause();
+      navigation.suspend();
+      results.pause();
       statusView.visible(false);
       render.visible?.(false);
       connection.visible(false);
@@ -712,14 +980,20 @@ export function chatPanel(bridge, editor) {
     }
   });
   updateButtons();
-  function dispose() { clearTimeout(timer); clearTimeout(lateMedia); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
+  function dispose() { visible = false; destination++; clearTimeout(timer); clearTimeout(startupRetry); clearTimeout(lateMedia); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
   listen(window, 'pagehide', dispose);
   return {relocalize, dispose,
     liveTarget:()=>{
       const imagesBusy=Boolean(images?.busy || images?.items.length);
-      return {conversation_id:selected,selection,imagesBusy,imageRevision:images?.revision ?? 0,
-        ready:ready&&!imagesBusy&&!sending&&!creatingRequest&&!draftDecision&&!outbox.pending(selected)};
+      return {remote:client.remote,role_id:client.role,conversation_id:selected,selection,imagesBusy,imageRevision:images?.revision ?? 0,
+        restricted:access.shared || access.locked(),
+        ready:!access.shared&&!access.locked()&&ready&&!imagesBusy&&!sending&&!creatingRequest&&!navigation.picking&&!outbox.pending(selected)};
     },
-    submitLive:async (id, conversation)=>{const state=await submit(id,conversation);if(!state)throw Object.assign(new Error('busy'),{code:'busy'});return state;},
+    async submitLive(id, conversation) {
+      if (access.shared || access.locked()) throw Object.assign(new Error('busy'), {code:'busy'});
+      const state = await submit(id, conversation);
+      if (!state) throw Object.assign(new Error('busy'), {code:'busy'});
+      return state;
+    },
   };
 }

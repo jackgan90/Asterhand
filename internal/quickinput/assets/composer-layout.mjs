@@ -41,7 +41,7 @@ function auxiliaryHeight(main, input, desired = true) {
   const style = window.getComputedStyle(main);
   let height = verticalEdges(style);
   for (const child of main.children) {
-    if (child === input || child.hidden) continue;
+    if (child === input || child.hidden || (!desired && child.dataset.layoutPending)) continue;
     const childStyle = window.getComputedStyle(child);
     if (childStyle.display !== 'none') {
       const commandHeight = desired && child.id === 'command-panel' ? Number(child.dataset.desiredHeight) : 0;
@@ -135,18 +135,24 @@ export class ComposerLayout {
   }
 
   requestHeight(height) {
-    if (height === this.lastHeight) return;
+    // The native bridge accepts only this DIP range, including when several
+    // auxiliary panels are open. A rejected request gets no layout reply.
+    height = Math.max(128, Math.min(800, height));
+    if (height === this.lastHeight && this.expanded === this.lastExpanded) return;
     this.lastHeight = height;
+    this.lastExpanded = this.expanded;
     this.appliedHeight = null;
     this.awaitingAllocation = true;
-    this.resize(height, String(++this.resizeID));
+    this.resize(height, String(++this.resizeID), this.expanded);
   }
 
-  fitCommands(editorHeight) {
+  fitPanels(editorHeight) {
     // The current request's reply and matching renderer viewport must both
     // arrive. An older shrink can still be in flight even when content fits.
     const applied = this.appliedHeight !== null && Math.abs(window.innerHeight - this.appliedHeight) <= 1;
     if (applied) this.awaitingAllocation = false;
+    const roles = document.getElementById('chat-roles');
+    if (!this.awaitingAllocation && roles?.dataset.layoutPending) delete roles.dataset.layoutPending;
     fitCommandList(this.main, this.input, editorHeight, this.expanded, !this.awaitingAllocation);
     return applied;
   }
@@ -169,7 +175,7 @@ export class ComposerLayout {
       input.style.removeProperty('max-height');
       input.style.removeProperty('overflow-y');
       this.requestHeight(height);
-      this.fitCommands(104);
+      this.fitPanels(104);
     } else {
       const style = window.getComputedStyle(input);
       const {line, rows} = measureText(input, this.mirror, style);
@@ -179,7 +185,7 @@ export class ComposerLayout {
       // viewport. Only the actual editor allocation is constrained by it.
       height = Math.ceil(desiredChrome + editorHeight);
       this.requestHeight(height);
-      const applied = this.fitCommands(editorHeight);
+      const applied = this.fitPanels(editorHeight);
       const chrome = auxiliaryHeight(this.main, input, false) + verticalMargins(style);
       // A newly visible command list occupies space before the window grows.
       // Retain the editor's existing allocation so its focus underline cannot

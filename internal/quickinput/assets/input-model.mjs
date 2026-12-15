@@ -9,6 +9,12 @@ export function insertedText(value, start, end, text) {
   return value.slice(0, start) + normalizeNewlines(text) + value.slice(end);
 }
 
+// Both views use the same grammar. Empty query opens all choices, null is prose.
+export function shortcutQuery(text, prefix) {
+  return typeof text === 'string' && text.startsWith(prefix) && !/[\r\n]/u.test(text)
+    ? text.slice(prefix.length).trim() : null;
+}
+
 // Some IMEs dispatch the candidate-confirming Enter just after compositionend.
 // Suppress that same key gesture, and repeated keydown, before send/hide actions.
 export function inputKeyAction(event, composing, compositionEndedAt, now) {

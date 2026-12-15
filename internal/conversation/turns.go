@@ -22,6 +22,9 @@ func requestDigest(request Request) string {
 func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if queued && request.Source != "" && (len(s.queue) == 0 || s.queue[0].item.Operation != request.Operation || s.queue[0].item.State == "failed") {
+		return nil, false, FailKey("rejected", "err.peer.chat_denied")
+	}
 	old, err := s.catalog.turn(request.Operation)
 	if err == nil {
 		if old.Digest != requestDigest(request) {
@@ -41,6 +44,9 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 			return &turnRecord{Turn: intent.Turn, Digest: intent.Digest}, false, nil
 		}
 	} else if !isMissing(err) {
+		return nil, false, err
+	}
+	if err := s.catalog.checkJoin(request); err != nil {
 		return nil, false, err
 	}
 	if !queued && len(s.queue) != 0 {
@@ -78,11 +84,19 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 		return nil, false, FailKey("binding_changed", "err.conv.binding_unavailable_restore")
 	}
 	now := time.Now().UTC()
-	turnID := model.ID()
+	// A queued caller has already received this turn ID. Keep it stable
+	// through runtime dispatch and later asynchronous result publication.
+	turnID := intent.Turn.ID
+	if turnID == "" {
+		turnID = model.ID()
+	}
 	record := &turnRecord{Version: catalogVersion, Target: request.Target, Digest: requestDigest(request), DraftRevision: request.DraftRevision,
+		Source: request.Source, DelegationDepth: request.DelegationDepth, approvalRevision: request.ApprovalRevision,
 		RuntimeRequest: turnID, Binding: item.Binding, Unsettled: true,
 		Turn: Turn{Prompt: descriptor.Prompt.Normalize(), ID: turnID, Operation: request.Operation, Conversation: request.Conversation,
 			Delivery: "pending", Run: "pending", Persistence: "pending", Provider: descriptor.Provider, Model: descriptor.Model, StartedAt: now, UpdatedAt: now}}
+	record.Turn.Author = turnAuthor(request.Target, request.Source, request.DelegationDepth, request.Automation)
+	record.userPreview = activityPreview(request.Text)
 	if err = s.catalog.saveTurn(*record); err != nil {
 		return nil, false, err
 	}
@@ -134,9 +148,13 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	runCtx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
 	receipt, callErr := s.submitToRuntime(runCtx, record, request)
+	defer s.changed(request.Conversation)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dispatching = false
+	if record.cancelAfterDispatch {
+		s.cancelPeerTurnLocked(record)
+	}
 	if len(s.dispatchImages) > 0 {
 		s.dispatchImages = nil
 		s.syncImageRefsLocked()
@@ -156,7 +174,9 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 		record.Unsettled = false
 	}
 	record.Turn.UpdatedAt = time.Now().UTC()
-	if err = s.catalog.saveTurn(*record); err != nil {
+	record.noteTransitions(Turn{}, "")
+	if err = s.catalog.saveObservedTurn(record); err != nil {
+		record.needsSave = true
 		return &record.Turn, err
 	}
 	if receipt.Accepted {
@@ -217,7 +237,7 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	if !record.Unsettled {
 		s.mu.Lock()
 		if s.active != nil && s.active.Turn.Operation == operation {
-			if err = s.catalog.saveTurn(record); err == nil {
+			if err = s.catalog.saveObservedTurn(&record); err == nil {
 				s.active = nil
 			}
 		}
@@ -235,13 +255,22 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	if err != nil {
 		return &record.Turn, nil, err
 	}
-	wasCompleted := record.Turn.Run == "completed"
+	previous, unsettled := record.Turn, record.Unsettled
+	wasCompleted := previous.Run == "completed"
 	applyObservation(&record, observation)
+	record.noteTransitions(previous, observation.Preview)
+	changed := previous != record.Turn || unsettled != record.Unsettled
+	if changed {
+		record.Turn.UpdatedAt = time.Now().UTC()
+	}
 	s.mu.Lock()
+	if changed || record.needsSave {
+		err = s.catalog.saveObservedTurn(&record)
+		record.needsSave = err != nil
+	}
 	if s.active != nil && s.active.Turn.Operation == operation {
 		*s.active = record
 	}
-	err = s.catalog.saveTurn(record)
 	var opCandidate pendingOpCandidate
 	switch {
 	case record.Turn.Delivery == "accepted":
@@ -258,6 +287,9 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	}
 	handler := s.onCompleted
 	s.mu.Unlock()
+	if changed && !record.Unsettled {
+		s.changed(record.Turn.Conversation)
+	}
 	// Completion and persistence are separate facts. A catalog write failure must
 	// not hide a confirmed completion or trigger a second notification on retry.
 	if !wasCompleted && record.Turn.Delivery == "accepted" && record.Turn.Run == "completed" {
@@ -302,7 +334,6 @@ func applyObservation(record *turnRecord, observation Observation) {
 			record.Turn.Delivery = "unknown"
 		}
 	}
-	record.Turn.UpdatedAt = time.Now().UTC()
 }
 
 func (s *Service) cancelTurn(ctx context.Context, operation string) error {

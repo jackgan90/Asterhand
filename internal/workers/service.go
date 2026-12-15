@@ -145,9 +145,11 @@ type Service struct {
 	mu                       sync.Mutex
 	stopping                 bool
 	closed                   bool
-	activeTurns              map[string]*runningTurn         // turnID -> runningTurn
-	workerTurn               map[string]string               // workerID -> active turnID
-	writeLocks               map[string]worktreeLock         // turnID -> held write lock
+	activeTurns              map[string]*runningTurn // turnID -> runningTurn
+	workerTurn               map[string]string       // workerID -> active turnID
+	writeLocks               map[string]worktreeLock // turnID -> held write lock
+	devWriteLocksDirty       bool                    // release snapshot needs another publish
+	devWriteLocksWake        chan struct{}
 	pendingReconcile         map[string]pendingReconcileInfo // turnID -> unpersisted reconciliation
 	pendingLateAcks          map[string]pendingLateAckInfo   // turnID -> unpersisted late Codex ACK
 	residents                map[string]*residentProc
@@ -202,6 +204,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		activeTurns:              map[string]*runningTurn{},
 		workerTurn:               map[string]string{},
 		writeLocks:               map[string]worktreeLock{},
+		devWriteLocksWake:        make(chan struct{}, 1),
 		pendingReconcile:         map[string]pendingReconcileInfo{},
 		pendingLateAcks:          map[string]pendingLateAckInfo{},
 		residents:                map[string]*residentProc{},

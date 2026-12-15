@@ -116,7 +116,7 @@ func buildFilteredEnvironment(spec SpawnSpec, isolateTempAndSSL bool) ([]string,
 		if len(v) > 8192 {
 			return nil, fail("invalid_request")
 		}
-		if _, matched := CheckSensitiveReferences(v, spec.WorkspaceRoot, spec.TempRoot, spec.ProtectedDirs); matched {
+		if _, matched := CheckSensitiveReferencesAt(v, spec.WorkspaceRoot, spec.TempRoot, spec.Workdir, spec.ProtectedDirs); matched {
 			return nil, fail("sensitive_path_denied")
 		}
 	}

@@ -145,7 +145,7 @@ func TestNativeImageExchange(t *testing.T) {
 		if out == nil {
 			t.Fatalf("missing output %+v", page)
 		}
-		body, err := p.readImage(ctx, binding.Key, strings.TrimPrefix(out.ID, "remote_"))
+		body, err := p.readImage(ctx, binding, strings.TrimPrefix(out.ID, "remote_"))
 		if err != nil || !bytes.Equal(body, images[0].Content) {
 			t.Fatal("original differs", err)
 		}

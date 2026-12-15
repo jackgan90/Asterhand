@@ -42,18 +42,6 @@ func normalize(c Config) Config {
 		}
 	}
 	c.Model = ""
-	if len(c.Projects) > 0 {
-		c.Projects = append([]Project(nil), c.Projects...)
-		for i := range c.Projects {
-			if c.Projects[i].ID == "workspace" && !c.Projects[i].NameCustom {
-				if c.Projects[i].Name == "" {
-					c.Projects[i].Name = legacyDefaultWorkspaceName
-				} else if c.Projects[i].Name != legacyDefaultWorkspaceName {
-					c.Projects[i].NameCustom = true
-				}
-			}
-		}
-	}
 	return c
 }
 func ValidateSelection(c Config) error {

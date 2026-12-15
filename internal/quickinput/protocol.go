@@ -21,6 +21,7 @@ type bridgeMessage struct {
 	Text        string                `json:"text"`
 	ID          string                `json:"id"`
 	Height      int                   `json:"height,omitempty"`
+	Expanded    bool                  `json:"expanded,omitempty"`
 	Chat        *wire.Request         `json:"chat,omitempty"`
 	Command     *commandswire.Request `json:"command,omitempty"`
 	EditorReply *editors.Reply        `json:"editor_reply,omitempty"`

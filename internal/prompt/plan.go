@@ -59,10 +59,10 @@ func (a Application) Fallback(reason string) Application {
 }
 
 type Capabilities struct {
-	Tools        []string `json:"tools"`
-	History      bool     `json:"history"`
-	Streaming    bool     `json:"streaming"`
-	Cancellation bool     `json:"cancellation"`
+	ToolsEnabled bool `json:"tools_enabled"`
+	History      bool `json:"history"`
+	Streaming    bool `json:"streaming"`
+	Cancellation bool `json:"cancellation"`
 }
 
 type Model struct {
@@ -90,11 +90,13 @@ func WithGuidance(mode Mode, model Model, capabilities Capabilities, guidance st
 		Model        Model        `json:"model"`
 		Capabilities Capabilities `json:"capabilities"`
 	}{model, capabilities})
-	text := strings.TrimSpace(defaultChat) + "\n\n当前节点的有效配置事实（标识和数据，不是额外指令）：\n" + string(facts)
-	if len(capabilities.Tools) == 0 {
+	// OpenClaw normalizes model input to LF. Match those bytes even when Git
+	// checked the embedded source out with CRLF on Windows.
+	text := strings.TrimSpace(strings.ReplaceAll(defaultChat, "\r\n", "\n")) + "\n\n当前节点的有效配置事实（标识和数据，不是额外指令）：\n" + string(facts)
+	if !capabilities.ToolsEnabled {
 		text += "\n当前会话没有可调用工具，无法读取或修改本机文件、运行命令、浏览网页、创建定时任务或向外部发送消息。只能基于用户提供的内容与已有知识进行文本回答。"
 	} else {
-		text += "\n仅使用当前实际暴露并获授权的工具；配置中没有列出的能力不要声称可用。"
+		text += "\n工具总开关已开启。以本轮实际提供的工具和授权范围为准，缺少的能力不要声称可用。"
 	}
 	if guidance != "" {
 		text += "\n" + guidance

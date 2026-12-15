@@ -86,6 +86,7 @@ test('history list shows titles, highlights active conversation, toggles on repe
     h.override('hello', () => ({target: {node_id: 'reviewer-node-0001', role_id: 'default'}, can_send: true}));
     const h2 = harness();
     try {
+      h2.restore('');
       h2.setDraft('unsent new chat draft');
       h2.bridge.emit({kind: 'focus'}); await flush();
       assert.equal(h2.elements.get('chat-conversation-name').textContent, '新对话');
@@ -216,6 +217,7 @@ test('queued turn completing between polls triggers title refresh and visibility
   const h = harness(true);
   try {
     h.setRunning(false);
+    h.restore('');
     h.override('list', () => ({conversations: []}));
     await h.open();
 
@@ -452,6 +454,7 @@ test('queued prepare failure clears local preview and allows retry with revised 
   const h = harness(true);
   try {
     h.setRunning(false);
+    h.restore('');
     h.override('list', () => ({conversations: []}));
     await h.open();
     h.setDraft('准备失败的队列文本');

@@ -36,6 +36,8 @@ type Tray struct {
 	registered     bool
 	lastTip        string
 	menuActive     bool
+	resultAlert    uint64
+	inboxBalloon   bool
 	inputCommands  chan hotkeyRequest
 	nextHotkey     int
 }
@@ -126,12 +128,20 @@ func (t *Tray) initialize() error {
 	// Explorer may not exist yet during sign-in. Retry without restarting the node.
 	t.updateIcon()
 	if t.options.Input != nil {
+		t.options.Input.SetApprovalNotifier(func() {
+			if window := t.window.Load(); window != 0 {
+				postMessage.Call(window, wmChatApproval, 0, 0)
+			}
+		})
 		t.options.Input.Attach(&trayRegistrar{t}, quickinput.NativeFactory(t.options.Input))
 	}
 	return nil
 }
 
 func (t *Tray) dispose() {
+	if t.options.Input != nil {
+		t.options.Input.SetApprovalNotifier(nil)
+	}
 	hwnd := t.window.Load()
 	if hwnd != 0 {
 		data := t.iconData()
@@ -176,6 +186,8 @@ func trayWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 		}
 	case wmTray:
 		t.handleIconEvent(uint32(lParam & 0xffff))
+	case wmChatApproval:
+		t.showChatAlert(false)
 	case wmTimer:
 		t.updateIcon()
 	case wmSettingChange, wmDPIChanged:

@@ -7,7 +7,7 @@ import {page} from "./web-page-fixture.mjs";
 
 setLocale("zh-CN");
 
-test("R2-1/R2-2/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflict, reopen sync, and probe error handling", async t => {
+test("R2-1/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflict, reopen sync, and probe error handling", async t => {
   let serverConfig = {
     node_id:"local", name:"Old Name", endpoint:"https://100.64.0.1:17433", peer_listen:"",
     agent_runtime:"openclaw", llm:{provider:"deepseek", model:"deepseek/deepseek-flash", credential_ref:"deepseek"},
@@ -17,7 +17,6 @@ test("R2-1/R2-2/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflic
   let hasKey = false;
   let getSettingsHandler = null;
   let credHandler = null;
-  let legacyPostHandler = null;
   let humanCallHandler = null;
   let probeHandler = async () => ({state:"not_run"});
 
@@ -32,10 +31,8 @@ test("R2-1/R2-2/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflic
       };
     }
     if (path === "/api/settings/credential") return credHandler(body);
-    if (path === "/api/settings" && body) return legacyPostHandler(body);
     if (path === "/api/automation/human-call") return humanCallHandler(body);
     if (path === "/api/probe") return probeHandler();
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
 
   // R2-5 + R2-7: Save credential, close+reopen before completion -> syncs has_key & model availability while preserving new input; probe error doesn't reject.
@@ -119,31 +116,6 @@ test("R2-1/R2-2/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflic
   assert.equal(radios()[1].checked, true, "R2-1: stale baseline GET must not revert newer model switch");
   getSettingsHandler = null;
 
-  // R2-2: Legacy submit preserves newer in-flight edit on response and keeps discard confirm active.
-  const legacyGate = deferred();
-  legacyPostHandler = async () => {
-    await legacyGate.promise;
-    serverRev = "rev-legacy-1";
-    return {ready:true, revision:serverRev, restart_required:false};
-  };
-  ui.select("#legacy-endpoint").value = "https://100.64.0.10:17433";
-  ui.select("#legacy-network-form").fire("input");
-  ui.select("#legacy-network-form").fire("submit");
-  await tick();
-  ui.select("#legacy-endpoint").value = "https://100.64.0.20:17433";
-  ui.select("#legacy-network-form").fire("input");
-  legacyGate.resolve();
-  for (let i = 0; i < 6; i++) await tick();
-  assert.equal(ui.select("#legacy-endpoint").value, "https://100.64.0.20:17433");
-  let confirmCalls = 0;
-  globalThis.confirm = () => { confirmCalls += 1; return false; };
-  ui.select("#settings-close").fire("click");
-  assert.equal(confirmCalls, 1);
-  assert.equal(ui.select("#settings").open, true);
-  globalThis.confirm = () => true;
-  ui.select("#legacy-endpoint").value = "https://100.64.0.10:17433";
-  ui.select("#legacy-network-form").fire("input");
-
   // R2-3: Serialized name commits send B then C (never unconfirmed D), and 409 conflict preserves newer C edit.
   const sentNames = [];
   const firstRename = deferred();
@@ -208,7 +180,7 @@ test("R2-1/R2-2/R2-3/R2-5/R2-7: round 2 race, draft preservation, rename conflic
   assert.deepEqual(sentNames, ["Name E", "Name F"]);
 });
 
-test("R3-1/R3-2/R3-3/R3-4/R3-7: round 3 race, reopen epoch retry, revert-to-baseline confirm/focus, and queued cancel", async t => {
+test("R3-2/R3-4/R3-7: round 3 race, reopen epoch retry, revert-to-baseline confirm/focus, and queued cancel", async t => {
   const pressKey = (target, key) => {
     const ev = new Event("keydown", {cancelable:true});
     ev.key = key;
@@ -223,7 +195,6 @@ test("R3-1/R3-2/R3-3/R3-4/R3-7: round 3 race, reopen epoch retry, revert-to-base
   let hasKey = false;
   let getSettingsHandler = null;
   let credHandler = null;
-  let legacyPostHandler = null;
   let humanCallHandler = null;
 
   const ui = await page(t, async (path, body) => {
@@ -237,10 +208,8 @@ test("R3-1/R3-2/R3-3/R3-4/R3-7: round 3 race, reopen epoch retry, revert-to-base
       };
     }
     if (path === "/api/settings/credential") return credHandler(body);
-    if (path === "/api/settings" && body) return legacyPostHandler(body);
     if (path === "/api/automation/human-call") return humanCallHandler(body);
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
 
   // R3-2: Credential save finishes while reopened GET is in flight before dialog opens -> retries GET and enables models.
@@ -283,73 +252,6 @@ test("R3-1/R3-2/R3-3/R3-4/R3-7: round 3 race, reopen epoch retry, revert-to-base
   for (let i = 0; i < 6; i++) await tick();
   assert.equal(radios()[0].disabled, false, "R3-2: reopen detects stateEpoch change and fetches has_key=true");
   getSettingsHandler = null;
-
-  // R3-1 + R3-3: Slow background reload GET resolving during legacy save must not revert saved endpoint on next submit,
-  // and reverting input back to pre-save baseline while save is in flight still triggers discard confirm.
-  const bgGet = deferred();
-  let bgGetStep = 0;
-  credHandler = async () => {
-    serverRev = "rev-cred-2";
-    return {has_key:true, revision:serverRev, ready:true};
-  };
-  getSettingsHandler = async () => {
-    bgGetStep += 1;
-    if (bgGetStep === 1) return bgGet.promise;
-    return {
-      config: structuredClone(serverConfig), revision: serverRev, has_key: hasKey, home: "home",
-      runtimes: [{id:"openclaw", name:"OpenClaw", providers:["deepseek"]}],
-      providers: [{id:"deepseek", name:"DeepSeek", models:["deepseek/deepseek-flash", "deepseek/deepseek-v4-flash"]}],
-    };
-  };
-  ui.select("#credential-replace").fire("click");
-  ui.select("#credential-input").value = "sk-two";
-  ui.select("#credential-input").fire("input");
-  ui.select("#credential-save").fire("click");
-  await tick();
-
-  const legacyFirstGate = deferred();
-  const legacyPosts = [];
-  legacyPostHandler = async body => {
-    legacyPosts.push(structuredClone(body));
-    if (legacyPosts.length === 1) await legacyFirstGate.promise;
-    serverConfig.endpoint = body.endpoint;
-    serverConfig.projects = body.root ? [{id:"workspace", root:body.root}] : [];
-    serverRev = "rev-leg-" + legacyPosts.length;
-    return {ready:true, revision:serverRev, restart_required:false};
-  };
-  ui.select("#legacy-endpoint").value = "https://100.64.0.88:17433";
-  ui.select("#legacy-network-form").fire("input");
-  ui.select("#legacy-network-form").fire("submit");
-  await tick();
-
-  // R3-3: edit back to pre-save A while A->88 is in flight -> close still prompts confirm.
-  ui.select("#legacy-endpoint").value = "https://100.64.0.1:17433";
-  ui.select("#legacy-network-form").fire("input");
-  let confirmCalls = 0;
-  globalThis.confirm = () => { confirmCalls += 1; return false; };
-  ui.select("#settings-close").fire("click");
-  assert.equal(confirmCalls, 1, "R3-3: reverting to baseline mid-save must still ask confirm");
-  assert.equal(ui.select("#settings").open, true);
-  globalThis.confirm = () => true;
-
-  // Restore desired .88, let stale bgGet finish first, then let legacy POST finish.
-  ui.select("#legacy-endpoint").value = "https://100.64.0.88:17433";
-  ui.select("#legacy-network-form").fire("input");
-  bgGet.resolve({
-    config: {...structuredClone(serverConfig), endpoint:"https://100.64.0.1:17433"},
-    revision: "rev-cred-2", has_key: true, home: "home",
-    runtimes: [{id:"openclaw", name:"OpenClaw", providers:["deepseek"]}],
-    providers: [{id:"deepseek", name:"DeepSeek", models:["deepseek/deepseek-flash", "deepseek/deepseek-v4-flash"]}],
-  });
-  legacyFirstGate.resolve();
-  for (let i = 0; i < 6; i++) await tick();
-  getSettingsHandler = null;
-
-  ui.select("#legacy-root").value = "D:\\OnlyDir";
-  ui.select("#legacy-network-form").fire("input");
-  ui.select("#legacy-network-form").fire("submit");
-  for (let i = 0; i < 6; i++) await tick();
-  assert.equal(legacyPosts[1].endpoint, "https://100.64.0.88:17433", "R3-1: second save keeps previously saved endpoint");
 
   // R3-4: Editing name back to baseline Name A while B and C commits are in flight keeps Name A in input; Escape converges.
   const gateB = deferred(), gateC = deferred(), sentNames = [];
@@ -419,7 +321,6 @@ test("R4-1 & R4-2: close+reopen refreshes when write lands after reopen GET, and
   };
   let serverRev = "rev-1";
   let humanCallHandler = null;
-  let legacyPostHandler = null;
 
   let getSettingsHandler = null;
   const ui = await page(t, async (path, body) => {
@@ -432,13 +333,11 @@ test("R4-1 & R4-2: close+reopen refreshes when write lands after reopen GET, and
         providers: [{id:"deepseek", name:"DeepSeek", models:["deepseek/deepseek-flash", "deepseek/deepseek-v4-flash"]}],
       };
     }
-    if (path === "/api/settings" && body) return legacyPostHandler(body);
     if (path === "/api/automation/human-call") return humanCallHandler(body);
     if (path === "/api/probe") return {state:"not_run"};
-    if (path === "/api/network") return {state:"not_installed", detail:"Optional"};
   });
 
-  // R4-1 across rename, model switch, and legacy endpoint save when reopen GET resolves before old write commits.
+  // R4-1 across rename and model switch when reopen GET resolves before old write commits.
   const renameGate = deferred();
   humanCallHandler = async body => {
     await renameGate.promise;
@@ -479,26 +378,6 @@ test("R4-1 & R4-2: close+reopen refreshes when write lands after reopen GET, and
   modelGate.resolve();
   for (let i = 0; i < 6; i++) await tick();
   assert.equal(radios()[1].checked, true, "R4-1: model switch refreshes reopened dialog");
-
-  const legacyGate = deferred();
-  legacyPostHandler = async body => {
-    await legacyGate.promise;
-    serverConfig.endpoint = body.endpoint;
-    serverRev = "rev-legacy";
-    return {ready:true, revision:serverRev, restart_required:false};
-  };
-  globalThis.confirm = () => true;
-  ui.select("#legacy-endpoint").value = "https://100.64.0.77:17433";
-  ui.select("#legacy-network-form").fire("input");
-  ui.select("#legacy-network-form").fire("submit");
-  await tick();
-  ui.select("#settings").close();
-  ui.select("#settings-open").fire("click");
-  await tick();
-  assert.equal(ui.select("#legacy-endpoint").value, "https://100.64.0.1:17433");
-  legacyGate.resolve();
-  for (let i = 0; i < 6; i++) await tick();
-  assert.equal(ui.select("#legacy-endpoint").value, "https://100.64.0.77:17433", "R4-1: legacy endpoint refreshes reopened dialog");
 
   // R4-2: 409 conflict reload protects editing name back to pre-rename baseline while GET is in flight.
   serverConfig.name = "Name Baseline";

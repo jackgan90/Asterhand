@@ -76,8 +76,7 @@ export function domFixture() {
   for (const id of ["#target", "#project", "#desktop-key", "#locale-select", "#settings-locale"]) select(id).tagName = "SELECT";
   for (const [id, names] of Object.entries({
     "#desktop-form":["ctrl","alt","shift","key","enabled","theme"],
-    "#legacy-network-form":["endpoint","peer_listen","root"],
-    "#login-form":["token"], "#pair-form":["code"],
+    "#login-form":["token"],
   })) {
     for (const name of names) select(id).elements[name] = name === "key" && id === "#desktop-form" ? select("#desktop-key") : document.createElement(["agent_runtime","provider","model"].includes(name) ? "select" : "input");
   }

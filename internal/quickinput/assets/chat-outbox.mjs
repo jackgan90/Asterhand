@@ -6,13 +6,13 @@ import {t} from './i18n.mjs';
 export class ChatOutbox {
   constructor() { this.entries = new Map(); }
 
-  begin(operation, conversation, text, images = []) {
+  begin(operation, conversation, text, images = [], pendingLocal = false) {
     while (this.entries.size >= 16) {
-      const settled = [...this.entries].find(([,item]) => ['accepted','rejected'].includes(item.delivery));
+      const settled = [...this.entries].find(([,item]) => !item.heldIDs?.length && ['accepted','rejected'].includes(item.delivery));
       if (!settled) return false;
       this.entries.delete(settled[0]);
     }
-    this.entries.set(operation, {operation, conversation, text, images, timestamp: new Date().toISOString(),
+    this.entries.set(operation, {operation, conversation, text, images, pendingLocal, timestamp: new Date().toISOString(),
       delivery: 'pending', run: 'pending'});
     return true;
   }
@@ -27,22 +27,42 @@ export class ChatOutbox {
     if (!this.entries.has(turn.operation_id)) this.begin(turn.operation_id, turn.conversation_id, '');
     const entry = this.entries.get(turn.operation_id);
     if (!entry || entry.conversation !== turn.conversation_id) return;
+    if (turn.author_kind) entry.author = authorFields(turn);
     const current = {operation_id: entry.operation, conversation_id: entry.conversation,
       delivery: entry.delivery, run: entry.run, updated_at: entry.updatedAt};
     if (newerTurn(current, turn) !== turn) return;
     Object.assign(entry, {turn: turn.id || entry.turn, message: turn.user_message_id || entry.message,
       delivery: turn.delivery, run: turn.run, updatedAt: turn.updated_at || entry.updatedAt});
+    if (['accepted','queued','rejected'].includes(turn.delivery)) entry.heldIDs = undefined;
+  }
+
+  holdImages({operation_id, conversation_id, image_ids}) {
+    if (!this.entries.has(operation_id)) this.begin(operation_id, conversation_id, '');
+    const entry = this.entries.get(operation_id);
+    if (!entry || entry.conversation !== conversation_id || ['accepted','queued','rejected'].includes(entry.delivery)) return;
+    Object.assign(entry, {heldIDs:image_ids, needsReceipt:true, delivery:'unknown', dispatched:true});
+  }
+
+  heldImage(id) {
+    for (const entry of this.entries.values()) if (entry.heldIDs?.includes(id)) return true;
+    return false;
   }
 
   fail(operation, dispatched, error) {
     const entry = this.entries.get(operation);
     if (!entry || entry.delivery === 'accepted' || entry.delivery === 'rejected') return entry?.delivery;
-    if (error.code==='model_no_vision' && !error.response?.turn) {
+    if (!dispatched || error.notDispatched || ['model_no_vision','image_transfer_failed'].includes(error.code) && !error.response?.turn) {
       this.entries.delete(operation);
       return 'rejected';
     }
     // An attempted write with no authoritative turn remains uncertain.
-    entry.delivery = dispatched && !error.notDispatched && (!error.response || error.response.turn) ? 'unknown' : 'rejected';
+    const pending = ['unknown','unavailable'].includes(error.code) && error.envelope?.pending?.operation_id === operation;
+    entry.delivery = dispatched && !error.notDispatched && (!error.response || error.response.turn || pending) ? 'unknown' : 'rejected';
+    // Queue summaries can confirm delivery without carrying the attachment IDs.
+    if (entry.delivery === 'unknown' && entry.images?.length) {
+      entry.needsReceipt = true;
+      entry.heldIDs = entry.images.map(image => image.id);
+    }
     return entry.delivery;
   }
 
@@ -59,8 +79,12 @@ export class ChatOutbox {
     }
     const entry = this.entries.get(item.operation_id);
     if (!entry || entry.conversation !== item.conversation_id) return;
+    if (item.author_kind) entry.author = authorFields(item);
     if (item.text !== undefined) entry.text = item.text;
-    if (item.images) entry.images = item.images;
+    if (item.images?.length) {
+      entry.images = item.images;
+      entry.needsReceipt = false;
+    }
     this.observe(item.turn);
     entry.queueState = item.state === 'settled' ? '' : item.state;
     entry.queued = ['queued','preparing'].includes(item.state);
@@ -106,12 +130,17 @@ export class ChatOutbox {
     });
     const previews = entries.filter(entry => (entry.text || entry.images?.length) && !messages.some(message => this.matches(entry, message)))
       .map(entry => decorate({id: 'pending-' + entry.operation, role: 'user', timestamp: entry.timestamp,
+        pending_local:entry.pendingLocal, ...entry.author,
         blocks: [...(entry.images ?? []).map(image => ({type:'image',image})), {type: 'text', text: entry.text}]}, entry));
     const live = result.findIndex(message => message.transient);
     result.splice(live < 0 ? result.length : live, 0, ...previews);
     // Display rows share the existing 200-row limit, including local previews.
     return result.slice(-200);
   }
+}
+
+function authorFields({author_kind, author_node_id, author_role_id}) {
+  return {author_kind, author_node_id, author_role_id};
 }
 
 function statusKey(entry) {

@@ -18,7 +18,7 @@ type testPlatformBridge struct {
 }
 
 func (b *testPlatformBridge) Capabilities() PlatformCapabilities {
-	return PlatformCapabilities{Commands: true, Workers: true, Tasks: true}
+	return PlatformCapabilities{Commands: true, Workers: true, Nodes: true}
 }
 func (b *testPlatformBridge) Call(ctx context.Context, r PlatformRequest) (PlatformResult, error) {
 	b.calls.Add(1)
@@ -49,6 +49,24 @@ func acquirePlatformFixture(t *testing.T, s *Service, r bridgeRequest) {
 	t.Helper()
 	if _, err := s.Acquire(context.Background(), r.ID, r.PlatformDigest); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPlatformWorkerWriteConflictHint(t *testing.T) {
+	s, scope := testTurnService(t)
+	s.ConfigurePlatformBridge(&testPlatformBridge{fn: func(context.Context, PlatformRequest) (PlatformResult, error) {
+		return PlatformResult{Outcome: PlatformFailed}, &Error{Code: "worktree_busy", Hint: "dev_node_C"}
+	}})
+	req := registerPlatformFixture(t, s, scope, "busy-worker-fixture", "coding_worker_send", `{"worker_id":"worker","prompt":"test"}`)
+	acquirePlatformFixture(t, s, req)
+	_, err := s.callPlatform(context.Background(), req)
+	var busy *Error
+	if !errors.As(err, &busy) || busy.Code != "worktree_busy" || busy.Hint != "dev_node_C" {
+		t.Fatalf("missing worktree owner: %#v", err)
+	}
+	op, err := s.End(req.ID, "failed", "worktree_busy")
+	if err != nil || op.State != "failed" {
+		t.Fatalf("expected a rejected send: %+v %v", op, err)
 	}
 }
 
@@ -270,8 +288,9 @@ func TestPlatformUnknownRetentionAndFileReconciliation(t *testing.T) {
 	s, scope := testTurnService(t)
 	now := time.Now().UTC()
 	for _, op := range []Operation{
-		{ID: "platform-old", Scope: scope, Tool: "node_task_submit", State: "unknown", Started: now.Add(-31 * 24 * time.Hour), Finished: now.Add(-31 * 24 * time.Hour)},
-		{ID: "platform-new", Scope: scope, Tool: "node_task_submit", State: "started", Started: now},
+		{ID: "retired", Scope: scope, Tool: "node_task_submit", State: "unknown", Started: now},
+		{ID: "platform-old", Scope: scope, Tool: "coding_worker_send", State: "unknown", Started: now.Add(-31 * 24 * time.Hour), Finished: now.Add(-31 * 24 * time.Hour)},
+		{ID: "platform-new", Scope: scope, Tool: "coding_worker_send", State: "started", Started: now},
 		{ID: "read-interrupted", Scope: scope, Tool: "nodes_list", State: "started", Started: now},
 		{ID: "workspace-old", Scope: scope, Tool: "write_file", State: "unknown", Started: now.Add(-31 * 24 * time.Hour)},
 	} {
@@ -285,6 +304,9 @@ func TestPlatformUnknownRetentionAndFileReconciliation(t *testing.T) {
 	}
 	if !reopened.blocked {
 		t.Fatal("file mutation did not require reconciliation")
+	}
+	if _, err := reopened.Operation("retired"); Code(err) != "not_found" {
+		t.Fatal("retired task journal retained", err)
 	}
 	if op, _ := reopened.Operation("platform-new"); op.State != "unknown" || op.Detail != "runtime_stopped" {
 		t.Fatal(op)

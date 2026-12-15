@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
@@ -80,30 +81,6 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySa
 		}
 		resolvedArtifacts = append(resolvedArtifacts, canonAP)
 	}
-	if w.AccessMode == harnesses.AccessWorkspaceWrite {
-		curKey, _ := harnesses.WorktreeKey(w.WorkspaceRoot)
-		if curKey != "" {
-			w.WorktreeKey = curKey
-		}
-		for _, lk := range s.writeLocks {
-			holderKey, _ := harnesses.WorktreeKey(lk.workspaceRoot)
-			conflict := (curKey != "" && (curKey == lk.worktreeKey || curKey == holderKey)) ||
-				harnesses.WithinRoot(lk.workspaceRoot, w.WorkspaceRoot) ||
-				harnesses.WithinRoot(w.WorkspaceRoot, lk.workspaceRoot)
-			if !conflict {
-				continue
-			}
-			var msg string
-			if lk.retained {
-				msg = "Workspace worktree write lock is retained by turn " + lk.turnID + " (worker " + lk.workerID + ") awaiting stop verification/reconciliation; resolve it before starting another workspace_write turn"
-			} else if lk.workerID != "" {
-				msg = "Workspace worktree already has an active write turn (" + lk.turnID + " on worker " + lk.workerID + "); serialize workspace_write turns on the same worktree"
-			} else {
-				msg = "Workspace worktree already has an active write turn (" + lk.turnID + "); serialize workspace_write turns on the same worktree"
-			}
-			return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worktree_busy", msg)
-		}
-	}
 	return w, exe, sample, resolvedArtifacts, nil
 }
 
@@ -124,7 +101,12 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	if err := s.flushPendingLateAcksForWorker(in.WorkerID); err != nil {
 		return Turn{}, err
 	}
+	return devnodes.RetryGroup(ctx, func() (Turn, error) {
+		return s.admitSend(ctx, in, turnEffort)
+	})
+}
 
+func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string) (Turn, error) {
 	s.mu.Lock()
 	if s.stopping || s.closed {
 		s.mu.Unlock()
@@ -182,8 +164,10 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 		UpdatedAt:           now,
 	}
 	if w.AccessMode == harnesses.AccessWorkspaceWrite {
-		t.WriteLockRoot = w.WorkspaceRoot
-		t.WriteLockKey = w.WorktreeKey
+		if err := s.reserveWriteLockLocked(&w, &t); err != nil {
+			s.mu.Unlock()
+			return Turn{}, err
+		}
 	}
 	w.State = WorkerRunning
 	w.ActiveTurnID = t.ID
@@ -191,6 +175,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	w.UpdatedAt = now
 	policy, err := s.savePreparedTurnLocked(ctx, in, &w, t, policySample, hasPendingSnap)
 	if err != nil {
+		s.removeWriteLockLocked(t.ID)
 		s.mu.Unlock()
 		return Turn{}, err
 	}
@@ -276,14 +261,6 @@ func (s *Service) registerRunningTurnLocked(w Worker, t Turn, in SendInput, poli
 	}
 	s.activeTurns[t.ID] = rt
 	s.workerTurn[w.ID] = t.ID
-	if w.AccessMode == harnesses.AccessWorkspaceWrite {
-		s.writeLocks[t.ID] = worktreeLock{
-			turnID:        t.ID,
-			workerID:      w.ID,
-			workspaceRoot: w.WorkspaceRoot,
-			worktreeKey:   w.WorktreeKey,
-		}
-	}
 	s.wg.Add(1)
 	return rt
 }

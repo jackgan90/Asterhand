@@ -95,6 +95,11 @@ func (s *Service) executeQueued(entry *queuedOperation) {
 		s.mu.Unlock()
 		return
 	}
+	if entry.item.State == "failed" {
+		s.settleQueueFailureLocked(entry)
+		s.mu.Unlock()
+		return
+	}
 	if err != nil {
 		if PublicError(err).Code == "busy" {
 			entry.item.State = "queued"

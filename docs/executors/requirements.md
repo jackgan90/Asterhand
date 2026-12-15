@@ -1,12 +1,14 @@
 # 执行器与工具需求
 
+EXEC-CHAT-01 要求聊天工具提交的命令和编程协作者轮次可由节点在原回复结束后继续跟进。以具体运行或 Worker 轮次的真实终态生成回信，遵循原有并发、授权与停止规则。接纳不明时先核对，禁止因回信缺失重新启动。
+
 ## 本地快捷命令
 
 自动化要求（已接入公共操作）：EXEC-AUTO-01 扩展本机命令的受授权 agent 管理和执行入口，三入口共用注册、路径校验、运行锁和执行监督；EXEC-AUTO-02 要求跨客户端可恢复的启动身份、精确 run ID、对象修订及结果/收据独立保留；EXEC-AUTO-03 要求完整图/批量局部编辑和可直接读取的有界日志文本。范围见[自动化需求](../automation/requirements.md)。下表原有手动入口和当前轮规则按[统一操作 ADR](../automation/adr/001-shared-operations.md)扩展为本机授权调用及有界历史，普通用户执行和停机清理不变；远程和内置模型启动仍后置。
 
 | ID | 要求 |
 |---|---|
-| EXEC-CMD-01 | 本机用户通过快捷输入显式启动预注册 Windows bat/cmd/ps1；与任务槽、模型和远端执行隔离 |
+| EXEC-CMD-01 | 本机用户通过快捷输入显式启动预注册 Windows bat/cmd/ps1；与模型生成、远端会话隔离 |
 | EXEC-CMD-02 | 注册包含主名、别名、描述、图、allow_concurrent 与整图超时；脚本启动信息属于节点；名称唯一，不自动合并配置 |
 | EXEC-CMD-03 | schema 4 原子保存、修订校验；旧格式不迁移、不自动清空；删除注册保留脚本 |
 | EXEC-CMD-04 | 所有命令普通用户受管执行，节点退出停止，UI 关闭不停止；未知投递不自动重试 |
@@ -53,34 +55,31 @@
 
 详细行为见[脚本图设计](script-graphs.md)。
 
-## 持久任务执行需求
+## 运行时及本机诊断
 
-状态：已确认边界；实现契约见本领域 design.md，平台边界见测试文档。关联 R10、R11、R14、C03、C06。
+旧文件任务的执行、派单和交互接口随[旧任务退役](../tasks/design.md)删除。保留本机模型诊断、运行时选择与真实能力检查。
 
 | ID | 要求 |
 |---|---|
-| EXEC-01 | 任务服务依赖窄执行器契约，不绑定某个 coding harness 的会话类型 |
-| EXEC-02 | 首版真实执行由 OpenClaw 调用受限本机文件工具完成 |
-| EXEC-03 | 能力显式声明：事件、问答、审批、取消、查询、恢复及断连行为 |
-| EXEC-04 | 任务执行必须关联 job/attempt，返回真实工具结果与产物；持续会话轮次及工作区工具按独立会话契约管理 |
-| EXEC-05 | 首版不安装、不认证、不实现具体 coding harness adapter |
-| EXEC-06 | FakeExecutor 支持确定性故障脚本，仅供自动化验证 |
+| EXEC-01 | 运行时采用独立适配器契约，不依赖具体编程协作者的会话类型 |
+| EXEC-03 | 能力明确区分工具回调、进程取消与不支持的原生事件、恢复和审批 |
+| EXEC-06 | 模型替身用于可重复的本机诊断测试，真实模型验收独立执行 |
 | EXEC-07 | Agent runtime 由工厂选择，adapter 自己管理执行、配置校验、安装布局发现和诊断；未知 runtime 不回退 |
-| EXEC-08 | 适配器必须通过结果、失败、取消、工具模式和凭据边界契约；新增运行时不修改任务和节点协议 |
+| EXEC-08 | 适配器必须通过结果、失败、取消、工具模式和凭据边界契约；新增运行时不改变节点协议 |
 | EXEC-09 | 公共配置/CLI 不声明提供者专用字段；运行时选项由适配器校验并声明全部已知受保护目录，公共授权检查拒绝重叠和目录别名绕过 |
-| EXEC-10 | 功能配置检查归 executor/adapter，采用有界本地读取，不调用模型或启动运行时；聊天与任务工具条件分别判断，真实执行继续校验运行时和工具契约 |
+| EXEC-10 | 功能配置检查归 executor/adapter，采用有界本地读取，不调用模型或启动运行时；聊天与诊断工具条件分别判断，真实执行继续校验运行时和工具契约 |
 
 编程协作作为独立领域实现，沿用本节的执行器边界。当前适配器与其访问、取消、恢复能力见下文多 Coding Harness 需求及[Antigravity 适配器决策](adr/010-antigravity-worker.md)。
 
-实际接口为 Execute(ctx, Run)，查询/问答/取消/恢复由任务服务和工具回调提供。文本 create-only、64 KiB、os.OpenRoot、操作日志与回读摘要已实现；未支持的 native resume/审批不声明为可用。
+本机模型检查使用 `Execute(ctx, Run)`，仅接受 `probe` 模式和无副作用检查工具。旧文件任务的 EXEC-02、EXEC-04、EXEC-05 已退出。
 
 ## 会话运行时适配
 
-当前源码已接入，验收边界见[本机持续聊天计划](../development/features/local-node-chat/plan.md)；不改变当前 Execute 契约。
+当前源码已接入，验收边界见[本机持续聊天计划](../development/features/local-node-chat/plan.md)。
 
 | ID | 要求 |
 |---|---|
-| EXEC-CHAT-01 | 持续会话能力与一次性任务执行接口并列；创建/发送/历史/事件/状态核对/停止按产品语义适配，厂商 RPC、ID 与游标保持私有或不透明 |
+| EXEC-CHAT-01 | 持续会话能力与一次性诊断接口并列；创建/发送/历史/事件/状态核对/停止按产品语义适配，厂商 RPC、ID 与游标保持私有或不透明 |
 | EXEC-CHAT-02 | 首个聊天 adapter 复用锁定 OpenClaw/provider，在独立 state 下管理 Gateway；默认允许受限工作区工具白名单，人工关闭后使用纯文本模式；关闭代码、skill 执行、管理命令及不受控插件/渠道，验证最终有效能力与拒绝路径 |
 | EXEC-CHAT-03 | 新 harness 以能力及契约测试接入；可靠收据、历史和恢复不足时明确不支持；不使用空实现、静默 provider/runtime 回退或未验证持久化保证 |
 
@@ -117,11 +116,11 @@
 
 ## 多 Coding Harness 本地中介与协作（已完成实现与本机用户验收）
 
-以下需求对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)与 [ADR-008](adr/008-multi-harness-broker-and-native-adapters.md)：Milestone 1—2、Milestone 3 第 1—2 步、Milestone 4.1 与双 Agent 实时协作增强（`workers_steer`、`commentaries`/`wake_on_commentary` 与 `waiting_input` 认领续期）均已完成实现、工程验证及本机用户验收；后续按序推进 Milestone 4.2（`isolated_worktree`）与角色模板，不改变既有 OpenClaw 任务与持续会话契约。
+以下需求对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)与 [ADR-008](adr/008-multi-harness-broker-and-native-adapters.md)：Milestone 1—2、Milestone 3 第 1—2 步、Milestone 4.1 与双 Agent 实时协作增强（`workers_steer`、`commentaries`/`wake_on_commentary` 与 `waiting_input` 认领续期）均已完成实现、工程验证及本机用户验收；后续按序推进 Milestone 4.2（`isolated_worktree`）与角色模板，不改变既有 OpenClaw 持续会话契约。
 
 | ID | 要求 |
 |---|---|
-| EXEC-HARNESS-01 | 多 Coding Harness 协作作为独立于现有文件任务与内置持续聊天的领域服务运行，不占原任务槽或聊天生成槽 |
+| EXEC-HARNESS-01 | 多 Coding Harness 协作作为独立于内置持续聊天的领域服务运行，不占用聊天生成槽 |
 | EXEC-HARNESS-02 | 自动发现本机已安装的受支持 Coding Harness（支持人工路径覆盖、`PATH`、合规安装目录/注册表与只读版本检查），绝不读取、复制或代理任何第三方 OAuth/API 凭据文件 |
 | EXEC-HARNESS-03 | 区分发起方（A）与被控方（B）能力边界：Antigravity、Codex、Claude Code、DeepSeek Harness 均可分别作为发起方与协作者。Antigravity Worker 通过标准本机发现与只读版本检查调用官方 `agy`（拒绝桌面 GUI `Antigravity.exe`）。调用者需有发起权限，目标需另行开启被调用权限。登录由各官方 CLI 自行管理，见 [ADR-010](adr/010-antigravity-worker.md) |
 | EXEC-HARNESS-04 | 被控方适配器直接采用各家官方长期双向协议（Codex `codex app-server`、Claude Code `stream-json` 双向协议、DeepSeek Harness 的 `acp`、Antigravity 的 `agy acp --stdio`），不做一次性过渡实现，并如实声明能力矩阵 |
@@ -135,3 +134,7 @@
 | EXEC-HARNESS-12 | `workers_create` 支持创建期固定枚举参数 `memory_mode`（`default` 缺省 / `disabled`），用于按 Worker 禁用受控 Harness 自身的跨会话历史记忆注入与提取（Codex `codex app-server` 传 `-c features.memories=false -c memories.use_memories=false -c memories.generate_memories=false`，Claude Code 传 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 并在本次进程的 `--settings` 中设置 `autoMemoryEnabled: false`，DeepSeek Harness 无原生跨会话记忆记为合法 no-op，Antigravity 的 `disabled` 在创建时拒绝），同时保留静态仓库规范文件（`AGENTS.md` / `CLAUDE.md`）、同 Worker 跨轮及空闲回收重连的原生会话恢复和宿主原有认证配置；`harnesses_list` / `harnesses_get` 在能力画像中如实声明 `supports_memory_control` |
 | EXEC-HARNESS-13 | `harnesses.Capabilities` 如实声明只读字段 `supports_model_catalog`（`codex` / `claude-code` / `antigravity` 为 `true`，`deepseek-harness` 因固定版本 ACP 无只读零落盘模型列表 RPC 且 `--dump-config` 会将完整配置树含潜在明文 `apiKey` 输出至 stdout 而声明为 `false`）；支持该能力的适配器实现 `ModelCatalogAdapter`，仅在 `collab_worker_enabled == true` 且经 `OrdinaryToken` + 具名 `JobObject` + `AdmitResume` 准入后，在空临时隔离目录执行零提示词只读协议探测（Codex `initialize` → `initialized` → `account/read({"refreshToken":false})` → `model/list`，禁用 `hooks`/`plugins`/`apps`/`memories`/`asterhand` 且不调用 `config/read`；Antigravity 执行 `agy models`，按实际返回的 ID 和显示名列出原生变体，默认值及强度以会话协商为准；Claude Code `initialize` 携带 `--setting-sources user --disable-slash-commands --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --settings '{"disableAllHooks":true}'`，诚实声明 CLI 标志不覆写宿主企业级 `managed-*` 策略，且白名单解码绝不提取 `account` 邮箱/token）；所有公开错误使用固定脱敏文案；`UpdatePolicy` 关闭 `collab_worker_enabled` 时在同一写锁临界区内递增 `workerEpochs`，`AdmitResume` 与写入缓存/发布结果前均持 `workers.Service.mu` 嵌套 `WithWorkerPolicyAdmit` 在双锁临界区内校验停机状态、开关与代际，撤权/停机/超时触发时异步 `Kill()` 打断同步阻塞 I/O，`ErrProcessStopUnconfirmed` 可观测且禁止写缓存；同键并发按 singleflight 合并且调用方取消不误杀同组等待者，同 Harness 跨视图通过单槽 FIFO 排队，内存缓存（5 分钟 TTL / 16 键 LRU）绑定二进制静默指纹与代际，不从生产会话被动回填且绝不硬拦截 `workers_create` / `workers_send` 传入的模型名 |
 | EXEC-HARNESS-14 | `harnesses.Capabilities` 按平台如实声明只读字段 `supports_context_source`（Windows x64 首版 `antigravity`/`codex`/`claude-code` 为 `true`、`deepseek-harness` 为 `false`，非 Windows 平台为 `false`）与 `supports_context_receive`（`codex`/`claude-code`/`deepseek-harness`/`antigravity` 均为 `true`）；支持在 `workers_create` 时刻按可验证逐请求/进程宿主原生会话身份（Codex MCP `_meta`/CLI 环境变量、Claude MCP/CLI `CLAUDE_CODE_SESSION_ID`、Antigravity CLI `ANTIGRAVITY_CONVERSATION_ID` 或 MCP 逐请求 `_meta.conversationId`，首版关闭无 `_meta` 模糊扫描回退）或同工作区既有 Worker（复用 `workers_get` 按源 `WorkerID` 读授权）在锁外以 OS `GENERIC_READ` + 父链防逃逸 + 非 hardlink 校验（Antigravity 索引经 Win32 SQLite DB/SHM 非阻塞共享字节锁镜像至私有临时目录查询，保证宿主目录 100% 零写入且阻断跨页撕裂）严格冻结同 `workspace_root` 活动分支（Codex 按物理 rollout ID 构图穿透 `experimental_mode` 切窗与 `thread/revert`，Claude 按 `parentUuid`/`logicalParentUuid` 主祖先链穿透 `compact_boundary`/`isCompactSummary`，叶段固定 `leafEndOffset` 防读取后追加）；零 LLM 清洗、先脱敏再按 `xml.EscapeText` 转义后 UTF-8 字节裁剪（`4 KiB..128 KiB`，默认 `64 KiB`），并按目标适配器共用 JSON 编码计量全部已知字段（含 DSH `role_hint`、Codex `model`/`effort`/`cwd`/`writableRoots`）+ `4 KiB` 有界包络满足 `<= 256 KiB`（创建期预留 `16 KiB` 首轮任务头寸）；SQLite 升至 `DBSchemaVersion = 3` 单事务持久化 `worker_context_snapshots`（含 `UNIQUE(worker_id)`、`16 MiB` 节点正文配额与独立 7 天 TTL 清理），首轮 `workers_send` 将快照与首轮业务提示词合并为单条原生用户消息前置段原子投递（B 零工具调用依赖，绝不污染 `turn_prompts` 或收据正文，第 2 轮起自动复用 B 原生会话不重发）；认证读锁内绑定仅限 `ToolsetCollab` 的 `Principal.CollabCallerEpoch` 贯通至写 stdin 前同步裁决点 `BeforeWriteFrame()`；候选 SID 仅在收到绑定 `(procInstanceID, nativeSessionID, attemptTurnID, sessionEpoch)` 的真实原生接纳证据（绝不以 Claude/DSH 本地 `ClientCorrelationID` 推断）后同事务晋升 `Worker.NativeSessionID` 与 `delivered`；断点 ③ 按“写帧结果”与“进程树停止确认结果（`EXEC-HARNESS-07`）”两正交维度单事务裁决，`watchLateStartResult` 绝不改写轮次终态，`workers_resolve` 按 `pending`/`delivered`/未确认尝试三路分支（未确认分支立即释放正文归还配额、驱逐常驻句柄并递增 `SessionEpoch` 隔离迟到旧 ACK） |
+
+## 同机开发节点
+
+EXEC-DEV-01 同一开发组内各节点独立保存 Worker 授权、写入许可与路径，禁用调用方和用户级 MCP 注册。启用同一协作者须提示并允许确认。同工作树或重叠目录上的可写 Worker 轮次跨进程互斥，拒绝时指出占用节点。不同工作树且目录不重叠的写入及只读任务可并行。

@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {PromptMonitor} from '../internal/executor/chatbridge/prompt-state.mjs';
+import {agentForRole, conversationKey, sessionKey} from '../internal/executor/chatbridge/role.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'asterhand-prompt-'));
@@ -13,6 +14,9 @@ async function fixture(t) {
   const plugin = join(root, 'prompt-plugin');
   await mkdir(plugin);
   await copyFile(new URL('../internal/executor/promptplugin/index.mjs', import.meta.url), join(plugin,'index.mjs'));
+  for (const name of ['role.mjs','role.json']) {
+    await copyFile(new URL('../internal/executor/chatbridge/'+name, import.meta.url), join(plugin,name));
+  }
   const text='Fixture product policy; private prompt is not diagnostic output.';
   const digest=createHash('sha256').update(text).digest('hex');
   const plan={version:1,instance:'runtime-instance-0001',text,digest,
@@ -30,6 +34,21 @@ async function fixture(t) {
   const input={runId:context.runId,sessionId:'session-identity-0001',systemPrompt:'Native identity and SOUL context\n'+text,tools:[]};
   return {root,plan,save,hooks,context,input,readStatus,monitor:()=>new PromptMonitor(plan.application,plan.instance,readStatus)};
 }
+
+test('only the published default role can access the existing main session and prompt', async t => {
+  const f = await fixture(t);
+  const key = 'conversation-0001';
+  assert.equal(agentForRole('default'), 'main');
+  assert.equal(agentForRole('other'), undefined);
+  assert.equal(sessionKey({key}), f.context.sessionKey);
+  assert.equal(sessionKey({key, role_id:'default'}), f.context.sessionKey);
+  assert.throws(() => sessionKey({key, role_id:'other'}));
+  assert.equal(conversationKey(f.context.sessionKey), key);
+  for (const sessionKey of ['agent:other:asterhand:'+key, 'agent:main:other:'+key, f.context.sessionKey+':nested']) {
+    assert.equal(conversationKey(sessionKey), null);
+    assert.equal(f.hooks.get('before_prompt_build')({}, {...f.context, sessionKey}), undefined);
+  }
+});
 
 test('native-preserving supplement is confirmed from effective model input, with metadata-only diagnostics',async t=>{
   const f=await fixture(t);

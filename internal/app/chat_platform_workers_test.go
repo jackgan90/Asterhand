@@ -4,17 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/workers"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
+
+func TestChatWorktreeBusyOnlyNamesDevelopmentNode(t *testing.T) {
+	for _, tc := range []struct{ node, key, want string }{
+		{"B", "err.devnodes.worktree_busy", "dev_node_B"},
+		{"A/worker/path", "err.devnodes.worktree_busy", ""},
+		{"B", "", ""},
+	} {
+		source := &automation.Error{
+			Code: "worktree_busy", MessageKey: tc.key, Args: map[string]string{"node": tc.node},
+			Message: "worker path and internal details",
+		}
+		err := chatPlatformFailure(chatDomainErrorCode(source), source)
+		var domain *workspace.Error
+		if !errors.As(err, &domain) || domain.Code != "worktree_busy" || domain.Hint != tc.want {
+			t.Fatalf("unexpected conflict projection: %#v", err)
+		}
+	}
+}
 
 type timingOutCatalogAdapter struct{ stubCatalogAdapter }
 

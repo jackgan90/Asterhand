@@ -108,9 +108,7 @@ func TestNativeCompactComposerHeight(t *testing.T) {
 		t.Fatal("staged draft was lost", result)
 	}
 	waitChatScript(t, s, `window.__fitsRows(2)`)
-	evaluate(t, s, `document.querySelector('#chat-new').click();true`)
-	waitChatScript(t, s, `!document.querySelector('#chat-draft-decision').hidden && document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1`)
-	evaluate(t, s, `document.querySelector('#chat-draft-cancel').click();true`)
+	waitChatScript(t, s, `document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1`)
 	waitChatScript(t, s, `window.__fitsRows(2) && innerHeight<240`)
 	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
 	waitChatScript(t, s, `window.__composerMetrics().expanded && Math.abs(window.__composerMetrics().height-104)<1 && innerHeight>400`)
@@ -276,6 +274,12 @@ func TestNativeCompactComposerEditCaret(t *testing.T) {
 	evaluate(t, s, `(()=>{const i=document.querySelector('#input'),p=window.__caretProbe.candidate;i.value=p.text;i.focus();i.setSelectionRange(p.position,p.position);i.dispatchEvent(new Event('input'));return true})()`)
 	waitChatScript(t, s, `window.__fitsRows(10)`)
 	bounds := experienceState(t, s).bounds
+	// Clamp to one line plus a small gutter, independent of whether the
+	// current toolbar includes notices, warnings or a destination label.
+	var compact int32
+	if err := json.Unmarshal([]byte(evaluate(t, s, `(()=>{const m=window.__composerMetrics();return Math.ceil(m.viewport-m.height+m.line+m.padding+5)})()`)), &compact); err != nil {
+		t.Fatal(err)
+	}
 	surfaceSync(t, s, func() {
 		monitorID, _, _ := uiDLL.NewProc("MonitorFromWindow").Call(s.hwnd.Load(), 2)
 		monitor, ok := monitorDetails(monitorID)
@@ -283,9 +287,9 @@ func TestNativeCompactComposerEditCaret(t *testing.T) {
 			t.Error("monitor unavailable")
 			return
 		}
-		s.applyBounds(windowBounds{bounds.Left, bounds.Top, bounds.Right, bounds.Top + scaled(180, monitor.dpi)})
+		s.applyBounds(windowBounds{bounds.Left, bounds.Top, bounds.Right, bounds.Top + scaled(compact, monitor.dpi)})
 	})
-	waitChatScript(t, s, `innerHeight<185 && document.querySelector('#input').clientHeight<60`)
+	waitChatScript(t, s, `(()=>{const m=window.__composerMetrics();return m.client>=m.line+m.padding-1 && m.client<60})()`)
 	evaluate(t, s, `(()=>{const i=document.querySelector('#input'),p=window.__caretProbe;i.scrollTop=(p.geometry().row-1)*p.line;window.__caretBefore=p.geometry();document.execCommand('insertText',false,'z');p.settle();return true})()`)
 	waitChatScript(t, s, `window.__caretSettled`)
 	if result := evaluate(t, s, `window.__caretBefore.visible && window.__caretAfter.visible`); result != "true" {

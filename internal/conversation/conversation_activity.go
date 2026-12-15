@@ -87,6 +87,9 @@ func (s *Service) listSnapshotLocked() listViewSnapshot {
 }
 
 func (snap listViewSnapshot) visible(record conversationRecord) bool {
+	if record.Conversation.ActivitySeq > 0 {
+		return true
+	}
 	if snap.queuedSend[record.Conversation.ID] {
 		return true
 	}

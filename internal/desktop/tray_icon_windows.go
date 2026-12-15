@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"log"
+	"strconv"
 	"unicode/utf16"
 	"unsafe"
 
@@ -105,10 +106,52 @@ func (t *Tray) iconData() notifyIconData {
 	return d
 }
 
+// Windows may suppress notifications. The tray menu and the chat inbox use
+// the live pending list and keep working after a missed or stale balloon.
+func (t *Tray) showChatAlert(result bool) {
+	state := t.options.State()
+	if !t.registered || state.Stopping || t.options.Input == nil || !t.options.Input.Status().Desired.Enabled {
+		return
+	}
+	loc := t.options.locale()
+	d := t.iconData()
+	d.Flags = 0x10         // NIF_INFO only. Keep the existing tooltip and callback.
+	d.InfoFlags = 1 | 0x80 // NIIF_INFO | NIIF_RESPECT_QUIET_TIME
+	title := i18n.T(loc, "desktop.tray.title_with_name", map[string]string{"name": state.Name})
+	copy(d.InfoTitle[:len(d.InfoTitle)-1], utf16.Encode([]rune(title)))
+	message := i18n.T(loc, "desktop.tray.approval_pending")
+	if result {
+		message = i18n.T(loc, "desktop.tray.chat_result")
+	}
+	copy(d.Info[:len(d.Info)-1], utf16.Encode([]rune(message)))
+	if ok, _, _ := notifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&d))); ok != 0 {
+		t.inboxBalloon = result
+	}
+}
+
+func (t *Tray) unreadLabel() string {
+	if t.options.Input != nil {
+		if count, _ := t.options.Input.InboxStatus(); count > 0 {
+			return i18n.T(t.options.locale(), "desktop.tray.unread_chats", map[string]string{"count": strconv.Itoa(count)})
+		}
+	}
+	return ""
+}
+
 func (t *Tray) updateIcon() {
 	loc := t.options.locale()
 	state := t.options.State()
 	tip := i18n.T(loc, "desktop.tray.tooltip", map[string]string{"name": state.Name, "state": state.textFor(loc)})
+	if t.options.Input != nil {
+		count, alert := t.options.Input.InboxStatus()
+		if count > 0 {
+			tip = t.unreadLabel() + " · " + tip
+			if alert != t.resultAlert {
+				t.showChatAlert(true)
+			}
+		}
+		t.resultAlert = alert
+	}
 	if t.registered && tip == t.lastTip {
 		return
 	}

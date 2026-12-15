@@ -16,7 +16,7 @@ type recording struct {
 func (c *Controller) StartRecording(owner string, sessionExpires time.Time) (any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopping || !c.status.Supported || c.status.CleanupPending != 0 {
+	if c.stopping || c.trayOnly || !c.status.Supported || c.status.CleanupPending != 0 {
 		return nil, statusError(409, "err.quickinput.record_unavailable")
 	}
 	if c.record != nil && time.Now().Before(c.record.Expires) {

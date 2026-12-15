@@ -33,7 +33,6 @@ type liveList struct {
 	Kind         string `json:"kind,omitempty"`
 	Command      string `json:"command_id,omitempty"`
 	Conversation string `json:"conversation_id,omitempty"`
-	Project      string `json:"project_id,omitempty"`
 	Cursor       string `json:"cursor,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
 }
@@ -60,7 +59,7 @@ func editorError(err error) error {
 }
 
 func (a *App) checkEditor(p automation.Principal, s liveSnapshot) error {
-	if s.Kind != "task_goal" && s.Kind != "task_answer" && s.Target.Node != a.Config.Get().NodeID {
+	if s.Target.Node != a.Config.Get().NodeID {
 		return automation.Fail("wrong_node", "Editor belongs to another node")
 	}
 	if err := a.validateLiveTarget(s.Kind, s.Target); err != nil {
@@ -74,7 +73,7 @@ func (a *App) checkEditor(p automation.Principal, s liveSnapshot) error {
 	case "chat":
 		return p.Require("conversations", s.Target.Conversation)
 	default:
-		return p.Require("projects", s.Target.Node+":"+s.Target.Project)
+		return automation.Fail("invalid_parameters", "Unknown draft type")
 	}
 }
 func (a *App) liveGet(ctx context.Context, p automation.Principal, id string) (liveSnapshot, error) {
@@ -104,7 +103,7 @@ func (a *App) listLive(ctx context.Context, p automation.Principal, query liveLi
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	binding := []string{p.ID, query.Kind, query.Command, query.Conversation, query.Project}
+	binding := []string{p.ID, query.Kind, query.Command, query.Conversation}
 	cursor, err := automation.ParseCursor(query.Cursor, binding)
 	if err != nil {
 		return automation.Outcome{}, err
@@ -128,8 +127,7 @@ func (a *App) listLive(ctx context.Context, p automation.Principal, query liveLi
 			items := []liveSnapshot{}
 			for _, s := range rows {
 				if s.ID != "" && a.checkEditor(p, s) == nil && (query.Kind == "" || s.Kind == query.Kind) &&
-					(query.Command == "" || s.Target.Command == query.Command) && (query.Conversation == "" || s.Target.Conversation == query.Conversation) &&
-					(query.Project == "" || s.Target.Project == query.Project) {
+					(query.Command == "" || s.Target.Command == query.Command) && (query.Conversation == "" || s.Target.Conversation == query.Conversation) {
 					s.ID = id + ":" + s.ID
 					s.Content = nil
 					items = append(items, s)
@@ -180,7 +178,7 @@ func (a *App) writeLive(ctx context.Context, call automation.Call, name string, 
 			return automation.Outcome{}, err
 		}
 	}
-	if name == "commit" && (s.Kind == "chat" || strings.HasPrefix(s.Kind, "task_")) && !call.Principal.Role("execute") {
+	if name == "commit" && s.Kind == "chat" && !call.Principal.Role("execute") {
 		return automation.Outcome{}, automation.Fail("forbidden", "Execution access required")
 	}
 	operation := call.Identity.ID

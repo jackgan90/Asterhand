@@ -25,6 +25,7 @@ type File struct {
 
 type upload struct {
 	owner, name string
+	tempPath    string
 	offset      int
 	pinned      bool
 	inspecting  bool
@@ -33,17 +34,21 @@ type upload struct {
 }
 
 type Store struct {
-	root      string
-	once      sync.Once
-	mu        sync.Mutex
-	drafts    map[string]*upload
-	live      map[string]bool
-	jobs      chan struct{}
-	previewMu sync.Mutex
+	root       string
+	once       sync.Once
+	mu         sync.Mutex
+	drafts     map[string]*upload
+	live       map[string]bool
+	jobs       chan struct{}
+	largeFloat chan struct{}
+	removed    map[string]struct{}
+	cacheMu    sync.Mutex
+	trimMu     sync.Mutex
+	previews   map[string]*mediaWork
 }
 
 func Open(root string) *Store {
-	s := &Store{root: root, drafts: map[string]*upload{}, jobs: make(chan struct{}, 2)}
+	s := &Store{root: root, drafts: map[string]*upload{}, jobs: make(chan struct{}, 2), largeFloat: make(chan struct{}, 1)}
 	if _, err := os.Stat(root); err == nil {
 		s.once.Do(s.initDirs)
 	}
@@ -68,22 +73,71 @@ func (s *Store) initDirs() {
 	}
 }
 
-func (s *Store) acquire(ctx context.Context) error {
+type decodeJob struct {
+	ctx   context.Context
+	store *Store
+	large bool
+}
+
+func (s *Store) acquire(ctx context.Context) (*decodeJob, error) {
 	select {
 	case s.jobs <- struct{}{}:
-		return nil
+		return &decodeJob{ctx: ctx, store: s}, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
-func (s *Store) release() { <-s.jobs }
+
+// The codec knows the decoded dimensions only after validating the header.
+// Bound simultaneous large RGBA32F buffers, including the caller's use of
+// the pixels. Keep the ordinary slot while waiting to bound raw inputs too.
+func (job *decodeJob) reserveFloat(width, height int) error {
+	if int64(width)*int64(height)*16 < 128<<20 {
+		return nil
+	}
+	select {
+	case job.store.largeFloat <- struct{}{}:
+		job.large = true
+		return nil
+	case <-job.ctx.Done():
+		return job.ctx.Err()
+	}
+}
+
+func (job *decodeJob) release() {
+	if job.large {
+		<-job.store.largeFloat
+	}
+	<-job.store.jobs
+}
 
 func (s *Store) pending(id string) string { return filepath.Join(s.root, "pending", id+".part") }
+
+// Windows can refuse to unlink an open file. Keep its *physical* name only,
+// so a later retry can never delete a replacement with the same logical ID.
+func (s *Store) retire(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if s.removed == nil {
+			s.removed = make(map[string]struct{})
+		}
+		s.removed[path] = struct{}{}
+	} else {
+		delete(s.removed, path)
+	}
+}
 func (s *Store) drop(id string) {
-	_ = os.Remove(s.pending(id))
+	if u := s.drafts[id]; u != nil {
+		s.retire(u.tempPath)
+	}
 	delete(s.drafts, id)
 }
 func (s *Store) clean() {
+	for path := range s.removed {
+		s.retire(path)
+	}
 	now := time.Now()
 	for id, u := range s.drafts {
 		if !s.live[id] && !u.inspecting && now.After(u.expires) {
@@ -92,16 +146,36 @@ func (s *Store) clean() {
 	}
 }
 
-// UpdateReferences receives a snapshot of the editor, queue and dispatching turn.
-// Only the desktop editor can abandon its own temporary files. Automation uploads
-// and reusable IDs backed by the archive keep their normal lifetime.
+// UpdateReferences abandons files owned by the local desktop editor.
 func (s *Store) UpdateReferences(live map[string]bool, discard []string) {
+	s.UpdateOwnerReferences("", live, discard)
+}
+
+// A pairing may be revoked between files in a batch. An upload still being
+// inspected is handled by the receiver's post-transfer authorization check.
+func (s *Store) DiscardIncoming(ownerPrefix string) {
+	if ownerPrefix == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, u := range s.drafts {
+		if strings.HasPrefix(u.owner, ownerPrefix) && !u.pinned && !u.inspecting && !s.live[id] {
+			s.drop(id)
+		}
+	}
+}
+
+// UpdateOwnerReferences receives a complete snapshot of references from all
+// editors, the queue and dispatching turn. Only the specified owner's unclaimed
+// temporary files can be discarded.
+func (s *Store) UpdateOwnerReferences(owner string, live map[string]bool, discard []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live = live
 	for _, id := range discard {
 		u := s.drafts[id]
-		if u != nil && u.owner == "" && !u.pinned && !u.inspecting && !live[id] {
+		if u != nil && u.owner == owner && !u.pinned && !u.inspecting && !live[id] {
 			s.drop(id)
 		}
 	}
@@ -128,53 +202,61 @@ func (s *Store) StagePNG(ctx context.Context, owner string, data []byte) (wire.I
 	return s.appendData(ctx, owner, wire.ImageTransfer{Name: "generated.png", Final: true}, data)
 }
 
+const (
+	maxPendingImages = 64
+	maxPendingBytes  = 1 << 30
+)
+
+func (s *Store) pendingUsageLocked() (count, size int) {
+	for _, d := range s.drafts {
+		if !d.pinned {
+			count++
+			size += max(d.offset, d.file.Image.Size)
+		}
+	}
+	return count, size
+}
+
+func snapshotName(name string) string {
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	return strings.Map(func(c rune) rune {
+		if c < 32 || c == 127 {
+			return -1
+		}
+		return c
+	}, name)
+}
+
 func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransfer, data []byte) (wire.ImageResult, error) {
 	var r wire.ImageResult
 	s.mu.Lock()
 	s.clean()
+	open, total := s.pendingUsageLocked()
 	id := t.ID
 	if id == "" {
-		open := 0
-		for _, d := range s.drafts {
-			if !d.pinned {
-				open++
-			}
-		}
-		if open >= 64 {
+		if open >= maxPendingImages {
 			s.mu.Unlock()
 			return r, limit()
 		}
 		id = model.ID()
-		name := filepath.Base(strings.ReplaceAll(t.Name, "\\", "/"))
-		name = strings.Map(func(c rune) rune {
-			if c < 32 || c == 127 {
-				return -1
-			}
-			return c
-		}, name)
+		name := snapshotName(t.Name)
 		if name == "" || len(name) > 144 {
 			s.mu.Unlock()
 			return r, invalid()
 		}
-		s.drafts[id] = &upload{owner: owner, name: name, expires: time.Now().Add(20 * time.Minute)}
+		s.drafts[id] = &upload{owner: owner, name: name, tempPath: s.pending(id), expires: time.Now().Add(20 * time.Minute)}
 	}
 	u := s.drafts[id]
 	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting {
 		s.mu.Unlock()
 		return r, invalid()
 	}
-	total := len(data)
-	for _, d := range s.drafts {
-		if !d.pinned {
-			total += max(d.offset, d.file.Image.Size)
-		}
-	}
-	if total > 1<<30 || t.Offset+len(data) > MaxBytes {
+	if total+len(data) > maxPendingBytes || t.Offset+len(data) > MaxBytes {
 		s.drop(id)
 		s.mu.Unlock()
 		return r, limit()
 	}
-	path := s.pending(id)
+	path := u.tempPath
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err == nil {
 		_, err = f.Write(data)
@@ -210,26 +292,31 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 }
 
 func (s *Store) inspect(ctx context.Context, id, name, path string) (File, error) {
-	if err := s.acquire(ctx); err != nil {
+	job, err := s.acquire(ctx)
+	if err != nil {
 		return File{}, err
 	}
-	defer s.release()
+	defer job.release()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return File{}, invalid()
 	}
 	var im image.Image
 	var kind string
-	if isFloatFormat(data) || bytes.HasPrefix(data, []byte("DDS ")) {
-		im, kind, err = rawTexture(data, wire.ImageTransfer{})
+	var meta wire.Image
+	if bytes.HasPrefix(data, []byte("DDS ")) {
+		im, kind, err = job.ddsView(data, wire.ImageTransfer{}, &meta)
+	} else if isFloatFormat(data) {
+		im, kind, err = job.rawTexture(data, wire.ImageTransfer{})
+		meta.HDR = true
 	} else {
-		im, kind, err = decode(data, name)
+		im, kind, err = job.decode(data, name)
 	}
 	if err != nil {
 		return File{}, err
 	}
-	meta := wire.Image{ID: id, Name: name, Format: kind, Width: im.Bounds().Dx(), Height: im.Bounds().Dy(), Size: len(data)}
-	describeTexture(&meta, data)
+	meta.ID, meta.Name, meta.Format, meta.Size = id, name, kind, len(data)
+	meta.Width, meta.Height = im.Bounds().Dx(), im.Bounds().Dy()
 	return File{Image: meta, Hash: model.Digest(data), Path: path}, nil
 }
 
@@ -301,7 +388,8 @@ func (s *Store) Pin(conv, turn string, files []File) error {
 	for _, file := range files {
 		if d := s.drafts[file.Image.ID]; d != nil && !d.pinned {
 			d.file, d.pinned = file, true
-			_ = os.Remove(s.pending(file.Image.ID))
+			s.retire(d.tempPath)
+			d.tempPath = ""
 		}
 	}
 	return nil
@@ -334,10 +422,11 @@ func (s *Store) Decode(ctx context.Context, f File, fn func(image.Image) error) 
 	return s.decodeView(ctx, f, wire.ImageTransfer{}, func(src image.Image) error { return fn(render(src, 0)) })
 }
 func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn func(image.Image) error) error {
-	if err := s.acquire(ctx); err != nil {
+	job, err := s.acquire(ctx)
+	if err != nil {
 		return err
 	}
-	defer s.release()
+	defer job.release()
 	data, err := os.ReadFile(f.Path)
 	// Pin can retire the pending link after a reader resolved this ID.
 	if os.IsNotExist(err) {
@@ -348,12 +437,12 @@ func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn
 	}
 	var im image.Image
 	if f.Image.Format == "dds" || f.Image.HDR {
-		im, _, err = rawTexture(data, t)
+		im, _, err = job.rawTexture(data, t)
 	} else {
 		if t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "" {
 			return invalid()
 		}
-		im, _, err = decode(data, f.Image.Name)
+		im, _, err = job.decode(data, f.Image.Name)
 	}
 	if err != nil {
 		return err
@@ -385,16 +474,33 @@ func (s *Store) remote(ctx context.Context, conv, id string, fetch Import) (File
 }
 
 func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import) (wire.ImageResult, error) {
+	return s.read(ctx, owner, conv, t, fetch, wire.ImageChunk)
+}
+
+// ReadPeerRange is used after the receiver has verified ownership. The
+// sender splits the result into ordinary desktop or automation frames.
+func (s *Store) ReadPeerRange(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import) (wire.ImageResult, error) {
+	return s.read(ctx, owner, conv, t, fetch, wire.PeerImageRange)
+}
+
+func (s *Store) read(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import, size int) (wire.ImageResult, error) {
 	s.once.Do(s.initDirs)
 	var out wire.ImageResult
 	if !t.Valid(false) {
 		return out, invalid()
 	}
-	s.previewMu.Lock()
-	defer s.previewMu.Unlock()
 	f, err := s.file(owner, conv, t.ID)
 	if err != nil && strings.HasPrefix(t.ID, "remote_") && conv != "" && fetch != nil {
-		f, err = s.remote(ctx, conv, t.ID, fetch)
+		err = s.generateOnce(ctx, s.ref(conv, t.ID), func() error {
+			if _, exists := s.file(owner, conv, t.ID); exists == nil {
+				return nil
+			}
+			_, importErr := s.remote(ctx, conv, t.ID, fetch)
+			return importErr
+		})
+		if err == nil {
+			f, err = s.file(owner, conv, t.ID)
+		}
 	}
 	if err != nil {
 		return out, err
@@ -410,43 +516,24 @@ func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransf
 	if t.Exposure != 0 && !f.Image.HDR {
 		return out, invalid()
 	}
-	path := f.Path
+	var file *os.File
 	if t.Variant != "original" {
-		view := t
-		view.Offset = 0
-		path = filepath.Join(s.root, "cache", model.Hash([]any{f.Hash, view})+".png")
-		if _, err = os.Stat(path); err != nil {
-			s.trimCache()
-			err = s.decodeView(ctx, f, t, func(im image.Image) error {
-				im = render(im, t.Exposure)
-				if t.Variant == "thumbnail" {
-					im = Resize(im, 320)
-				}
-				data, err := PNG(isolate(im, t.Channel))
-				if err != nil {
-					return err
-				}
-				return os.WriteFile(path, data, 0600)
-			})
-			if err != nil {
-				_ = os.Remove(path)
-				return out, invalid()
-			}
+		file, err = s.preview(ctx, f, t)
+	} else {
+		file, err = os.Open(f.Path)
+		if os.IsNotExist(err) {
+			file, err = os.Open(s.object(f.Hash))
 		}
-	}
-	file, err := os.Open(path)
-	if os.IsNotExist(err) && t.Variant == "original" {
-		file, err = os.Open(s.object(f.Hash))
 	}
 	if err != nil {
 		return out, invalid()
 	}
 	defer file.Close()
-	b := make([]byte, wire.ImageChunk+1)
+	b := make([]byte, size+1)
 	n, err := file.ReadAt(b, int64(t.Offset))
 	if n == 0 || err != nil && err != io.EOF {
 		return out, invalid()
 	}
-	end := min(n, wire.ImageChunk)
-	return wire.ImageResult{ID: t.ID, Next: t.Offset + end, Done: n <= wire.ImageChunk, Data: base64.StdEncoding.EncodeToString(b[:end]), Image: &f.Image}, nil
+	end := min(n, size)
+	return wire.ImageResult{ID: t.ID, Next: t.Offset + end, Done: n <= size, Data: base64.StdEncoding.EncodeToString(b[:end]), Image: &f.Image}, nil
 }

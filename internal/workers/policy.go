@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
 type RiskAssessment struct {
@@ -112,7 +113,7 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 		}
 	}
 
-	relBase, wdErrPath := resolveCommandBaseDir(canonWS, req.Workdir)
+	relBase, wdErrPath := resolveCommandBaseDir(canonWS, req.Workdir, nodeHome)
 	var pathCands []string
 	pathCands = append(pathCands, req.Paths...)
 	if wdErrPath != "" {
@@ -122,7 +123,7 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 
 	var trackedCands []trackedCommandCandidate
 	if cmd != "" {
-		trackedCands = extractTrackedCommandPaths(cmd, relBase, canonWS, false)
+		trackedCands = extractTrackedCommandPaths(cmd, relBase, canonWS)
 	}
 
 	evalResolved := func(resolved, rawAbs string) {
@@ -160,7 +161,7 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 	}
 
 	for _, raw := range pathCands {
-		evalCandidate(raw, canonWS)
+		evalCandidate(raw, relBase)
 	}
 	for _, item := range trackedCands {
 		evalCandidate(item.raw, item.base)
@@ -495,7 +496,7 @@ func looksLikePowerShellCommand(cmd string) bool {
 	return false
 }
 
-func resolveCommandBaseDir(canonWS, workdir string) (string, string) {
+func resolveCommandBaseDir(canonWS, workdir, nodeHome string) (string, string) {
 	relBase := canonWS
 	wd := strings.TrimSpace(workdir)
 	if wd == "" {
@@ -506,7 +507,7 @@ func resolveCommandBaseDir(canonWS, workdir string) (string, string) {
 		return relBase, ""
 	}
 	if canonWS == "" || harnesses.WithinRoot(canonWS, canonWD) {
-		if !isHardRedlineTarget(canonWD, rawWD, "", canonWS) {
+		if !isHardRedlineTarget(canonWD, rawWD, nodeHome, canonWS) {
 			return canonWD, ""
 		}
 	}
@@ -576,7 +577,7 @@ func isDynamicShellTarget(val string) bool {
 	return strings.ContainsAny(val, "$%`*")
 }
 
-func extractTrackedCommandPaths(cmd, baseDir, canonWS string, includePlainRelativePaths bool) []trackedCommandCandidate {
+func extractTrackedCommandPaths(cmd, baseDir, canonWS string) []trackedCommandCandidate {
 	var out []trackedCommandCandidate
 	curDirs := uniqueNonEmptyDirs([]string{firstNonEmptyStr(baseDir, canonWS)})
 	isPWSH := looksLikePowerShellCommand(cmd)
@@ -735,7 +736,7 @@ func extractTrackedCommandPaths(cmd, baseDir, canonWS string, includePlainRelati
 			out = append(out, trackedCommandCandidate{raw: val, base: canonWS})
 			continue
 		}
-		if !trackingLost && (hasDotDotSegment(val) || looksLikeRelativeNavPath(val) || (includePlainRelativePaths && strings.ContainsAny(val, `/\:`))) {
+		if !trackingLost && (hasDotDotSegment(val) || looksLikeRelativeNavPath(val) || strings.ContainsAny(val, `/\:`)) {
 			for _, d := range curDirs {
 				out = append(out, trackedCommandCandidate{raw: val, base: d})
 			}
@@ -928,7 +929,7 @@ func isHardRedlineTarget(canon, rawAbs, nodeHome, canonWS string) bool {
 	if canon == "" {
 		return false
 	}
-	if filepath.Dir(canon) == canon || harnesses.MatchesSensitiveRootPath(nodeHome, rawAbs, canon) {
+	if filepath.Dir(canon) == canon || harnesses.MatchesPrivateDataPath(nodeHome, rawAbs, canon) {
 		return true
 	}
 	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
@@ -939,13 +940,7 @@ func isHardRedlineTarget(canon, rawAbs, nodeHome, canonWS string) bool {
 				return true
 			}
 		}
-		for _, rel := range []string{".ssh", ".aws", ".gnupg", ".kube", ".azure", filepath.Join(".config", "gcloud"), ".claude.json"} {
-			if (rawUser != "" && harnesses.MatchesSensitiveRootPath(filepath.Join(rawUser, rel), rawAbs, canon)) ||
-				(cu != "" && harnesses.MatchesSensitiveRootPath(filepath.Join(cu, rel), rawAbs, canon)) {
-				return true
-			}
-		}
-		for _, rel := range []string{".gemini", ".codex", ".claude", ".dsh"} {
+		for _, rel := range privatedirs.HarnessHomes() {
 			rawSens := ""
 			if rawUser != "" {
 				rawSens = filepath.Join(rawUser, rel)

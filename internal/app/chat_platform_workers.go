@@ -114,6 +114,10 @@ func (a *App) chatWorkerSend(ctx context.Context, req workspace.PlatformRequest)
 		if !workspace.PlatformLocalPath(worker.WorkspaceRoot) {
 			return nil, platformError("invalid_request")
 		}
+		watch, reserveErr := a.reserveChatWork(req, "worker", workerID, worker.Alias)
+		if reserveErr != nil {
+			return nil, reserveErr
+		}
 		turn, err = a.Workers.Send(ctx, workers.SendInput{
 			OperationID: req.OperationID, OperationKey: req.OperationID, ActorID: chatPlatformActor,
 			WorkerID: workerID, ExpectedWorkspaceID: v.String("workspace_id"), Prompt: v.String("prompt"),
@@ -121,6 +125,11 @@ func (a *App) chatWorkerSend(ctx context.Context, req workspace.PlatformRequest)
 			GitRef: v.String("git_ref"), DiffBase: v.String("diff_base"), OutputContract: v.String("output_contract"),
 			WallClockSeconds: v.Int("wall_clock_seconds"),
 		})
+		if turn.ID != "" {
+			a.linkChatWork(watch, turn.ID)
+		} else if watch != nil {
+			a.finishWorkerAdmission(watch)
+		}
 	case "steer":
 		turn, err = a.Workers.SteerTurn(ctx, workers.SteerInput{
 			TurnID: v.String("turn_id"), WorkspaceID: v.String("workspace_id"), Text: v.String("text"), CheckCaller: ctx.Err,
@@ -143,7 +152,11 @@ func (a *App) chatWorkerSend(ctx context.Context, req workspace.PlatformRequest)
 		return nil, err
 	}
 	a.notifyWorkers()
-	return chatTurnView(turn), nil
+	out := chatTurnView(turn)
+	if req.Action == "send" && req.Conversation != "" {
+		out["next_step"] = "A result will be sent to this conversation. Acknowledge long work promptly. Use coding_worker_wait only when an explicit status check is needed."
+	}
+	return out, nil
 }
 
 func chatTurnView(t workers.Turn) map[string]any {

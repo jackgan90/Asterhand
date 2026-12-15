@@ -39,7 +39,6 @@ test("R5-1: reopened model switch queued behind stale close-reopen rename waits 
         };
       }
       if (path === "/api/probe") return {state: "not_run"};
-      if (path === "/api/network") return {state: "not_installed", detail: "Optional"};
       return {};
     },
     post: async (path, body) => {

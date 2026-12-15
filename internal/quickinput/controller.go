@@ -143,6 +143,7 @@ type Controller struct {
 	store             *PreferencesStore
 	status            Status
 	registrar         Registrar
+	trayOnly          bool
 	factory           SurfaceFactory
 	surface           Surface
 	surfaceGeneration uint64
@@ -161,6 +162,9 @@ type Controller struct {
 	readyAt           time.Time
 	recoveryUsed      bool
 	pendingActivation activationIntent
+	notifyApproval    func()
+	unreadChats       int
+	resultAlerts      uint64
 	captureIntent     func() activationIntent
 }
 
@@ -208,11 +212,42 @@ func (c *Controller) Status() Status {
 	return result
 }
 
+// UseTrayOnly is selected during initialization, before the desktop attaches.
+// Omitting the registrar also keeps binding checks and settings edits from
+// reserving a user's global shortcuts.
+func (c *Controller) UseTrayOnly() {
+	c.trayOnly = true
+	c.status.Registration = "disabled"
+}
+
 func (c *Controller) Attach(registrar Registrar, factory SurfaceFactory) {
 	c.op.Lock()
+	if c.trayOnly {
+		c.factory = factory
+		c.op.Unlock()
+		go c.warmTraySurface()
+		return
+	}
 	c.registrar, c.factory = registrar, factory
 	c.op.Unlock()
 	go func() { _, _ = c.Retry() }()
+}
+
+// Prepare the hidden host without registering a hotkey or consuming the
+// first tray click while WebView2 starts. Open shares the same host under op.
+func (c *Controller) warmTraySurface() {
+	c.op.Lock()
+	defer c.op.Unlock()
+	if c.isStopping() || c.invalid || c.surface != nil {
+		return
+	}
+	st := c.Status()
+	if !st.Supported || !st.Desired.Enabled {
+		return
+	}
+	if _, err := c.ReadySurface(); err != nil && !c.isStopping() {
+		c.setError("unavailable", err)
+	}
 }
 
 func (c *Controller) setError(state string, err error) {
@@ -372,7 +407,20 @@ func (c *Controller) OnHotkey(id int, combination ...uint32) {
 }
 
 func (c *Controller) Open() error {
-	intent := c.captureIntent()
+	return c.open(c.captureIntent())
+}
+
+func (c *Controller) OpenWorkspace(unread bool) error {
+	return c.open(workspaceActivation{c.captureIntent(), unread})
+}
+
+// OpenApprovals is an explicit user gesture, including during host recovery.
+// An already visible chat stays open.
+func (c *Controller) OpenApprovals() error {
+	return c.open(approvalActivation{c.captureIntent()})
+}
+
+func (c *Controller) open(intent activationIntent) error {
 	c.mu.Lock()
 	if !c.stopping && c.status.Registration == "recovering" {
 		c.pendingActivation = intent
@@ -388,7 +436,7 @@ func (c *Controller) Open() error {
 	if c.invalid {
 		return i18n.Err("err.quickinput.restore_in_web")
 	}
-	if c.registrar == nil || !c.Status().Supported {
+	if (c.registrar == nil && !c.trayOnly) || !c.Status().Supported {
 		return i18n.Err("err.quickinput.no_desktop_generic")
 	}
 	if !c.Status().Desired.Enabled {
@@ -397,7 +445,12 @@ func (c *Controller) Open() error {
 	c.recoveryUsed = false
 	s, err := c.ReadySurface()
 	if err == nil {
-		if c.active == 0 {
+		if c.trayOnly {
+			c.mu.Lock()
+			c.status.Registration = "disabled"
+			c.clearErrorLocked()
+			c.mu.Unlock()
+		} else if c.active == 0 {
 			id, registrationErr := c.registrar.Register(c.Status().Desired.Binding)
 			if registrationErr != nil {
 				c.registrationFailed(registrationErr)

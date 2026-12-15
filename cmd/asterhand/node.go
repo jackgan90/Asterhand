@@ -12,6 +12,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/app"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/desktop"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 )
@@ -27,8 +28,54 @@ func runNode(c *config.Manager, open bool) error {
 		a.Close()
 		return err
 	}
+	instance, development := devnodes.Current()
+	if development && a.PeerAddress() != instance.Peer {
+		a.Close()
+		return i18n.Err("err.devnodes.listen_failed")
+	}
 	cleanupDone := make(chan struct{})
-	tray, err := desktop.Start(desktop.Options{
+	if !instance.Headless {
+		tray, err := startTray(c, a, cleanupDone)
+		if err != nil {
+			a.Close()
+			return err
+		}
+		defer tray.Close()
+	}
+	defer close(cleanupDone)
+	// Stale metadata remains on abnormal exit and is verified against the live
+	// process and node identity by the launcher before it is ever reused.
+	runtimePath := filepath.Join(c.Home, "runtime.json")
+	metadata := map[string]any{"address": a.Address(), "pid": os.Getpid()}
+	if development {
+		metadata["development"] = instance.Name
+		metadata["headless"] = instance.Headless
+	}
+	record, _ := json.Marshal(metadata)
+	if err = config.AtomicFile(runtimePath, record, 0600); err != nil {
+		a.Close()
+		return err
+	}
+	defer os.Remove(runtimePath)
+	fmt.Println(i18n.T(i18n.Effective(), "desktop.cli.startup_banner", map[string]string{"version": config.Version, "address": a.Address(), "home": c.Home}))
+	if open {
+		address, openErr := launch.ExistingURL(c.Home)
+		if openErr == nil {
+			openErr = openBrowser(address)
+		}
+		if openErr != nil {
+			fmt.Fprintln(os.Stderr, i18n.T(i18n.Effective(), "desktop.cli.browser_open_failed", map[string]string{"err": openErr.Error()}))
+		}
+	}
+	select {
+	case <-ctx.Done():
+	case <-a.Done():
+	}
+	return a.Close()
+}
+
+func startTray(c *config.Manager, a *app.App, cleanupDone chan struct{}) (*desktop.Tray, error) {
+	return desktop.Start(desktop.Options{
 		State: func() desktop.State {
 			cfg := c.Get()
 			name := cfg.Name
@@ -55,34 +102,4 @@ func runNode(c *config.Manager, open bool) error {
 		CleanupDone:  cleanupDone,
 		Input:        a.Input,
 	})
-	if err != nil {
-		a.Close()
-		return err
-	}
-	defer tray.Close()
-	defer close(cleanupDone)
-	// Stale metadata remains on abnormal exit and is verified against the live
-	// process and node identity by the launcher before it is ever reused.
-	runtimePath := filepath.Join(c.Home, "runtime.json")
-	record, _ := json.Marshal(map[string]any{"address": a.Address(), "pid": os.Getpid()})
-	if err = config.AtomicFile(runtimePath, record, 0600); err != nil {
-		a.Close()
-		return err
-	}
-	defer os.Remove(runtimePath)
-	fmt.Println(i18n.T(i18n.Effective(), "desktop.cli.startup_banner", map[string]string{"version": config.Version, "address": a.Address(), "home": c.Home}))
-	if open {
-		address, openErr := launch.ExistingURL(c.Home)
-		if openErr == nil {
-			openErr = openBrowser(address)
-		}
-		if openErr != nil {
-			fmt.Fprintln(os.Stderr, i18n.T(i18n.Effective(), "desktop.cli.browser_open_failed", map[string]string{"err": openErr.Error()}))
-		}
-	}
-	select {
-	case <-ctx.Done():
-	case <-a.Done():
-	}
-	return a.Close()
 }

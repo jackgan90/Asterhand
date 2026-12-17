@@ -14,4 +14,4 @@ Windows 完整包保留 Node LICENSE、npm 模块原有 LICENSE/NOTICE；Go 依�
 
 start.ps1 是固定 GUI 启动器的脚本入口，传递 NoBrowser 并检查启动器退出码；AsterhandLauncher.exe 负责 health 确认和重复启动复用。桌面与登录后启动快捷方式指向固定启动器，后者使用 --no-browser；托盘嵌入节点进程。旧包没有启动器时安装器沿用该包自带脚本，不为它生成桌面入口。
 
-图标源与多尺寸 ICO 在 [图标资源](../internal/desktop/assets/README.md) 中维护；构建将图标写入节点与启动器 PE 资源，随后计算包摘要。configure-firewall.ps1 仍为独立明确确认的 Tailnet TCP 17433 规则操作。源码打包使用 [构建指南](../scripts/README.md)，用户操作见 [安装指南](../docs/installation/quickstart.md)。
+图标源与多尺寸 ICO 在 [图标资源](../internal/desktop/assets/README.md) 中维护；构建将图标写入节点与启动器 PE 资源，随后计算包摘要。configure-firewall.ps1 仍为独立的 Tailnet TCP 17433 规则操作（支持免提权幂等 `-Check`、`-NoPrompt` 及清理本安装 `versions\*\asterhand.exe` 的冲突入站 `Block` 规则，默认交互确认；正式 `install.ps1` 不自动调用，本地开发入口 `install-local` 在检测到本机已安装 Tailscale 时默认自动同步）。源码打包使用 [构建指南](../scripts/README.md)，用户操作见 [安装指南](../docs/installation/quickstart.md)。

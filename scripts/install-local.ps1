@@ -9,6 +9,7 @@ param(
     [ValidateSet('Fast','Full')][string]$Mode = 'Fast',
     [switch]$RepairDependencies,
     [ValidateSet('Auto','Create','Skip','Keep')][string]$DesktopShortcut = 'Auto',
+    [ValidateSet('Auto','Apply','Skip')][string]$Firewall = 'Auto',
     [ValidateSet('Auto','Direct','Detached')][string]$LaunchMode = 'Auto',
     [switch]$NoBrowser,
     [switch]$SkipTailscale,
@@ -20,7 +21,7 @@ if (-not $IsWindows) { throw 'Local installation requires a Windows build host.'
 if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 if ($RepairDependencies -and $PreparedPath) { throw 'RepairDependencies cannot be combined with PreparedPath.' }
 $repo = Split-Path -Parent $PSScriptRoot
-foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1','local-detached-launch.ps1')) { . (Join-Path $PSScriptRoot $helper) }
+foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1','local-detached-launch.ps1','local-firewall.ps1')) { . (Join-Path $PSScriptRoot $helper) }
 $cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:($PSBoundParameters.ContainsKey('CacheDir'))
 $workspace = $cacheInfo.path
 $allowLegacyImport = [bool]$cacheInfo.is_default
@@ -44,7 +45,7 @@ $savedModCache = $env:GOMODCACHE
 $savedOutputEncoding = [Console]::OutputEncoding
 $savedPipeEncoding = $OutputEncoding
 $stages = [Collections.Generic.List[object]]::new()
-$report = [ordered]@{status='running';mode=$Mode;cache_dir=$workspace;stages=$stages;runtime_reused=$false;application_reused=$false;launch_mode=$LaunchMode.ToLowerInvariant();launch_reason=''}
+$report = [ordered]@{status='running';mode=$Mode;cache_dir=$workspace;stages=$stages;runtime_reused=$false;application_reused=$false;launch_mode=$LaunchMode.ToLowerInvariant();launch_reason='';firewall_mode=$Firewall.ToLowerInvariant();firewall_status='pending';firewall_reason='';firewall_error=''}
 
 function Measure-LocalStage([string]$Name, [scriptblock]$Action) {
     Write-Host "[stage] $Name"
@@ -146,7 +147,9 @@ try {
     $report.launch_mode = $launchPlan.mode
     $report.launch_reason = $launchPlan.reason
     if ($launchPlan.warning) { Write-Warning $launchPlan.warning }
-    $useExternalStart = ($launchPlan.mode -eq 'detached') -or [bool]$NoBrowser
+    $firewallPlan = Resolve-LocalFirewallPlan -RequestedMode $Firewall -SkipTailscale:([bool]$SkipTailscale) -TailscaleInstalled:(Test-LocalTailscaleInstalled) -InstallTailscale:([bool]$InstallTailscale)
+    $report.firewall_reason = $firewallPlan.reason
+    $useExternalStart = ($launchPlan.mode -eq 'detached') -or [bool]$NoBrowser -or ($firewallPlan.action -eq 'apply')
     $parameters = @{InstallDir=$InstallDir;DesktopShortcut=$DesktopShortcut;StopRunning=$true;StartAfterInstall=(-not $useExternalStart);SkipTailscale=[bool]$SkipTailscale;ExpectedSourceDigest=$source}
     if ($InstallTailscale) { $parameters.InstallTailscale = $true }
     if ($PSBoundParameters.ContainsKey('DataDir')) { $parameters.DataDir = $DataDir }
@@ -221,10 +224,21 @@ try {
     if ($useExternalStart) {
         Measure-LocalStage 'Verify and activate' { & (Join-Path $repo 'install.ps1') @parameters }
         if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
+        if ($firewallPlan.action -eq 'apply') {
+            $fwResult = Measure-LocalStage 'Configure Tailscale firewall' {
+                Invoke-LocalTailscaleFirewallSync -InstallDir $program -Plan $firewallPlan
+            }
+            $report.firewall_status = $fwResult.status
+            $report.firewall_reason = $fwResult.reason
+            $report.firewall_error = $fwResult.error
+        } else {
+            $report.firewall_status = 'skipped'
+        }
         Measure-LocalStage 'Start and verify installed node' {
             Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode -NoBrowser:$NoBrowser
         }
     } else {
+        $report.firewall_status = 'skipped'
         Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
     }
     if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }

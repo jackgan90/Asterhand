@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'),(Join-Path $fi
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\install-local.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-build-cache.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-detached-launch.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-firewall.ps1') -Destination (Join-Path $fixture 'scripts')
 $checks = [Collections.Generic.List[string]]::new()
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
@@ -114,7 +115,7 @@ Add-Content (Join-Path $root 'application-calls.txt') 'built'
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
 $sharedCache = Join-Path $OutputDirectory 'shared local cache'
 $savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
-function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache -LaunchMode Direct @args }
+function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip @args }
 $compiler = Join-Path $fixture 'compiler.ps1'
 $target = Join-Path $OutputDirectory 'program space'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='fixture-builder-installer-and-network'}
@@ -153,14 +154,14 @@ try {
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq 5) 'Failed build invoked installation.'
     $checks.Add('build-failure-does-not-install-or-stop-node')
 
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -SkipTailscale
     $fast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($fast.application -and $fast.content -eq 'source requiring a failed rebuild') 'Default Fast entry did not activate the current directory candidate.'
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -SkipTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -SkipTailscale
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq 1) 'Fast repeat did not reuse the application.'
     $beforeCalls = @(Get-Content (Join-Path $fixture 'install-calls.txt')).Count
     Write-Fixture 'change-before-activation' 'change'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct } 'Source changed before activation'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip } 'Source changed before activation'
     Assert (@(Get-Content (Join-Path $fixture 'install-calls.txt')).Count -eq $beforeCalls) 'Source change inside the installer reached activation.'
     Remove-Item -LiteralPath (Join-Path $fixture 'change-before-activation') -Force
     $checks.Add('default-fast-build-reuse-and-closed-source-guard-before-activation')
@@ -175,48 +176,48 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $worktree 'current-source.txt') -Value 'worktree branch source' -Encoding utf8
     $env:ASTERHAND_LOCAL_CACHE_DIR = $sharedCache
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct -Firewall Skip
     $wtInv = Get-Content (Join-Path $worktree 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($wtInv.content -eq 'worktree branch source') 'Second worktree did not build and install its own source.'
     Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'prepare-calls.txt'))) 'Second worktree did not reuse shared prepared dependencies.'
     Assert (-not (Test-Path -LiteralPath (Join-Path $worktree 'out'))) 'Fast install unexpectedly created a worktree-local out directory.'
     # Switching back to the first fixture reuses its cached application without rebuilding.
     $beforeAppCalls = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
-    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct
+    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct -Firewall Skip
     $backInv = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($backInv.content -eq 'changed inside installer') 'Switching back to first worktree did not install its current source.'
     $afterFirstBack = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct -Firewall Skip
     Assert (@(Get-Content (Join-Path $worktree 'application-calls.txt')).Count -eq 1) 'Switching back to second worktree did not hit shared multi-entry application cache.'
-    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct
+    & $entry -Go $compiler -InstallDir $target -LaunchMode Direct -Firewall Skip
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq $afterFirstBack) 'Switching back to first worktree did not hit shared multi-entry application cache.'
     # Explicit -CacheDir overrides ASTERHAND_LOCAL_CACHE_DIR.
     $overrideCache = Join-Path $OutputDirectory 'explicit override cache'
-    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct
+    & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct -Firewall Skip
     Assert (Test-Path -LiteralPath (Join-Path $overrideCache 'applications-index.json')) 'Explicit -CacheDir did not override ASTERHAND_LOCAL_CACHE_DIR.'
     # Shared .run.lock rejects concurrent local install from another worktree immediately.
     $lockHandle = [IO.File]::Open((Join-Path $sharedCache '.run.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct } 'Another local build/install is running'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -LaunchMode Direct -Firewall Skip } 'Another local build/install is running'
     } finally { $lockHandle.Dispose() }
     # Different -CacheDir roots targeting the same -InstallDir are serialized by .local-install.lock during activation/start/verification.
     [IO.Directory]::CreateDirectory($target) | Out-Null
     $txLockHandle = [IO.File]::Open((Join-Path $target '.local-install.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct } 'Another local installation is activating or verifying'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct -Firewall Skip } 'Another local installation is activating or verifying'
     } finally { $txLockHandle.Dispose() }
     # Missing initialized directory must fail instead of skipping .local-install.lock.
     Set-Content -LiteralPath (Join-Path $worktree 'missing-init-dir') -Value '1' -Encoding utf8
     try {
-        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct } 'did not produce a valid target directory'
+        Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir $overrideCache -LaunchMode Direct -Firewall Skip } 'did not produce a valid target directory'
     } finally { Remove-Item -LiteralPath (Join-Path $worktree 'missing-init-dir') -Force }
     # Explicit empty -CacheDir must fail instead of falling back to default cache path.
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir '' -LaunchMode Direct } 'must not be empty'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir '' -LaunchMode Direct -Firewall Skip } 'must not be empty'
     # Overlapping -CacheDir inside InstallDir or non-excluded source tree is rejected before writing .run.lock.
     $freshInstall = Join-Path $OutputDirectory 'fresh-install-overlap'
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $freshInstall -CacheDir (Join-Path $freshInstall 'subcache') -LaunchMode Direct } 'must be separate'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $freshInstall -CacheDir (Join-Path $freshInstall 'subcache') -LaunchMode Direct -Firewall Skip } 'must be separate'
     Assert (-not (Test-Path -LiteralPath $freshInstall)) 'Overlapping -CacheDir wrote into target InstallDir before failing.'
-    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir (Join-Path $worktree 'internal\bad-cache') -LaunchMode Direct } 'excluded output directory'
+    Expect-Failure { & (Join-Path $worktree 'scripts\install-local.ps1') -Go (Join-Path $worktree 'compiler.ps1') -InstallDir $target -CacheDir (Join-Path $worktree 'internal\bad-cache') -LaunchMode Direct -Firewall Skip } 'excluded output directory'
     $checks.Add('cross-worktree-shared-cache-env-override-multi-entry-reuse-and-locks')
 
     # End-to-end legacy Go cache import triggers only on default cache path and is skipped for both -CacheDir and ASTERHAND_LOCAL_CACHE_DIR.
@@ -239,16 +240,16 @@ try {
         $env:ASTERHAND_LOCAL_CACHE_DIR = $null
         # 1. Explicit -CacheDir skips legacy import.
         $skipByParam = Join-Path $OutputDirectory 'skip-legacy-param'
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -CacheDir $skipByParam -LaunchMode Direct
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -CacheDir $skipByParam -LaunchMode Direct -Firewall Skip
         Assert (-not (Test-Path -LiteralPath (Join-Path $skipByParam 'go-modules\pkg\seed.txt'))) 'Explicit -CacheDir unexpectedly triggered legacy import.'
         # 2. ASTERHAND_LOCAL_CACHE_DIR skips legacy import.
         $skipByEnv = Join-Path $OutputDirectory 'skip-legacy-env'
         $env:ASTERHAND_LOCAL_CACHE_DIR = $skipByEnv
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct -Firewall Skip
         Assert (-not (Test-Path -LiteralPath (Join-Path $skipByEnv 'go-modules\pkg\seed.txt'))) 'ASTERHAND_LOCAL_CACHE_DIR unexpectedly triggered legacy import.'
         # 3. Default cache path performs legacy import and preserves old out/cache.
         $env:ASTERHAND_LOCAL_CACHE_DIR = $null
-        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct
+        & (Join-Path $e2eLegacyRepo 'scripts\install-local.ps1') -Go (Join-Path $e2eLegacyRepo 'compiler.ps1') -InstallDir $target -LaunchMode Direct -Firewall Skip
         $defaultShared = Join-Path $fakeLocalAppData 'Asterhand\Cache\local-build'
         Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-modules\pkg\seed.txt')) 'Default cache path did not import legacy go-modules.'
         Assert (Test-Path -LiteralPath (Join-Path $defaultShared 'go-build\00\seed.txt')) 'Default cache path did not import legacy go-build.'
@@ -261,13 +262,13 @@ try {
     }
     $checks.Add('e2e-legacy-import-only-on-default-cache-path')
 
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip
     $defaultFast = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert (-not $defaultFast.install_tailscale -and -not $defaultFast.skip) 'Default local install must omit InstallTailscale.'
-    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -InstallTailscale
+    & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -InstallTailscale
     $withTailscale = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($withTailscale.install_tailscale) 'Explicit -InstallTailscale was not forwarded.'
-    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
+    Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -InstallTailscale -SkipTailscale } 'InstallTailscale and SkipTailscale cannot be combined'
     $checks.Add('tailscale-optional-default-and-mutual-exclusion')
 
     # Detached launch unit & fixture boundary checks (never spawns a real process via Explorer COM in tests).
@@ -344,7 +345,7 @@ function Start-LocalInstalledNode {
     @{ install=$InstallDir; digest=$ExpectedSourceDigest; launch_mode=$LaunchMode; no_browser=[bool]$NoBrowser; tx_lock_held=$lockBusy } | ConvertTo-Json | Set-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'detached-start.json')
 }
 '@
-    & (Join-Path $detachedFixture 'scripts\install-local.ps1') -Go (Join-Path $detachedFixture 'compiler.ps1') -InstallDir $detachedTarget -CacheDir $detachedCache -NoBrowser
+    & (Join-Path $detachedFixture 'scripts\install-local.ps1') -Go (Join-Path $detachedFixture 'compiler.ps1') -InstallDir $detachedTarget -CacheDir $detachedCache -Firewall Skip -NoBrowser
     $detInv = Get-Content (Join-Path $detachedFixture 'invocation.json') -Raw | ConvertFrom-Json
     $detStart = Get-Content (Join-Path $detachedFixture 'detached-start.json') -Raw | ConvertFrom-Json
     Assert (-not $detInv.start) 'install.ps1 must receive StartAfterInstall=$false when detached launch handles startup.'
@@ -354,6 +355,86 @@ function Start-LocalInstalledNode {
     $detTimings = Get-Content -LiteralPath (Join-Path $detRuns[0].FullName 'timings.json') -Raw | ConvertFrom-Json
     Assert ($detTimings.launch_mode -eq 'detached' -and $detTimings.launch_reason -eq 'managed_job_detected') 'timings.json did not record detached launch metadata.'
     $checks.Add('detached-launch-mode-matrix-target-guard-and-lock-contract')
+
+    # Local Tailscale firewall plan matrix and pre-start sync ordering contract.
+    . (Join-Path $repo 'scripts\local-firewall.ps1')
+    $fwSkip = Resolve-LocalFirewallPlan -RequestedMode 'Skip' -TailscaleInstalled $true
+    Assert ($fwSkip.action -eq 'skip' -and $fwSkip.reason -eq 'explicit_skip') 'Explicit Skip must skip firewall sync.'
+    $fwAutoNoTs = Resolve-LocalFirewallPlan -RequestedMode 'Auto' -TailscaleInstalled $false
+    Assert ($fwAutoNoTs.action -eq 'skip' -and $fwAutoNoTs.reason -eq 'tailscale_not_installed') 'Auto without Tailscale must skip firewall sync.'
+    $fwAutoSkipTs = Resolve-LocalFirewallPlan -RequestedMode 'Auto' -SkipTailscale $true -TailscaleInstalled $true
+    Assert ($fwAutoSkipTs.action -eq 'skip' -and $fwAutoSkipTs.reason -eq 'skip_tailscale') 'Auto with -SkipTailscale must skip firewall sync.'
+    $fwAutoTs = Resolve-LocalFirewallPlan -RequestedMode 'Auto' -TailscaleInstalled $true
+    Assert ($fwAutoTs.action -eq 'apply' -and $fwAutoTs.reason -eq 'tailscale_installed' -and -not $fwAutoTs.strict) 'Auto with Tailscale installed must plan non-strict apply.'
+    $fwAutoInstallTs = Resolve-LocalFirewallPlan -RequestedMode 'Auto' -TailscaleInstalled $false -InstallTailscale $true
+    Assert ($fwAutoInstallTs.action -eq 'apply' -and $fwAutoInstallTs.reason -eq 'install_tailscale_requested' -and -not $fwAutoInstallTs.strict) 'Auto with -InstallTailscale must plan non-strict apply.'
+    $fwApply = Resolve-LocalFirewallPlan -RequestedMode 'Apply' -SkipTailscale $true -TailscaleInstalled $false
+    Assert ($fwApply.action -eq 'apply' -and $fwApply.reason -eq 'explicit_apply' -and $fwApply.strict) 'Explicit Apply must plan strict apply.'
+
+    $fwFixture = Join-Path $OutputDirectory 'firewall-fixture'
+    Copy-Item -LiteralPath $detachedFixture -Destination $fwFixture -Recurse
+    $fwTarget = Join-Path $OutputDirectory 'firewall-program'
+    $fwCache = Join-Path $OutputDirectory 'firewall-cache'
+    $fwEvents = Join-Path $fwFixture 'events.log'
+    # Direct launch mode + simulated Tailscale installed: firewall sync runs after install.ps1 activation and before Start-LocalInstalledNode.
+    Set-Content -LiteralPath (Join-Path $fwFixture 'scripts\local-detached-launch.ps1') -Encoding utf8 -Value @'
+function Get-LocalProcessJobInfo { return [pscustomobject]@{ InJob=$false; QueryOk=$true; LimitFlags=0; KillOnClose=$false; BreakawayOk=$false; SilentBreakawayOk=$false } }
+function Test-LocalProcessInKillOnCloseJob { return $false }
+function Test-LocalDesktopShellAvailable { return $true }
+function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob, [bool]$DesktopShellAvailable, [bool]$InAnyJob = $false) {
+    return [pscustomobject]@{ mode='direct'; reason='not_in_managed_job'; warning='' }
+}
+function Start-LocalInstalledNode {
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='direct', [switch]$NoBrowser)
+    Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'events.log') "start:$LaunchMode"
+}
+'@
+    Set-Content -LiteralPath (Join-Path $fwFixture 'scripts\local-firewall.ps1') -Encoding utf8 -Value @'
+function Test-LocalTailscaleInstalled { return $true }
+function Resolve-LocalFirewallPlan {
+    param([string]$RequestedMode='Auto', [bool]$SkipTailscale=$false, [bool]$TailscaleInstalled=$false, [bool]$InstallTailscale=$false)
+    if ($RequestedMode -eq 'Skip' -or ($RequestedMode -eq 'Auto' -and $SkipTailscale)) { return [pscustomobject]@{ action='skip'; reason='skipped'; strict=$false } }
+    return [pscustomobject]@{ action='apply'; reason='tailscale_installed'; strict=($RequestedMode -eq 'Apply') }
+}
+function Invoke-LocalTailscaleFirewallSync {
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)]$Plan)
+    $root = Split-Path -Parent $PSScriptRoot
+    Add-Content -LiteralPath (Join-Path $root 'events.log') "firewall:$($Plan.strict)"
+    if (Test-Path -LiteralPath (Join-Path $root 'fail-firewall')) {
+        if ($Plan.strict) { throw 'Synthetic UAC cancelled.' }
+        Write-Warning 'Synthetic Auto UAC warning.'
+        return [pscustomobject]@{ status='failed'; reason=$Plan.reason; error='Synthetic UAC cancelled.' }
+    }
+    return [pscustomobject]@{ status='applied'; reason=$Plan.reason; error='' }
+}
+'@
+    & (Join-Path $fwFixture 'scripts\install-local.ps1') -Go (Join-Path $fwFixture 'compiler.ps1') -InstallDir $fwTarget -CacheDir $fwCache -LaunchMode Direct
+    $fwInv = Get-Content (Join-Path $fwFixture 'invocation.json') -Raw | ConvertFrom-Json
+    Assert (-not $fwInv.start) 'install.ps1 must receive StartAfterInstall=$false when pre-start firewall sync is planned.'
+    $events = @(Get-Content -LiteralPath $fwEvents)
+    Assert ($events.Count -eq 2 -and $events[0] -eq 'firewall:False' -and $events[1] -eq 'start:direct') "Expected firewall before start, got: $($events -join ', ')"
+    $fwRun = @(Get-ChildItem -LiteralPath (Join-Path $fwCache 'runs') -Directory | Sort-Object Name | Select-Object -Last 1)[0]
+    $fwTimings = Get-Content -LiteralPath (Join-Path $fwRun.FullName 'timings.json') -Raw | ConvertFrom-Json
+    Assert ($fwTimings.firewall_mode -eq 'auto' -and $fwTimings.firewall_status -eq 'applied') 'timings.json did not record applied firewall sync.'
+
+    # Auto mode warns and still starts node on firewall failure; Apply mode fails hard before starting node.
+    Set-Content -LiteralPath (Join-Path $fwFixture 'fail-firewall') -Value '1' -Encoding utf8
+    Remove-Item -LiteralPath $fwEvents -Force
+    & (Join-Path $fwFixture 'scripts\install-local.ps1') -Go (Join-Path $fwFixture 'compiler.ps1') -InstallDir $fwTarget -CacheDir $fwCache -LaunchMode Direct -Firewall Auto -WarningAction SilentlyContinue
+    $eventsAutoFail = @(Get-Content -LiteralPath $fwEvents)
+    Assert ($eventsAutoFail.Count -eq 2 -and $eventsAutoFail[0] -eq 'firewall:False' -and $eventsAutoFail[1] -eq 'start:direct') 'Auto mode firewall failure must still start installed node.'
+    $fwRunAutoFail = @(Get-ChildItem -LiteralPath (Join-Path $fwCache 'runs') -Directory | Sort-Object Name | Select-Object -Last 1)[0]
+    $fwTimingsAutoFail = Get-Content -LiteralPath (Join-Path $fwRunAutoFail.FullName 'timings.json') -Raw | ConvertFrom-Json
+    Assert ($fwTimingsAutoFail.firewall_status -eq 'failed' -and $fwTimingsAutoFail.firewall_error -match 'Synthetic UAC cancelled') 'Auto failure must record firewall_status=failed and error.'
+
+    Remove-Item -LiteralPath $fwEvents -Force
+    Expect-Failure { & (Join-Path $fwFixture 'scripts\install-local.ps1') -Go (Join-Path $fwFixture 'compiler.ps1') -InstallDir $fwTarget -CacheDir $fwCache -LaunchMode Direct -Firewall Apply } 'Synthetic UAC cancelled'
+    $eventsStrictFail = @(Get-Content -LiteralPath $fwEvents)
+    Assert ($eventsStrictFail.Count -eq 1 -and $eventsStrictFail[0] -eq 'firewall:True') 'Strict Apply failure must abort before starting node.'
+    $checks.Add('local-firewall-plan-prestart-order-auto-fallback-and-apply-strictness')
+
+    & (Join-Path $PSScriptRoot 'test-configure-firewall.ps1') -OutputDirectory (Join-Path $OutputDirectory 'configure-firewall')
+    $checks.Add('configure-firewall-script-compliance-and-block-cleanup')
 
     & (Join-Path $PSScriptRoot 'test-installer-bootstrap.ps1') -OutputDirectory (Join-Path $OutputDirectory 'bootstrap')
     $checks.Add('readme-and-guide-one-line-bootstrap-and-parameters')

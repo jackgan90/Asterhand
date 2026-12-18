@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
@@ -79,6 +77,32 @@ func (pi *pendingInteraction) markResolved() bool {
 	return pi.claim()
 }
 
+func (pi *pendingInteraction) isResolved() bool {
+	pi.mu.Lock()
+	defer pi.mu.Unlock()
+	return pi.resolved
+}
+
+func (pi *pendingInteraction) snapshot() InteractionView {
+	pi.mu.Lock()
+	defer pi.mu.Unlock()
+	v := pi.view
+	if len(v.Paths) > 0 {
+		v.Paths = append([]string(nil), v.Paths...)
+	}
+	if len(v.Questions) > 0 {
+		qs := make([]InteractionQuestion, len(v.Questions))
+		for i, q := range v.Questions {
+			if len(q.Options) > 0 {
+				q.Options = append([]InteractionOption(nil), q.Options...)
+			}
+			qs[i] = q
+		}
+		v.Questions = qs
+	}
+	return v
+}
+
 func hasSecretQuestion(questions []InteractionQuestion) bool {
 	for _, q := range questions {
 		if q.IsSecret {
@@ -102,104 +126,6 @@ func resolvedInteractionProgress(kind, decision string) string {
 	return "Input delivered; resuming..."
 }
 
-func (pi *pendingInteraction) snapshot() InteractionView {
-	pi.mu.Lock()
-	defer pi.mu.Unlock()
-	v := pi.view
-	if len(v.Paths) > 0 {
-		v.Paths = append([]string(nil), v.Paths...)
-	}
-	if len(v.Questions) > 0 {
-		qs := make([]InteractionQuestion, len(v.Questions))
-		for i, q := range v.Questions {
-			if len(q.Options) > 0 {
-				q.Options = append([]InteractionOption(nil), q.Options...)
-			}
-			qs[i] = q
-		}
-		v.Questions = qs
-	}
-	return v
-}
-
-func (s *Service) SetInteractionsObserver(fn func([]InteractionView)) {
-	s.mu.Lock()
-	s.onInteractionsChanged = fn
-	s.mu.Unlock()
-}
-
-func (s *Service) notifyInteractionsChanged() {
-	s.mu.Lock()
-	fn := s.onInteractionsChanged
-	s.mu.Unlock()
-	if fn != nil {
-		fn(s.ListHumanInteractions())
-	}
-}
-
-// ListHumanInteractions returns all currently pending interactions visible to
-// human UIs (desktop bottom-right action center and Web panel), ordered with
-// approvals ahead of questions, oldest first within each category.
-func (pi *pendingInteraction) isResolved() bool {
-	pi.mu.Lock()
-	defer pi.mu.Unlock()
-	return pi.resolved
-}
-
-func (s *Service) ListHumanInteractions() []InteractionView {
-	s.mu.Lock()
-	out := make([]InteractionView, 0, len(s.interactions))
-	for _, pi := range s.interactions {
-		if pi.isResolved() {
-			continue
-		}
-		v := pi.snapshot()
-		if v.VisibleToHuman {
-			out = append(out, v)
-		}
-	}
-	s.mu.Unlock()
-	sortInteractions(out)
-	return out
-}
-
-// ListAllPendingInteractions returns all pending interactions (including input
-// questions currently in caller-A grace window).
-func (s *Service) ListAllPendingInteractions() []InteractionView {
-	s.mu.Lock()
-	out := make([]InteractionView, 0, len(s.interactions))
-	for _, pi := range s.interactions {
-		if pi.isResolved() {
-			continue
-		}
-		out = append(out, pi.snapshot())
-	}
-	s.mu.Unlock()
-	sortInteractions(out)
-	return out
-}
-
-func sortInteractions(items []InteractionView) {
-	sort.Slice(items, func(i, j int) bool {
-		pi := interactionPriority(items[i].Kind)
-		pj := interactionPriority(items[j].Kind)
-		if pi != pj {
-			return pi < pj
-		}
-		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
-			return items[i].CreatedAt.Before(items[j].CreatedAt)
-		}
-		return items[i].RequestID < items[j].RequestID
-	})
-}
-
-func interactionPriority(kind string) int {
-	if kind == InteractionApproval {
-		return 0
-	}
-	return 1
-}
-
 func (s *Service) pendingListForTurnLocked(turnID string) []*pendingInteraction {
 	type item struct {
 		pi   *pendingInteraction
@@ -216,15 +142,7 @@ func (s *Service) pendingListForTurnLocked(turnID string) []*pendingInteraction 
 		}
 	}
 	sort.Slice(list, func(i, j int) bool {
-		pi := interactionPriority(list[i].view.Kind)
-		pj := interactionPriority(list[j].view.Kind)
-		if pi != pj {
-			return pi < pj
-		}
-		if !list[i].view.CreatedAt.Equal(list[j].view.CreatedAt) {
-			return list[i].view.CreatedAt.Before(list[j].view.CreatedAt)
-		}
-		return list[i].view.RequestID < list[j].view.RequestID
+		return compareInteractionView(list[i].view, list[j].view)
 	})
 	out := make([]*pendingInteraction, len(list))
 	for i := range list {
@@ -304,40 +222,26 @@ func (s *Service) syncTurnInteractionStateLocked(turnID string, rt *runningTurn,
 	}
 }
 
-// handleTurnInteraction is called by adapters (from a worker goroutine, never
-// holding adapter stdio locks) whenever a native harness requests permission
-// approval or user input.
-func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w *Worker, t *Turn, req InteractionRequest) (InteractionDecision, error) {
-	if req.Kind == "" {
-		req.Kind = InteractionApproval
+func (s *Service) evaluateApprovalAutoPolicy(turnID string, effWorker Worker, req InteractionRequest, risk RiskAssessment) (InteractionDecision, bool) {
+	if req.Kind != InteractionApproval {
+		return InteractionDecision{}, false
 	}
-	now := s.now().UTC()
-	turnID := t.ID
-
-	// Read latest worker flags (e.g. session_auto_approve toggled by human) into a local snapshot.
-	effWorker := *w
-	if curWorker, err := s.store.GetWorker(w.ID); err == nil {
-		effWorker = curWorker
+	if risk.HardDeny {
+		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Blocked escalation (%s): %s", req.ToolName, strings.Join(risk.Reasons, "; ")))
+		return InteractionDecision{Decision: DecisionDeny, Message: strings.Join(risk.Reasons, "; "), Actor: "policy"}, true
 	}
-
-	risk := EvaluateInteractionRisk(s.home, effWorker.WorkspaceRoot, effWorker.AccessMode, req)
-
-	if req.Kind == InteractionApproval {
-		if risk.HardDeny {
-			s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Blocked escalation (%s): %s", req.ToolName, strings.Join(risk.Reasons, "; ")))
-			return InteractionDecision{Decision: DecisionDeny, Message: strings.Join(risk.Reasons, "; "), Actor: "policy"}, nil
-		}
-		if effWorker.ApprovalMode == ApprovalModeStrictDeny {
-			s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmptyStr(req.Summary, req.ToolName)))
-			return InteractionDecision{Decision: DecisionCancelTurn, Message: "Approval rejected under strict_deny approval_mode", Actor: "policy"}, nil
-		}
-		if effWorker.SessionAutoApprove && !risk.HardRedline {
-			s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmptyStr(req.ToolName, "action"), firstNonEmptyStr(req.Summary, truncateSummary(req.Command, 120))))
-			return InteractionDecision{Decision: DecisionAllowOnce, Actor: "policy"}, nil
-		}
+	if effWorker.ApprovalMode == ApprovalModeStrictDeny {
+		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmptyStr(req.Summary, req.ToolName)))
+		return InteractionDecision{Decision: DecisionCancelTurn, Message: "Approval rejected under strict_deny approval_mode", Actor: "policy"}, true
 	}
+	if effWorker.SessionAutoApprove && !risk.HardRedline {
+		s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmptyStr(req.ToolName, "action"), firstNonEmptyStr(req.Summary, truncateSummary(req.Command, 120))))
+		return InteractionDecision{Decision: DecisionAllowOnce, Actor: "policy"}, true
+	}
+	return InteractionDecision{}, false
+}
 
-	reqID := "wir_" + model.ID()
+func buildInteractionView(reqID string, effWorker Worker, turnID string, req InteractionRequest, risk RiskAssessment, isSecretInput bool, now time.Time) InteractionView {
 	summary := strings.TrimSpace(req.Summary)
 	if summary == "" {
 		if req.Kind == InteractionInput && len(req.Questions) > 0 {
@@ -346,10 +250,6 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 			summary = firstNonEmptyStr(truncateSummary(req.Command, 160), req.ToolName, "Interactive request")
 		}
 	}
-
-	isSecretInput := req.Kind == InteractionInput && hasSecretQuestion(req.Questions)
-	visibleToHuman := req.Kind == InteractionApproval || isSecretInput
-
 	view := InteractionView{
 		RequestID:        reqID,
 		Kind:             req.Kind,
@@ -370,12 +270,39 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 		AllowSessionOK:   req.Kind == InteractionApproval && !risk.HardRedline,
 		ExplicitRequired: req.ExplicitRequired,
 		Questions:        req.Questions,
-		VisibleToHuman:   visibleToHuman,
+		VisibleToHuman:   req.Kind == InteractionApproval || isSecretInput,
 		CreatedAt:        now,
 	}
 	if len(risk.Reasons) > 0 && view.Reason == "" {
 		view.Reason = strings.Join(risk.Reasons, "; ")
 	}
+	return view
+}
+
+// handleTurnInteraction is called by adapters (from a worker goroutine, never
+// holding adapter stdio locks) whenever a native harness requests permission
+// approval or user input.
+func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w *Worker, t *Turn, req InteractionRequest) (InteractionDecision, error) {
+	if req.Kind == "" {
+		req.Kind = InteractionApproval
+	}
+	now := s.now().UTC()
+	turnID := t.ID
+
+	// Read latest worker flags (e.g. session_auto_approve toggled by human) into a local snapshot.
+	effWorker := *w
+	if curWorker, err := s.store.GetWorker(w.ID); err == nil {
+		effWorker = curWorker
+	}
+
+	risk := EvaluateInteractionRisk(s.home, effWorker.WorkspaceRoot, effWorker.AccessMode, req)
+	if dec, handled := s.evaluateApprovalAutoPolicy(turnID, effWorker, req, risk); handled {
+		return dec, nil
+	}
+
+	reqID := "wir_" + model.ID()
+	isSecretInput := req.Kind == InteractionInput && hasSecretQuestion(req.Questions)
+	view := buildInteractionView(reqID, effWorker, turnID, req, risk, isSecretInput, now)
 
 	pi := &pendingInteraction{
 		view:            view,
@@ -576,99 +503,6 @@ func (s *Service) escalateInteractionToHuman(requestID, turnID, note string) boo
 	return true
 }
 
-// DecideInteractionHuman handles a human approval or question response from
-// either the desktop bottom-right interactive popup or the Web panel.
-// Idempotent by request_id: only the first caller wins.
-func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecision) (InteractionView, error) {
-	requestID = strings.TrimSpace(requestID)
-	if requestID == "" {
-		return InteractionView{}, automation.Fail("invalid_parameters", "request_id is required")
-	}
-	s.mu.Lock()
-	pi, ok := s.interactions[requestID]
-	if !ok {
-		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("not_found", "Pending interaction not found or already resolved")
-	}
-	snap := pi.snapshot()
-	dec.Actor = "human"
-	if snap.Kind == InteractionApproval {
-		switch dec.Decision {
-		case DecisionAllowOnce, DecisionDeny, DecisionCancelTurn:
-		case DecisionAllowSession:
-			if !snap.AllowSessionOK || snap.HardRedline {
-				s.mu.Unlock()
-				return InteractionView{}, automation.Fail("forbidden", "Session auto-approve is not permitted for hard-redline requests")
-			}
-		default:
-			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("invalid_parameters", "decision must be allow_once, allow_session, deny, or cancel_turn")
-		}
-	} else {
-		switch dec.Decision {
-		case DecisionAnswer, "":
-			dec.Decision = DecisionAnswer
-			if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, dec.Text, dec.Answers); err != nil {
-				s.mu.Unlock()
-				return InteractionView{}, err
-			}
-		case DecisionCancelTurn:
-		default:
-			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("invalid_parameters", "decision must be answer or cancel_turn")
-		}
-	}
-	if pi.isResolved() || (pi.ctx != nil && pi.ctx.Err() != nil) || (pi.rt != nil && (pi.rt.cancelled || pi.rt.revoked)) {
-		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("conflict", "Interaction was already resolved or cancelled")
-	}
-	now := s.now().UTC()
-	if dec.Decision == DecisionAllowSession && snap.Kind == InteractionApproval && !snap.HardRedline && snap.AllowSessionOK {
-		cur, err := s.store.GetWorker(snap.WorkerID)
-		if err != nil {
-			s.mu.Unlock()
-			return InteractionView{}, err
-		}
-		if cur.State == WorkerClosed {
-			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("conflict", "Worker is closed")
-		}
-		cur.SessionAutoApprove = true
-		cur.UpdatedAt = now
-		if err := s.store.SaveWorker(cur); err != nil {
-			s.mu.Unlock()
-			return InteractionView{}, err
-		}
-	}
-	if snap.Kind == InteractionInput && hasSecretQuestion(snap.Questions) && dec.Decision == DecisionAnswer {
-		curT, gErr := s.store.GetTurn(snap.TurnID)
-		if gErr != nil {
-			s.mu.Unlock()
-			return InteractionView{}, gErr
-		}
-		if !curT.HasSecretInput {
-			curT.HasSecretInput = true
-			curT.UpdatedAt = now
-			if sErr := s.store.SaveTurn(curT); sErr != nil {
-				s.mu.Unlock()
-				return InteractionView{}, sErr
-			}
-		}
-	}
-	if !pi.claim() {
-		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("conflict", "Interaction was already resolved")
-	}
-	delete(s.interactions, requestID)
-	s.syncTurnInteractionStateLocked(snap.TurnID, nil, "", resolvedInteractionProgress(snap.Kind, dec.Decision), now, dec.Decision != DecisionCancelTurn)
-	s.mu.Unlock()
-
-	pi.deliver(dec)
-	s.notifyWaiters(snap.TurnID)
-	s.notifyInteractionsChanged()
-	return snap, nil
-}
-
 func (s *Service) ensureTurnSecretInputPersisted(turnID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -682,81 +516,6 @@ func (s *Service) ensureTurnSecretInputPersisted(turnID string) error {
 	cur.HasSecretInput = true
 	cur.UpdatedAt = s.now().UTC()
 	return s.store.SaveTurn(cur)
-}
-
-type ReplyInput struct {
-	RejectWaitingApproval bool
-	Actor                 string
-	CheckCaller           func() error
-	OperationID           string
-	TurnID                string
-	RequestID             string
-	WorkspaceID           string
-	Text                  string
-	Answers               map[string][]string
-	EscalateToHuman       bool
-	DeferSeconds          int
-	Note                  string
-}
-
-type ReplyResult struct {
-	Turn       Turn
-	RequestID  string
-	Escalated  bool
-	Deferred   bool
-	EscalateAt *time.Time
-}
-
-// ReplyTurn lets caller A answer a waiting_input question via workers_reply,
-// defer escalation while verifying code, or explicitly escalate it to human UI
-// with an optional verification note. Caller A is strictly forbidden from
-// approving waiting_approval requests (EXEC-HARNESS-09) or answering secret inputs.
-func (s *Service) ReplyTurn(in ReplyInput) (Turn, bool, error) {
-	res, err := s.ReplyTurnWithReceipt(in)
-	return res.Turn, res.Escalated, err
-}
-
-// SetSessionAutoApproveHuman allows a human (Web UI) to enable or revoke the
-// per-worker session auto-approve policy. Synchronized under s.mu with
-// DecideInteractionHuman so revokes can never be overwritten by a late grant.
-func (s *Service) SetSessionAutoApproveHuman(workerID string, enabled bool) (Worker, error) {
-	id := strings.TrimSpace(workerID)
-	var toClose *residentProc
-	s.mu.Lock()
-	w, err := s.store.GetWorker(id)
-	if err != nil {
-		s.mu.Unlock()
-		return Worker{}, automation.Fail("not_found", "Worker not found")
-	}
-	if w.State == WorkerClosed {
-		s.mu.Unlock()
-		return Worker{}, automation.Fail("conflict", "Closed worker cannot be modified")
-	}
-	if enabled && w.AccessMode == harnesses.AccessReadOnly {
-		s.mu.Unlock()
-		return Worker{}, automation.Fail("forbidden", "read_only worker cannot enable session auto-approve")
-	}
-	w.SessionAutoApprove = enabled
-	w.UpdatedAt = s.now().UTC()
-	if err := s.store.SaveWorker(w); err != nil {
-		s.mu.Unlock()
-		return Worker{}, err
-	}
-	if !enabled {
-		if _, busy := s.workerTurn[w.ID]; !busy {
-			if rp, ok := s.residents[w.ID]; ok {
-				toClose = rp
-				delete(s.residents, w.ID)
-			}
-		}
-	}
-	s.mu.Unlock()
-	if toClose != nil {
-		if ad := s.adapters[toClose.harnessID]; ad != nil {
-			_ = ad.CloseThread(toClose.handle)
-		}
-	}
-	return w, nil
 }
 
 func (s *Service) pendingForTurn(turnID string) *InteractionView {

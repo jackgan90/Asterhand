@@ -10,10 +10,42 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
+type ReplyInput struct {
+	RejectWaitingApproval bool
+	Actor                 string
+	CheckCaller           func() error
+	OperationID           string
+	TurnID                string
+	RequestID             string
+	WorkspaceID           string
+	Text                  string
+	Answers               map[string][]string
+	EscalateToHuman       bool
+	DeferSeconds          int
+	Note                  string
+}
+
+type ReplyResult struct {
+	Turn       Turn
+	RequestID  string
+	Escalated  bool
+	Deferred   bool
+	EscalateAt *time.Time
+}
+
 type replyReceiptKey struct{ turnID, operationID string }
 type replyReceipt struct {
 	result ReplyResult
 	saved  time.Time
+}
+
+// ReplyTurn lets caller A answer a waiting_input question via workers_reply,
+// defer escalation while verifying code, or explicitly escalate it to human UI
+// with an optional verification note. Caller A is strictly forbidden from
+// approving waiting_approval requests (EXEC-HARNESS-09) or answering secret inputs.
+func (s *Service) ReplyTurn(in ReplyInput) (Turn, bool, error) {
+	res, err := s.ReplyTurnWithReceipt(in)
+	return res.Turn, res.Escalated, err
 }
 
 func humanApprovalPending() error {

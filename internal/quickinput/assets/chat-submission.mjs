@@ -1,0 +1,206 @@
+import {awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
+import {fallbackTitlePreview} from './chat-history-view.mjs';
+import {t} from './i18n.mjs';
+
+export function createChatSubmission({
+  state, client, editor, outbox, queue, people, access, images, drafts, titles,
+  historyList, connection, viewport, reconcile, scroll, select, setExpanded,
+  updateButtons, canSubmit, otherSender, sayKey, sayError, sayTurn,
+}) {
+  const editorConflict = () => Object.assign(new Error('Conversation changed'), {code: 'conflict'});
+
+  function receipt(value) {
+    drafts.receipt(value.clear_image_ids);
+    if (value.clear_sequence !== undefined) editor.clearIfRevision(value.clear_sequence);
+    images?.submitted(value.clear_image_ids);
+  }
+
+  function envelope(value) {
+    const response = value.response ?? {};
+    queue.observe(response.queue);
+    if (response.queue_item?.images?.length) outbox.queued(response.queue_item);
+    const observed = response.turn ?? response.queue?.active;
+    if (observed?.conversation_id === state.selected && (awaitingReply(observed) || unsettled(observed))) {
+      state.mediaOperation = observed.operation_id;
+    }
+    if (response.queue?.active?.operation_id) titles.trackTurnOp(response.queue.active.operation_id);
+    for (const item of response.queue?.entries ?? []) {
+      if (item.kind === 'send' && item.operation_id) titles.trackTurnOp(item.operation_id);
+    }
+    const stale = state.turn && (response.turn?.conversation_id === state.selected || response.conversation?.id === state.selected) &&
+      newerTurn(state.turn, response.turn) !== response.turn;
+    if (!stale) {
+      state.pending = value.pending ?? null;
+      state.nodeBusy = response.busy === true;
+    }
+    outbox.observe(response.turn);
+    if (response.turn?.delivery === 'rejected') {
+      editor.restoreSubmission(response.turn.operation_id);
+      titles.clearRejectedLocalTitle(response.turn.conversation_id, response.turn.operation_id);
+    }
+    if (response.queue_item?.turn?.delivery === 'rejected' || response.queue_item?.state === 'failed') {
+      const failedTurn = response.queue_item.turn;
+      titles.clearRejectedLocalTitle(failedTurn?.conversation_id || response.queue_item.conversation_id, failedTurn?.operation_id || response.queue_item.operation_id);
+    }
+    for (const failure of response.queue?.failures ?? []) {
+      if (failure.kind === 'send' && (failure.state === 'failed' || failure.turn?.delivery === 'rejected')) {
+        titles.clearRejectedLocalTitle(failure.conversation_id || failure.turn?.conversation_id, failure.operation_id || failure.turn?.operation_id);
+      }
+    }
+    if (response.execution_mode) viewport.updateExecutionMode(response.execution_mode);
+    connection.visible(state.visible && state.expanded && state.ready);
+    updateButtons();
+    viewport.paint();
+  }
+
+  async function create(expectedSelection) {
+    if (state.creatingRequest) return state.creatingRequest;
+    state.creatingRequest = createOnce(expectedSelection).finally(() => { state.creatingRequest = null; });
+    return state.creatingRequest;
+  }
+
+  async function createOnce(expectedSelection) {
+    state.createOperation ||= crypto.randomUUID();
+    const response = await client.call(queue.enabled ? 'prepare' : 'create', {operation_id: state.createOperation});
+    if (!queue.enabled && response.conversation?.state !== 'ready') {
+      throw Object.assign(new Error(t('quickinput.ui.creating_check')), {messageKey: 'quickinput.ui.creating_check'});
+    }
+    state.createOperation = '';
+    if (typeof expectedSelection === 'number' && state.selection !== expectedSelection) throw editorConflict();
+    await drafts.claim(people.current(), response.conversation.id, state.quick);
+    await select(response.conversation.id, response.conversation);
+    return response.conversation.id;
+  }
+
+  function prepareSubmission(external, expectedConversation) {
+    if (external && state.creatingRequest) throw Object.assign(new Error('Creating conversation'), {code: 'busy'});
+    if (external && expectedConversation !== state.selected) throw editorConflict();
+    if (access.locked() || external && access.shared) return null;
+    if (!external && !images?.items.length && editor.commandSubmit?.()) return null;
+    if (!canSubmit()) return null;
+    const attachments = (images?.items ?? []).filter(image => !outbox.heldImage(image.id));
+    const imageRevision = images?.revision;
+    const snapshot = editor.snapshot({imageEdit: attachments.length > 0});
+    const quality = attachments.length ? images.quality : '';
+    if (external && (images?.busy || attachments.length)) throw editorConflict();
+    if (!snapshot || (!snapshot.text.trim() && !attachments.length)) {
+      if (images?.items.length) sayKey('err.quickinput.chat_reconcile_first');
+      return null;
+    }
+    return {attachments, imageRevision, snapshot, quality};
+  }
+
+  async function submit(externalID, expectedConversation) {
+    const external = typeof externalID === 'string';
+    const expectedSelection = state.selection;
+    const prepared = prepareSubmission(external, expectedConversation);
+    if (!prepared) return;
+    const {attachments, imageRevision, snapshot, quality} = prepared;
+    const operation = external ? externalID : crypto.randomUUID();
+    state.sendingOperation = operation;
+    state.sending = true;
+    let dispatched = false;
+    const draftPreview = (!state.selected || !titles.meta?.title) ? fallbackTitlePreview(snapshot.text || attachments[0]?.name || '') : '';
+    let targetConvID = state.selected;
+    if (draftPreview && !state.selected) {
+      state.pendingPreview = draftPreview;
+      viewport.updateConversationName();
+    }
+    state.readingOlder = false;
+    updateButtons();
+    setExpanded(true);
+    viewport.paint();
+    scroll.scrollTop = scroll.scrollHeight;
+    sayTurn();
+    try {
+      if (client.remote && (!state.ready || !queue.enabled)) {
+        throw Object.assign(new Error(t('quickinput.node.offline')), {notDispatched: true, messageKey: 'quickinput.node.offline'});
+      }
+      if (attachments.length && queue.enabled) await images.checkTarget();
+      if (external) {
+        if (state.selection !== expectedSelection || state.selected !== expectedConversation) throw editorConflict();
+        if (state.creatingRequest) throw Object.assign(new Error('Creating conversation'), {code: 'busy'});
+        if (!state.selected) {
+          const created = await create(expectedSelection);
+          if (state.selected !== created || state.selection !== expectedSelection + 1) throw editorConflict();
+        }
+      } else {
+        if (state.creatingRequest) await state.creatingRequest;
+        if (!state.selected) await create();
+      }
+      const id = state.selected, version = state.selection;
+      targetConvID = id;
+      // Preparation may outlive a keystroke or paste. Never stage the edited
+      // draft, and never publish an unsent bubble on a failed preflight.
+      if (access.locked() || external && access.shared || images?.busy || images?.revision !== imageRevision || !editor.stageSubmission(operation, snapshot)) {
+        if (external) throw editorConflict();
+        sayKey('quickinput.ui.draft_changed_reselect');
+        return;
+      }
+      if (!outbox.begin(operation, id, snapshot.text, attachments, true)) {
+        editor.restoreSubmission(operation);
+        sayKey('quickinput.ui.pending_queue_full');
+        return;
+      }
+      titles.preview(id, draftPreview, operation);
+      state.pendingPreview = '';
+      viewport.updateConversationName();
+      viewport.paint();
+      scroll.scrollTop = scroll.scrollHeight;
+      state.pending = {operation_id: operation, conversation_id: id};
+      dispatched = true;
+      outbox.dispatched(operation);
+      titles.trackTurnOp(operation);
+      const response = await client.call(queue.enabled ? 'enqueue' : 'submit', {conversation_id: id, operation_id: operation,
+        text: snapshot.text, draft_revision: snapshot.revision,
+        ...(external ? {automation: true} : access.submission()),
+        ...(attachments.length ? {image_ids: attachments.map(image => image.id), quality} : {})});
+      outbox.observe(response.turn);
+      historyList.refresh(people.current());
+      if (state.selected === id && state.selection === version) {
+        state.turn = newerTurn(state.turn, response.turn);
+        sayTurn();
+        viewport.paint();
+        if (!queue.enabled) await reconcile.history();
+        titles.observeTurnTitleState(id, version, state.turn, true);
+      }
+      return response.turn?.delivery === 'accepted' ? 'accepted' : 'queued';
+    } catch (error) {
+      state.pendingPreview = '';
+      outbox.observe(error.response?.turn);
+      const rejected = outbox.fail(operation, dispatched, error) === 'rejected';
+      if (rejected) {
+        editor.restoreSubmission(operation);
+        titles.clearRejectedLocalTitle(targetConvID, operation);
+      }
+      viewport.updateConversationName();
+      if (error.response?.turn?.conversation_id === state.selected) state.turn = newerTurn(state.turn, error.response.turn);
+      sayError(error);
+      viewport.paint();
+      if (external) {
+        if (!dispatched && (error.code === 'busy' || error.code === 'conflict')) throw error;
+        throw Object.assign(error, {code: rejected ? 'operation_failed' : 'result_unknown'});
+      }
+    } finally { state.pendingPreview = ''; state.sendingOperation = ''; state.sending = false; updateButtons(); reconcile.schedule(); }
+  }
+
+  async function cancelActive() {
+    const active = queue.enabled ? queue.state.active : state.turn;
+    if (state.stoppingOperation || otherSender(active) || active?.conversation_id !== state.selected || active?.delivery !== 'accepted' || !unsettled(active)) return;
+    const id = state.selected, version = state.selection;
+    state.stoppingOperation = active.operation_id;
+    sayKey('quickinput.ui.stopping'); updateButtons();
+    try {
+      const response = await client.call('cancel', {conversation_id: id, operation_id: active.operation_id});
+      if (id === state.selected && version === state.selection) state.turn = newerTurn(state.turn, response.turn);
+    } catch (error) {
+      if (version === state.selection) throw error;
+    } finally {
+      if (version === state.selection) {
+        state.stoppingOperation = ''; sayTurn(); updateButtons(); reconcile.schedule();
+      }
+    }
+  }
+
+  return {receipt, envelope, submit, cancelActive};
+}

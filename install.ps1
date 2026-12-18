@@ -441,21 +441,20 @@ function Set-InstallShortcut([string]$Path, [string]$Program, [bool]$Startup, [b
     $shortcut.Save()
 }
 
+function Get-StartupApprovalSubkey { return 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' }
 function Get-StartupApprovalSnapshot([string]$Name) {
-    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
-    $ro = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $false)
+    $ro = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey((Get-StartupApprovalSubkey), $false)
     if ($null -eq $ro) { return $null }
     try { return $ro.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $ro.Dispose() }
 }
 function Restore-StartupApprovalOverride([string]$Name, $PreviousValue) {
     if ($null -eq $PreviousValue) { return }
-    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
-    $rw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $true)
+    $rw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey((Get-StartupApprovalSubkey), $true)
     if ($null -eq $rw) { return }
     try { $rw.SetValue($Name, $PreviousValue, [Microsoft.Win32.RegistryValueKind]::Binary) } finally { $rw.Dispose() }
 }
 function Open-StartupApprovalWriteKey([string]$Name) {
-    $subkey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+    $subkey = Get-StartupApprovalSubkey
     $ro = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subkey, $false)
     if ($null -eq $ro) { return $null }
     try { if ($null -eq $ro.GetValue($Name)) { return $null } } finally { $ro.Dispose() }
@@ -468,14 +467,17 @@ function Clear-StartupApprovalOverride([string]$Name) {
     $k = Open-StartupApprovalWriteKey $Name; if ($null -eq $k) { return }
     try { $k.DeleteValue($Name, $false) } finally { $k.Dispose() }
 }
-function Enter-InstallStartupLock([string]$StartupDir) {
-    $mutex = New-Object Threading.Mutex($false, (Get-StartupMutexName $StartupDir))
+function Enter-InstallMutex([string]$Name, [int]$TimeoutMs, [string]$TimeoutMessage) {
+    $mutex = New-Object Threading.Mutex($false, $Name)
     $acquired = $false
     try {
-        try { $acquired = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
-        if (-not $acquired) { throw 'Another Asterhand startup update is in progress. Retry shortly.' }
+        try { $acquired = $mutex.WaitOne($TimeoutMs) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) { throw $TimeoutMessage }
         return $mutex
     } finally { if (-not $acquired) { $mutex.Dispose() } }
+}
+function Enter-InstallStartupLock([string]$StartupDir) {
+    return Enter-InstallMutex (Get-StartupMutexName $StartupDir) 5000 'Another Asterhand startup update is in progress. Retry shortly.'
 }
 function Exit-InstallStartupLock($Mutex) { if ($null -ne $Mutex) { try { $Mutex.ReleaseMutex() } finally { $Mutex.Dispose() } } }
 function Assert-InstallShortcutsReady([string]$Program, [bool]$DesktopEnabled, [bool]$EnableStartup) {
@@ -518,23 +520,18 @@ function Update-InstallShortcuts([string]$Program, [bool]$DesktopEnabled, [bool]
     if ($startupApplied) { Write-Host 'Startup after this Windows user logs in is enabled; the browser will remain closed.' }
 }
 
-function Get-LaunchMutexName([string]$Data) {
+function Get-InstallMutexName([string]$Prefix, [string]$Path) {
     Initialize-InstallNative
-    $canonical = [Asterhand.InstallNative]::LaunchLockKey($Data)
+    $canonical = [Asterhand.InstallNative]::LaunchLockKey($Path)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)) }
     finally { $sha.Dispose() }
-    return 'Local\AsterhandLaunch-' + ([BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant())
+    return $Prefix + ([BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant())
 }
 
-function Get-StartupMutexName([string]$StartupDir) {
-    Initialize-InstallNative
-    $canonical = [Asterhand.InstallNative]::LaunchLockKey($StartupDir)
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)) }
-    finally { $sha.Dispose() }
-    return 'Local\AsterhandStartup-' + ([BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant())
-}
+function Get-LaunchMutexName([string]$Data) { return Get-InstallMutexName 'Local\AsterhandLaunch-' $Data }
+
+function Get-StartupMutexName([string]$StartupDir) { return Get-InstallMutexName 'Local\AsterhandStartup-' $StartupDir }
 
 function Assert-NoPendingLaunch([string]$Data) {
     $path = Join-Path $Data 'launch-state.json'
@@ -638,13 +635,8 @@ function Enter-InstallActivation([string[]]$DataDirectories, [string]$Program, [
             $targets[(Get-LaunchMutexName $data)] = $data
         }
         foreach ($name in @($targets.Keys | Sort-Object)) {
-            $mutex = New-Object Threading.Mutex($false, $name)
-            $acquired = $false
-            try {
-                try { $acquired = $mutex.WaitOne(20000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
-                if (-not $acquired) { throw 'Asterhand is starting or another installation is active. Wait for it to finish, then retry.' }
-                $held.mutexes.Add($mutex) | Out-Null
-            } finally { if (-not $acquired) { $mutex.Dispose() } }
+            $mutex = Enter-InstallMutex $name 20000 'Asterhand is starting or another installation is active. Wait for it to finish, then retry.'
+            $held.mutexes.Add($mutex) | Out-Null
             $data = $targets[$name]
             if ($StopRunning) { Stop-InstallNode $data $Program }
             Assert-NoPendingLaunch $data
@@ -681,22 +673,21 @@ function Publish-InstallDirectory([string]$Source, [string]$Destination) {
     }
 }
 
-function Publish-InstallFile([string]$Source, [string]$Destination) {
+function Write-AtomicInstallFile([string]$Destination, [scriptblock]$Writer) {
     $temporary = $Destination + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
-        Copy-Item -LiteralPath $Source -Destination $temporary
+        & $Writer $temporary
         if (Test-Path -LiteralPath $Destination) { [IO.File]::Replace($temporary, $Destination, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $Destination) }
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 
+function Publish-InstallFile([string]$Source, [string]$Destination) {
+    Write-AtomicInstallFile $Destination { param($temporary) Copy-Item -LiteralPath $Source -Destination $temporary }
+}
+
 function Write-InstallRecord($Record, [string]$Destination) {
-    $temporary = $Destination + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        $Record | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8
-        if (Test-Path -LiteralPath $Destination) { [IO.File]::Replace($temporary, $Destination, [NullString]::Value) }
-        else { [IO.File]::Move($temporary, $Destination) }
-    } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+    Write-AtomicInstallFile $Destination { param($temporary) $Record | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8 }
 }
 
 function Resolve-InstallCanonicalPath([string]$Path) {
@@ -813,6 +804,110 @@ function Assert-LocalVersion([string]$Directory, $Local) {
         [Asterhand.InstallNative]::CanonicalDirectory($link.FullName) -ne [Asterhand.InstallNative]::CanonicalDirectory($Local.runtime)) { throw 'Installed runtime junction mismatch.' }
 }
 
+function Assert-InstallBundleHealthy([string]$Directory, [string]$ExpectedVersion, [string]$VersionError, [string]$BundleError) {
+    $candidate = Join-Path $Directory 'asterhand.exe'
+    if ((& $candidate version) -ne $ExpectedVersion -or $LASTEXITCODE -ne 0) { throw $VersionError }
+    & $candidate bundle-check --directory $Directory
+    if ($LASTEXITCODE -ne 0) { throw $BundleError }
+}
+
+function Resolve-InstallCandidate([string]$InstallDir, [string]$Cache, [string]$Repository, [string]$Version,
+    [string]$ReleaseTag, [string]$PackagePath, [string]$ManifestPath, [string]$LocalBuildPath,
+    [string]$LocalRuntimePath, [string]$ExpectedSourceDigest) {
+    if ($LocalBuildPath) {
+        $local = Read-LocalInstallCandidate $LocalBuildPath $LocalRuntimePath $InstallDir
+        if ($ExpectedSourceDigest -and $ExpectedSourceDigest -ne $local.app.source_sha256) { throw 'Local source identity mismatch.' }
+        Write-Host "Installing local application $($local.app.version) ($($local.app.source_sha256.Substring(0,12)))."
+        return @{ version = $local.app.version; versionName = ('local-' + $local.id); expectedSourceDigest = $local.app.source_sha256; local = $local; package = $null; packagePath = $PackagePath }
+    }
+    $release = Get-InstallRelease $Repository $Version $ReleaseTag $PackagePath $ManifestPath $Cache
+    Write-Host "Installing Asterhand $($release.version) from $Repository ($($release.tag))."
+    $package = @($release.manifest.packages | Where-Object { $_.os -eq 'windows' -and $_.arch -eq 'amd64' })
+    if ($package.Count -ne 1 -or $package[0].sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Missing or invalid Windows package manifest.' }
+    $package = $package[0]
+    if ($package.file -notmatch '^asterhand-[A-Za-z0-9.-]+-windows-amd64\.zip$') { throw 'Invalid release package filename.' }
+    if (-not $PackagePath) {
+        $PackagePath = Join-Path $Cache $package.file
+        Get-VerifiedFile "$($release.base)/$($package.file)" $PackagePath $package.sha256
+    }
+    if ((Get-FileHash -LiteralPath $PackagePath -Algorithm SHA256).Hash -ne $package.sha256) { throw 'Release package checksum mismatch.' }
+    if ((Get-Item -LiteralPath $PackagePath).Length -ne $package.size) { throw 'Release package size mismatch.' }
+    return @{ version = $release.version; versionName = ($release.version + '-' + $package.sha256.Substring(0, 12)); expectedSourceDigest = $ExpectedSourceDigest; local = $null; package = $package; packagePath = $PackagePath }
+}
+
+function Install-CandidateVersion([string]$VersionDir, [string]$Staging, $Candidate, [string]$LocalBuildPath) {
+    if (-not (Test-Path -LiteralPath $VersionDir)) {
+        if ($LocalBuildPath) {
+            New-Item -ItemType Directory -Path $Staging | Out-Null
+            foreach ($file in $Candidate.local.app.files) {
+                $target = Assert-ChildPath (Join-Path $Staging $file.path) $Staging
+                [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+                Copy-Item -LiteralPath (Join-Path $LocalBuildPath $file.path) -Destination $target
+            }
+            Copy-Item -LiteralPath (Join-Path $LocalBuildPath 'local-build.json') -Destination $Staging
+            New-Item -ItemType Junction -Path (Join-Path $Staging 'runtime') -Target $Candidate.local.runtime | Out-Null
+            Assert-LocalVersion $Staging $Candidate.local
+        } else {
+            Write-Host 'Extracting the verified runtime bundle. This may take several minutes.'
+            Expand-SafePackage $Candidate.packagePath $Staging
+        }
+        Assert-InstallBundleHealthy $Staging $Candidate.version 'Asterhand version check failed.' 'Bundled dependency check failed.'
+        Publish-InstallDirectory $Staging $VersionDir
+    }
+    if ($LocalBuildPath) { Assert-LocalVersion $VersionDir $Candidate.local }
+    Assert-InstallBundleHealthy $VersionDir $Candidate.version 'Installed Asterhand version check failed.' 'Installed bundle health check failed.'
+}
+
+function Publish-InstallActivation([string]$InstallDir, [string]$DataDir, [string]$VersionDir, $Candidate,
+    [string]$LocalBuildPath, $Previous, [string]$RecordPath, [string]$DesktopShortcut, [bool]$LoginAtStartup) {
+    $hasLauncher = Test-Path -LiteralPath (Join-Path $VersionDir 'AsterhandLauncher.exe') -PathType Leaf
+    $hasMCP = Test-Path -LiteralPath (Join-Path $VersionDir 'asterhand-mcp.exe') -PathType Leaf
+    $hasCLI = Test-Path -LiteralPath (Join-Path $VersionDir 'asterhand-cli.exe') -PathType Leaf
+    $desktopPath = Join-Path (Get-InstallFolder 'Desktop') 'Asterhand.lnk'
+    $desktopEnabled = Select-DesktopShortcut $DesktopShortcut $hasLauncher ($null -ne $Previous) (Test-OwnedShortcut $desktopPath $InstallDir)
+    $startupPath = Join-Path (Get-InstallFolder 'Startup') 'Asterhand.lnk'
+    $startupLock = Enter-InstallStartupLock (Get-InstallFolder 'Startup')
+    try {
+        Assert-InstallShortcutsReady $InstallDir $desktopEnabled $LoginAtStartup
+        $desktopOwnedBefore = Test-OwnedShortcut $desktopPath $InstallDir; $startupOwnedBefore = Test-OwnedShortcut $startupPath $InstallDir
+        $approvalBefore = if ($LoginAtStartup) { Get-StartupApprovalSnapshot 'Asterhand.lnk' } else { $null }
+        $pairs = @(@('packaging\start.ps1','start.ps1'), @('packaging\configure-firewall.ps1','configure-firewall.ps1'))
+        if ($hasLauncher) { $pairs += ,@('AsterhandLauncher.exe','AsterhandLauncher.exe') }
+        if ($hasMCP) { $pairs += ,@('asterhand-mcp.exe','asterhand-mcp.exe') }
+        if ($hasCLI) { $pairs += ,@('asterhand-cli.exe','asterhand-cli.exe') }
+        $publishedEntries = @()
+        foreach ($pair in $pairs) { $dst = Join-Path $InstallDir $pair[1]; Publish-InstallFile (Join-Path $VersionDir $pair[0]) $dst; $publishedEntries += $dst }
+        try {
+            Update-InstallShortcuts $InstallDir $desktopEnabled $hasLauncher $LoginAtStartup
+            $launch = @{ schema = 1; version = $Candidate.version; executable = (Join-Path $VersionDir 'asterhand.exe'); data = $DataDir; desktop_shortcut = $desktopEnabled }
+            if ($LocalBuildPath) {
+                $launch.local_build_sha256 = $Candidate.local.application_sha256; $launch.runtime_generation = $Candidate.local.generation; $launch.source_sha256 = $Candidate.local.app.source_sha256
+            } else { $launch.package_sha256 = $Candidate.package.sha256 }
+            Write-InstallRecord $launch $RecordPath
+        } catch {
+            if (-not $desktopOwnedBefore -and (Test-OwnedShortcut $desktopPath $InstallDir)) { Remove-Item -LiteralPath $desktopPath -Force -ErrorAction SilentlyContinue }
+            if (-not $startupOwnedBefore -and (Test-OwnedShortcut $startupPath $InstallDir)) { Remove-Item -LiteralPath $startupPath -Force -ErrorAction SilentlyContinue }
+            if ($null -ne $approvalBefore) { Restore-StartupApprovalOverride 'Asterhand.lnk' $approvalBefore }
+            if ($null -eq $Previous) { foreach ($entry in $publishedEntries) { Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue } }
+            throw
+        }
+    } finally { Exit-InstallStartupLock $startupLock }
+}
+
+function Remove-InstallStaging([string]$Staging, [string]$InstallDir) {
+    try {
+        if (-not $Staging -or -not (Test-Path -LiteralPath $Staging)) { return }
+        $safeStaging = Assert-ChildPath $Staging $InstallDir
+        if ((Split-Path -Leaf $safeStaging) -notlike '.staging-*' -or
+            ([IO.File]::GetAttributes($safeStaging) -band [IO.FileAttributes]::ReparsePoint)) { throw 'Refusing unexpected cleanup target.' }
+        $runtimePath = Join-Path $safeStaging 'runtime'
+        try { $runtimeAttributes = [IO.File]::GetAttributes($runtimePath) }
+        catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $runtimeAttributes = 0 }
+        if ($runtimeAttributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($runtimePath) }
+        Remove-Item -LiteralPath $safeStaging -Recurse -Force
+    } catch { Write-Warning "Could not clean installation staging directory '$Staging': $($_.Exception.Message)" -WarningAction Continue }
+}
+
 if ($PackagePath) { $PackagePath = Resolve-FileSystemPath $PackagePath }
 if ($ManifestPath) { $ManifestPath = Resolve-FileSystemPath $ManifestPath }
 if ($LocalBuildPath) { $LocalBuildPath = Resolve-FileSystemPath $LocalBuildPath }
@@ -831,87 +926,34 @@ Assert-SeparateDirectories $InstallDir $DataDir
 $InstallDir = Resolve-AppDirectory (Resolve-InstallCanonicalPath $InstallDir)
 $DataDir = Resolve-AppDirectory (Resolve-InstallCanonicalPath $DataDir)
 Assert-SeparateDirectories $InstallDir $DataDir
-if (Test-Path -LiteralPath $InstallDir) {
-    $existing = @(Get-ChildItem -LiteralPath $InstallDir -Force)
-    if ($existing.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $InstallDir '.asterhand-install'))) {
-        throw 'Installation directory is nonempty and is not owned by Asterhand.'
-    }
+if ((Test-Path -LiteralPath $InstallDir) -and @(Get-ChildItem -LiteralPath $InstallDir -Force).Count -gt 0 -and
+    -not (Test-Path -LiteralPath (Join-Path $InstallDir '.asterhand-install'))) {
+    throw 'Installation directory is nonempty and is not owned by Asterhand.'
 }
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-$activation = $null
-$installationGuard = $null
-$staging = $null
+$activation = $installationGuard = $staging = $null
 try {
-$guardPath = Join-Path $InstallDir '.activation.lock'
-try { $installationGuard = New-Object IO.FileStream($guardPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
-catch { throw 'Another installation is preparing or activating this directory. Wait for it to finish, then retry.' }
-$marker = Join-Path $InstallDir '.asterhand-install'
-if (-not (Test-Path -LiteralPath $marker)) {
-    if (@(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object Name -ne '.activation.lock').Count) { throw 'Installation directory became nonempty and is not owned by Asterhand.' }
-    Set-Content -LiteralPath $marker -Value 'Asterhand installer schema 1' -Encoding ASCII
-} elseif ((Get-Item -LiteralPath $marker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
-    (Get-Content -LiteralPath $marker -Raw).Trim() -ne 'Asterhand installer schema 1') { throw 'Invalid installation ownership marker.' }
-if ($InitializeLocalCache) { return $InstallDir }
-$cache = Join-Path $InstallDir 'downloads'
-New-Item -ItemType Directory -Path $cache -Force | Out-Null
-if ($LocalBuildPath) {
-    $local = Read-LocalInstallCandidate $LocalBuildPath $LocalRuntimePath $InstallDir
-    $Version = $local.app.version
-    if ($ExpectedSourceDigest -and $ExpectedSourceDigest -ne $local.app.source_sha256) { throw 'Local source identity mismatch.' }
-    $ExpectedSourceDigest = $local.app.source_sha256
-    $versionName = 'local-' + $local.id
-    Write-Host "Installing local application $Version ($($local.app.source_sha256.Substring(0,12)))."
-} else {
-$release = Get-InstallRelease $Repository $Version $ReleaseTag $PackagePath $ManifestPath $cache
-$Version = $release.version
-$ReleaseTag = $release.tag
-$releaseBase = $release.base
-$manifest = $release.manifest
-Write-Host "Installing Asterhand $Version from $Repository ($ReleaseTag)."
-$package = @($manifest.packages | Where-Object { $_.os -eq 'windows' -and $_.arch -eq 'amd64' })
-if ($package.Count -ne 1 -or $package[0].sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Missing or invalid Windows package manifest.' }
-$package = $package[0]
-if ($package.file -notmatch '^asterhand-[A-Za-z0-9.-]+-windows-amd64\.zip$') { throw 'Invalid release package filename.' }
-if (-not $PackagePath) {
-    $PackagePath = Join-Path $cache $package.file
-    Get-VerifiedFile "$releaseBase/$($package.file)" $PackagePath $package.sha256
-}
-if ((Get-FileHash -LiteralPath $PackagePath -Algorithm SHA256).Hash -ne $package.sha256) { throw 'Release package checksum mismatch.' }
-if ((Get-Item -LiteralPath $PackagePath).Length -ne $package.size) { throw 'Release package size mismatch.' }
-
-$versionName = $Version + '-' + $package.sha256.Substring(0, 12)
-}
-$versions = Join-Path $InstallDir 'versions'
-if ((Test-Path -LiteralPath $versions) -and ((Get-Item -LiteralPath $versions -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Versions directory must not be a reparse point.' }
-New-Item -ItemType Directory -Path $versions -Force | Out-Null
-$versionDir = Assert-ChildPath (Join-Path $versions $versionName) $versions
-$staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGuid().ToString('N'))) $InstallDir
-    if (-not (Test-Path -LiteralPath $versionDir)) {
-        if ($LocalBuildPath) {
-            New-Item -ItemType Directory -Path $staging | Out-Null
-            foreach ($file in $local.app.files) {
-                $target = Assert-ChildPath (Join-Path $staging $file.path) $staging
-                [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
-                Copy-Item -LiteralPath (Join-Path $LocalBuildPath $file.path) -Destination $target
-            }
-            Copy-Item -LiteralPath (Join-Path $LocalBuildPath 'local-build.json') -Destination $staging
-            New-Item -ItemType Junction -Path (Join-Path $staging 'runtime') -Target $local.runtime | Out-Null
-            Assert-LocalVersion $staging $local
-        } else {
-        Write-Host 'Extracting the verified runtime bundle. This may take several minutes.'
-        Expand-SafePackage $PackagePath $staging
-        }
-        $candidate = Join-Path $staging 'asterhand.exe'
-        if ((& $candidate version) -ne $Version -or $LASTEXITCODE -ne 0) { throw 'Asterhand version check failed.' }
-        & $candidate bundle-check --directory $staging
-        if ($LASTEXITCODE -ne 0) { throw 'Bundled dependency check failed.' }
-        Publish-InstallDirectory $staging $versionDir
-    }
-    if ($LocalBuildPath) { Assert-LocalVersion $versionDir $local }
-    $candidate = Join-Path $versionDir 'asterhand.exe'
-    if ((& $candidate version) -ne $Version -or $LASTEXITCODE -ne 0) { throw 'Installed Asterhand version check failed.' }
-    & $candidate bundle-check --directory $versionDir
-    if ($LASTEXITCODE -ne 0) { throw 'Installed bundle health check failed.' }
+    $guardPath = Join-Path $InstallDir '.activation.lock'
+    try { $installationGuard = New-Object IO.FileStream($guardPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
+    catch { throw 'Another installation is preparing or activating this directory. Wait for it to finish, then retry.' }
+    $marker = Join-Path $InstallDir '.asterhand-install'
+    if (-not (Test-Path -LiteralPath $marker)) {
+        if (@(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object Name -ne '.activation.lock').Count) { throw 'Installation directory became nonempty and is not owned by Asterhand.' }
+        Set-Content -LiteralPath $marker -Value 'Asterhand installer schema 1' -Encoding ASCII
+    } elseif ((Get-Item -LiteralPath $marker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        (Get-Content -LiteralPath $marker -Raw).Trim() -ne 'Asterhand installer schema 1') { throw 'Invalid installation ownership marker.' }
+    if ($InitializeLocalCache) { return $InstallDir }
+    $cache = Join-Path $InstallDir 'downloads'
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    $candidate = Resolve-InstallCandidate $InstallDir $cache $Repository $Version $ReleaseTag $PackagePath $ManifestPath $LocalBuildPath $LocalRuntimePath $ExpectedSourceDigest
+    $Version = $candidate.version
+    if ($LocalBuildPath) { $ExpectedSourceDigest = $candidate.expectedSourceDigest }
+    $versions = Join-Path $InstallDir 'versions'
+    if ((Test-Path -LiteralPath $versions) -and ((Get-Item -LiteralPath $versions -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Versions directory must not be a reparse point.' }
+    New-Item -ItemType Directory -Path $versions -Force | Out-Null
+    $versionDir = Assert-ChildPath (Join-Path $versions $candidate.versionName) $versions
+    $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGuid().ToString('N'))) $InstallDir
+    Install-CandidateVersion $versionDir $staging $candidate $LocalBuildPath
     $dependencies = Get-Content -LiteralPath (Join-Path $versionDir 'packaging\dependencies.json') -Raw | ConvertFrom-Json
     Initialize-VCRuntime $cache $dependencies.vc_runtime
     if ($dependencies.PSObject.Properties['webview2']) { Initialize-WebView2 $cache $dependencies.webview2 }
@@ -925,43 +967,10 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
     Write-Host 'Candidate verified; activating the installation.'
     $activation = Enter-InstallActivation $directories $InstallDir -StopRunning:$StopRunning
     Assert-SeparateDirectories ([Asterhand.InstallNative]::CanonicalDirectory($InstallDir)) ([Asterhand.InstallNative]::CanonicalDirectory($DataDir))
-    $hasLauncher = Test-Path -LiteralPath (Join-Path $versionDir 'AsterhandLauncher.exe') -PathType Leaf
-    $hasMCP = Test-Path -LiteralPath (Join-Path $versionDir 'asterhand-mcp.exe') -PathType Leaf
-    $hasCLI = Test-Path -LiteralPath (Join-Path $versionDir 'asterhand-cli.exe') -PathType Leaf
-    $desktopPath = Join-Path (Get-InstallFolder 'Desktop') 'Asterhand.lnk'
-    $desktopEnabled = Select-DesktopShortcut $DesktopShortcut $hasLauncher ($null -ne $previous) (Test-OwnedShortcut $desktopPath $InstallDir)
-    $startupPath = Join-Path (Get-InstallFolder 'Startup') 'Asterhand.lnk'
-    $startupLock = Enter-InstallStartupLock (Get-InstallFolder 'Startup')
-    try {
-        Assert-InstallShortcutsReady $InstallDir $desktopEnabled ([bool]$LoginAtStartup)
-        $desktopOwnedBefore = Test-OwnedShortcut $desktopPath $InstallDir; $startupOwnedBefore = Test-OwnedShortcut $startupPath $InstallDir
-        $approvalBefore = if ($LoginAtStartup) { Get-StartupApprovalSnapshot 'Asterhand.lnk' } else { $null }
-        $pairs = @(@('packaging\start.ps1','start.ps1'), @('packaging\configure-firewall.ps1','configure-firewall.ps1'))
-        if ($hasLauncher) { $pairs += ,@('AsterhandLauncher.exe','AsterhandLauncher.exe') }
-        if ($hasMCP) { $pairs += ,@('asterhand-mcp.exe','asterhand-mcp.exe') }
-        if ($hasCLI) { $pairs += ,@('asterhand-cli.exe','asterhand-cli.exe') }
-        $publishedEntries = @()
-        foreach ($pair in $pairs) { $dst = Join-Path $InstallDir $pair[1]; Publish-InstallFile (Join-Path $versionDir $pair[0]) $dst; $publishedEntries += $dst }
-        try {
-            Update-InstallShortcuts $InstallDir $desktopEnabled $hasLauncher ([bool]$LoginAtStartup)
-            $launch = @{ schema = 1; version = $Version; executable = (Join-Path $versionDir 'asterhand.exe'); data = $DataDir; desktop_shortcut = $desktopEnabled }
-            if ($LocalBuildPath) {
-                $launch.local_build_sha256 = $local.application_sha256; $launch.runtime_generation = $local.generation; $launch.source_sha256 = $local.app.source_sha256
-            } else { $launch.package_sha256 = $package.sha256 }
-            Write-InstallRecord $launch $recordPath
-        } catch {
-            if (-not $desktopOwnedBefore -and (Test-OwnedShortcut $desktopPath $InstallDir)) { Remove-Item -LiteralPath $desktopPath -Force -ErrorAction SilentlyContinue }
-            if (-not $startupOwnedBefore -and (Test-OwnedShortcut $startupPath $InstallDir)) { Remove-Item -LiteralPath $startupPath -Force -ErrorAction SilentlyContinue }
-            if ($null -ne $approvalBefore) { Restore-StartupApprovalOverride 'Asterhand.lnk' $approvalBefore }
-            if ($null -eq $previous) { foreach ($entry in $publishedEntries) { Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue } }
-            throw
-        }
-    } finally { Exit-InstallStartupLock $startupLock }
+    Publish-InstallActivation $InstallDir $DataDir $versionDir $candidate $LocalBuildPath $previous $recordPath $DesktopShortcut ([bool]$LoginAtStartup)
     Write-Host "Installed Asterhand $Version. Data and credentials are preserved in $DataDir."
     Write-Host "Startup entry: $InstallDir\start.ps1"
-    if (-not $InstallTailscale) {
-        Write-Host 'Tailscale is optional and was not installed. Pass -InstallTailscale if you later need cross-NAT networking.'
-    }
+    if (-not $InstallTailscale) { Write-Host 'Tailscale is optional and was not installed. Pass -InstallTailscale if you later need cross-NAT networking.' }
     Write-Host 'If incoming connections are blocked, configure the Tailscale-only firewall rule. Reapply it when an upgrade changes the executable path.'
     Write-Host "  & '$InstallDir\configure-firewall.ps1'"
     Write-Host 'Installation complete. Use the desktop icon or start.ps1 when you are ready to configure this node.'
@@ -969,18 +978,7 @@ $staging = Assert-ChildPath (Join-Path $InstallDir ('.staging-' + [guid]::NewGui
 } finally {
     Exit-InstallActivation $activation
     if ($null -ne $installationGuard) { $installationGuard.Dispose() }
-    try {
-        if ($staging -and (Test-Path -LiteralPath $staging)) {
-            $safeStaging = Assert-ChildPath $staging $InstallDir
-            if ((Split-Path -Leaf $safeStaging) -notlike '.staging-*' -or
-                ([IO.File]::GetAttributes($safeStaging) -band [IO.FileAttributes]::ReparsePoint)) { throw 'Refusing unexpected cleanup target.' }
-            $runtimePath = Join-Path $safeStaging 'runtime'
-            try { $runtimeAttributes = [IO.File]::GetAttributes($runtimePath) }
-            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $runtimeAttributes = 0 }
-            if ($runtimeAttributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($runtimePath) }
-            Remove-Item -LiteralPath $safeStaging -Recurse -Force
-        }
-    } catch { Write-Warning "Could not clean installation staging directory '$staging': $($_.Exception.Message)" -WarningAction Continue }
+    Remove-InstallStaging $staging $InstallDir
 }
 if ($StartAfterInstall) {
     Write-Host 'Starting the installed node and waiting for its health check.'

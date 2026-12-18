@@ -131,6 +131,31 @@ try {
         Expect-Failure { Select-Release } 'manifest'
     }
     $checks.Add('manifest-schema-version-and-coordinates-validated')
+
+    # Verify top-level parameter validation with omitted ExpectedSourceDigest on release & ZIP modes.
+    $paramText = $ast.ParamBlock.Extent.Text
+    $resolveDef = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-InstallCandidate' }, $true))
+    if ($resolveDef.Count -ne 1) { throw 'Missing candidate resolution function.' }
+    $assignLines = @(Get-Content -LiteralPath $installer | Where-Object { $_ -match '^\s*(\$Version = \$candidate\.version|if \(\$LocalBuildPath\) \{ \$ExpectedSourceDigest = \$candidate\.expectedSourceDigest \})' })
+    if ($assignLines.Count -ne 2) { throw 'Missing top-level candidate assignment lines.' }
+    $pkgFile = Join-Path $OutputDirectory 'asterhand-2.3.4-windows-amd64.zip'
+    [IO.File]::WriteAllText($pkgFile, 'zip-fixture')
+    $pkgHash = (Get-FileHash -LiteralPath $pkgFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $pkgSize = (Get-Item -LiteralPath $pkgFile).Length
+    Reset-Fixture
+    $script:manifest.packages = @(@{os='windows';arch='amd64';file='asterhand-2.3.4-windows-amd64.zip';sha256=$pkgHash;size=$pkgSize})
+    $script:manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $localManifest -Encoding UTF8
+    function Get-VerifiedFile([string]$Url, [string]$Destination, [string]$SHA256) { if ($Destination -ne $pkgFile) { Copy-Item -LiteralPath $pkgFile -Destination $Destination -Force } }
+    $probeBody = $paramText + "`n" + $resolveDef[0].Extent.Text + "`n" +
+        '$candidate = Resolve-InstallCandidate $InstallDir $OutputDirectory $Repository $Version $ReleaseTag $PackagePath $ManifestPath $LocalBuildPath $LocalRuntimePath $ExpectedSourceDigest' + "`n" +
+        ($assignLines -join "`n") + "`n" +
+        'return @{ version = $Version; digest = $ExpectedSourceDigest }'
+    $probeBlock = [scriptblock]::Create($probeBody)
+    $outZip = & $probeBlock -Repository 'example/project' -PackagePath $pkgFile
+    if ($outZip.version -ne '2.3.4' -or $outZip.digest -ne '') { throw 'ZIP candidate assignment altered version or digest.' }
+    $outOnline = & $probeBlock -Repository 'example/project'
+    if ($outOnline.version -ne '2.3.4' -or $outOnline.digest -ne '') { throw 'Online release candidate assignment altered version or digest.' }
+    $checks.Add('release-candidate-preserves-omitted-source-digest')
     $report.status = 'passed'
 } catch {
     $report.status = 'failed'

@@ -73,7 +73,7 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Installer syntax is invalid' }
-foreach ($name in @('Initialize-InstallNative', 'Get-LaunchMutexName')) {
+foreach ($name in @('Initialize-InstallNative', 'Get-InstallMutexName', 'Get-LaunchMutexName')) {
     $fn = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
     if (-not $fn) { throw "Missing installer function: $name" }
     . ([scriptblock]::Create($fn.Extent.Text))

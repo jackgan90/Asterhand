@@ -106,6 +106,7 @@
         "internal/app/local_delegation_test.go",
         "internal/app/roles_api_test.go",
         "tests/web-roles-settings.test.mjs",
+        "tests/web-roles-sync-concurrency.test.mjs",
         "tests/chat-multi-role-ui.test.mjs"
       ],
       "operations": [
@@ -260,6 +261,10 @@
         "internal/workers/model_catalog_process_test.go",
         "internal/workers/model_catalog_budget_test.go",
         "internal/app/automation_workers_test.go",
+        "internal/app/automation_harnesses_test.go",
+        "internal/app/automation_workers_wait_test.go",
+        "internal/app/automation_mcp_sync_test.go",
+        "internal/app/automation_workers_interaction_test.go",
         "internal/app/automation_workers_context_test.go",
         "internal/app/automation_workers_turns_test.go",
         "internal/app/workers_api_test.go",

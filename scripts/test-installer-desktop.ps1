@@ -12,10 +12,10 @@ $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install.ps1'), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw 'Installer syntax is invalid.' }
 $functionNames = @('Initialize-InstallNative','Get-InstallShortcut','Test-OwnedShortcut','Select-DesktopShortcut','Set-InstallShortcut',
-    'Get-StartupApprovalSnapshot','Restore-StartupApprovalOverride','Open-StartupApprovalWriteKey','Test-StartupApprovalClearable',
-    'Clear-StartupApprovalOverride','Enter-InstallStartupLock','Exit-InstallStartupLock','Assert-InstallShortcutsReady',
-    'Update-InstallShortcuts','Get-LaunchMutexName','Get-StartupMutexName','Assert-NoPendingLaunch','Enter-InstallActivation',
-    'Exit-InstallActivation','Publish-InstallFile','Write-InstallRecord','Assert-SeparateDirectories')
+    'Get-StartupApprovalSubkey','Get-StartupApprovalSnapshot','Restore-StartupApprovalOverride','Open-StartupApprovalWriteKey','Test-StartupApprovalClearable',
+    'Clear-StartupApprovalOverride','Enter-InstallMutex','Enter-InstallStartupLock','Exit-InstallStartupLock','Assert-InstallShortcutsReady',
+    'Update-InstallShortcuts','Get-InstallMutexName','Get-LaunchMutexName','Get-StartupMutexName','Assert-NoPendingLaunch','Enter-InstallActivation',
+    'Exit-InstallActivation','Write-AtomicInstallFile','Publish-InstallFile','Write-InstallRecord','Assert-SeparateDirectories')
 foreach ($name in $functionNames) {
     $definitions = @($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true))
     if ($definitions.Count -ne 1) { throw "Missing installer function: $name" }

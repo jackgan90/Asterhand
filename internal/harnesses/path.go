@@ -425,3 +425,23 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 	}
 	return canon, nil
 }
+
+// CheckArtifactPath verifies that rawArtifact resolves inside ws.RootPath.
+func CheckArtifactPath(ws DelegatedWorkspace, rawArtifact string) (string, error) {
+	trimmed := strings.TrimSpace(rawArtifact)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
+		return "", automation.Fail("invalid_parameters", "Invalid artifact path")
+	}
+	target := trimmed
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(ws.RootPath, target)
+	}
+	canon, err := CanonicalPath(target)
+	if err != nil {
+		return "", automation.Fail("invalid_parameters", "Cannot resolve artifact path")
+	}
+	if !WithinRoot(ws.RootPath, canon) {
+		return "", automation.Fail("forbidden", "Artifact path escapes authorized workspace root")
+	}
+	return canon, nil
+}

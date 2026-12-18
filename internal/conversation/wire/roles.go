@@ -2,9 +2,28 @@ package wire
 
 // Role IDs belong to a node. A display name is never a routing key.
 type RoleChoice struct {
-	Role    string `json:"role_id"`
-	Name    string `json:"name"`
-	Default bool   `json:"default,omitempty"`
+	Role        string `json:"role_id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Default     bool   `json:"default,omitempty"`
+}
+
+// ValidRoleID validates the closed wire role identifier syntax:
+// either "default" or "r_<16 lowercase hex chars>".
+func ValidRoleID(id string) bool {
+	if id == DefaultRole {
+		return true
+	}
+	if len(id) != 18 || id[0] != 'r' || id[1] != '_' {
+		return false
+	}
+	for i := 2; i < len(id); i++ {
+		c := id[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 type Roles []RoleChoice

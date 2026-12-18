@@ -1,8 +1,13 @@
 import {onLocaleChange, t} from './i18n.mjs';
 import {approvalCard, approvalTitleKey} from './chat-approval.mjs';
 
-function approvalList(button, panel, nodeName, choose, client) {
+function approvalList(button, panel, nodeName, assistant, choose, client) {
   let previous = {};
+  const targetLabel = item => {
+    const target = item.target?.node_id ? item.target : {node_id: client.local, role_id: 'default'};
+    if (assistant) return assistant(target);
+    return nodeName(target.node_id) || target.node_id.slice(0, 8);
+  };
   return (items, opened, failed, force) => {
     if (!button || !panel) return;
     if (!force && previous.items === items && previous.opened === opened && previous.failed === failed) return;
@@ -26,8 +31,10 @@ function approvalList(button, panel, nodeName, choose, client) {
       const title = document.createElement('span'), details = document.createElement('small');
       const node = item.source_node_id;
       const remote = item.target?.node_id && item.target.node_id !== client.local;
-      title.textContent = remote ? t('quickinput.approvals.remote', {node:nodeName(item.target.node_id) || item.target.node_id.slice(0, 8)})
-        : node ? t('quickinput.approvals.from', {node:nodeName(node) || node.slice(0, 8)}) : t('quickinput.approvals.local');
+      const label = targetLabel(item);
+      title.textContent = remote ? t('quickinput.approvals.remote', {node:label})
+        : node ? t('quickinput.approvals.from', {node:nodeName(node) || node.slice(0, 8)}) + ' → ' + label
+        : label;
       details.textContent = (items.length > 1 ? (index + 1) + '. ' : '') + t(approvalTitleKey(item.kind));
       row.append(title, details);
       row.addEventListener('click', () => choose(item));
@@ -39,13 +46,13 @@ function approvalList(button, panel, nodeName, choose, client) {
 // This inbox collects local and authorized remote navigation hints.
 // A notification is only a wake-up hint. It never carries a command, grants
 // permission, joins a conversation or changes a draft.
-export function chatAttention({client, bridge, jump, changed, nodeName, expand, refreshInbox, approve, onItems}) {
+export function chatAttention({client, bridge, jump, changed, nodeName, assistant, expand, refreshInbox, approve, onItems}) {
   const button = document.getElementById('chat-approvals-button');
   const panel = document.getElementById('chat-approvals');
   let view, timer, review = false, opened = false, disposed = false;
   let items = [], failed = false;
-  const render = approvalList(button, panel, nodeName, choose, client);
-  const cards = remoteApprovalCards({client, approve, nodeName, current:() => view});
+  const render = approvalList(button, panel, nodeName, assistant, choose, client);
+  const cards = remoteApprovalCards({client, approve, nodeName, assistant, current:() => view});
   const paint = force => render(items, opened, failed, force);
 
   function choose(item) {
@@ -152,10 +159,13 @@ function listenForAttention({bridge, client, changed, refreshInbox, read, curren
     if (!view || message.kind !== 'chat_changed') return;
     clearTimeout(view.refresh);
     const id = message.conversation_id;
+    if (!id) view.allChanged = true;
     if (!client.remote && (!id || id === view.id)) view.changed = true;
     view.refresh = setTimeout(() => {
       if (current() !== view) return;
-      refreshInbox();
+      const allChanged = Boolean(view.allChanged);
+      view.allChanged = false;
+      refreshInbox(allChanged);
       if (view.changed && !client.remote) changed(view.id);
       view.changed = false;
       void read(view);
@@ -163,7 +173,7 @@ function listenForAttention({bridge, client, changed, refreshInbox, read, curren
   });
 }
 
-function remoteApprovalCards({client, approve, nodeName, current}) {
+function remoteApprovalCards({client, approve, nodeName, assistant, current}) {
   const host = document.getElementById('chat-remote-approvals');
   let key = '', requested;
   function focus(item) {
@@ -203,7 +213,7 @@ function remoteApprovalCards({client, approve, nodeName, current}) {
       const card = approvalCard(item.details, async (id, decision) => {
         if (!live() || key !== nextKey || !['allow_once','deny'].includes(decision)) return;
         await approve(id, decision, item.operation_id);
-      }, nodeName(node) || node.slice(0, 8));
+      }, assistant ? assistant(item.target) : (nodeName(node) || node.slice(0, 8)));
       host.append(card);
     }
     host.hidden = !host.children.length;

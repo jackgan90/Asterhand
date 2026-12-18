@@ -72,7 +72,10 @@ func (a *App) reconcileEditorCommit(receipt operations.Receipt) (operations.Rece
 			return receipt, nil
 		}
 	case "settings_patch", "commands_create", "commands_patch":
-		inner, err := a.Store.Lookup("human:web", receipt.Node, ref.ID)
+		inner, err := a.Store.Lookup(receipt.Actor, receipt.Node, ref.ID)
+		if errors.Is(err, operations.ErrMissing) && receipt.Actor != "human:web" {
+			inner, err = a.Store.Lookup("human:web", receipt.Node, ref.ID)
+		}
 		if errors.Is(err, operations.ErrMissing) {
 			return receipt, nil
 		}

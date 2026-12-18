@@ -29,187 +29,127 @@ func workspaceError(err error) error {
 
 func (r *ConversationRuntime) SetPlatformBridge(bridge workspace.PlatformBridge) {
 	r.workspaceMu.Lock()
-	defer r.workspaceMu.Unlock()
 	r.platformBridge = bridge
-	if r.workspace != nil {
-		r.workspace.ConfigurePlatformBridge(bridge)
+	open := make([]*workspace.Service, 0, len(r.workspaces))
+	for _, ws := range r.workspaces {
+		if ws != nil {
+			open = append(open, ws)
+		}
+	}
+	r.workspaceMu.Unlock()
+	for _, ws := range open {
+		ws.ConfigurePlatformBridge(bridge)
 	}
 }
 
 func (r *ConversationRuntime) DrainPlatform(ctx context.Context) error {
-	r.workspaceMu.Lock()
-	files := r.workspace
-	r.workspaceMu.Unlock()
-	if files == nil {
-		return nil
+	var err error
+	for _, files := range r.allOpenWorkspaces() {
+		err = errors.Join(err, files.DrainPlatform(ctx))
 	}
-	return files.DrainPlatform(ctx)
+	return err
 }
 
 func (r *ConversationRuntime) InvalidatePeerApprovals(source, revision string) {
-	r.workspaceMu.Lock()
-	files := r.workspace
-	r.workspaceMu.Unlock()
-	if files != nil {
+	for _, files := range r.allOpenWorkspaces() {
 		files.InvalidatePeerApprovals(source, revision)
 	}
 }
 
 func (r *ConversationRuntime) BeginPlatformShutdown() {
 	r.workspaceMu.Lock()
-	defer r.workspaceMu.Unlock()
 	r.platformShutdown = true
-	if r.workspace != nil {
-		r.workspace.BeginPlatformShutdown()
+	open := make([]*workspace.Service, 0, len(r.workspaces))
+	for _, ws := range r.workspaces {
+		if ws != nil {
+			open = append(open, ws)
+		}
+	}
+	r.workspaceMu.Unlock()
+	for _, ws := range open {
+		ws.BeginPlatformShutdown()
 	}
 }
 
-// CurrentWorkspace lets the desktop check for pending approvals without
-// opening a workspace or applying configuration on the tray thread.
+// CurrentWorkspace returns the default role's already-open workspace service
+// without opening disk or applying configuration.
 func (r *ConversationRuntime) CurrentWorkspace() *workspace.Service {
-	r.workspaceMu.Lock()
-	defer r.workspaceMu.Unlock()
-	return r.workspace
+	return r.CurrentWorkspaceForRole(config.DefaultRoleID)
 }
 
 func (r *ConversationRuntime) Workspace() (*workspace.Service, error) {
-	r.workspaceMu.Lock()
-	c := r.config.Get()
-	if r.workspace == nil {
-		root := filepath.Join(r.config.Home, "conversations", "runtime-"+chatBindingID())
-		var err error
-		r.workspace, err = workspace.Open(filepath.Join(root, "workspace"), filepath.Join(root, "file-versions"), model.Digest([]byte(c.NodeID + ":" + chatBindingID()))[:32])
-		if err != nil {
-			r.workspaceMu.Unlock()
-			return nil, err
-		}
-		r.workspace.SetHomeRoot(r.config.Home)
-		r.workspace.SetTurnPolicy(r.CheckTurn)
-		r.workspace.ConfigurePlatformBridge(r.platformBridge)
-		if r.platformShutdown {
-			r.workspace.BeginPlatformShutdown()
-		}
-		r.workspace.ConfigureWebSearch(c.LocalTools.WebSearch, r.config.Credential)
-		r.workspace.SetTrustCallbacks(r.persistTrustRules, r.fireApprovalAttention)
-		r.workspace.ConfigureTrust(c.LocalTools.ExecutionMode, c.LocalTools.TrustRevision, c.LocalTools.TrustRules)
-	}
-	files := r.workspace
-	state := files.Status()
-	if state.Authorized != c.LocalTools.Enabled || state.Policy != c.LocalTools.Revision {
-		if err := files.Configure(c.LocalTools.Enabled, c.LocalTools.Revision); err != nil {
-			r.workspaceMu.Unlock()
-			return nil, err
-		}
-	}
-	r.workspaceMu.Unlock()
-
-	r.syncWorkspaceTrust(files)
-	return files, nil
+	return r.WorkspaceForRole(config.DefaultRoleID)
 }
 
+// ApplyWorkspaceWebSearch updates every open role workspace with the node-level
+// web search policy and optionally drains all secret readers before secret rotation.
 func (r *ConversationRuntime) ApplyWorkspaceWebSearch(policy config.WebSearchPolicy, drainSecrets bool) {
-	r.workspaceMu.Lock()
-	files := r.workspace
-	if files != nil {
+	open := r.allOpenWorkspaces()
+	for _, files := range open {
 		files.ConfigureWebSearch(policy, r.config.Credential)
 	}
-	r.workspaceMu.Unlock()
-	if files != nil && drainSecrets {
-		files.WaitForWebSecretReaders()
-	}
-}
-
-func (r *ConversationRuntime) syncWorkspaceTrust(files *workspace.Service) {
-	if files == nil {
-		return
-	}
-	r.trustApplyMu.Lock()
-	defer r.trustApplyMu.Unlock()
-	lt := r.config.Get().LocalTools
-	state := files.Status()
-	if state.ExecutionMode != lt.ExecutionMode || state.TrustRevision != lt.TrustRevision {
-		files.ConfigureTrust(lt.ExecutionMode, lt.TrustRevision, lt.TrustRules)
-	}
-}
-
-func (r *ConversationRuntime) persistTrustRules(rules []config.TrustRule) error {
-	if len(rules) == 0 {
-		return nil
-	}
-	r.workspaceMu.Lock()
-	files := r.workspace
-	r.workspaceMu.Unlock()
-
-	r.trustApplyMu.Lock()
-	defer r.trustApplyMu.Unlock()
-	saved, err := r.config.UpdateLocalToolsTrust(func(cur config.LocalToolPolicy) (config.LocalToolPolicy, error) {
-		cur.TrustRules = append(cur.TrustRules, rules...)
-		return cur, nil
-	})
-	if err != nil {
-		return err
-	}
-	if files != nil {
-		files.ConfigureTrust(saved.ExecutionMode, saved.TrustRevision, saved.TrustRules)
-	}
-	return nil
-}
-
-// SetWorkspaceTrustPolicy updates confirmation mode or removes a persistent
-// trust rule immediately without stopping or restarting the chat Gateway.
-func (r *ConversationRuntime) SetWorkspaceTrustPolicy(_ context.Context, executionMode, removeRuleID string) (workspace.Status, error) {
-	mode := strings.ToLower(strings.TrimSpace(executionMode))
-	removeID := strings.TrimSpace(removeRuleID)
-	if (mode != "" && mode != config.ExecutionModeStandard && mode != config.ExecutionModeTurbo) || (mode == "" && removeID == "") {
-		return workspace.Status{}, conversation.FailKey("invalid_request", "err.workspace.operation", map[string]string{"code": "invalid_request"})
-	}
-	files, err := r.Workspace()
-	if err != nil {
-		return workspace.Status{}, err
-	}
-	r.trustApplyMu.Lock()
-	defer r.trustApplyMu.Unlock()
-	saved, err := r.config.UpdateLocalToolsTrust(func(cur config.LocalToolPolicy) (config.LocalToolPolicy, error) {
-		if mode != "" {
-			cur.ExecutionMode = mode
+	if drainSecrets {
+		for _, files := range open {
+			files.WaitForWebSecretReaders()
 		}
-		if removeID != "" && len(cur.TrustRules) > 0 {
-			filtered := cur.TrustRules[:0]
-			for _, rule := range cur.TrustRules {
-				if rule.ID != removeID {
-					filtered = append(filtered, rule)
-				}
-			}
-			cur.TrustRules = filtered
-		}
-		return cur, nil
-	})
-	if err != nil {
-		return workspace.Status{}, err
 	}
-	files.ConfigureTrust(saved.ExecutionMode, saved.TrustRevision, saved.TrustRules)
-	return files.Status(), nil
+}
+
+// SetWorkspaceTrustPolicy updates the default role's confirmation mode or removes
+// a persistent trust rule immediately without restarting the Gateway.
+func (r *ConversationRuntime) SetWorkspaceTrustPolicy(ctx context.Context, executionMode, removeRuleID string) (workspace.Status, error) {
+	return r.SetRoleWorkspaceTrustPolicy(ctx, config.DefaultRoleID, executionMode, removeRuleID)
 }
 
 func (r *ConversationRuntime) startWithWorkspace(ctx context.Context, c config.Config, options openClawOptions, provider providerBridge, key, root string) (*chatProcess, error) {
-	if !c.LocalTools.Enabled {
+	if !c.AnyRoleToolsEnabled() {
 		return startConversationProcess(ctx, c, options, provider, key, root)
 	}
-	files, err := r.Workspace()
-	if err != nil {
-		return nil, err
+	epoch, _ := ctx.Value(gatewayEpochKey{}).(uint64)
+	if epoch == 0 {
+		epoch = 1
 	}
-	files.SetHomeRoot(r.config.Home)
-	if options.NodePath != "" {
-		files.SetBundledNodeDir(filepath.Dir(options.NodePath))
+	endpoints := make(map[string]workspace.RoleEndpoint)
+	var activeServices []*workspace.Service
+	for _, role := range effectiveRoles(c) {
+		if role.Archived {
+			continue
+		}
+		if !role.EffectiveToolsEnabled() {
+			if err := seedNativeWorkspaceDirOnce(root, role.ID, options.EntryPath); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		files, err := r.WorkspaceForRole(role.ID)
+		if err != nil {
+			return nil, err
+		}
+		files.SetHomeRoot(r.config.Home)
+		if options.NodePath != "" {
+			files.SetBundledNodeDir(filepath.Dir(options.NodePath))
+		}
+		if !files.Status().Supported {
+			return nil, workspaceUnavailable()
+		}
+		if !isRoleWorkspaceSeeded(root, role.ID) {
+			if err := seedNativeWorkspace(files, options.EntryPath, role.Tools.Revision); err != nil {
+				return nil, err
+			}
+			markRoleWorkspaceSeeded(root, role.ID)
+		}
+		endpoints[role.ID] = workspace.RoleEndpoint{
+			RoleID:      role.ID,
+			AgentID:     OpenClawAgentID(role.ID),
+			WorkspaceID: files.ID(),
+			Service:     files,
+		}
+		activeServices = append(activeServices, files)
 	}
-	if !files.Status().Supported {
-		return nil, workspaceUnavailable()
+	if len(endpoints) == 0 {
+		return startConversationProcess(ctx, c, options, provider, key, root)
 	}
-	if err := seedNativeWorkspace(files, options.EntryPath, c.LocalTools.Revision); err != nil {
-		return nil, err
-	}
-	access, err := workspace.Serve(files)
+	access, err := workspace.ServeMulti(epoch, endpoints)
 	if err != nil {
 		return nil, err
 	}
@@ -226,63 +166,16 @@ func (r *ConversationRuntime) startWithWorkspace(ctx context.Context, c config.C
 		<-process.exited
 		process.stop()
 		_ = access.Close()
-		_ = files.RuntimeStopped()
+		for _, files := range activeServices {
+			_ = files.RuntimeStopped()
+		}
 	}()
 	return process, err
 }
 
-// Called only through the human permission form after chat admission closes.
-// Public file operations also compare the policy while holding the service lock.
+// SetWorkspacePolicy toggles the default role's Tools.Enabled under the L1 barrier.
 func (r *ConversationRuntime) SetWorkspacePolicy(ctx context.Context, enabled bool, expected string) (workspace.Status, error) {
-	files, err := r.Workspace()
-	if err != nil {
-		return workspace.Status{}, err
-	}
-	select {
-	case r.gate <- struct{}{}:
-		defer func() { <-r.gate }()
-	case <-ctx.Done():
-		return workspace.Status{}, ctx.Err()
-	}
-	if r.startup != nil {
-		return workspace.Status{}, workspaceUnavailable()
-	}
-	r.workspaceMu.Lock()
-	defer r.workspaceMu.Unlock()
-	c := r.config.Get()
-	if c.LocalTools.Revision != expected {
-		return workspace.Status{}, conversation.Fail("revision_conflict", "err.workspace.conflict")
-	}
-	if files.Status().Busy {
-		return workspace.Status{}, conversation.Fail("busy", "err.workspace.busy")
-	}
-	if enabled && !files.Status().Supported {
-		return workspace.Status{}, workspaceUnavailable()
-	}
-	if r.process != nil {
-		if err = r.process.close(); err != nil {
-			return workspace.Status{}, err
-		}
-		r.process, r.fingerprint = nil, ""
-	}
-	nextRev := model.ID()
-	previous := c.LocalTools
-	if err = files.Configure(enabled, nextRev); err != nil {
-		return workspace.Status{}, err
-	}
-	if _, err = r.config.Update(func(latest config.Config) (config.Config, error) {
-		if latest.LocalTools.Revision != expected {
-			return config.Config{}, conversation.Fail("revision_conflict", "err.workspace.conflict")
-		}
-		previous = latest.LocalTools
-		latest.LocalTools.Enabled = enabled
-		latest.LocalTools.Revision = nextRev
-		return latest, nil
-	}); err != nil {
-		_ = files.Configure(previous.Enabled, previous.Revision)
-		return workspace.Status{}, err
-	}
-	return files.Status(), nil
+	return r.SetRoleWorkspacePolicy(ctx, config.DefaultRoleID, enabled, expected)
 }
 
 func prepareWorkspacePlugin(root string) error {
@@ -308,32 +201,61 @@ func nativeWorkspaceTools() []string {
 
 func configureWorkspace(value map[string]any, c config.Config, root string, access *workspace.Transport) error {
 	web := map[string]any{"search": map[string]any{"enabled": false}, "fetch": map[string]any{"enabled": false}}
-	if !c.LocalTools.Enabled {
+	anyEnabled := c.AnyRoleToolsEnabled()
+	if !anyEnabled {
 		value["tools"].(map[string]any)["web"] = web
+		configureOpenClawAgents(value, c, root, nil, false)
 		return nil
 	}
-	if access == nil || c.LocalTools.Revision == "" {
+	defRole := c.DefaultRole()
+	if access == nil {
 		return workspaceUnavailable()
 	}
+	roleToolsAllow := map[string][]string{}
+	for _, role := range effectiveRoles(c) {
+		if role.EffectiveToolsEnabled() {
+			if role.Tools.Revision == "" {
+				return workspaceUnavailable()
+			}
+			roleToolsAllow[role.ID] = nativeWorkspaceTools()
+		} else {
+			roleToolsAllow[role.ID] = []string{}
+		}
+	}
 	tools := nativeWorkspaceTools()
-	workspaceRoot := filepath.Join(root, "workspace")
-	defaults := value["agents"].(map[string]any)["defaults"].(map[string]any)
-	defaults["skipBootstrap"] = true
-	defaults["sandbox"] = map[string]any{"mode": "all", "backend": "asterhand-files", "scope": "agent", "workspaceAccess": "rw",
-		"workspaceRoot": filepath.Join(root, "sandboxes"), "docker": map[string]any{"workdir": workspaceRoot},
-		"browser": map[string]any{"enabled": false}, "prune": map[string]any{"idleHours": 0, "maxAgeDays": 0}}
-	value["tools"] = map[string]any{"web": web, "allow": tools, "deny": []string{"exec", "process", "code_execution", "skills_read", "memory-core", "pdf", "view_image"},
-		"updatePlan": false, "fs": map[string]any{"workspaceOnly": true}, "exec": map[string]any{"applyPatch": map[string]any{"enabled": true, "workspaceOnly": true}},
-		"codeMode": map[string]any{"enabled": false}, "toolSearch": false, "sandbox": map[string]any{"tools": map[string]any{"allow": tools}}}
+	workspaceRoot := RoleWorkspaceDir(root, config.DefaultRoleID)
+	configureOpenClawAgents(value, c, root, tools, true)
+	// Per M0-4 verification on OpenClaw 2026.10.7, top-level tools MUST NOT set
+	// allow or sandbox.tools.allow; per-agent entries carry exact allow/deny lists.
+	value["tools"] = map[string]any{
+		"web":          web,
+		"deny":         []string{"exec", "process", "code_execution", "skills_read", "memory-core", "pdf", "view_image"},
+		"agentToAgent": map[string]any{"enabled": false},
+		"sessions":     map[string]any{"visibility": "self"},
+		"updatePlan":   false,
+		"fs":           map[string]any{"workspaceOnly": true},
+		"exec":         map[string]any{"applyPatch": map[string]any{"enabled": true, "workspaceOnly": true}},
+		"codeMode":     map[string]any{"enabled": false},
+		"toolSearch":   false,
+	}
 	plugins := value["plugins"].(map[string]any)
 	plugins["slots"].(map[string]any)["memory"] = "memory-core"
 	plugins["allow"] = append(plugins["allow"].([]string), workspacePlugin, "memory-core")
 	plugins["load"].(map[string]any)["paths"] = append(plugins["load"].(map[string]any)["paths"].([]string), filepath.Join(root, "workspace-plugin"))
 	entries := plugins["entries"].(map[string]any)
 	if entry, ok := entries[chatPromptPlugin].(map[string]any); ok {
-		entry["config"].(map[string]any)["toolsAllow"] = tools
+		cfg := entry["config"].(map[string]any)
+		cfg["toolsAllow"] = tools
+		cfg["roleToolsAllow"] = roleToolsAllow
 	}
-	workspaceConfig := map[string]any{"workspace": workspaceRoot, "endpoint": access.URL, "token": "${ASTERHAND_WORKSPACE_TOKEN}", "policy": c.LocalTools.Revision, "modelHasVision": llm.SupportsImages(c.LLM.Model)}
+	workspaceConfig := map[string]any{
+		"workspace":      workspaceRoot,
+		"endpoint":       access.URL,
+		"token":          "${ASTERHAND_WORKSPACE_TOKEN}",
+		"policy":         defRole.Tools.Revision,
+		"modelHasVision": llm.SupportsImages(c.EffectiveModel(defRole.ID)),
+		"roleMapPath":    filepath.Join(root, "role-map.json"),
+	}
 	if userHome, err := os.UserHomeDir(); err == nil && userHome != "" {
 		workspaceConfig["userHome"] = userHome
 	}
@@ -342,6 +264,138 @@ func configureWorkspace(value map[string]any, c config.Config, root string, acce
 	value["memory"] = map[string]any{"search": map[string]any{"provider": "none", "sources": []string{"memory"},
 		"rememberAcrossConversations": false, "extraPaths": []string{}, "experimental": map[string]any{"sessionMemory": false},
 		"multimodal": map[string]any{"enabled": false}, "store": map[string]any{"vector": map[string]any{"enabled": false}}}}
+	return nil
+}
+
+// SeedRoleNativeTemplates performs host-controlled one-time creation of the
+// fixed OpenClaw native workspace templates for roleID without granting model
+// tool permissions. Existing files are never overwritten, and archived roles
+// are never touched.
+func (r *ConversationRuntime) SeedRoleNativeTemplates(roleID string) error {
+	if r == nil || r.config == nil {
+		return nil
+	}
+	c := r.config.Get()
+	if role, ok := c.Role(roleID); ok && role.Archived {
+		return nil
+	}
+	options, err := clawOptions(c)
+	if err != nil || options.EntryPath == "" {
+		return nil
+	}
+	return seedNativeWorkspaceDirOnce(RuntimeRootDir(r.config.Home), roleID, options.EntryPath)
+}
+
+func roleSeedMarkerPath(root, roleID string) string {
+	return filepath.Join(root, "state", "seeded-"+roleID)
+}
+
+// workspaceAlreadyNativeInitialized reports whether OpenClaw itself already
+// initialized this workspace (for example during pure-text mode with
+// skipBootstrap=false before transitioning to a mixed Gateway). OpenClaw always
+// writes AGENTS.md (and workspace-state.json) on native bootstrap, whereas
+// Asterhand host-side IDENTITY.md sync never creates AGENTS.md.
+func workspaceAlreadyNativeInitialized(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	if info, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err == nil && !info.IsDir() {
+		return true
+	}
+	if info, err := os.Stat(filepath.Join(dir, ".openclaw", "workspace-state.json")); err == nil && !info.IsDir() {
+		return true
+	}
+	return false
+}
+
+func isRoleWorkspaceSeeded(root, roleID string) bool {
+	if root == "" || roleID == "" {
+		return false
+	}
+	if _, err := os.Stat(roleSeedMarkerPath(root, roleID)); err == nil {
+		return true
+	}
+	if workspaceAlreadyNativeInitialized(RoleWorkspaceDir(root, roleID)) {
+		markRoleWorkspaceSeeded(root, roleID)
+		return true
+	}
+	return false
+}
+
+func markRoleWorkspaceSeeded(root, roleID string) {
+	if root == "" || roleID == "" {
+		return
+	}
+	markerPath := roleSeedMarkerPath(root, roleID)
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0o700); err == nil {
+		_ = os.WriteFile(markerPath, []byte("1\n"), 0o600)
+	}
+}
+
+func seedNativeWorkspaceDirOnce(root, roleID, entry string) error {
+	if root == "" || roleID == "" || entry == "" {
+		return nil
+	}
+	if isRoleWorkspaceSeeded(root, roleID) {
+		return nil
+	}
+	tplDir := filepath.Join(filepath.Dir(entry), "docs", "reference", "templates")
+	if _, err := os.Stat(tplDir); err != nil {
+		return nil
+	}
+	if err := seedNativeWorkspaceDir(RoleWorkspaceDir(root, roleID), entry); err != nil {
+		return err
+	}
+	markRoleWorkspaceSeeded(root, roleID)
+	return nil
+}
+
+func seedNativeWorkspaceDir(dir, entry string) error {
+	if dir == "" || entry == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tplDir := filepath.Join(filepath.Dir(entry), "docs", "reference", "templates")
+	if _, err := os.Stat(tplDir); err != nil {
+		return nil
+	}
+	for _, name := range []string{"AGENTS.md", "SOUL.md", "TOOLS.md", "IDENTITY.md", "USER.md", "HEARTBEAT.md", "BOOTSTRAP.md"} {
+		dst := filepath.Join(dir, name)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(tplDir, name))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		if strings.HasPrefix(text, "---\n") {
+			if end := strings.Index(text[4:], "\n---\n"); end >= 0 {
+				text = text[end+9:]
+			}
+		}
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return err
+		}
+		_, writeErr := f.WriteString(text)
+		closeErr := f.Close()
+		if writeErr != nil {
+			_ = os.Remove(dst)
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
 	return nil
 }
 

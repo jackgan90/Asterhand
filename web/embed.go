@@ -6,6 +6,7 @@ import "embed"
 //go:embed desktop-autostart.mjs
 //go:embed command-selection.mjs
 //go:embed tool-settings.mjs web-search-settings.mjs
+//go:embed roles-settings.mjs roles.css
 //go:embed harnesses-settings.mjs
 //go:embed dialogs.css settings.css local-commands.css responsive.css
 //go:embed markdown.css

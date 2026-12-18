@@ -122,6 +122,12 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Re-check live policy inside commitSealedBatch so revocation racing with
+	// prepareSealPlans can still settle aborted/cleanup items but never admit new execution.
+	livePolicy := policyForScope(s.scope, s.turnPolicy)
+	if !s.enabled || !platformSupported() {
+		livePolicy = turnPolicyView{}
+	}
 	s.sched.mu.Lock()
 	b := s.sched.batches[batchID]
 	if b == nil {
@@ -161,6 +167,11 @@ func (s *Service) commitSealedBatch(batchID string, byID map[string]SealItem, pl
 			continue
 		}
 		plan := plans[id]
+		if !livePolicy.permitsPlan(item.Tool, plan) {
+			s.sched.releaseEntryLocked(e)
+			rejected = append(rejected, rejectedItem{id: id, tool: item.Tool, fp: item.Fingerprint, summary: resolveBatchSummary(item.Summary, plan.Summary, e.summary), reason: "not_authorized"})
+			continue
+		}
 		if hasPriorBatchMutation(plan, priorMutated) {
 			s.sched.releaseEntryLocked(e)
 			rejected = append(rejected, rejectedItem{id: id, tool: item.Tool, fp: item.Fingerprint, summary: resolveBatchSummary(item.Summary, plan.Summary, e.summary), reason: "conflicting_batch_write"})

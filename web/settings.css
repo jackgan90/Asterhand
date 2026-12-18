@@ -17,6 +17,7 @@
 .settings-panes { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 30px 26px; }
 .settings-dialog [data-pane] { display: none; }
 .settings-dialog[data-tab="general"] [data-pane="general"],
+.settings-dialog[data-tab="roles"] [data-pane="roles"],
 .settings-dialog[data-tab="model"] [data-pane="model"],
 .settings-dialog[data-tab="hotkey"] [data-pane="hotkey"],
 .settings-dialog[data-tab="harnesses"] [data-pane="harnesses"],

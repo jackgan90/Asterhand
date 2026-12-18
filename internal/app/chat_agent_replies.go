@@ -3,11 +3,11 @@ package app
 import (
 	"context"
 	"net/http"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/peer"
@@ -19,45 +19,135 @@ import (
 type replyBookmark struct {
 	ID, Node, Pair, Name, Conversation, Turn string
 	Query                                    replyQuery
+	TransportKind                            string `json:"transport_kind,omitempty"`
+	SourceRoleID                             string `json:"source_role_id,omitempty"`
+	DestinationNodeID                        string `json:"destination_node_id,omitempty"`
+	DestinationRoleID                        string `json:"destination_role_id,omitempty"`
+	DestinationRoleName                      string `json:"destination_role_name,omitempty"`
+	DestinationNodeName                      string `json:"destination_node_name,omitempty"`
+	PairBinding                              string `json:"pair_binding,omitempty"`
 }
+
+func (b replyBookmark) transportKind() string {
+	if b.TransportKind != "" {
+		return b.TransportKind
+	}
+	return "peer"
+}
+
+func (b replyBookmark) destNode() string {
+	if b.DestinationNodeID != "" {
+		return b.DestinationNodeID
+	}
+	return b.Node
+}
+
+func (b replyBookmark) destRole() string {
+	if b.DestinationRoleID != "" {
+		return b.DestinationRoleID
+	}
+	if b.Query.RoleID != "" {
+		return b.Query.RoleID
+	}
+	return conversation.DefaultRole
+}
+
+func (b replyBookmark) destPair() string {
+	if b.PairBinding != "" {
+		return b.PairBinding
+	}
+	return b.Pair
+}
+
+func (b replyBookmark) destNodeName() string {
+	if b.DestinationNodeName != "" {
+		return b.DestinationNodeName
+	}
+	return b.Name
+}
+
 type replyQuery struct {
+	RoleID       string `json:"role_id,omitempty"`
 	Conversation string `json:"conversation_id"`
 	Operation    string `json:"operation_id"`
 	Answered     bool   `json:"answered"`
 	After        int64  `json:"after"`
 }
 type replyBatch struct {
-	Answer  string                       `json:"answer,omitempty"`
-	Results []conversation.ResultMessage `json:"results,omitempty"`
-	Next    int64                        `json:"next"`
-	Done    bool                         `json:"done"`
+	Answer         string                       `json:"answer,omitempty"`
+	Results        []conversation.ResultMessage `json:"results,omitempty"`
+	Next           int64                        `json:"next"`
+	Done           bool                         `json:"done"`
+	TerminalReason string                       `json:"terminal_reason,omitempty"`
 }
 
 func (a *App) chatNodeSend(ctx context.Context, req workspace.PlatformRequest) (any, error) {
+	if req.DelegationDepth != 0 {
+		return nil, platformError("not_authorized")
+	}
 	node := req.Args.String("target_node_id")
+	targetRole := req.Args.String("role_id")
+	if targetRole == "" {
+		targetRole = conversation.DefaultRole
+	}
+	if !wire.ValidRoleID(targetRole) {
+		return nil, platformError("invalid_request")
+	}
 	remote := req.Args.String("conversation_id")
 	body := req.Args.String("text")
-	if node == a.Chat.Target().Node || !conversation.ValidID(req.Conversation) || !conversation.ValidID(req.Turn) || req.OperationID == "" {
+	if !conversation.ValidID(req.Conversation) || !conversation.ValidID(req.Turn) || req.OperationID == "" {
 		return nil, platformError("invalid_request")
 	}
 	if _, err := a.Chat.Results(req.Conversation, 0, 1); err != nil {
 		return nil, err
 	}
-	p, err := a.Peers.Get(node)
-	if err != nil || p.Revoked || p.PairID == "" {
-		return nil, platformError("not_found")
+	sourceRole := req.RoleID
+	if storedRole, ok := a.conversationRoleID(req.Conversation); ok {
+		if sourceRole != "" && sourceRole != storedRole {
+			return nil, platformError("invalid_request")
+		}
+		sourceRole = storedRole
+	}
+	if sourceRole == "" {
+		sourceRole = conversation.DefaultRole
+	}
+	if !wire.ValidRoleID(sourceRole) {
+		return nil, platformError("invalid_request")
 	}
 	op := "agent_" + model.Hash([]string{req.Conversation, req.Turn, req.OperationID})[:32]
 	if _, busy := a.chatLaunching.LoadOrStore(op, true); busy {
 		return nil, platformError("conflict")
 	}
 	defer a.chatLaunching.Delete(op)
+	if node == a.Chat.Target().Node {
+		return a.chatLocalNodeSend(ctx, req, sourceRole, targetRole, remote, op, body)
+	}
+	p, err := a.Peers.Get(node)
+	if err != nil || p.Revoked || p.PairID == "" {
+		return nil, platformError("not_found")
+	}
 	reserved := false
-	message := roleChatRequest(node, req.Args.String("role_id"), "enqueue", remote, op)
-	message.Text, message.DelegationDepth = body, 1
+	message := roleChatRequest(node, targetRole, "enqueue", remote, op)
+	message.Text, message.DelegationDepth, message.SourceRole, message.DelegationID = body, 1, sourceRole, req.Conversation
+	destRoleName := a.peerRoleDisplayName(p, targetRole)
 	_, err = a.enqueueNodeChat(ctx, message, func(remoteID string) error {
 		remote = remoteID
-		link := replyBookmark{ID: op, Node: node, Name: p.Name, Pair: p.PairID, Conversation: req.Conversation, Turn: req.Turn, Query: replyQuery{Conversation: remote, Operation: op}}
+		link := replyBookmark{
+			ID:                  op,
+			Node:                node,
+			Name:                p.Name,
+			Pair:                p.PairID,
+			Conversation:        req.Conversation,
+			Turn:                req.Turn,
+			TransportKind:       "peer",
+			SourceRoleID:        sourceRole,
+			DestinationNodeID:   node,
+			DestinationRoleID:   targetRole,
+			DestinationRoleName: destRoleName,
+			DestinationNodeName: p.Name,
+			PairBinding:         p.PairID,
+			Query:               replyQuery{RoleID: targetRole, Conversation: remote, Operation: op},
+		}
 		if e := a.Store.AddPeerReply(req.Conversation, op, link); e != nil {
 			return e
 		}
@@ -70,7 +160,7 @@ func (a *App) chatNodeSend(ctx context.Context, req workspace.PlatformRequest) (
 		}
 		return nil, err
 	}
-	return map[string]any{"target_node_id": node, "conversation_id": remote, "operation_id": op, "accepted": true}, nil
+	return map[string]any{"target_node_id": node, "role_id": targetRole, "conversation_id": remote, "operation_id": op, "accepted": true}, nil
 }
 
 func (a *App) startPeerReplies(ctx context.Context) {
@@ -86,17 +176,17 @@ func (a *App) startPeerReplies(ctx context.Context) {
 				return
 			case <-timer.C:
 			}
-			if a.Config.Get().PeerListen == "" {
-				continue
-			}
 			var links []replyBookmark
 			if a.Store.List("chat-reply", &links) != nil {
 				continue
 			}
+			peerEnabled := a.Config.Get().PeerListen != ""
 			live := make(map[string]bool)
 			for _, link := range links {
 				live[link.ID] = true
-				live[link.Node+"."+link.Pair] = true
+				if link.transportKind() == "peer" {
+					live[link.destNode()+"."+link.destPair()] = true
+				}
 			}
 			for key := range retries {
 				if !live[key] {
@@ -107,9 +197,26 @@ func (a *App) startPeerReplies(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				pair := link.Node + "." + link.Pair
 				now := time.Now()
-				if _, busy := a.chatLaunching.Load(link.ID); busy || now.Before(retries[pair].next) || now.Before(retries[link.ID].next) {
+				if _, busy := a.chatLaunching.Load(link.ID); busy || now.Before(retries[link.ID].next) {
+					continue
+				}
+				if link.transportKind() == "local" {
+					request, cancel := context.WithTimeout(ctx, peerReadTimeout)
+					outcome := a.fetchLocalReplies(request, link)
+					cancel()
+					if outcome == replyRetryLink {
+						retries[link.ID] = retries[link.ID].later(time.Now())
+					} else {
+						delete(retries, link.ID)
+					}
+					continue
+				}
+				if !peerEnabled {
+					continue
+				}
+				pair := link.destNode() + "." + link.destPair()
+				if now.Before(retries[pair].next) {
 					continue
 				}
 				request, cancel := context.WithTimeout(ctx, peerReadTimeout)
@@ -150,24 +257,27 @@ func (r replyRetry) later(now time.Time) replyRetry {
 }
 
 func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOutcome {
-	p, err := a.Peers.Get(link.Node)
+	destNode, destPair, destRole := link.destNode(), link.destPair(), link.destRole()
+	p, err := a.Peers.Get(destNode)
 	if err != nil {
 		return replyRetryLink
 	}
-	if p.Revoked || p.PairID != link.Pair {
+	if p.Revoked || p.PairID != destPair {
 		if a.Store.RemovePeerReply(link.ID) != nil {
 			return replyRetryLink
 		}
 		return replyOK
 	}
+	q := link.Query
+	q.RoleID = destRole
 	var batch replyBatch
-	if err := a.Peers.CallReplies(ctx, p, link.Query, &batch); err != nil {
+	if err := a.Peers.CallReplies(ctx, p, q, &batch); err != nil {
 		if peer.ReceivedResponse(err) {
 			return replyRetryLink
 		}
 		return replyOffline
 	}
-	if err := a.Store.Get("peer", link.Node, &p); err != nil || p.Revoked || p.PairID != link.Pair {
+	if err := a.Store.Get("peer", destNode, &p); err != nil || p.Revoked || p.PairID != destPair {
 		return replyRetryLink
 	}
 	if batch.Next < link.Query.After {
@@ -176,9 +286,18 @@ func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOut
 	if !batch.Done && batch.Next == link.Query.After && (link.Query.Answered || batch.Answer == "") && len(batch.Results) == 0 {
 		return replyOK
 	}
+	nodeName := p.Name
+	if nodeName == "" {
+		nodeName = link.destNodeName()
+	}
+	roleName := a.peerRoleDisplayName(p, destRole)
+	if roleName == "" {
+		roleName = link.DestinationRoleName
+	}
+	header := formatRoleNodeHeader(roleName, destRole, nodeName)
 	var items []conversation.ResultMessage
 	save := func(id, text string) {
-		msg := "@" + link.Name + "\n" + text
+		msg := header + "\n" + text
 		if len(msg) > conversation.MaxResultBytes {
 			msg = msg[:conversation.MaxResultBytes-3]
 			for !utf8.ValidString(msg) {
@@ -188,7 +307,14 @@ func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOut
 		}
 		items = append(items, conversation.ResultMessage{ID: id, Conversation: link.Conversation, Turn: link.Turn, Kind: "peer", Text: msg})
 	}
-	if !link.Query.Answered && batch.Answer != "" {
+	if batch.TerminalReason == "role_deleted" {
+		notice := batch.Answer
+		if notice == "" {
+			notice = i18n.T(i18n.Effective(), "chat.peer.cancelled")
+		}
+		save(model.Hash([]string{link.ID, "role-deleted"})[:32], notice)
+		link.Query.Answered = true
+	} else if !link.Query.Answered && batch.Answer != "" {
 		save(link.ID, batch.Answer)
 		link.Query.Answered = true
 	}
@@ -208,7 +334,7 @@ func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOut
 
 func (a *App) receivePeerReplies(w http.ResponseWriter, r *http.Request, p model.Peer) {
 	var q replyQuery
-	if r.Method != "POST" || read(w, r, &q) != nil || q.After < 0 || !strings.HasPrefix(q.Operation, "agent_") {
+	if r.Method != "POST" || read(w, r, &q) != nil || q.After < 0 || !conversation.ValidID(q.Operation) || !conversation.ValidID(q.Conversation) || (q.RoleID != "" && !wire.ValidRoleID(q.RoleID)) {
 		w.WriteHeader(400)
 		return
 	}
@@ -222,7 +348,16 @@ func (a *App) receivePeerReplies(w http.ResponseWriter, r *http.Request, p model
 
 func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (replyBatch, error) {
 	out := replyBatch{Next: q.After}
-	req := conversation.Request{Target: a.Chat.Target(), Action: "queue_item", Conversation: q.Conversation, Operation: q.Operation}
+	roleID := q.RoleID
+	if roleID == "" {
+		if storedRole, ok := a.conversationRoleID(q.Conversation); ok {
+			roleID = storedRole
+		} else {
+			roleID = conversation.DefaultRole
+		}
+	}
+	target := conversation.Target{Node: a.Chat.Target().Node, Role: roleID}
+	req := conversation.Request{Target: target, Action: "queue_item", Conversation: q.Conversation, Operation: q.Operation}
 	response, err := a.peerConversation(ctx, p, req)
 	if err != nil {
 		if conversation.PublicError(err).Code == "not_found" {
@@ -230,12 +365,26 @@ func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (repl
 			out.Done = true
 			return out, nil
 		}
+		if p.Chat && !p.Revoked && p.PairID != "" {
+			var deleted struct {
+				Source string `json:"source"`
+			}
+			if a.Store.Get("chat-peer-deleted", q.Conversation, &deleted) == nil && deleted.Source == p.ID+"."+p.PairID {
+				out.Answer = i18n.T(i18n.Effective(), "chat.peer.cancelled")
+				out.TerminalReason = "role_deleted"
+				out.Done = true
+				return out, nil
+			}
+		}
 		return out, err
 	}
 	if response.QueueItem == nil || response.QueueItem.Turn == nil {
 		return out, nil
 	}
 	turn := response.QueueItem.Turn
+	if turn.AuthorKind != "agent" {
+		return out, deniedChat()
+	}
 	switch turn.Run {
 	case "completed", "failed", "cancelled", "interrupted":
 	default:
@@ -243,25 +392,12 @@ func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (repl
 	}
 	if !q.Answered {
 		if turn.AssistantMessage != "" {
-			out.Answer, err = a.agentAnswer(ctx, p, q.Conversation, turn)
+			out.Answer, err = a.agentAnswer(ctx, p, target, q.Conversation, turn)
 			if err != nil {
 				return out, err
 			}
 		}
-		var status string
-		switch turn.Run {
-		case "failed":
-			status = i18n.T(i18n.Effective(), "chat.peer.failed")
-		case "cancelled":
-			status = i18n.T(i18n.Effective(), "chat.peer.cancelled")
-		case "interrupted":
-			status = i18n.T(i18n.Effective(), "chat.peer.interrupted")
-		}
-		if status != "" {
-			out.Answer = strings.TrimSpace(status + "\n" + out.Answer)
-		} else if out.Answer == "" {
-			out.Answer = i18n.T(i18n.Effective(), "chat.peer.no_answer")
-		}
+		out.Answer = decorateDelegationAnswer(turn.Run, out.Answer)
 	}
 	// Snapshot references first. A completed action appends its reply before
 	// removing its reference, so it cannot fall between these two reads.
@@ -289,60 +425,8 @@ func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (repl
 	return out, nil
 }
 
-func (a *App) agentAnswer(ctx context.Context, p model.Peer, id string, turn *conversation.Turn) (string, error) {
-	req := conversation.Request{Action: "message", Target: a.Chat.Target(), Conversation: id, Message: turn.AssistantMessage}
-	full, err := a.peerConversation(ctx, p, req)
-	if err == nil && full.Fragment != nil && full.Fragment.Message == turn.AssistantMessage {
-		text := strings.TrimSpace(full.Fragment.Text)
-		if full.Fragment.HasMore {
-			text += "…"
-		}
-		return text, nil
-	}
-	// Older or oversized messages can still have a usable history preview.
-	// Missing pages never turn into a successful empty answer.
-	req = conversation.Request{Action: "history", Target: a.Chat.Target(), Conversation: id}
-	for range 8 {
-		result, err := a.peerConversation(ctx, p, req)
-		if err != nil {
-			return "", err
-		}
-		if result.Page == nil || result.Page.Reset {
-			break
-		}
-		for _, m := range result.Page.Messages {
-			if m.Role != "assistant" || m.ID != turn.AssistantMessage {
-				continue
-			}
-			var texts []string
-			for _, b := range m.Blocks {
-				if b.Type != "text" {
-					continue
-				}
-				text := b.Text
-				if m.Truncated || b.Truncated {
-					message := b.ID
-					if message == "" {
-						message = m.ID
-					}
-					full, e := a.peerConversation(ctx, p, conversation.Request{Action: "message", Target: a.Chat.Target(), Conversation: id, Message: message})
-					if e == nil && full.Fragment != nil && full.Fragment.Message == message {
-						text = full.Fragment.Text
-						if full.Fragment.HasMore {
-							text += "…"
-						}
-					} else {
-						text += "…"
-					}
-				}
-				texts = append(texts, text)
-			}
-			return strings.TrimSpace(strings.Join(texts, "\n")), nil
-		}
-		if !result.Page.HasMore || result.Page.Next <= req.Offset {
-			break
-		}
-		req.Offset, req.Cursor = result.Page.Next, result.Page.Cursor
-	}
-	return "", conversation.FailKey("unavailable", "err.conv.wire.unavailable")
+func (a *App) agentAnswer(ctx context.Context, p model.Peer, target conversation.Target, id string, turn *conversation.Turn) (string, error) {
+	return extractAgentAnswer(ctx, target, id, turn, func(ctx context.Context, req conversation.Request) (conversation.Response, error) {
+		return a.peerConversation(ctx, p, req)
+	})
 }

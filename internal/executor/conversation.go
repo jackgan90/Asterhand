@@ -18,6 +18,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/prompt"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 	"github.com/jackgan90/Asterhand/packaging"
 )
@@ -25,19 +26,22 @@ import (
 // ConversationRuntime is independent of task Execute. It owns a private Gateway
 // and never adopts an existing listener or the user's personal OpenClaw home.
 type ConversationRuntime struct {
-	CheckTurn        func(string, string) (bool, bool)
-	config           *config.Manager
-	gate             chan struct{}
-	process          *chatProcess
-	fingerprint      string
-	startup          *chatStartup
-	failedStartup    string
-	start            chatStarter
+	CheckTurn            func(string, string) (bool, bool)
+	config               *config.Manager
+	gate                 chan struct{}
+	process              *chatProcess
+	fingerprint          string
+	startup              *chatStartup
+	failedStartup        string
+	configuring          bool
+	gatewayEpoch         uint64
+	multiRoleBridgeReady bool
+	start                chatStarter
 	ctx              context.Context
 	cancel           context.CancelFunc
 	workspaceMu      sync.Mutex
 	trustApplyMu     sync.Mutex
-	workspace        *workspace.Service
+	workspaces       map[string]*workspace.Service
 	platformBridge   workspace.PlatformBridge
 	platformShutdown bool
 	onApproval       func()
@@ -64,12 +68,26 @@ func (r *ConversationRuntime) fireApprovalAttention() {
 
 func NewConversationRuntime(manager *config.Manager) *ConversationRuntime {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &ConversationRuntime{config: manager, gate: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+	r := &ConversationRuntime{
+		config:               manager,
+		gate:                 make(chan struct{}, 1),
+		workspaces:           map[string]*workspace.Service{},
+		multiRoleBridgeReady: true,
+		ctx:                  ctx,
+		cancel:               cancel,
+	}
 	r.start = r.startWithWorkspace
 	return r
 }
 
 func (r *ConversationRuntime) Describe() (conversation.Descriptor, error) {
+	return r.DescribeRole(config.DefaultRoleID)
+}
+
+func (r *ConversationRuntime) DescribeRole(roleID string) (conversation.Descriptor, error) {
+	if roleID == "" {
+		roleID = config.DefaultRoleID
+	}
 	c := r.config.Get()
 	if c.AgentRuntime != "openclaw" {
 		return conversation.Descriptor{}, conversation.FailKey("unsupported", "err.conv.runtime.unsupported")
@@ -81,14 +99,37 @@ func (r *ConversationRuntime) Describe() (conversation.Descriptor, error) {
 	if _, err = openClawProvider(c); err != nil {
 		return conversation.Descriptor{}, err
 	}
+	role, ok := c.Role(roleID)
+	if !ok {
+		return conversation.Descriptor{}, conversation.FailKey("wrong_target", "err.conv.wrong_node_target")
+	}
+	effectiveModel := c.EffectiveModel(role.ID)
 	status := ConfiguredCapabilities(r.config, c).Chat
-	return conversation.Descriptor{ID: "openclaw", Binding: chatBindingID(), Provider: c.LLM.Provider, Model: c.LLM.Model,
-		Prompt:        conversationPrompt(c).Application,
-		CanSend:       status.Available,
-		SendError:     status.Detail,
-		SendErrorKey:  status.MessageKey,
-		SendErrorArgs: status.MessageArgs,
-		Capabilities:  conversation.Capabilities{History: true, Streaming: true, Cancellation: true, DurableReceipts: true, ImageInput: llm.SupportsImages(c.LLM.Model), ImageOutput: true}}, nil
+	canSend := status.Available
+	sendErr, sendErrKey, sendErrArgs := status.Detail, status.MessageKey, status.MessageArgs
+	if role.Archived {
+		canSend = false
+		sendErr, sendErrKey, sendErrArgs = "", "err.conv.role_archived", nil
+	}
+	return conversation.Descriptor{
+		ID:            "openclaw",
+		Binding:       chatBindingID(),
+		Provider:      c.LLM.Provider,
+		Model:         effectiveModel,
+		Prompt:        conversationRolePrompt(c, role.ID).Application,
+		CanSend:       canSend,
+		SendError:     sendErr,
+		SendErrorKey:  sendErrKey,
+		SendErrorArgs: sendErrArgs,
+		Capabilities: conversation.Capabilities{
+			History:         true,
+			Streaming:       true,
+			Cancellation:    true,
+			DurableReceipts: true,
+			ImageInput:      llm.SupportsImages(effectiveModel),
+			ImageOutput:     true,
+		},
+	}, nil
 }
 
 func chatBindingID() string {
@@ -133,7 +174,23 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 			return nil, err
 		}
 	}
+	for _, role := range effectiveRoles(c) {
+		if err := os.MkdirAll(RoleWorkspaceDir(root, role.ID), 0700); err != nil {
+			return nil, err
+		}
+	}
 	if err := installChatAssets(chatBridgeFiles, "chatbridge", filepath.Join(root, "bridge")); err != nil {
+		return nil, err
+	}
+	epoch, _ := ctx.Value(gatewayEpochKey{}).(uint64)
+	if epoch == 0 {
+		epoch = 1
+	}
+	roleMapPath, err := writeRoleMap(root, epoch, c)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := writeRolePrompts(root, c); err != nil {
 		return nil, err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -144,12 +201,20 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 	listener.Close()
 	token := rand.Text()
 	plan, promptEnabled := prepareConversationPrompt(c, root)
+	rolePrompts := make(map[string]prompt.Application, len(plan.Roles))
 	if !promptEnabled {
 		plan.Application = plan.Application.Fallback("unconfirmed")
+		for rid, rp := range plan.Roles {
+			rolePrompts[rid] = rp.Application.Fallback("unconfirmed")
+		}
+	} else {
+		for rid, rp := range plan.Roles {
+			rolePrompts[rid] = rp.Application
+		}
 	}
 	access, _ := ctx.Value(workspaceTransportKey{}).(*workspace.Transport)
 	wsToken := ""
-	if c.LocalTools.Enabled {
+	if c.AnyRoleToolsEnabled() {
 		if access == nil {
 			return nil, workspaceError(workspaceUnavailable())
 		}
@@ -169,15 +234,16 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 		return nil, err
 	}
 	cmd := exec.Command(options.NodePath, filepath.Join(root, "bridge", "main.mjs"))
-	cmd.Dir, cmd.Env = root, conversationEnvironment(root, options.NodePath, provider.KeyEnv, key, token, wsToken)
+	cmd.Dir, cmd.Env = root, append(conversationEnvironment(root, options.NodePath, provider.KeyEnv, key, token, wsToken), "ASTERHAND_ROLE_MAP_PATH="+roleMapPath)
 	process, err := launchChatProcess(cmd, diagnostic)
 	if err != nil {
 		diagnostic.finish("launch_failed")
 		return nil, err
 	}
 	process.mediaPort, process.mediaToken = port, token
+	process.transport, process.epoch = access, epoch
 	bootstrap := chatCommand{Action: "bootstrap", Entry: options.EntryPath, Port: port, Token: token,
-		Prompt: &plan.Application, PromptInstance: plan.Instance}
+		Prompt: &plan.Application, RolePrompts: rolePrompts, PromptInstance: plan.Instance}
 	if deadline, ok := ctx.Deadline(); ok {
 		bootstrap.StartupTimeoutMS = max(1, min(conversationStartupBudget.Milliseconds(), time.Until(deadline).Milliseconds()-1000))
 	}
@@ -219,13 +285,11 @@ func (r *ConversationRuntime) Close() error {
 	if processErr != nil || drainErr != nil {
 		return errors.Join(processErr, drainErr)
 	}
-	r.workspaceMu.Lock()
-	files := r.workspace
-	r.workspaceMu.Unlock()
-	if files != nil {
-		return files.RuntimeStopped()
+	var stopErr error
+	for _, files := range r.allOpenWorkspaces() {
+		stopErr = errors.Join(stopErr, files.RuntimeStopped())
 	}
-	return nil
+	return stopErr
 }
 
 func (r *ConversationRuntime) invoke(ctx context.Context, binding conversation.Binding, command chatCommand, result any) error {
@@ -238,6 +302,9 @@ func (r *ConversationRuntime) invoke(ctx context.Context, binding conversation.B
 }
 
 func (r *ConversationRuntime) Create(ctx context.Context, binding conversation.Binding) (conversation.Binding, error) {
+	if binding.Role != "" && binding.Role != config.DefaultRoleID && !r.multiRoleBridgeReady {
+		return binding, conversation.FailKey("unsupported", "err.conv.capability_unsupported")
+	}
 	result := binding
 	err := r.invoke(ctx, binding, chatCommand{Action: "create"}, &result)
 	return result, err
@@ -246,11 +313,17 @@ func (r *ConversationRuntime) Create(ctx context.Context, binding conversation.B
 // Queue preparation waits for startup before starting the submission deadline.
 // It never sends a model message.
 func (r *ConversationRuntime) Prepare(ctx context.Context, binding conversation.Binding) error {
+	if binding.Role != "" && binding.Role != config.DefaultRoleID && !r.multiRoleBridgeReady {
+		return conversation.FailKey("unsupported", "err.conv.capability_unsupported")
+	}
 	_, err := r.ensure(ctx, binding)
 	return err
 }
 
 func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.Binding, submission conversation.Submission) (conversation.Receipt, error) {
+	if binding.Role != "" && binding.Role != config.DefaultRoleID && !r.multiRoleBridgeReady {
+		return conversation.Receipt{}, conversation.FailKey("unsupported", "err.conv.capability_unsupported")
+	}
 	if submission.Source != "" {
 		if r.CheckTurn == nil {
 			return conversation.Receipt{}, conversation.FailKey("rejected", "err.peer.chat_denied")
@@ -274,11 +347,31 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 	if err != nil {
 		return receipt, err
 	}
-	if r.config.Get().LocalTools.Enabled {
-		files, fileErr := r.Workspace()
+	roleID := binding.Role
+	if roleID == "" {
+		roleID = config.DefaultRoleID
+	}
+	roleCfg, _ := r.config.Get().Role(roleID)
+	if roleCfg.EffectiveToolsEnabled() {
+		files, fileErr := r.WorkspaceForRole(roleID)
 		if fileErr == nil {
 			fileErr = files.AcquireTurnScope(workspace.Scope{Source: submission.Source, Grant: submission.Grant,
-				DelegationDepth: submission.DelegationDepth, Conversation: binding.Key, Turn: submission.ID, Policy: r.config.Get().LocalTools.Revision})
+				DelegationDepth: submission.DelegationDepth, OriginKind: submission.OriginKind, SourceRole: submission.SourceRole,
+				RoleID: roleID, Conversation: binding.Key, Turn: submission.ID, Policy: roleCfg.Tools.Revision})
+		}
+		if fileErr == nil && process.transport != nil {
+			fileErr = process.transport.BindTurn(workspace.RuntimeTurnBinding{
+				GatewayEpoch:   process.epoch,
+				RoleID:         roleID,
+				AgentID:        OpenClawAgentID(roleID),
+				WorkspaceID:    files.ID(),
+				ConversationID: binding.Key,
+				RunID:          submission.ID,
+				PolicyRevision: roleCfg.Tools.Revision,
+			})
+			if fileErr != nil {
+				_ = files.ReleaseTurn(submission.ID, true)
+			}
 		}
 		if fileErr != nil {
 			// Workspace admission happens before a message reaches the runtime.
@@ -296,7 +389,10 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 		err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text, Attachments: images}, &receipt)
 	}
 	if err != nil && conversation.PublicError(err).Code == "rejected" {
-		if files, fileErr := r.Workspace(); fileErr == nil {
+		if process.transport != nil {
+			process.transport.UnbindTurn(roleID, submission.ID)
+		}
+		if files := r.CurrentWorkspaceForRole(roleID); files != nil {
 			_ = files.ReleaseTurn(submission.ID, true)
 		}
 	}
@@ -305,12 +401,24 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 
 func (r *ConversationRuntime) Observe(ctx context.Context, binding conversation.Binding, request string, started time.Time) (conversation.Observation, error) {
 	var observation conversation.Observation
-	err := r.invoke(ctx, binding, chatCommand{Action: "observe", Run: request, Started: started.UnixMilli()}, &observation)
+	process, err := r.ensure(ctx, binding)
+	if err != nil {
+		return observation, err
+	}
+	err = process.call(ctx, chatCommand{Action: "observe", Binding: binding, Run: request, Started: started.UnixMilli()}, &observation)
 	if err == nil && observation.Stopped {
-		if files, fileErr := r.Workspace(); fileErr == nil {
-			if fileErr = files.ReleaseTurn(request, true); fileErr != nil {
+		roleID := binding.Role
+		if roleID == "" {
+			roleID = config.DefaultRoleID
+		}
+		if files := r.CurrentWorkspaceForRole(roleID); files != nil {
+			if fileErr := files.ReleaseTurn(request, true); fileErr != nil {
 				observation.Stopped, observation.Run = false, "running"
+			} else if process.transport != nil {
+				process.transport.UnbindTurn(roleID, request)
 			}
+		} else if process.transport != nil {
+			process.transport.UnbindTurn(roleID, request)
 		}
 	}
 	return observation, err
@@ -320,7 +428,7 @@ func (r *ConversationRuntime) History(ctx context.Context, binding conversation.
 	var page conversation.Page
 	err := r.invoke(ctx, binding, chatCommand{Action: "history", Offset: offset, Cursor: cursor}, &page)
 	if err == nil && hasHistoryTools(page) {
-		if files, fileErr := r.Workspace(); fileErr == nil {
+		if files, fileErr := r.WorkspaceForRole(binding.Role); fileErr == nil {
 			enrichHistoryTools(&page, binding.Key, files)
 		}
 	}
@@ -334,9 +442,7 @@ func (r *ConversationRuntime) Message(ctx context.Context, binding conversation.
 }
 
 func (r *ConversationRuntime) Cancel(ctx context.Context, binding conversation.Binding, request string) error {
-	r.workspaceMu.Lock()
-	files := r.workspace
-	r.workspaceMu.Unlock()
+	files := r.CurrentWorkspaceForRole(binding.Role)
 	if files != nil {
 		files.CloseTurnAdmission(request)
 		defer files.CancelTurn(request)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/config"
@@ -23,7 +24,7 @@ func nameOnlyChange(before, next config.Config) bool {
 
 // Caller holds a.mu. Both the human form and public settings operations use
 // these admission rules before changing model configuration or ordinary fields.
-func (a *App) settingsAdmissionLocked(before, next config.Config, credentialsChanged bool) (func(), error) {
+func (a *App) settingsAdmissionLocked(ctx context.Context, before, next config.Config, credentialsChanged bool) (func(), error) {
 	nameOnly := !credentialsChanged && nameOnlyChange(before, next)
 	if !nameOnly && a.probeRunning {
 		return nil, i18n.Err("err.app.wait_probe")
@@ -32,7 +33,8 @@ func (a *App) settingsAdmissionLocked(before, next config.Config, credentialsCha
 		return nil, i18n.Err("err.app.node_stopping")
 	}
 	if credentialsChanged || model.Hash(before.LLM) != model.Hash(next.LLM) || before.AgentRuntime != next.AgentRuntime {
-		return a.Chat.BeginConfiguration()
+		release, _, err := a.acquireFullL1Barrier(ctx)
+		return release, err
 	}
 	return func() {}, nil
 }

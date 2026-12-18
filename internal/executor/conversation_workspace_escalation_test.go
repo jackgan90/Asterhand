@@ -68,11 +68,11 @@ func TestTrustPolicyChangesDoNotRestartGatewayAndSurviveToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev := mgr.Get().LocalTools.Revision
+	rev := mgr.Get().DefaultRole().Tools.Revision
 	if _, err := rt.SetWorkspacePolicy(context.Background(), false, rev); err != nil {
 		t.Fatal(err)
 	}
-	afterOff := mgr.Get().LocalTools
+	afterOff := mgr.Get().DefaultRole().Tools
 	if afterOff.Enabled || afterOff.ExecutionMode != config.ExecutionModeTurbo || len(afterOff.TrustRules) != 1 {
 		t.Fatalf("SetWorkspacePolicy(false) lost trust state: %+v", afterOff)
 	}
@@ -86,14 +86,21 @@ func TestTrustPolicyChangesDoNotRestartGatewayAndSurviveToggle(t *testing.T) {
 	svc := conversation.New(baseCfg.NodeID, stDB, rt)
 	badReq := wire.Request{
 		Action: "approve_tool", Target: svc.Target(), Conversation: "conv-123456789012",
-		ApprovalID: "ap_1234567890123456", Decision: "allow_forever_evil",
+		Operation: "op-12345678901234", ApprovalID: "ap_1234567890123456", Decision: "allow_forever_evil",
 	}
 	if err := badReq.Validate(); err == nil {
 		t.Fatal("expected invalid decision to be rejected by wire protocol")
 	}
-	goodReq := wire.Request{
+	missingOpReq := wire.Request{
 		Action: "approve_tool", Target: svc.Target(), Conversation: "conv-123456789012",
 		ApprovalID: "ap_1234567890123456", Decision: "allow_session",
+	}
+	if err := missingOpReq.Validate(); err == nil {
+		t.Fatal("expected approve_tool without operation_id to be rejected by wire protocol")
+	}
+	goodReq := wire.Request{
+		Action: "approve_tool", Target: svc.Target(), Conversation: "conv-123456789012",
+		Operation: "op-12345678901234", ApprovalID: "ap_1234567890123456", Decision: "allow_session",
 	}
 	if err := goodReq.Validate(); err != nil {
 		t.Fatalf("expected valid approve_tool request to pass, got %v", err)
@@ -145,7 +152,7 @@ func TestConcurrentTrustPolicySyncAndHistoryProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := files.Status()
-	disk := mgr.Get().LocalTools
+	disk := mgr.Get().DefaultRole().Tools
 	if st.ExecutionMode != disk.ExecutionMode || st.TrustRevision != disk.TrustRevision || len(st.AllowedItems) != len(disk.TrustRules) {
 		t.Fatalf("runtime/disk trust mismatch: status=%+v disk=%+v", st, disk)
 	}

@@ -160,7 +160,7 @@ export function chatImages(client,{conversation,show,changed,report,connect,send
     remove.textContent='×';
     remove.onclick=()=>{
       const index = items.indexOf(image);
-      if (index<0 || busy || sending()) return;
+      if (index<0 || busy || sending() || locked()) return;
       items.splice(index,1);
       sync();
     };
@@ -193,9 +193,10 @@ export function chatImages(client,{conversation,show,changed,report,connect,send
       if (label.textContent!==number) label.textContent=number;
       const title = t('quickinput.image.remove');
       if (remove.title!==title) remove.title=title;
-      remove.disabled=busy;
+      remove.disabled=busy || locked();
     }
-    generate.disabled=busy || items.length>=4;
+    generate.disabled=busy || locked() || items.length>=4;
+    select.disabled=busy || locked();
     bar.hidden = !items.length && !busy;
     count.hidden=select.hidden=!items.length;
     const total=items.length+' / 4';
@@ -203,7 +204,7 @@ export function chatImages(client,{conversation,show,changed,report,connect,send
     if (select.value!==quality) select.value=quality;
     changed();
   }
-  select.addEventListener('change',()=>{ quality=select.value; sync(); },{signal});
+  select.addEventListener('change',()=>{ if (locked()) { select.value = quality; return; } quality=select.value; sync(); },{signal});
   function sync() {
     revision++;
     if (!items.length) quality='auto';
@@ -272,6 +273,12 @@ export function chatImages(client,{conversation,show,changed,report,connect,send
   },{signal});
   return {
     imageView,
+    syncLocked() {
+      const dis = busy || locked();
+      for (const {remove} of tiles.values()) remove.disabled = dis;
+      select.disabled = dis;
+      generate.disabled = dis || items.length>=4;
+    },
     retryFailedThumbnails() {
       // Stable rows survive a history refresh without another intersection.
       for (const el of document.querySelectorAll('img[data-thumbnail-failed]')) void thumb(el);

@@ -5,20 +5,20 @@ import (
 	"time"
 )
 
-func (s *Service) wakeQueueLocked() {
-	if !s.queueStarted && !s.stopping {
-		s.queueStarted = true
+func (s *Service) wakeSlotLocked(slot *roleSlot) {
+	if !slot.queueStarted && !s.stopping {
+		slot.queueStarted = true
 		s.wg.Add(1)
 		s.Start()
-		go s.runQueue()
+		go s.runQueue(slot)
 	}
 	select {
-	case s.queueWake <- struct{}{}:
+	case slot.queueWake <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Service) runQueue() {
+func (s *Service) runQueue(slot *roleSlot) {
 	defer s.wg.Done()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -26,22 +26,22 @@ func (s *Service) runQueue() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case <-s.queueWake:
+		case <-slot.queueWake:
 		case <-ticker.C:
 		}
-		if entry := s.nextQueued(); entry != nil {
-			s.executeQueued(entry)
+		if entry := s.nextQueued(slot); entry != nil {
+			s.executeQueued(slot, entry)
 		}
 	}
 }
 
-func (s *Service) nextQueued() *queuedOperation {
+func (s *Service) nextQueued(slot *roleSlot) *queuedOperation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopping || len(s.queue) == 0 {
+	if s.stopping || slot.fault != nil || len(slot.queue) == 0 {
 		return nil
 	}
-	entry := s.queue[0]
+	entry := slot.queue[0]
 	if entry.item.State == "unknown" {
 		record, err := s.catalog.turn(entry.request.Operation)
 		if err != nil {
@@ -49,15 +49,15 @@ func (s *Service) nextQueued() *queuedOperation {
 		}
 		entry.turn = record.Turn
 		if record.Turn.Delivery == "accepted" {
-			s.queue[0] = nil
-			s.queue = s.queue[1:]
+			slot.queue[0] = nil
+			slot.queue = slot.queue[1:]
 			if len(entry.request.ImageIDs) > 0 {
 				s.syncImageRefsLocked()
 			}
-			if s.queuePaused == "unknown" {
-				s.queuePaused = ""
+			if slot.queuePaused == "unknown" {
+				slot.queuePaused = ""
 			}
-			s.wakeQueueLocked()
+			s.wakeSlotLocked(slot)
 			return nil
 		}
 		if !record.Unsettled {
@@ -65,10 +65,13 @@ func (s *Service) nextQueued() *queuedOperation {
 		}
 	}
 	if entry.item.State == "failed" {
-		s.settleQueueFailureLocked(entry)
+		s.settleQueueFailureLocked(slot, entry)
 		return nil
 	}
-	if s.queuePaused != "" || s.active != nil || s.configuring || entry.item.State != "queued" {
+	if slot.queuePaused != "" || slot.active != nil || s.configuring || entry.item.State != "queued" {
+		return nil
+	}
+	if entry.item.Kind == "send" && !s.canAcquireTurnSlotLocked(slot.roleID, true) {
 		return nil
 	}
 	entry.item.State = "preparing"
@@ -76,7 +79,7 @@ func (s *Service) nextQueued() *queuedOperation {
 	return entry
 }
 
-func (s *Service) executeQueued(entry *queuedOperation) {
+func (s *Service) executeQueued(slot *roleSlot, entry *queuedOperation) {
 	ctx, cancel := context.WithTimeout(s.ctx, 210*time.Second)
 	defer cancel()
 	item, err := s.catalog.conversation(entry.item.Conversation)
@@ -91,12 +94,12 @@ func (s *Service) executeQueued(entry *queuedOperation) {
 		}
 	}
 	s.mu.Lock()
-	if s.stopping || len(s.queue) == 0 || s.queue[0] != entry {
+	if s.stopping || len(slot.queue) == 0 || slot.queue[0] != entry {
 		s.mu.Unlock()
 		return
 	}
 	if entry.item.State == "failed" {
-		s.settleQueueFailureLocked(entry)
+		s.settleQueueFailureLocked(slot, entry)
 		s.mu.Unlock()
 		return
 	}
@@ -106,19 +109,19 @@ func (s *Service) executeQueued(entry *queuedOperation) {
 		} else {
 			entry.item.State = "failed"
 			entry.item.Error = PublicError(err)
-			s.settleQueueFailureLocked(entry)
+			s.settleQueueFailureLocked(slot, entry)
 		}
 		s.mu.Unlock()
 		return
 	}
 	if entry.item.Kind == "create" {
-		s.queue[0] = nil
-		s.queue = s.queue[1:]
-		s.wakeQueueLocked()
+		slot.queue[0] = nil
+		slot.queue = slot.queue[1:]
+		s.wakeSlotLocked(slot)
 		s.mu.Unlock()
 		return
 	}
-	if s.queuePaused != "" {
+	if slot.queuePaused != "" {
 		entry.item.State = "queued"
 		s.mu.Unlock()
 		return
@@ -133,21 +136,22 @@ func (s *Service) executeQueued(entry *queuedOperation) {
 		entry.turn = *turn
 	}
 	if turn != nil && turn.Delivery == "accepted" {
-		s.queue[0] = nil
-		s.queue = s.queue[1:]
+		slot.queue[0] = nil
+		slot.queue = slot.queue[1:]
 		if len(entry.request.ImageIDs) > 0 {
 			s.syncImageRefsLocked()
 		}
 	} else if turn != nil && turn.Delivery == "unknown" {
 		entry.item.State = "unknown"
-		s.queuePaused = "unknown"
+		slot.queuePaused = "unknown"
 	} else if PublicError(err).Code == "busy" {
 		entry.item.State = "queued"
 	} else {
 		entry.item.State = "failed"
 		entry.item.Error = PublicError(err)
-		s.settleQueueFailureLocked(entry)
+		s.settleQueueFailureLocked(slot, entry)
 	}
-	s.wakeQueueLocked()
+	s.wakeSlotLocked(slot)
+	s.wakeWaitingRolesLocked()
 	s.mu.Unlock()
 }

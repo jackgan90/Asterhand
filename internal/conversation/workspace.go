@@ -24,11 +24,11 @@ type WorkspaceTrustRuntime interface {
 }
 
 func (s *Service) Workspace() (*workspace.Service, error) {
-	provider, ok := s.runtime.(WorkspaceRuntime)
-	if !ok {
-		return nil, FailKey("unsupported", "err.workspace.unsupported")
-	}
-	return provider.Workspace()
+	return s.WorkspaceForRole(DefaultRole)
+}
+
+func (s *Service) WorkspaceForRole(roleID string) (*workspace.Service, error) {
+	return s.workspaceForRole(roleID)
 }
 
 func (s *Service) SetWorkspacePolicy(ctx context.Context, enabled bool, expected string) (workspace.Status, error) {
@@ -82,11 +82,23 @@ func (s *Service) WorkspaceTurn(conversationID, operation string) (string, error
 }
 
 func (s *Service) activities(request Request) (*wire.ToolActivityPage, error) {
+	roleID := request.Target.Role
+	if roleID == "" {
+		if item, err := s.catalog.conversation(request.Conversation); err == nil {
+			roleID = item.roleID()
+		} else {
+			return nil, err
+		}
+	} else {
+		if _, err := s.catalog.conversationForTarget(request.Conversation, request.Target); err != nil {
+			return nil, err
+		}
+	}
 	turn, err := s.WorkspaceTurn(request.Conversation, request.Operation)
 	if err != nil {
 		return nil, err
 	}
-	files, err := s.Workspace()
+	files, err := s.workspaceForRole(roleID)
 	if err != nil {
 		return nil, err
 	}
@@ -117,19 +129,24 @@ func (s *Service) activities(request Request) (*wire.ToolActivityPage, error) {
 }
 
 func (s *Service) approveTool(request Request) (*wire.ToolActivityPage, error) {
-	if _, err := s.catalog.conversation(request.Conversation); err != nil {
-		return nil, err
-	}
-	files, err := s.Workspace()
+	item, err := s.catalog.conversationForTarget(request.Conversation, request.Target)
 	if err != nil {
 		return nil, err
 	}
-	callID, err := files.ApproveToolCall(request.Conversation, request.ApprovalID, request.Decision)
+	record, err := s.catalog.turn(request.Operation)
+	if err != nil || record.Turn.Conversation != request.Conversation || record.Target != request.Target {
+		return nil, FailKey("not_found", "err.conv.op_wrong_conversation")
+	}
+	files, err := s.workspaceForRole(item.roleID())
+	if err != nil {
+		return nil, err
+	}
+	callID, err := files.ApproveToolCallForTurn(request.Conversation, record.RuntimeRequest, request.ApprovalID, request.Decision)
 	if err != nil {
 		code := workspace.Code(err)
 		return nil, FailKey(code, "err.workspace.operation", map[string]string{"code": code})
 	}
-	page, err := s.activities(Request{Conversation: request.Conversation, Operation: request.Operation})
+	page, err := s.activities(Request{Target: request.Target, Conversation: request.Conversation, Operation: request.Operation})
 	if err != nil || callID == "" {
 		return page, err
 	}

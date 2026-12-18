@@ -98,6 +98,25 @@
       ]
     },
     {
+      "id": "roles",
+      "ui": "设置弹窗「角色」分页：多角色分页摘要列表、详情、新建、编辑基础信息/人设/模型覆盖、归档与工具关闭角色恢复（工具开启角色恢复、开关工具、信任规则、彻底删除与元数据冲突裁决保留人工）",
+      "tests": [
+        "internal/app/role_lifecycle_test.go",
+        "internal/app/automation_roles_test.go",
+        "internal/app/local_delegation_test.go",
+        "internal/app/roles_api_test.go",
+        "tests/web-roles-settings.test.mjs",
+        "tests/chat-multi-role-ui.test.mjs"
+      ],
+      "operations": [
+        "roles_list",
+        "roles_get",
+        "roles_create",
+        "roles_patch",
+        "roles_archive"
+      ]
+    },
+    {
       "id": "settings",
       "ui": "普通设置、桌面图标与开机自动启动开关、现有模型选择、热键检查和桌面恢复",
       "tests": [
@@ -325,7 +344,16 @@
     "/api/workers/action": "workers",
     "/api/workers/close-batch": "workers",
     "/api/workers/interactions/decide": "human",
-    "/api/workers/session-auto-approve": "human"
+    "/api/workers/session-auto-approve": "human",
+    "GET /api/roles": "roles",
+    "POST /api/roles": "roles",
+    "GET /api/roles/{id}": "roles",
+    "PATCH /api/roles/{id}": "roles",
+    "DELETE /api/roles/{id}": "human",
+    "POST /api/roles/{id}/archive": "roles",
+    "POST /api/roles/{id}/unarchive": "human",
+    "POST /api/roles/{id}/workspace/permission": "human",
+    "POST /api/roles/{id}/metadata-sync/resolve": "human"
   },
   "native_actions": {
     "internal/localcommands/wire/protocol.go": {

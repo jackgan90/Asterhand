@@ -106,9 +106,10 @@ Ctrl+Z、Ctrl+Y / Ctrl+Shift+Z 只在图编辑器的非输入区域处理；文�
 
 ### 设置结构
 
-设置弹窗分为通用、助手、快捷输入、编程智能体和关于五页，仅通过 CSS 切换显示，不再使用跨页统一表单与底部全局保存栏（详见[设置生效语义计划](../development/features/settings-apply-semantics/plan.md)）。控制器按职责拆分如下：
-- `web/node-settings.mjs`：统一加载 `/api/settings` 基线与 `revision`（`nodeSettingsRevision` 仅由名称、默认名标记、LLM、运行环境、访问地址与监听地址决定，不受工具权限、诊断或凭据写入影响），维护串行写入队列 `enqueue`、设备名称（失焦/Enter 通过 `settings_patch` 即时提交、Esc 还原、空值回滚、成功轻量提示）和模型单选（无密钥禁用，切换调用 `settings_patch`，失败回滚）；保存后名称/设备/诊断刷新均为非阻塞，不阻塞连续切换。
-- `web/credential-settings.mjs`：独立管理助手页密钥卡片（已保存态展示“更换 / 清除”，编辑态就地展示密码框与“保存 / 取消”，清除需确认对话框），提交至专用人工端点 `POST /api/settings/credential`（更新后使诊断失效并刷新状态），并管理可选“测试连接”诊断轮询。
+设置弹窗分为**通用、角色、模型与服务、快捷输入、编程智能体和关于**六页，仅通过 CSS 切换显示，不再使用跨页统一表单与底部全局保存栏（详见[设置生效语义计划](../development/features/settings-apply-semantics/plan.md)与[单节点多角色系统计划](../development/features/multi-role-system/plan.md)）。控制器按职责拆分如下：
+- `web/node-settings.mjs`：统一加载 `/api/settings` 基线与 `revision`（`nodeSettingsRevision` 仅由名称、默认名标记、LLM、运行环境、访问地址与监听地址决定，不受工具权限、诊断或凭据写入影响），维护串行写入队列 `enqueue`、设备名称（失焦/Enter 通过 `settings_patch` 即时提交、Esc 还原、空值回滚、成功轻量提示）和节点默认模型单选（位于「模型与服务」页，无密钥禁用，切换调用 `settings_patch`，失败回滚；同时维护联网搜索与本机默认工具向后兼容入口）；保存后名称/设备/诊断刷新均为非阻塞，不阻塞连续切换。
+- `web/roles-settings.mjs` 与 `web/roles.css`：承载「角色」页（同源会话 + Origin/CSRF 保护的 `/api/roles*` 端点），左侧展示活跃角色列表（含默认角色标识与漂移圆点）及折叠的已归档角色分组，右侧上方管理单角色名称与可选模型覆盖（继承节点默认或在当前 Provider 范围内覆写），中段管理每角色独立的工具总开关/`standard`/`turbo` 运行模式与信任规则（`POST /api/roles/{id}/workspace/permission`）、归档/恢复与需精确输入角色名的两步彻底删除（`DELETE /api/roles/{id}`），页尾提供默认折叠的「高级设置」（`<details>`）收纳单角色简介与人设指令（表单归属同一编辑表单并附带独立保存按钮）；当检测到宿主与运行时名称漂移（`backend_changed` / `conflict` / `unparseable`）时，仅以 `textContent` 纯文本展示漂移确认横幅（绝不将运行时名解析为 HTML），并通过携带 `expected_role_revision`、`expected_source_hash` 与 `expected_sync_revision` 的 `POST /api/roles/{id}/metadata-sync/resolve` 由人工显式决定采用运行时名或保持宿主名写回。
+- `web/credential-settings.mjs`：独立管理「模型与服务」页密钥卡片（已保存态展示“更换 / 清除”，编辑态就地展示密码框与“保存 / 取消”，清除需确认对话框），提交至专用人工端点 `POST /api/settings/credential`（更新后使诊断失效并刷新状态），并管理可选“测试连接”诊断轮询。
 - `web/settings-feedback.mjs`：提供 `setText`、`setTone`、`flashSaved` 与 `isRevisionConflict`，配合各设置模块落实无闪烁规则（异步保存与重开刷新期间不禁用无关控件、不切换稳定提示文本，冲突时按 `reloadBaseline` 静默刷新非编辑态字段）。
 - `web/desktop-settings.mjs`、`web/desktop-shortcut.mjs`、`web/desktop-autostart.mjs`、`web/tool-settings.mjs`、`web/harnesses-settings.mjs`：启用开关、录制快捷键（先 `/api/desktop/check` 再应用，失败回滚）、语言、主题、桌面图标、开机自启与助手工具权限均即时生效并遵守无闪烁规则；高级手动选键仅在值变化时显示局部“应用”按钮；桌面图标与开机自启在 `supported == false` 时隐藏、`available == false` 时置灰，外部冲突与失败自动回滚勾选态。顶栏语言选择只在登录页显示，登录后统一在“通用”页修改。
 
@@ -170,7 +171,7 @@ Windows 面板由独立非提权 UI 进程中的 STA 承载 WebView2，资源为
 
 ### 入口与布局
 
-快捷输入拥有独立的“操作意图”，首版仅聊天可用；未来 skill/snippet/选择节点通过新增操作加入，不从任意输入文本猜测并执行。内部目标为稳定 node_id/role_id，首版显示当前节点名和“默认助手”，无需显示尚不可用的角色/节点选择器。
+快捷输入拥有独立的“操作意图”（聊天与 `/` 本地命令）。内部目标统一为稳定 `(node_id, role_id)`，全界面对话目标、作者、委派路径与待审批项一律按 `角色名(节点名)` 呈现（清洗控制字符与 Bidi 字符，同名节点保留后 6 位节点 ID 消歧，未命名默认角色随当前语言展示“助手 / Assistant”）。空白快捷呼出按五级优先级定位目标，默认指向本机最近显式选择的活跃角色（SQLite `ui-pref` 中持久化的 `last_local_role_id`，失效或归档回退 `default`）；已归档角色仅经 `history_targets` 进入历史筛选且锁定输入栏为只读提示，不出现在 `@` 与新对话选择器中；本机活跃角色存在未确认名称漂移时，通过独立模块 [chat-role-sync.mjs](../../internal/quickinput/assets/chat-role-sync.mjs) 在顶部展示纯文本可关闭提示栏（远端对端视图自动隐藏）。
 
 保持同一非提权宿主窗口，收起态展示从单行起步的输入、发送、历史入口和展开按钮；发送后自动扩展为上方消息、下方原输入框。箭头控制消息区可见性及对应输入布局，不清空草稿或改变生成。宽高按工作区/DPI 限制，长消息滚动，不因模型内容无限放大窗口。第一条消息之前也可打开最近对话和历史列表。
 

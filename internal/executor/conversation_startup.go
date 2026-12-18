@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
@@ -16,6 +17,7 @@ type chatStartup struct {
 	done     chan struct{}
 	err      error
 	previous *chatProcess
+	epoch    uint64
 }
 
 type startupIntent uint8
@@ -42,6 +44,73 @@ func startConversationProcess(ctx context.Context, c config.Config, options open
 		diagnostic.failedIfStarting()
 	}
 	return process, err
+}
+
+// GatewayEpoch returns the monotonically increasing runtime epoch used to
+// reject stale async startups and stale private-bridge calls across restarts.
+func (r *ConversationRuntime) GatewayEpoch() uint64 {
+	r.gate <- struct{}{}
+	defer func() { <-r.gate }()
+	return r.gatewayEpoch
+}
+
+// BeginStaticConfig enforces the full-path L1 configuring barrier:
+//  1. Atomically blocks all Gateway acquire/start paths (ensure, PrepareRead,
+//     Connection, and stale runStartup publication) while rejecting if another
+//     static config or async startup is already in flight.
+//  2. Verifies no workspace currently has in-flight operations.
+//  3. Detaches any live Gateway process under r.gate, then stops it and drains
+//     the workspace OUTSIDE r.gate, workspaceMu, and config write locks.
+//
+// Callers MUST defer the returned release() function once err == nil.
+func (r *ConversationRuntime) BeginStaticConfig(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case r.gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-r.ctx.Done():
+		return nil, conversation.FailKey("unavailable", "err.conv.runtime.closed")
+	}
+	if r.ctx.Err() != nil {
+		<-r.gate
+		return nil, conversation.FailKey("unavailable", "err.conv.runtime.closed")
+	}
+	if r.configuring || r.startup != nil {
+		<-r.gate
+		return nil, conversation.FailKey("busy", "err.conv.busy_switching")
+	}
+	if r.anyWorkspaceBusy() {
+		<-r.gate
+		return nil, conversation.Fail("busy", "err.workspace.busy")
+	}
+	r.configuring = true
+	r.gatewayEpoch++
+	prev := r.process
+	r.process, r.fingerprint, r.failedStartup = nil, "", ""
+	<-r.gate
+
+	// Stop the detached Gateway completely outside r.gate, workspaceMu, and config locks.
+	if prev != nil {
+		if err := prev.close(); err != nil {
+			r.gate <- struct{}{}
+			r.configuring = false
+			<-r.gate
+			return nil, err
+		}
+	}
+
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			r.gate <- struct{}{}
+			r.configuring = false
+			<-r.gate
+		})
+	}
+	return release, nil
 }
 
 // PrepareRead starts or joins the same runtime as ensure but does not block a
@@ -93,6 +162,9 @@ func (r *ConversationRuntime) beginStartupFor(ctx context.Context, binding conve
 	if r.ctx.Err() != nil {
 		return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.closed")
 	}
+	if r.configuring {
+		return nil, nil, conversation.FailKey("busy", "err.conv.busy_switching")
+	}
 	c := r.config.Get()
 	options, err := clawOptions(c)
 	if err != nil || binding.Runtime != "openclaw" || c.AgentRuntime != "openclaw" || binding.Generation != chatBindingID() {
@@ -123,7 +195,8 @@ func (r *ConversationRuntime) beginStartupFor(ctx context.Context, binding conve
 	}
 	// Retiring a process can take seconds. Report connecting immediately and
 	// let the same shared attempt wait for its workspace to drain.
-	startup := &chatStartup{done: make(chan struct{}), previous: r.process}
+	r.gatewayEpoch++
+	startup := &chatStartup{done: make(chan struct{}), previous: r.process, epoch: r.gatewayEpoch}
 	r.process = nil
 	r.startup = startup
 	root := filepath.Join(r.config.Home, "conversations", "runtime-"+binding.Generation)
@@ -140,16 +213,33 @@ func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, 
 		err = process.close()
 	}
 	if err == nil {
-		process, err = r.start(ctx, c, options, provider, key, root)
+		startCtx := context.WithValue(ctx, gatewayEpochKey{}, attempt.epoch)
+		process, err = r.start(startCtx, c, options, provider, key, root)
 	}
+
+	// Verify runtime lifecycle and epoch before publishing. If stale or closed,
+	// close the newly started process OUTSIDE r.gate to avoid blocking callers.
 	r.gate <- struct{}{}
-	defer func() { <-r.gate }()
-	if r.ctx.Err() != nil && process != nil {
-		err = process.close()
-		if err == nil {
+	stale := r.ctx.Err() != nil || r.configuring || attempt.epoch != r.gatewayEpoch
+	if stale {
+		<-r.gate
+		if process != nil {
+			_ = process.close()
 			process = nil
-			err = conversation.FailKey("unavailable", "err.conv.runtime.closed")
 		}
+		if r.ctx.Err() != nil {
+			err = conversation.FailKey("unavailable", "err.conv.runtime.closed")
+		} else {
+			err = conversation.FailKey("busy", "err.conv.busy_switching")
+		}
+		r.gate <- struct{}{}
+		attempt.err = err
+		if r.startup == attempt {
+			r.startup = nil
+		}
+		close(attempt.done)
+		<-r.gate
+		return
 	}
 	if process != nil {
 		r.process, r.fingerprint = process, ""
@@ -164,4 +254,5 @@ func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, 
 	}
 	r.startup = nil
 	close(attempt.done)
+	<-r.gate
 }

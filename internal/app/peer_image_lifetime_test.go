@@ -80,10 +80,10 @@ func TestPeerImageReceiptAppliesToOriginalDraftOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := outgoingImageOwner(p, "")
+	owner := outgoingImageOwner(p, dest.Role, "")
 	x, _ := stageChatImage(t, a, dest, 1)
 	y, _ := stageChatImage(t, a, dest, 2)
-	key := peerImageOperation{p.ID, p.PairID, model.ID(), model.ID()}
+	key := peerImageOperation{p.ID, p.PairID, dest.Role, model.ID(), model.ID()}
 	if !a.peerMedia.trackImages(key, owner, []string{x}) {
 		t.Fatal("could not register sender IDs")
 	}
@@ -122,13 +122,13 @@ func TestPeerImageReadAheadAndTransferRelease(t *testing.T) {
 	if len(raw) <= wire.PeerImageRange {
 		t.Fatal("range test needs a second network read")
 	}
-	files, err := a.Chat.OutboundImages(outgoingImageOwner(p, ""), []string{senderID})
+	files, err := a.Chat.OutboundImages(outgoingImageOwner(p, dest.Role, ""), []string{senderID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	owner := incomingImageOwner(receiver.ID+"."+receiver.PairID, conv)
 	upload := func() string {
-		image, err := a.uploadPeerImage(t.Context(), p, conv, files[0])
+		image, err := a.uploadPeerImage(t.Context(), p, dest.Role, conv, files[0])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestPeerImageReadAheadAndTransferRelease(t *testing.T) {
 	if got := readChatImage(t, a, dest, conv, id, "original"); !bytes.Equal(raw, got) {
 		t.Fatal("multi-range read changed original")
 	}
-	a.discardPeerUploads(t.Context(), p, conv, []string{id})
+	a.discardPeerUploads(t.Context(), p, dest.Role, conv, []string{id})
 	if _, err := b.Chat.OutboundImages(owner, []string{id}); err == nil {
 		t.Fatal("abandoned partial batch survived discard")
 	}

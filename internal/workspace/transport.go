@@ -23,6 +23,7 @@ type Transport struct {
 	Token        string
 	server       *http.Server
 	service      *Service
+	multi        *multiTransport
 	totalSlots   chan struct{}
 	ioSlots      chan struct{}
 	waitSlots    chan struct{}
@@ -30,10 +31,28 @@ type Transport struct {
 }
 
 func (t *Transport) ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath string) {
-	t.service.ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath)
+	if t.multi != nil {
+		t.multi.mu.Lock()
+		services := make([]*Service, 0, len(t.multi.byRole))
+		for _, ep := range t.multi.byRole {
+			services = append(services, ep.Service)
+		}
+		t.multi.mu.Unlock()
+		for _, svc := range services {
+			svc.ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath)
+		}
+		return
+	}
+	if t.service != nil {
+		t.service.ConfigurePDFRuntime(nodePath, workerScript, clawpdfPath)
+	}
 }
 
 type bridgeRequest struct {
+	GatewayEpoch   uint64          `json:"gateway_epoch,omitempty"`
+	RoleID         string          `json:"role_id,omitempty"`
+	AgentID        string          `json:"agent_id,omitempty"`
+	WorkspaceID    string          `json:"workspace_id,omitempty"`
 	PlatformArgs   json.RawMessage `json:"platform_args"`
 	PlatformAction string          `json:"platform_action"`
 	PlatformDigest string          `json:"platform_digest"`
@@ -172,8 +191,7 @@ func (t *Transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-func (t *Transport) verifyTurn(req bridgeRequest) (Scope, error) {
-	s := t.service
+func verifyTurnOn(s *Service, req bridgeRequest) (Scope, error) {
 	s.mu.Lock()
 	scope := s.scope
 	turn := s.turn
@@ -185,10 +203,19 @@ func (t *Transport) verifyTurn(req bridgeRequest) (Scope, error) {
 }
 
 func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
-	s := t.service
+	if t.multi != nil {
+		return t.callMulti(ctx, req)
+	}
+	return t.callOnService(ctx, t.service, req)
+}
+
+func (t *Transport) callOnService(ctx context.Context, s *Service, req bridgeRequest) (any, error) {
+	if s == nil {
+		return nil, fail("not_authorized")
+	}
 	if err := s.permitBridge(req); err != nil {
 		if req.Action == "acquire" {
-			if scope, verifyErr := t.verifyTurn(req); verifyErr == nil {
+			if scope, verifyErr := verifyTurnOn(s, req); verifyErr == nil {
 				s.releaseDeniedPoll(scope, req)
 			}
 		}
@@ -202,7 +229,7 @@ func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 	case "platform/call":
 		return s.callPlatform(ctx, req)
 	case "register":
-		scope, err := t.verifyTurn(req)
+		scope, err := verifyTurnOn(s, req)
 		if err != nil {
 			return nil, err
 		}
@@ -215,13 +242,13 @@ func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 			InputFingerprint: fp, Targets: req.Targets, Path: req.Path, NewBytes: req.NewBytes, Summary: req.Summary, Progress: req.Progress,
 		})
 	case "seal":
-		scope, err := t.verifyTurn(req)
+		scope, err := verifyTurnOn(s, req)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"sealed": true}, s.SealBatch(SealBatch{Batch: req.Batch, Scope: scope, Items: req.Items})
 	case "acquire":
-		if _, err := t.verifyTurn(req); err != nil {
+		if _, err := verifyTurnOn(s, req); err != nil {
 			return nil, err
 		}
 		waitMs := 0
@@ -230,7 +257,7 @@ func (t *Transport) call(ctx context.Context, req bridgeRequest) (any, error) {
 		}
 		return s.acquireBoundedPoll(ctx, req.ID, req.Fingerprint, waitMs)
 	case "begin":
-		scope, err := t.verifyTurn(req)
+		scope, err := verifyTurnOn(s, req)
 		if err != nil {
 			return nil, err
 		}

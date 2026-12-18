@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/chatmedia"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 // ImageReader resolves only images belonging to the specified binding.
@@ -45,7 +46,27 @@ func (s *Service) ImageDraft(owner string) ([]Image, string) {
 	return s.imageDraftLocked(owner)
 }
 
-func (s *Service) EnableImages(root string) { s.media = chatmedia.Open(root) }
+func (s *Service) EnableImages(root string) {
+	s.media = chatmedia.Open(root)
+	if db, ok := s.catalog.store.(*store.Store); ok {
+		s.media.SetPersistRefHook(func(conv, imageID, hash string) error {
+			roleID := DefaultRole
+			if item, err := s.catalog.conversation(conv); err == nil {
+				roleID = item.roleID()
+			}
+			return db.RecordMediaRef(roleID, conv, imageID, hash)
+		})
+	}
+}
+
+// DeleteMediaGCItem executes one durable physical media GC task serialized
+// against same-hash writes in chatmedia.Store.
+func (s *Service) DeleteMediaGCItem(kind, pathKey, objectHash string, canDeleteObject func(string) (bool, error)) error {
+	if s.media == nil {
+		return nil
+	}
+	return s.media.DeleteGCItem(kind, pathKey, objectHash, canDeleteObject)
+}
 
 // CheckImageInput is shared by local admission and both ends of a peer upload.
 func CheckImageInput(c Capabilities) error {
@@ -70,21 +91,41 @@ func (s *Service) checkImages(r Request, d Descriptor) error {
 }
 
 func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
-	result := Response{Target: s.Target()}
+	target := r.Target
+	if target.Node == "" {
+		target = s.Target()
+	}
+	result := Response{Target: target}
 	if s.media == nil {
 		return result, FailKey("unsupported", "err.chatimage.invalid")
 	}
 	var v ImageResult
 	var err error
 	if r.Action == "image_upload" {
-		v, err = s.media.Upload(ctx, r.ImageOwner, *r.Transfer)
+		roleID := target.Role
+		if roleID == "" {
+			roleID = DefaultRole
+		}
+		v, err = s.media.UploadForRole(ctx, r.ImageOwner, roleID, *r.Transfer)
+		if err == nil && v.ID != "" {
+			if st := s.roleState(roleID); st.Deleted || st.Deleting || !st.Exists || st.Archived {
+				s.DiscardPeerUploads(r.ImageOwner, []string{v.ID})
+				if st.Deleted || st.Deleting {
+					return result, FailKey("role_deleted", "err.conv.wrong_node_target")
+				}
+				if !st.Exists {
+					return result, FailKey("wrong_target", "err.conv.wrong_node_target")
+				}
+				return result, FailKey("role_archived", "err.conv.role_archived")
+			}
+		}
 	} else if r.Action == "image_read" {
 		var fetch chatmedia.Import
 		if r.Conversation != "" {
 			if !ValidID(r.Conversation) {
 				return result, FailKey("invalid_request", "err.chatimage.invalid")
 			}
-			item, e := s.catalog.conversation(r.Conversation)
+			item, e := s.catalog.conversationForTarget(r.Conversation, target)
 			if e != nil {
 				return result, e
 			}
@@ -157,16 +198,18 @@ func (s *Service) syncOwnerImagesLocked(owner string, discard ...string) {
 			live[v.ID] = true
 		}
 	}
-	for _, id := range s.dispatchImages {
-		live[id] = true
-	}
-	for _, entries := range [][]*queuedOperation{s.queue, s.queueFailures} {
-		for _, entry := range entries {
-			if entry.imagesRevoked {
-				continue
-			}
-			for _, id := range entry.request.ImageIDs {
-				live[id] = true
+	for _, slot := range s.slots {
+		for _, id := range slot.dispatchImages {
+			live[id] = true
+		}
+		for _, entries := range [][]*queuedOperation{slot.queue, slot.queueFailures} {
+			for _, entry := range entries {
+				if entry.imagesRevoked {
+					continue
+				}
+				for _, id := range entry.request.ImageIDs {
+					live[id] = true
+				}
 			}
 		}
 	}
@@ -205,7 +248,14 @@ func (s *Service) removeDraftImagesLocked(owner string, ids []string) {
 }
 
 func (s *Service) submitToRuntime(ctx context.Context, record *turnRecord, r Request) (Receipt, error) {
-	sub := Submission{Source: r.Source, Grant: r.Grant, DelegationDepth: r.DelegationDepth,
+	originKind := "human"
+	if r.DelegationDepth != 0 {
+		originKind = "agent"
+	} else if r.Automation {
+		originKind = "automation"
+	}
+	sub := Submission{Source: r.EffectiveAuthSource(), Grant: r.EffectiveAuthGrant(), DelegationDepth: r.DelegationDepth,
+		OriginKind: originKind, SourceRole: r.SourceRole,
 		ID: record.RuntimeRequest, Text: r.Text, StartedAt: record.Turn.StartedAt, Quality: r.Quality}
 	if len(r.ImageIDs) > 0 {
 		files, err := s.media.Resolve(r.ImageOwner, r.ImageIDs)

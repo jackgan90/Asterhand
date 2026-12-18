@@ -28,3 +28,5 @@
 - [ADR-AST-018 持续会话平台窄工具桥](018-chat-platform-narrow-tool-bridge.md)
 - [ADR-AST-020 角色、发言者与会话归属](020-role-and-conversation-identity.md)
 - [ADR-AST-021 快捷输入、会话和跨节点人工确认](021-conversation-workspace.md)
+- [ADR-AST-022 单节点多角色架构、权限隔离与设置分层](022-single-node-multi-role-architecture.md)
+- [ADR-AST-023 宿主权威与运行时适配器角色元数据防漂移同步契约](023-host-runtime-role-metadata-sync.md)

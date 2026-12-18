@@ -103,7 +103,7 @@ func (a *App) chatWorkFinished(w *chatWork) *chatWorkFacts {
 		if !ok {
 			return &chatWorkFacts{state: "unknown"}
 		}
-		if err := a.Store.Put("chat-watch", w.ID, w); err != nil {
+		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err != nil || !updated {
 			return nil
 		}
 	}
@@ -190,7 +190,10 @@ func (a *App) unreadableWorkerResult(w *chatWork, facts *chatWorkFacts, now time
 	if w.ResultAttempts < 3 {
 		w.ResultAttempts++
 		w.RetryAfter = now.Add(time.Second << w.ResultAttempts).UnixMilli()
-		if a.Store.Put("chat-watch", w.ID, w) == nil {
+		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err == nil && updated {
+			return nil
+		}
+		if err := a.Store.Get("chat-watch", w.ID, &chatWork{}); err != nil {
 			return nil
 		}
 	}
@@ -231,9 +234,10 @@ func (a *App) reportChatWork(ctx context.Context, w chatWork, facts chatWorkFact
 	if w.Text == "" {
 		headline := w.headline(facts.state)
 		detail := strings.TrimSpace(facts.details)
-		if (w.Kind == "command" && detail != "" || facts.answer != "") && a.Config.Get().LocalTools.Enabled {
+		roleCfg, _ := a.Config.Get().Role(w.RoleID)
+		if (w.Kind == "command" && detail != "" || facts.answer != "") && roleCfg.EffectiveToolsEnabled() {
 			summaryCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			summary := a.Chat.SummarizeBackground(summaryCtx, headline+"\n"+detail+"\n"+facts.answer)
+			summary := a.Chat.SummarizeBackgroundForRole(summaryCtx, w.RoleID, headline+"\n"+detail+"\n"+facts.answer)
 			cancel()
 			if summary != "" {
 				detail = platformPreview(summary, 2048)
@@ -246,9 +250,9 @@ func (a *App) reportChatWork(ctx context.Context, w chatWork, facts chatWorkFact
 		if detail != "" {
 			w.Text += "\n\n" + detail
 		}
-		// Freeze model output before publication. A crash after the append can
-		// retry the identical message without changing text or calling the model.
-		if err := a.Store.Put("chat-watch", w.ID, w); err != nil {
+		// Freeze model output before publication, ONLY if the watch still exists
+		// (a deleted role/conversation must never have its watch recreated).
+		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err != nil || !updated {
 			return
 		}
 	}

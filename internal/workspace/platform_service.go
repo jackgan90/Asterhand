@@ -132,11 +132,13 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 		outcome, detail = PlatformCancelled, platformContextCode(err)
 		return nil, fail(detail)
 	}
-	if e.scope.Source != "" && !s.scopePolicy(e.scope).permitsPlan(e.tool, e.plan) {
+	if !s.scopePolicy(e.scope).permitsPlan(e.tool, e.plan) {
 		outcome, detail = PlatformFailed, "not_authorized"
 		return nil, fail(detail)
 	}
 	result, err := bridge.Call(ctx, PlatformRequest{
+		Source: e.scope.Source, Grant: e.scope.Grant,
+		RoleID: e.scope.RoleID, DelegationDepth: e.scope.DelegationDepth,
 		Conversation: e.scope.Conversation, Turn: e.scope.Turn,
 		Tool: req.Tool, Action: action, OperationID: "chat_" + req.ID[:min(len(req.ID), 32)], Started: started, Args: args,
 	})

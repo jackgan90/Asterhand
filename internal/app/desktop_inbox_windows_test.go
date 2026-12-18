@@ -53,7 +53,7 @@ func TestTraySlowPeerDoesNotDelayOtherDesktopReads(t *testing.T) {
 			return
 		}
 		latest := wire.Conversation{Target: decision.Target, ID: decision.Conversation, ActivitySeq: 1, Unread: true}
-		send(w, http.StatusOK, wire.Response{Target: decision.Target, Inbox: &wire.Inbox{UnreadCount: 1, Latest: &latest}})
+		send(w, http.StatusOK, wire.Response{Target: wire.Target{Node: decision.Target.Node}, Inbox: &wire.Inbox{UnreadCount: 1, Latest: &latest}})
 	}))
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{b.Peers.TLS}}
 	server.StartTLS()

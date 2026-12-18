@@ -6,14 +6,19 @@ import {shortcutQuery} from './input-model.mjs';
 // The launcher has its own draft. Opening it never borrows the destination
 // from an earlier conversation. Only a deliberate Resume reopens a thread.
 export function chatNavigation({query, listen, editor, client, people, historyList, view, openAddress,
-  setExpanded, connect, updateButtons, preserveReading, submit}) {
+  setExpanded, connect, updateButtons, preserveReading, submit, isArchived = () => people.targetArchived?.()}) {
   const menu = query('chat-roles'), choices = query('chat-role-list'), search = query('chat-role-search');
   const input = query('input'), destination = query('chat-destination');
   const asText = query('chat-role-as-text');
   const recent = new Map(), positions = new Map();
   let beforeMention = '', mentionQuery = '';
   let last, mode = '', index = 0, generation = 0, activation = '', temporary = false;
-  const local = () => ({node_id:client.local, role_id:'default'});
+  let preferredLocalRole = 'default';
+  const local = () => {
+    const activeLocal = people.targets().filter(a => a.node_id === client.local);
+    const matched = activeLocal.find(a => a.role_id === preferredLocalRole);
+    return {node_id: client.local, role_id: matched ? matched.role_id : 'default'};
+  };
   const key = (address, id) => JSON.stringify([targetKey(address),id]);
   function remember(address, entry) {
     if (!entry?.id) return;
@@ -69,8 +74,11 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     if (destination) {
       destination.hidden = state.expanded;
       const name = client.local ? people.assistant(people.current()) : t('quickinput.nav.fresh');
+      const archived = Boolean(client.local && isArchived());
+      destination.dataset.archived = String(archived);
       destination.textContent = '@ ' + name;
-      destination.title = name + ' · ' + t('quickinput.people.choose');
+      destination.title = archived ? name + ' · ' + t('quickinput.people.role_archived') + ' · ' + t('quickinput.people.choose')
+        : name + ' · ' + t('quickinput.people.choose');
     }
     if (input && !input.readOnly) input.placeholder = state.expanded ? '' : t('quickinput.nav.prompt');
     const resume = query('chat-expand');
@@ -103,7 +111,8 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
       if (view().expanded) setExpanded(false);
       return;
     }
-    if (!view().quick || view().id || client.remote) openAddress(local(), null, '', {quick:true});
+    const currentActive = people.targets().some(people.same);
+    if (!view().quick || view().id || client.remote || (!currentActive && !view().hasPendingOrImages && !(input?.value || '').trim())) openAddress(local(), null, '', {quick:true});
     else setExpanded(false);
     input?.focus();
   }
@@ -121,7 +130,9 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   }
   function choose(address, entry) {
     const quick = !entry && !view().expanded && mode !== 'new';
-    openAddress(address, entry, '', {quick});
+    const rememberLocalRole = address.node_id === client.local;
+    if (rememberLocalRole) preferredLocalRole = address.role_id || 'default';
+    openAddress(address, entry, '', {quick, rememberLocalRole});
     input?.focus();
   }
   function mark() {
@@ -149,7 +160,11 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   }
   function paint() {
     const queryText = (mode === 'mention' ? mentionQuery : search.value.trim()).toLocaleLowerCase();
-    const rows = people.targets().filter(a => people.assistant(a).toLocaleLowerCase().includes(queryText));
+    const rows = people.targets().filter(a => {
+      const label = people.assistant(a).toLocaleLowerCase();
+      const desc = (people.roleDescription?.(a) || '').toLocaleLowerCase();
+      return label.includes(queryText) || desc.includes(queryText);
+    });
     choices.replaceChildren();
     for (const [i, address] of rows.entries()) {
       const row = document.createElement('div'), ask = document.createElement('button');
@@ -157,10 +172,19 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
       ask.id = 'role-' + i;
       ask.dataset.address = targetKey(address);
       ask.type = 'button';
-      ask.title = ask.textContent = people.assistant(address);
+      const label = people.assistant(address);
+      const desc = people.roleDescription?.(address) || '';
+      ask.title = desc ? `${label} — ${desc}` : label;
+      ask.textContent = label;
       const action = document.createElement('small');
       action.textContent = t(mode === 'new' ? 'quickinput.new_chat' : 'quickinput.nav.ask');
       ask.append(action);
+      if (desc) {
+        const sub = document.createElement('span');
+        sub.className = 'chat-role-desc';
+        sub.textContent = desc;
+        ask.append(sub);
+      }
       ask.addEventListener('click', () => choose(address));
       row.append(ask);
       const latest = recent.get(targetKey(address));
@@ -269,6 +293,18 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   listen(query('chat-expand'), 'click', () => view().expanded ? quick(true) : resume());
   return {
     remember, update, close, savePosition, restorePosition,
+    setPreferredLocalRole(roleId) {
+      if (roleId) preferredLocalRole = roleId;
+    },
+    reconcileLocalTarget(preferredRole, isFullLocalDir) {
+      if (preferredRole) preferredLocalRole = preferredRole;
+      if (!isFullLocalDir || !client.local || client.remote) return;
+      const state = view();
+      if (!state.quick || state.expanded || state.id || state.hasPendingOrImages) return;
+      if ((input?.value || '').trim()) return;
+      if (people.targets().some(people.same)) return;
+      openAddress(local(), null, '', {quick:true});
+    },
     activate({kind, toggle, id}) {
       applyActivation(kind, toggle);
       // Measure the actual draft, including when a guarded switch was refused.

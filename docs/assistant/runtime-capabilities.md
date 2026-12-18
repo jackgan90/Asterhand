@@ -1,14 +1,14 @@
 # 本机工具能力与运行时适配
 
-## 远端会话记忆与工具
+## 远端与同节点多角色记忆与工具
 
-本节点默认助手使用同一份 OpenClaw 工作区和记忆，跨设备会话各自独立。允许聊天时开放受限的记忆检索和积累。记忆文件只能从既有来源中访问，权限不由模型文本决定。其他工具要求来源节点的执行开关、本机工具总开关和各业务准入同时满足。执行开关不授予管理、审批或直接读取文件的 RPC。后台工作执行记录与跨轮消息回传独立于记忆。
+同一节点上的每个角色均拥有独立 OpenClaw Agent、独立工作区（`default` 沿用原有工作区，新建角色位于 `conversations/runtime-<gen>/roles/<role_id>/{workspace,file-versions}`）与独立长期记忆，多角色间零串库。工具权限由逐角色配置（`RoleConfig.Tools`：`Enabled`、`ExecutionMode`、`TrustRules`）与跨节点配对授权按 4 行矩阵共同裁决：目标角色归档或工具关闭时零工具；工具开启且远端仅获聊天许可时开放受限长期记忆读写；工具开启且获执行许可（或本机直聊）时按该角色自身的 `standard`/`turbo` 模式与专属信任清单运行。执行开关不授予管理、审批或直接读取文件的 RPC。后台工作执行记录与跨轮消息回传独立于记忆。
 
-仅允许聊天时，助手可读写 `MEMORY.md`、`USER.md` 和 `memory/` 下的 Markdown 记忆文档。写入按主题组织的文档时，文件服务只允许为本次已声明的目标创建所需父目录。例如，声明写入 `memory/english/lessons.md` 后可以创建 `memory/english`，不能同时创建无关目录。
+仅允许聊天时，启用了工具的未归档角色可读写自身工作区内 `MEMORY.md`、`USER.md` 和 `memory/` 下的 Markdown 记忆文档。写入按主题组织的文档时，文件服务只允许为本次已声明的目标创建所需父目录。例如，声明写入 `memory/english/lessons.md` 后可以创建 `memory/english`，不能同时创建无关目录。
 
-每一轮由 Asterhand 记录来源配对、执行授权版本和委派深度 `delegation_depth`。用户在 A 直接选择 B 聊天时深度为 0，B 获得执行授权后可联系 C。助手经 `node_chat_send` 发出的消息在接收节点深度为 1，即使用日常聊天的措辞，该轮的模型工具列表和文件服务也都会禁用 `nodes_list` 与 `node_chat_send`。来源随排队请求和已接纳轮次保留。使用本地 Worker 或沿原会话回报结果不增加深度，回报不触发新一轮推理。用户下一次直聊独立判断。没有活动轮次时，策略查询不开放模型工具，启动时加载人格与记忆仍走专用入口。
+每一轮由 Asterhand 统一记录 `TurnOrigin{Kind, NodeID, RoleID, PairSource, Depth}` 与执行授权版本。用户直聊（本机或远端）时 `Depth = 0`，获得执行授权后可向同节点其他活跃角色或配对节点活跃角色发起单跳委派（禁止本机自委派）。经 `node_chat_send` 发出的委派消息在接收端固定 `Depth = 1` 并持久化不可变委派关系，该轮的模型工具列表和 Go 私有桥都会禁用 `nodes_list` 与 `node_chat_send`。来源随排队请求和已接纳轮次保留。使用本地 Worker 或沿原会话回报结果不增加深度，回报不触发新一轮推理。用户下一次直聊独立判断。没有活动轮次时，策略查询不开放模型工具；启动加载引导文件走预登记的 Category 1 只读入口。
 
-关闭执行权限会撤回该配对的待审批卡，当前轮次和排队消息保留聊天与记忆能力。重新开启执行权限后，旧轮次和旧审批不会取得新授权。服务在等待调度结束、读取文件前核对封存目标，接受审批、启动命令和写入信任规则前复查原始轮次与授权版本。关闭聊天或解除配对会取消对应的模型回复和未执行请求。由接收节点独立启动的本地命令和 Worker 仍由该节点管理。
+配对分级撤权不等待 Gateway 重启即时生效：仅关闭 `allow_approve` 只撤销远端审批资格并保留本机待批票据与原执行授权；关闭 `allow_execute` 遍历该节点所有受影响角色与工作区撤销执行授权与对应待批票据，保留受限记忆与聊天；关闭 `allow_chat` 或解除配对遍历所有受影响角色撤销聊天准入与执行授权、取消在途生成并清理未接纳请求与暂存图片。重新开启授权不复活旧轮次与旧票据。由接收节点独立启动的本地命令和 Worker 仍由该节点按自身生命周期管理。
 
 Windows 默认助手由 Go 受限文件服务、脚本沙箱、联网经纪、媒体桥和平台桥共同提供能力，经正式 OpenClaw 桥接入。未设置工具权限时默认开启，保留用户已保存的明确开启或关闭选择。适用 R03、R04、R23、R26、R27 与 AST-TOOLS、EXEC-TOOLS。实现取舍与验证见[助手 ADR 索引](adr/README.md)。
 
@@ -45,9 +45,10 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 
 ## 首个 OpenClaw 映射
 
-- 持久 Gateway 与 chat.send 路径保持，agents.defaults.workspace 显式指定受管工作区。
-- 工具开启时由 `asterhand-workspace` 注册 25 项工具。文件为 `read_file`、`write_file`、`edit_file`、`apply_file_patch`、`list_dir`、`search_files`，记忆与进度为 `memory_search`、`memory_get`、`progress_card`，脚本为 `exec_command`、`process_control`，联网为 `web_search`、`web_fetch`，媒体为 `read_pdf`、`read_image`。其余 10 项覆盖预注册命令、编程协作者和配对节点聊天。文件、记忆、进度和图片编码复用公开 SDK。脚本、联网、媒体读取和平台调用通过认证的私有桥交给 Go。桥令牌通过环境注入。见[平台工具清单](#持续会话平台工具)。
-- 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造。工具名保留在插件白名单中，`tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`、`pdf` 与 `view_image`。`tools.updatePlan: false` 继续生效。文件访问按 Go 封存的根和路径执行。总开关关闭时有效工具集为空。
+- 单受管持久 Gateway 采用锁定版 `2026.10.7` 现行 `agents.ownership: "explicit"`、`agents.defaults.systemAgent` 与 `agents.entries` 托管节点全部角色，每个启用工具的角色在 `agents.entries.<agentId>` 下配置独立 `workspace`、`sandbox`（`backend: "asterhand-files"`, `scope: "agent"`, `docker.workdir: <roleWorkspace>`）与 `tools` 白名单；工具关闭或已归档的角色配置 `sandbox: {mode: "off"}` 与 `tools: {deny: ["*"]}`，顶层不设 `tools.allow`（见 [M0 预检说明](../development/features/multi-role-system/preflight.md)）。
+- 只要节点存在至少一个启用工具的活跃角色，即加载 `asterhand-workspace` 插件，通过 `api.registerTool((ctx) => tools, {names: [...]})` 工厂按 `(agentId, sessionKey, workspaceDir)` 词法绑定每个角色的 25 项工具与独立 `fileClient`/`memoryFiles`/`coordinator`，并按角色注册 `registerAgentWorkspaceAccess(roleWorkspace, ...)` 与支持 `resolveWorkdir(ctx)`/`factory(ctx)` 的 `registerSandboxBackend('asterhand-files', ...)`。Go 私有桥按 5 类请求分类校验 `RuntimeTurnBinding{GatewayEpoch, RoleID, AgentID, WorkspaceID, ConversationID, RunID, PolicyRevision}`（含 `seal` 逐项复核归属与最新权限），未知角色、过期代次或绑定失配一律拒绝，绝不回退 `default`。
+- 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造；顶层同时关闭 `tools.agentToAgent.enabled=false`、`tools.sessions.visibility="self"`、`tools.updatePlan=false`、`tools.codeMode.enabled=false`、`tools.toolSearch=false`，并以顶层 `tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`、`pdf` 与 `view_image`。文件访问按 Go 封存的根和路径执行。工具关闭或归档的角色在 Provider 层实收工具列表为空。
+- 宿主元数据防漂移同步在 `internal/workspace` 内提供仅限受信宿主调用的极窄方法 `ReadIdentityDocument` 与 `ReplaceIdentityName`（复用路径/句柄校验、独占写锁、版本前像与修订 CAS），使工具关闭的角色仍可合法同步 `IDENTITY.md`，且绝不向通用 `Mutate` 开放绕过权限开关。详见 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
 - 两个联网工具为只读调用，声明 `DomainWeb`、`outbound`、`exact`、`S`。其子限额 `MaxWebCalls=4` 计入全局 `MaxActiveCalls=8`，不占用修改或记忆索引名额。桥动作 `web/search` 与 `web/fetch` 使用 `waitSlots`，取消和 `end` 使用独立控制槽。
 - 文件和媒体工具共用路径参数。五项只读工具按 `DefaultRoot` 或 `HostReadRoot` 声明资源，普通相对路径从受管工作区起算。写入与记忆只使用 `DefaultRoot`，当前支持范围见[本机只读访问和路径验证](#本机只读访问和路径验证)。
 - 不直接启用 coding/full 全集或 group:plugins，不自动接入用户 MCP/个人配置。原生工具最终 schema 与插件归属由离线预检测试与每次 `llm_input` 钩子双重核对。
@@ -277,7 +278,7 @@ CLI/MCP 与 UI 复用同一工作区服务。公共 CLI/MCP 文件和产物读�
 |---|---|---|
 | 本机命令 | `local_commands_list`、`local_command_run`、`local_command_run_status` | 注册表、实时运行、保留的运行历史与日志。已启动但历史保存失败时返回运行 ID 和 `history_save_failed`。 |
 | 编程协作者 | `coding_harnesses_list`、`coding_workers_list`、`coding_worker_create`、`coding_worker_send`、`coding_worker_wait` | Harness 启用和工作区写权限、协作者及轮次状态、人工审批。只读协作者有效审批模式为 `deny_escalation`。 |
-| 配对节点 | `nodes_list`、`node_chat_send` | 用户要求联系其他节点时，发送 `target_node_id`、文本 `text`，续聊传 `conversation_id`。返回节点、会话与操作 ID，远端回复和后续执行结果再发回原会话。接收端按本机授权执行，助手委托的轮次不得继续转发。 |
+| 节点与角色 | `nodes_list`、`node_chat_send` | 用户要求联系同节点其他角色或配对节点角色时，先用 `nodes_list`（支持角色级分页与简介裁剪）确定目标，再发送 `target_node_id`、可选 `target_role_id`、文本 `text`，续聊传 `conversation_id`（必须匹配持久化委派关系，禁止本机角色自委派）。返回节点、角色、会话与操作 ID，回复和后续执行结果自动回信至原会话（同节点本地委派独立于 `PeerListen`）。接收端按目标角色权限与配对授权执行，助手委托的轮次不得继续转发。 |
 
 动作上限为每轮最多 4 个并行平台调用，共享全局 8 槽限额。等待与模型目录探测的桥接请求最长 30 秒，其余调用最长 15 秒。停止回复会关闭本轮调用准入并取消在途观察。运行、协作者轮次与远端回复由相应的领域操作管理。
 

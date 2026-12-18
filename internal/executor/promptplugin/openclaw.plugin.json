@@ -12,7 +12,25 @@
         "items": {"type": "string"},
         "maxItems": 26
       },
+      "roleToolsAllow": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {"type": "string"},
+          "maxItems": 26
+        }
+      },
       "policyPath": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "roleMapPath": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "rolePromptsPath": {
         "type": "string",
         "minLength": 1,
         "maxLength": 4096

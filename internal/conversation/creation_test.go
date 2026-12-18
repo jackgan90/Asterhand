@@ -61,7 +61,7 @@ func TestStaleHistoryCreationPreservesLatestOperation(t *testing.T) {
 	service, records := newFixtureService(t, runtime)
 	operation := model.ID()
 	descriptor, _ := runtime.Describe()
-	item := createRecord(service.Target(), operation, descriptor)
+	item := createRecord(service.Target(), "", operation, descriptor)
 	if err := service.catalog.saveConversation(item); err != nil {
 		t.Fatal(err)
 	}

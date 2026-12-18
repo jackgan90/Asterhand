@@ -19,8 +19,8 @@ type peerMedia struct {
 }
 
 type peerReadKey struct {
-	node, pair, revision, owner, conversation string
-	view                                      wire.ImageTransfer
+	node, pair, revision, role, owner, conversation string
+	view                                            wire.ImageTransfer
 }
 
 type peerReadRange struct {
@@ -82,7 +82,7 @@ func (a *App) readPeerImage(ctx context.Context, p model.Peer, r conversation.Re
 	view := *r.Transfer
 	offset := view.Offset
 	view.Offset = 0
-	key := peerReadKey{p.ID, p.PairID, p.Revision, r.ImageOwner, r.Conversation, view}
+	key := peerReadKey{p.ID, p.PairID, p.Revision, r.Target.Role, r.ImageOwner, r.Conversation, view}
 	buf, epoch := a.peerMedia.take(key, offset)
 	if len(buf.bytes) == 0 {
 		reply, err := a.callPeerChat(ctx, p, r)

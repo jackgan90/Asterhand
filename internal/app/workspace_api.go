@@ -73,7 +73,7 @@ func (a *App) workspaceWebSearchAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {
 	case http.MethodGet:
-		policy := a.Config.Get().LocalTools.WebSearch
+		policy := a.Config.Get().EffectiveWebSearch()
 		send(w, http.StatusOK, workspace.WebSearchConfig(policy).Status())
 	case http.MethodPost:
 		var input webSearchSettingsInput
@@ -102,7 +102,7 @@ func (a *App) updateWebSearch(ctx context.Context, input webSearchSettingsInput)
 	a.webSearchMu.Lock()
 	defer a.webSearchMu.Unlock()
 
-	current := a.Config.Get().LocalTools.WebSearch
+	current := a.Config.Get().EffectiveWebSearch()
 	conflict := conversation.Fail("revision_conflict", "err.web_search.conflict")
 	invalid := conversation.Fail("invalid_request", "err.web_search.invalid_settings")
 	saveErr := conversation.Fail("io_error", "err.web_search.save_failed")
@@ -139,7 +139,7 @@ func (a *App) updateWebSearch(ctx context.Context, input webSearchSettingsInput)
 			return workspace.WebSearchStatus{}, saveErr
 		}
 	}
-	saved, err := a.Config.UpdateLocalToolsWebSearch(func(latest config.WebSearchPolicy) (config.WebSearchPolicy, error) {
+	saved, err := a.Config.UpdateWebSearch(func(latest config.WebSearchPolicy) (config.WebSearchPolicy, error) {
 		if latest.Revision != current.Revision {
 			return config.WebSearchPolicy{}, conflict
 		}

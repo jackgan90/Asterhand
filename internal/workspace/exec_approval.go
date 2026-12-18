@@ -459,6 +459,10 @@ func (s *Service) ApproveTool(conversationID, approvalID, decision string) error
 }
 
 func (s *Service) ApproveToolCall(conversationID, approvalID, decision string) (string, error) {
+	return s.ApproveToolCallForTurn(conversationID, "", approvalID, decision)
+}
+
+func (s *Service) ApproveToolCallForTurn(conversationID, turnID, approvalID, decision string) (string, error) {
 	if s == nil || s.exec == nil {
 		return "", fail("unsupported_platform")
 	}
@@ -468,7 +472,7 @@ func (s *Service) ApproveToolCall(conversationID, approvalID, decision string) (
 	m := s.exec
 	m.mu.Lock()
 	tk := m.approvals[approvalID]
-	if tk == nil || tk.scope.Conversation != conversationID {
+	if tk == nil || tk.scope.Conversation != conversationID || (turnID != "" && tk.scope.Turn != turnID) {
 		m.mu.Unlock()
 		return "", fail("not_found")
 	}

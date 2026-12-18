@@ -4,6 +4,7 @@ import "github.com/jackgan90/Asterhand/internal/workspace"
 
 type WorkspaceInput struct {
 	Workspace string `json:"workspace_id,omitempty"`
+	Role      string `json:"role_id,omitempty" description:"Optional role identifier (default or r_<16 hex>) when querying workspace capabilities"`
 }
 type WorkspaceList struct {
 	Workspace string `json:"workspace_id"`

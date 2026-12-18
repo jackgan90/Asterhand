@@ -28,7 +28,10 @@ type PeerResult struct {
 // CommitPeerReply advances the cursor only if all messages have been written.
 // A nil next bookmark closes the stream. A concurrently removed bookmark
 // (unpair, cleanup) must never be recreated by a late response.
-func (s *Store) CommitPeerReply(conversation, id string, next any, results []PeerResult) (bool, error) {
+func (s *Store) CommitPeerReply(conversation, roleID, id string, next any, results []PeerResult) (bool, error) {
+	if len(results) > 0 && roleID == "" {
+		return false, ErrInvalidRoleID
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -46,7 +49,7 @@ func (s *Store) CommitPeerReply(conversation, id string, next any, results []Pee
 		if err != nil {
 			return false, err
 		}
-		ok, err := insertChatResult(tx, conversation, item.ID, item.Digest, body)
+		ok, err := insertChatResult(tx, conversation, roleID, item.ID, item.Digest, body)
 		if err != nil {
 			return false, err
 		}

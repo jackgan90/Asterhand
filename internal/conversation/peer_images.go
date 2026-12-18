@@ -51,15 +51,43 @@ func (s *Service) ReceivePeerImage(ctx context.Context, owner, conv, sourceID, n
 	if s.media == nil || owner == "" || !ValidID(conv) {
 		return Image{}, FailKey("invalid_image", "err.chatimage.invalid")
 	}
-	if _, err := s.catalog.conversation(conv); err != nil {
+	item, err := s.catalog.conversation(conv)
+	if err != nil {
 		return Image{}, err
 	}
-	descriptor, err := s.runtime.Describe()
+	roleID := item.roleID()
+	st := s.roleState(roleID)
+	if st.Deleted || st.Deleting {
+		return Image{}, FailKey("role_deleted", "err.conv.wrong_node_target")
+	}
+	if !st.Exists {
+		return Image{}, FailKey("wrong_target", "err.conv.wrong_node_target")
+	}
+	if st.Archived {
+		return Image{}, FailKey("role_archived", "err.conv.role_archived")
+	}
+	descriptor, err := s.describeRole(roleID)
 	if err != nil {
 		return Image{}, err
 	}
 	if err := CheckImageInput(descriptor.Capabilities); err != nil {
 		return Image{}, err
 	}
-	return s.media.ReceivePeerImage(ctx, owner, sourceID, name, digest, size, src)
+	im, err := s.media.ReceivePeerImageForRole(ctx, owner, roleID, sourceID, name, digest, size, src)
+	if err != nil {
+		return Image{}, err
+	}
+	if st = s.roleState(roleID); st.Deleted || st.Deleting || !st.Exists || st.Archived {
+		if im.ID != "" {
+			s.DiscardPeerUploads(owner, []string{im.ID})
+		}
+		if st.Deleted || st.Deleting {
+			return Image{}, FailKey("role_deleted", "err.conv.wrong_node_target")
+		}
+		if !st.Exists {
+			return Image{}, FailKey("wrong_target", "err.conv.wrong_node_target")
+		}
+		return Image{}, FailKey("role_archived", "err.conv.role_archived")
+	}
+	return im, nil
 }

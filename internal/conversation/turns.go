@@ -2,12 +2,13 @@ package conversation
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
-func requestDigest(request Request) string {
+func legacyRequestDigest(request Request) string {
 	if len(request.ImageIDs) > 0 {
 		return attachmentDigest(request)
 	}
@@ -19,15 +20,58 @@ func requestDigest(request Request) string {
 	}{request.Target, request.Conversation, request.Text, request.DraftRevision})
 }
 
+func requestDigest(request Request) string {
+	return "v2:" + model.Hash(struct {
+		Target          Target
+		Conversation    string
+		Text            string
+		Revision        uint64
+		ImageIDs        []string
+		Quality         string
+		ImageOwner      string
+		DelegationDepth uint8
+		SourceRole      string
+		DelegationID    string
+		Automation      bool
+	}{
+		Target:          request.Target,
+		Conversation:    request.Conversation,
+		Text:            request.Text,
+		Revision:        request.DraftRevision,
+		ImageIDs:        request.ImageIDs,
+		Quality:         request.Quality,
+		ImageOwner:      request.ImageOwner,
+		DelegationDepth: request.DelegationDepth,
+		SourceRole:      request.SourceRole,
+		DelegationID:    request.DelegationID,
+		Automation:      request.Automation,
+	})
+}
+
+func digestMatches(stored string, request Request) bool {
+	if strings.HasPrefix(stored, "v2:") {
+		return stored == requestDigest(request)
+	}
+	return stored == legacyRequestDigest(request)
+}
+
 func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if queued && request.Source != "" && (len(s.queue) == 0 || s.queue[0].item.Operation != request.Operation || s.queue[0].item.State == "failed") {
+	roleID := request.Target.Role
+	if roleID == "" {
+		roleID = DefaultRole
+	}
+	slot := s.slotLocked(roleID)
+	if slot.fault != nil {
+		return nil, false, slot.fault
+	}
+	if queued && request.Source != "" && (len(slot.queue) == 0 || slot.queue[0].item.Operation != request.Operation || slot.queue[0].item.State == "failed") {
 		return nil, false, FailKey("rejected", "err.peer.chat_denied")
 	}
 	old, err := s.catalog.turn(request.Operation)
 	if err == nil {
-		if old.Digest != requestDigest(request) {
+		if old.Target != request.Target || !digestMatches(old.Digest, request) {
 			return nil, false, FailKey("conflict", "err.conv.op_bound_other_draft")
 		}
 		return &old, false, nil
@@ -37,11 +81,11 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	}
 	var intent queueIntent
 	if err := s.catalog.store.Get("chat-intent", request.Operation, &intent); err == nil {
-		if intent.Digest != requestDigest(request) {
+		if intent.roleID() != roleID || !digestMatches(intent.Digest, request) {
 			return nil, false, FailKey("conflict", "err.conv.op_bound_other")
 		}
 		if intent.Turn.Delivery == "rejected" {
-			return &turnRecord{Turn: intent.Turn, Digest: intent.Digest}, false, nil
+			return &turnRecord{Turn: intent.Turn, Digest: intent.Digest, Target: request.Target}, false, nil
 		}
 	} else if !isMissing(err) {
 		return nil, false, err
@@ -49,15 +93,18 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	if err := s.catalog.checkJoin(request); err != nil {
 		return nil, false, err
 	}
-	if !queued && len(s.queue) != 0 {
+	if !queued && len(slot.queue) != 0 {
 		return nil, false, FailKey("busy", "err.conv.use_send_queue")
 	}
-	if s.stopping || s.configuring || s.active != nil || len(s.creating) != 0 {
+	if s.stopping || s.configuring || slot.active != nil || len(slot.creating) != 0 {
+		return nil, false, FailKey("busy", "err.conv.active_turn_draft_kept")
+	}
+	if !s.canAcquireTurnSlotLocked(roleID, queued) {
 		return nil, false, FailKey("busy", "err.conv.active_turn_draft_kept")
 	}
 	// Refresh selection while holding the same admission lock as configuration.
 	// A settings transaction may have completed after Call's public snapshot.
-	descriptor, err := s.runtime.Describe()
+	descriptor, err := s.describeRole(roleID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -73,7 +120,7 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 		}
 		return nil, false, FailKey("not_configured", "err.conv.configure_key_first")
 	}
-	item, err := s.catalog.conversation(request.Conversation)
+	item, err := s.catalog.conversationForTarget(request.Conversation, request.Target)
 	if err != nil {
 		return nil, false, err
 	}
@@ -83,6 +130,19 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	if item.Binding.Generation != descriptor.Binding || item.Binding.Runtime != descriptor.ID {
 		return nil, false, FailKey("binding_changed", "err.conv.binding_unavailable_restore")
 	}
+	pendingRel, err := s.catalog.checkDelegationAdmission(request, item)
+	if err != nil {
+		return nil, false, err
+	}
+	digest := requestDigest(request)
+	if err = s.catalog.claimOperation(request.Operation, opClaim{Target: request.Target, Kind: "turn", Conversation: request.Conversation, Digest: digest}); err != nil {
+		return nil, false, err
+	}
+	if pendingRel != nil {
+		if err = s.catalog.saveDelegation(*pendingRel); err != nil {
+			return nil, false, err
+		}
+	}
 	now := time.Now().UTC()
 	// A queued caller has already received this turn ID. Keep it stable
 	// through runtime dispatch and later asynchronous result publication.
@@ -90,17 +150,20 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	if turnID == "" {
 		turnID = model.ID()
 	}
-	record := &turnRecord{Version: catalogVersion, Target: request.Target, Digest: requestDigest(request), DraftRevision: request.DraftRevision,
-		Source: request.Source, DelegationDepth: request.DelegationDepth, approvalRevision: request.ApprovalRevision,
-		RuntimeRequest: turnID, Binding: item.Binding, Unsettled: true,
+	record := &turnRecord{Version: catalogVersion, Target: request.Target, Digest: digest, DraftRevision: request.DraftRevision,
+		Source: request.Source, AuthSource: request.AuthSource, AuthGrant: request.AuthGrant,
+		DelegationDepth: request.DelegationDepth, SourceRole: request.SourceRole, DelegationID: request.DelegationID,
+		approvalRevision: request.ApprovalRevision,
+		RuntimeRequest:   turnID, Binding: item.Binding, Unsettled: true,
 		Turn: Turn{Prompt: descriptor.Prompt.Normalize(), ID: turnID, Operation: request.Operation, Conversation: request.Conversation,
 			Delivery: "pending", Run: "pending", Persistence: "pending", Provider: descriptor.Provider, Model: descriptor.Model, StartedAt: now, UpdatedAt: now}}
-	record.Turn.Author = turnAuthor(request.Target, request.Source, request.DelegationDepth, request.Automation)
+	record.Turn.Author = turnAuthor(request.Target, request.Source, request.SourceRole, request.DelegationDepth, request.Automation)
 	record.userPreview = activityPreview(request.Text)
 	if err = s.catalog.saveTurn(*record); err != nil {
 		return nil, false, err
 	}
-	s.active = record
+	slot.active = record
+	s.advanceFairCursorLocked(roleID)
 	allowFallback := s.isFirstMessageCandidateLocked(item, request.Operation)
 	if item.Conversation.TitleSource != TitleSourceGenerated {
 		s.cachePendingOpTextLocked(request, allowFallback)
@@ -114,9 +177,9 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 		record.Unsettled = false
 		return record, false, err
 	}
-	s.dispatching = true
+	slot.dispatching = true
 	if len(request.ImageIDs) > 0 {
-		s.dispatchImages = request.ImageIDs
+		slot.dispatchImages = request.ImageIDs
 		s.syncImageRefsLocked()
 	}
 	s.wg.Add(1)
@@ -143,6 +206,7 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 		return &record.Turn, nil
 	}
 	defer s.wg.Done()
+	roleID := record.roleID()
 	// Once reserved, the operation belongs to the node. A host disappearing does
 	// not cancel or replay it. The node owns the independent bounded deadline.
 	runCtx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
@@ -151,12 +215,13 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 	defer s.changed(request.Conversation)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.dispatching = false
+	slot := s.slotLocked(roleID)
+	slot.dispatching = false
 	if record.cancelAfterDispatch {
 		s.cancelPeerTurnLocked(record)
 	}
-	if len(s.dispatchImages) > 0 {
-		s.dispatchImages = nil
+	if len(slot.dispatchImages) > 0 {
+		slot.dispatchImages = nil
 		s.syncImageRefsLocked()
 	}
 	if receipt.Prompt != nil {
@@ -190,18 +255,43 @@ func (s *Service) dispatch(ctx context.Context, request Request, queued bool) (*
 		s.markConversationActivityLocked(record.Turn.Conversation, false, "")
 	}
 	if !record.Unsettled {
-		s.active = nil
+		slot.active = nil
+		s.wakeWaitingRolesLocked()
 	}
 	value := record.Turn
 	return &value, callErr
 }
 
 func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Message, error) {
-	if !s.observe.TryLock() {
+	roleID := DefaultRole
+	if operation != "" {
+		s.mu.Lock()
+		for id, slot := range s.slots {
+			if slot.active != nil && slot.active.Turn.Operation == operation {
+				roleID = id
+				break
+			}
+		}
+		s.mu.Unlock()
+		if record, err := s.catalog.turn(operation); err == nil {
+			roleID = record.roleID()
+		}
+	}
+	return s.reconcileRole(ctx, roleID, operation)
+}
+
+func (s *Service) reconcileRole(ctx context.Context, roleID, operation string) (*Turn, *Message, error) {
+	if roleID == "" {
+		roleID = DefaultRole
+	}
+	s.mu.Lock()
+	slot := s.slotLocked(roleID)
+	s.mu.Unlock()
+	if !slot.observe.TryLock() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.active != nil && (operation == "" || operation == s.active.Turn.Operation) {
-			value := s.active.Turn
+		if slot.active != nil && (operation == "" || operation == slot.active.Turn.Operation) {
+			value := slot.active.Turn
 			return &value, nil, nil
 		}
 		if operation == "" {
@@ -210,20 +300,20 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 		record, err := s.catalog.turn(operation)
 		return &record.Turn, nil, err
 	}
-	defer s.observe.Unlock()
+	defer slot.observe.Unlock()
 	s.mu.Lock()
 	if operation == "" {
-		if s.active == nil || s.dispatching {
+		if slot.active == nil || slot.dispatching {
 			s.mu.Unlock()
 			return nil, nil, nil
 		}
-		operation = s.active.Turn.Operation
+		operation = slot.active.Turn.Operation
 	}
 	var record turnRecord
 	var err error
-	if s.active != nil && s.active.Turn.Operation == operation {
-		record = *s.active
-		if s.dispatching {
+	if slot.active != nil && slot.active.Turn.Operation == operation {
+		record = *slot.active
+		if slot.dispatching {
 			s.mu.Unlock()
 			return &record.Turn, nil, nil
 		}
@@ -236,9 +326,10 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	}
 	if !record.Unsettled {
 		s.mu.Lock()
-		if s.active != nil && s.active.Turn.Operation == operation {
+		if slot.active != nil && slot.active.Turn.Operation == operation {
 			if err = s.catalog.saveObservedTurn(&record); err == nil {
-				s.active = nil
+				slot.active = nil
+				s.wakeWaitingRolesLocked()
 			}
 		}
 		s.mu.Unlock()
@@ -268,8 +359,8 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 		err = s.catalog.saveObservedTurn(&record)
 		record.needsSave = err != nil
 	}
-	if s.active != nil && s.active.Turn.Operation == operation {
-		*s.active = record
+	if slot.active != nil && slot.active.Turn.Operation == operation {
+		*slot.active = record
 	}
 	var opCandidate pendingOpCandidate
 	switch {
@@ -282,13 +373,21 @@ func (s *Service) reconcile(ctx context.Context, operation string) (*Turn, *Mess
 	case record.Turn.Delivery == "rejected" || !record.Unsettled:
 		s.dropPendingOpTextLocked(record.Turn.Operation)
 	}
-	if err == nil && !record.Unsettled && s.active != nil && s.active.Turn.Operation == operation {
-		s.active = nil
+	settledNow := false
+	if err == nil && !record.Unsettled && slot.active != nil && slot.active.Turn.Operation == operation {
+		slot.active = nil
+		settledNow = true
+		s.wakeWaitingRolesLocked()
 	}
 	handler := s.onCompleted
+	onSettled := s.onTurnSettled
+	settledRole := record.roleID()
 	s.mu.Unlock()
 	if changed && !record.Unsettled {
 		s.changed(record.Turn.Conversation)
+	}
+	if settledNow && onSettled != nil {
+		onSettled(settledRole)
 	}
 	// Completion and persistence are separate facts. A catalog write failure must
 	// not hide a confirmed completion or trigger a second notification on retry.

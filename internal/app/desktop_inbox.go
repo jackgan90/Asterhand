@@ -168,7 +168,7 @@ func (a *App) watchDesktopInbox(ctx context.Context) {
 				continue
 			}
 			var change trayChanges
-			if response, err := a.Chat.Call(ctx, wire.Request{Action: "inbox", Target: a.Chat.Target()}); err == nil && response.Inbox != nil {
+			if response, err := a.Chat.Call(ctx, wire.Request{Action: "inbox", Target: wire.Target{Node: a.Chat.Target().Node, Role: ""}}); err == nil && response.Inbox != nil {
 				change = local.observe(response.Inbox)
 			}
 			var peers []model.Peer
@@ -283,7 +283,7 @@ func (a *App) refreshTrayPeer(ctx context.Context, q trayQuery) trayReply {
 	} else if q.read == &q.state.review {
 		reply.approvals, reply.err = a.peerPendingApprovals(ctx, p)
 	} else {
-		response, err := a.callPeerChat(ctx, p, nodeChatRequest(p.ID, "inbox", "", ""))
+		response, err := a.callPeerChat(ctx, p, wire.Request{Target: wire.Target{Node: p.ID, Role: ""}, Action: "inbox"})
 		reply.inbox, reply.err = response.Inbox, err
 	}
 	return reply

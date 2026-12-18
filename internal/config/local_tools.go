@@ -1,10 +1,7 @@
 package config
 
 import (
-	"maps"
 	"strings"
-
-	"github.com/jackgan90/Asterhand/internal/model"
 )
 
 func cloneTrustRules(rules []TrustRule) []TrustRule {
@@ -48,34 +45,42 @@ func normalizeTrustRules(rules []TrustRule) []TrustRule {
 	return out
 }
 
-// UpdateLocalToolsTrust atomically updates ExecutionMode and/or TrustRules under
-// writeMu while keeping LocalToolPolicy.Enabled and Revision untouched so the
-// managed conversation Gateway does not restart.
+// UpdateLocalToolsTrust atomically updates ExecutionMode and/or TrustRules on
+// the default role while preserving its Tools.Enabled and Tools.Revision.
 func (m *Manager) UpdateLocalToolsTrust(fn func(cur LocalToolPolicy) (LocalToolPolicy, error)) (LocalToolPolicy, error) {
-	saved, err := m.Update(func(c Config) (Config, error) {
-		cur := c.LocalTools
-		cur.TrustRules = cloneTrustRules(cur.TrustRules)
-		next, err := fn(cur)
+	updated, err := m.UpdateRoleTrust(DefaultRoleID, func(cur RoleToolPolicy) (RoleToolPolicy, error) {
+		ws := m.Get().EffectiveWebSearch()
+		legacy := LocalToolPolicy{
+			Enabled:       cur.Enabled,
+			Revision:      cur.Revision,
+			ExecutionMode: cur.ExecutionMode,
+			TrustRevision: cur.TrustRevision,
+			TrustRules:    cloneTrustRules(cur.TrustRules),
+			WebSearch:     ws,
+		}
+		next, err := fn(legacy)
 		if err != nil {
-			return Config{}, err
+			return RoleToolPolicy{}, err
 		}
-		next.Enabled = cur.Enabled
-		next.Revision = cur.Revision
-		next.WebSearch = c.LocalTools.WebSearch
-		next.TrustRevision = model.ID()
-		if next.ExecutionMode != ExecutionModeTurbo {
-			next.ExecutionMode = ExecutionModeStandard
-		}
-		next.TrustRules = normalizeTrustRules(next.TrustRules)
-		c.LocalTools = next
-		return c, nil
+		return RoleToolPolicy{
+			Enabled:       cur.Enabled,
+			Revision:      cur.Revision,
+			ExecutionMode: next.ExecutionMode,
+			TrustRevision: cur.TrustRevision,
+			TrustRules:    next.TrustRules,
+		}, nil
 	})
 	if err != nil {
 		return LocalToolPolicy{}, err
 	}
-	res := saved.LocalTools
-	res.TrustRules = cloneTrustRules(res.TrustRules)
-	return res, nil
+	return LocalToolPolicy{
+		Enabled:       updated.Enabled,
+		Revision:      updated.Revision,
+		ExecutionMode: updated.ExecutionMode,
+		TrustRevision: updated.TrustRevision,
+		TrustRules:    cloneTrustRules(updated.TrustRules),
+		WebSearch:     m.Get().EffectiveWebSearch(),
+	}, nil
 }
 
 type WebSearchPolicy struct {
@@ -110,23 +115,7 @@ func normalizeWebSearch(policy WebSearchPolicy) WebSearchPolicy {
 	return policy
 }
 
-// UpdateLocalToolsWebSearch changes the search policy independently of Gateway
-// admission and the tool permission revision.
+// UpdateLocalToolsWebSearch delegates to node-level UpdateWebSearch.
 func (m *Manager) UpdateLocalToolsWebSearch(fn func(WebSearchPolicy) (WebSearchPolicy, error)) (WebSearchPolicy, error) {
-	saved, err := m.Update(func(c Config) (Config, error) {
-		cur := c.LocalTools.WebSearch
-		cur.CredentialRefs = maps.Clone(cur.CredentialRefs)
-		next, err := fn(cur)
-		if err != nil {
-			return Config{}, err
-		}
-		next.CredentialRefs = maps.Clone(next.CredentialRefs)
-		next.Revision = model.ID()
-		c.LocalTools.WebSearch = next
-		return c, nil
-	})
-	if err != nil {
-		return WebSearchPolicy{}, err
-	}
-	return saved.LocalTools.WebSearch, nil
+	return m.UpdateWebSearch(fn)
 }

@@ -548,7 +548,7 @@ func mediaCancelRuntime(t *testing.T, process *chatProcess, files *workspace.Ser
 	key, _ := runtime.config.Credential(cfg.LLM.CredentialRef)
 	runtime.process = process
 	runtime.fingerprint = chatFingerprint(cfg, options, key)
-	runtime.workspace = files
+	runtime.workspaces[config.DefaultRoleID] = files
 	runtime.start = func(context.Context, config.Config, openClawOptions, providerBridge, string, string) (*chatProcess, error) {
 		return nil, fmt.Errorf("media cancellation did not reuse the already-running Gateway")
 	}

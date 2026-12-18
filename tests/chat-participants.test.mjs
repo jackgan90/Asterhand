@@ -92,7 +92,7 @@ test('viewing incoming chat identifies writers and requires explicit participati
   assert.equal(h.get('chat-join').hidden, false);
   assert.equal(h.get('chat-audience').textContent, '由 Dev B 执行 · 查看与审批');
   const labels = h.get('chat-messages').children.map(article => article.children[0].textContent);
-  assert.deepEqual(labels, ['你（Dev A）', '你（Dev B）', 'Dev B 的助手', 'Dev A 的助手', '来源未记录', 'Dev A']);
+  assert.deepEqual(labels, ['你（Dev A）', '你（Dev B）', '助手(Dev B)', '助手(Dev A)', '来源未记录', 'Dev A']);
   h.setDraft('pending');
   await h.editor.submit();
   assert.equal(h.requests.some(r => r.action === 'enqueue'), false);

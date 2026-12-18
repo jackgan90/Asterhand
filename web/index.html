@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/node-network.css" />
     <link rel="stylesheet" href="/dialogs.css" />
     <link rel="stylesheet" href="/settings.css" />
+    <link rel="stylesheet" href="/roles.css" />
     <link rel="stylesheet" href="/local-commands.css" />
     <link rel="stylesheet" href="/responsive.css" />
     <link rel="stylesheet" href="/markdown.css" />
@@ -112,7 +113,8 @@
       <div class="settings-layout">
         <nav class="settings-tabs" aria-label="设置分类" data-i18n-aria-label="web.settings.tabs_aria">
           <button type="button" class="settings-tab" data-tab-target="general" data-i18n="web.settings.tab.general">通用</button>
-          <button type="button" class="settings-tab" data-tab-target="model" data-i18n="web.settings.tab.model">助手</button>
+          <button type="button" class="settings-tab" data-tab-target="roles" data-i18n="web.settings.tab.roles">角色</button>
+          <button type="button" class="settings-tab" data-tab-target="model" data-i18n="web.settings.tab.model">模型与服务</button>
           <button type="button" class="settings-tab" data-tab-target="hotkey" data-i18n="web.settings.tab.hotkey">快捷输入</button>
           <button type="button" class="settings-tab" data-tab-target="harnesses" data-i18n="web.settings.tab.harnesses">编程智能体</button>
           <button type="button" class="settings-tab" data-tab-target="about" data-i18n="web.settings.tab.about">关于</button>
@@ -213,10 +215,109 @@
             </div>
           </section>
 
+          <section id="roles-settings" class="pane" data-pane="roles" aria-labelledby="roles-title">
+            <div class="pane-head">
+              <h3 id="roles-title" data-i18n="web.settings.tab.roles">角色</h3>
+              <p data-i18n="web.roles.lead">管理当前节点的多个独立角色，各自拥有独立记忆、工作区、人设与工具权限。</p>
+            </div>
+            <div class="roles-layout">
+              <aside class="roles-sidebar">
+                <button type="button" id="roles-new-btn" class="secondary roles-new-btn" data-i18n="web.roles.new_button">+ 新建角色</button>
+                <ul id="roles-active-list" class="roles-list" aria-label="活跃角色" data-i18n-aria-label="web.roles.active_list_aria"></ul>
+                <details id="roles-archived-details" class="roles-archived-details" hidden>
+                  <summary id="roles-archived-summary"></summary>
+                  <ul id="roles-archived-list" class="roles-list"></ul>
+                </details>
+              </aside>
+              <div class="roles-detail">
+                <div id="roles-sync-banner" class="roles-sync-banner" hidden role="status">
+                  <p id="roles-sync-text"></p>
+                  <div class="roles-sync-actions">
+                    <button type="button" id="roles-sync-adopt" class="secondary" data-i18n="web.roles.sync_adopt">采用运行时名称</button>
+                    <button type="button" id="roles-sync-keep" class="secondary" data-i18n="web.roles.sync_keep">保持宿主名称并写回</button>
+                  </div>
+                </div>
+                <form id="roles-form">
+                  <label class="field">
+                    <span data-i18n="web.roles.name_label">角色名称</span>
+                    <input id="role-name" name="name" placeholder="例如 英语老师" data-i18n-placeholder="web.roles.name_placeholder" />
+                  </label>
+                  <label class="field">
+                    <span data-i18n="web.roles.model_label">模型覆盖</span>
+                    <select id="role-model-override" name="model_override"></select>
+                  </label>
+                  <label id="role-create-tools-row" class="toggle-row" hidden>
+                    <span data-i18n="web.roles.tools_enable_label">允许该角色调用工具</span>
+                    <input id="role-create-tools-enabled" type="checkbox" class="switch" checked />
+                  </label>
+                  <div class="actions">
+                    <button type="submit" id="role-save-btn" data-i18n="web.roles.save_button">保存修改</button>
+                    <small id="role-status" role="status"></small>
+                  </div>
+                </form>
+                <div id="role-tools-section" class="roles-section" hidden>
+                  <h4 data-i18n="web.roles.tools_title">工具权限与信任规则</h4>
+                  <label class="toggle-row">
+                    <span data-i18n="web.roles.tools_enable_label">允许该角色调用工具</span>
+                    <input id="role-tools-enabled" type="checkbox" class="switch" />
+                  </label>
+                  <small id="role-tools-status" role="status"></small>
+                  <div id="role-tools-trust" class="tools-trust" hidden>
+                    <div class="tools-mode-group" role="radiogroup">
+                      <span class="tools-sublabel" data-i18n="web.settings.tools.mode_label">访问工作区外文件夹或系统能力时</span>
+                      <label class="tools-radio">
+                        <input id="role-tools-mode-standard" type="radio" name="role-execution-mode" value="standard" checked />
+                        <span><strong data-i18n="web.settings.tools.mode_standard">按需询问（推荐）</strong><small data-i18n="web.settings.tools.mode_standard_hint">遇到需要确认的操作会在聊天中弹出确认卡片。</small></span>
+                      </label>
+                      <label class="tools-radio">
+                        <input id="role-tools-mode-turbo" type="radio" name="role-execution-mode" value="turbo" />
+                        <span><strong data-i18n="web.settings.tools.mode_turbo">自动允许（极速）</strong><small data-i18n="web.settings.tools.mode_turbo_hint">以当前 Windows 账户权限直接运行脚本，可能访问助手文件夹之外的文件（管理员提权与显式敏感路径仍会拦截）。</small></span>
+                      </label>
+                    </div>
+                    <div id="role-tools-allowed" class="tools-allowed" hidden>
+                      <div class="tools-sublabel" data-i18n="web.settings.tools.allowed_title">已始终允许的项目</div>
+                      <ul id="role-tools-allowed-list" class="tools-allowed-list"></ul>
+                    </div>
+                  </div>
+                </div>
+                <div id="role-lifecycle-section" class="roles-section" hidden>
+                  <h4 data-i18n="web.roles.lifecycle_title">归档与删除</h4>
+                  <div class="actions">
+                    <button type="button" id="role-archive-btn" class="secondary" data-i18n="web.roles.archive_button">归档角色</button>
+                    <button type="button" id="role-unarchive-btn" class="secondary" hidden data-i18n="web.roles.unarchive_button">恢复角色</button>
+                  </div>
+                  <div id="role-delete-box" class="roles-delete-box" hidden>
+                    <small id="role-delete-hint"></small>
+                    <div class="roles-delete-row">
+                      <input id="role-delete-confirm-input" type="text" autocomplete="off" />
+                      <button type="button" id="role-delete-btn" class="danger" disabled data-i18n="web.roles.delete_button">彻底删除</button>
+                    </div>
+                  </div>
+                </div>
+                <details id="role-advanced-details" class="roles-section roles-advanced-details">
+                  <summary data-i18n="web.roles.advanced_title">高级设置</summary>
+                  <div class="roles-advanced-body">
+                    <label class="field">
+                      <span data-i18n="web.roles.description_label">简介</span>
+                      <input id="role-description" name="description" form="roles-form" placeholder="简短描述专精领域" data-i18n-placeholder="web.roles.description_placeholder" />
+                    </label>
+                    <label class="field">
+                      <span data-i18n="web.roles.persona_label">人设指令</span>
+                      <textarea id="role-persona" name="persona" form="roles-form" rows="4" placeholder="定义该角色的行为风格、专业边界与长期目标" data-i18n-placeholder="web.roles.persona_placeholder"></textarea>
+                    </label>
+                    <div class="actions">
+                      <button type="submit" form="roles-form" id="role-advanced-save-btn" data-i18n="web.roles.save_button">保存修改</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </section>
+
           <section class="pane" data-pane="model">
             <div class="pane-head">
-              <h3 data-i18n="web.settings.tab.model">助手</h3>
-              <p data-i18n="web.settings.model.lead">选择模型服务和助手工具。密钥加密保存在本机，不会上传。</p>
+              <h3 data-i18n="web.settings.tab.model">模型与服务</h3>
+              <p data-i18n="web.settings.model.lead">管理节点级默认模型、密钥和联网搜索服务。密钥加密保存在本机，不会上传。</p>
             </div>
             <div class="field">
               <span data-i18n="web.settings.model.provider_label">模型服务</span>
@@ -247,7 +348,7 @@
               <div id="model-options" class="model-options" role="radiogroup" aria-labelledby="settings-model-label"></div>
               <small id="model-status" role="status"></small>
             </div>
-            <div id="assistant-tools-section">
+            <div id="assistant-tools-section" hidden>
               <label class="toggle-row"><span data-i18n="web.settings.tools.label">允许助手调用工具</span><input id="assistant-tools-enabled" type="checkbox" class="switch" aria-describedby="assistant-tools-status" disabled /></label>
               <small id="assistant-tools-status" role="status" data-i18n="web.settings.tools.hint">让助手在自己的文件夹中处理文件、保存记忆。更改后从下一条消息生效。</small>
               <div id="assistant-tools-trust" class="tools-trust" hidden>
@@ -267,30 +368,30 @@
                   <ul id="assistant-tools-allowed-list" class="tools-allowed-list"></ul>
                 </div>
               </div>
-              <div id="web-search-settings" class="tools-trust" hidden>
-                <label class="field"><span data-i18n="web.settings.web_search.provider">联网搜索服务</span>
-                  <select id="web-search-provider">
-                    <option value="builtin" data-i18n="web.settings.web_search.builtin">内置搜索（无需密钥）</option>
-                    <option value="tavily" data-i18n="web.settings.web_search.tavily">Tavily</option>
-                    <option value="brave" data-i18n="web.settings.web_search.brave">Brave</option>
-                    <option value="exa" data-i18n="web.settings.web_search.exa">Exa</option>
-                    <option value="searxng" data-i18n="web.settings.web_search.searxng">SearXNG</option>
-                  </select>
-                </label>
-                <label id="web-search-key-box" class="field" hidden>
-                  <span data-i18n="web.settings.web_search.key">API 密钥</span>
-                  <input id="web-search-key" type="password" autocomplete="new-password" maxlength="4096" />
-                </label>
-                <label id="web-search-url-box" class="field" hidden>
-                  <span data-i18n="web.settings.web_search.endpoint">SearXNG 实例地址</span>
-                  <input id="web-search-url" type="url" placeholder="https://search.example.com" data-i18n-placeholder="web.settings.web_search.endpoint_placeholder" maxlength="2048" />
-                </label>
-                <div class="actions">
-                  <button id="web-search-save" type="button" class="secondary" data-i18n="web.settings.web_search.save">保存联网搜索设置</button>
-                  <button id="web-search-clear" type="button" class="secondary" hidden data-i18n="web.settings.web_search.clear">清除密钥</button>
-                </div>
-                <small id="web-search-status" role="status"></small>
+            </div>
+            <div id="web-search-settings" class="tools-trust" hidden>
+              <label class="field"><span data-i18n="web.settings.web_search.provider">联网搜索服务</span>
+                <select id="web-search-provider">
+                  <option value="builtin" data-i18n="web.settings.web_search.builtin">内置搜索（无需密钥）</option>
+                  <option value="tavily" data-i18n="web.settings.web_search.tavily">Tavily</option>
+                  <option value="brave" data-i18n="web.settings.web_search.brave">Brave</option>
+                  <option value="exa" data-i18n="web.settings.web_search.exa">Exa</option>
+                  <option value="searxng" data-i18n="web.settings.web_search.searxng">SearXNG</option>
+                </select>
+              </label>
+              <label id="web-search-key-box" class="field" hidden>
+                <span data-i18n="web.settings.web_search.key">API 密钥</span>
+                <input id="web-search-key" type="password" autocomplete="new-password" maxlength="4096" />
+              </label>
+              <label id="web-search-url-box" class="field" hidden>
+                <span data-i18n="web.settings.web_search.endpoint">SearXNG 实例地址</span>
+                <input id="web-search-url" type="url" placeholder="https://search.example.com" data-i18n-placeholder="web.settings.web_search.endpoint_placeholder" maxlength="2048" />
+              </label>
+              <div class="actions">
+                <button id="web-search-save" type="button" class="secondary" data-i18n="web.settings.web_search.save">保存联网搜索设置</button>
+                <button id="web-search-clear" type="button" class="secondary" hidden data-i18n="web.settings.web_search.clear">清除密钥</button>
               </div>
+              <small id="web-search-status" role="status"></small>
             </div>
           </section>
 

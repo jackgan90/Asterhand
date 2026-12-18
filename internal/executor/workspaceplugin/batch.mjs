@@ -143,18 +143,35 @@ function createBatchQueue(client) {
   const recordsByKey = new Map();
 
   const enqueueNative = (nativeID, record) => {
-    const queue = pendingByNative.get(nativeID) ?? [];
+    const key = record.sessionKey ? `${record.sessionKey}\0${nativeID}` : nativeID;
+    const queue = pendingByNative.get(key) ?? [];
     queue.push(record);
-    pendingByNative.set(nativeID, queue);
+    pendingByNative.set(key, queue);
   };
-  const dequeueNative = (nativeID, toolName) => {
-    const queue = pendingByNative.get(nativeID);
-    if (!queue?.length) return null;
-    const index = queue.findIndex(item => item.tool === toolName && !item.enteredExecute);
-    if (index < 0) return null;
-    const [record] = queue.splice(index, 1);
-    if (!queue.length) pendingByNative.delete(nativeID);
-    return record;
+  const dequeueNative = (nativeID, toolName, sessionKey = '') => {
+    if (sessionKey) {
+      const exactKey = `${sessionKey}\0${nativeID}`;
+      const queue = pendingByNative.get(exactKey);
+      if (queue?.length) {
+        const index = queue.findIndex(item => item.tool === toolName && !item.enteredExecute);
+        if (index >= 0) {
+          const [record] = queue.splice(index, 1);
+          if (!queue.length) pendingByNative.delete(exactKey);
+          return record;
+        }
+      }
+      return null;
+    }
+    // Single-role/unit-test compatibility when runtime sessionKey is omitted.
+    for (const [key, queue] of pendingByNative.entries()) {
+      if (key !== nativeID && !key.endsWith(`\0${nativeID}`)) continue;
+      const index = queue.findIndex(item => item.tool === toolName && !item.enteredExecute);
+      if (index < 0) continue;
+      const [record] = queue.splice(index, 1);
+      if (!queue.length) pendingByNative.delete(key);
+      return record;
+    }
+    return null;
   };
   const sealBatch = batchState => {
     if (batchState.sealPromise) return batchState.sealPromise;
@@ -205,8 +222,10 @@ function createBatchQueue(client) {
   return {openBatches, recordsByKey, enqueueNative, dequeueNative, sealBatch, maybeSeal, ensureBatch};
 }
 
-export function createBatchCoordinator(client) {
+export function createBatchCoordinator(client, options = {}) {
   const q = createBatchQueue(client);
+  const recordKeyPrefix = options.gatewayEpoch && options.agentId ? `${options.gatewayEpoch}:${options.agentId}:` : '';
+  const recordKeyFor = (run, nativeID) => `${recordKeyPrefix}${run}:${nativeID}`;
 
   async function beforeToolCall(event, context) {
     const run = context.runId ?? event.runId;
@@ -217,7 +236,11 @@ export function createBatchCoordinator(client) {
     }
     if (context.abortSignal?.aborted) return {block: true, blockReason: 'Workspace check failed: cancelled'};
     const batchState = q.ensureBatch(run, conversation);
+    // Keep operation ID aligned with chatbridge/timeline.mjs (`sha256(run:nativeID)`) so
+    // persisted history enrichment and UI live-to-history deduplication stay restart-stable;
+    // multi-role and epoch isolation are enforced by the bridge envelope and per-role services.
     const id = createHash('sha256').update(`${run}:${nativeID}`).digest('hex');
+    const recordKey = recordKeyFor(run, nativeID);
     const inputFingerprint = createHash('sha256').update(JSON.stringify([event.toolName, event.params])).digest('hex');
     const summary = summarizeToolCall(event.toolName, event.params, client.workspace ?? '');
     const record = {
@@ -226,7 +249,7 @@ export function createBatchCoordinator(client) {
       summary, enteredExecute: false, arrived: false, sealItem: null, localError: null,
     };
     batchState.records.push(record);
-    q.recordsByKey.set(`${run}:${nativeID}`, record);
+    q.recordsByKey.set(recordKey, record);
     q.enqueueNative(nativeID, record);
     try {
       await client.request('register', {
@@ -237,8 +260,8 @@ export function createBatchCoordinator(client) {
     } catch (error) {
       const idx = batchState.records.indexOf(record);
       if (idx >= 0) batchState.records.splice(idx, 1);
-      q.recordsByKey.delete(`${run}:${nativeID}`);
-      q.dequeueNative(nativeID, event.toolName);
+      q.recordsByKey.delete(recordKey);
+      q.dequeueNative(nativeID, event.toolName, context.sessionKey);
       if (!batchState.records.length && q.openBatches.get(run) === batchState) q.openBatches.delete(run);
       return {block: true, blockReason: `Workspace check failed: ${errorCode(error)}`};
     }
@@ -248,10 +271,11 @@ export function createBatchCoordinator(client) {
     const run = context.runId ?? event.runId;
     const nativeID = context.toolCallId ?? event.toolCallId;
     if (!run || !nativeID) return;
-    const record = q.recordsByKey.get(`${run}:${nativeID}`);
-    q.recordsByKey.delete(`${run}:${nativeID}`);
+    const recordKey = recordKeyFor(run, nativeID);
+    const record = q.recordsByKey.get(recordKey);
+    q.recordsByKey.delete(recordKey);
     if (!record || record.enteredExecute) return;
-    q.dequeueNative(nativeID, record.tool);
+    q.dequeueNative(nativeID, record.tool, record.sessionKey);
     record.arrived = true;
     record.sealItem = {
       id: record.id,
@@ -263,10 +287,10 @@ export function createBatchCoordinator(client) {
     void q.maybeSeal(record.batch)?.catch(() => {});
   }
 
-  async function runTool(toolName, nativeID, params, signal, executeFn) {
-    const record = q.dequeueNative(nativeID, toolName);
+  async function runTool(toolName, nativeID, params, signal, executeFn, runtimeCtx) {
+    const record = q.dequeueNative(nativeID, toolName, runtimeCtx?.sessionKey ?? '');
     if (!record) throw coded('not_authorized', 'Missing authorized workspace tool registration');
-    q.recordsByKey.delete(`${record.run}:${record.nativeID}`);
+    q.recordsByKey.delete(recordKeyFor(record.run, record.nativeID));
     record.enteredExecute = true;
     record.arrived = true;
     record.batch.executionStarted = true;
@@ -295,5 +319,14 @@ export function createBatchCoordinator(client) {
     }
   }
 
-  return {beforeToolCall, afterToolCall, runTool};
+  function forContext(runtimeCtx) {
+    return {
+      beforeToolCall,
+      afterToolCall,
+      runTool: (toolName, nativeID, params, signal, executeFn) =>
+        runTool(toolName, nativeID, params, signal, executeFn, runtimeCtx),
+    };
+  }
+
+  return {beforeToolCall, afterToolCall, runTool, forContext};
 }

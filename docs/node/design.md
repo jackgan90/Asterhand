@@ -4,15 +4,15 @@
 
 配对和聊天本身不授予审批能力。B 单独保存 A 对本配对发起请求的人工决定权限，依赖聊天和执行授权。B 检查当前授权、票据、来源、目标、会话、操作和有效期，复用本机唯一决定。仅允许单次同意、拒绝。远端普通聊天投影不带审批明细，授权的人机入口按需读取，离线时不自动重放决定。关闭远程审批仍保留本机处理入口。参见[决策记录](../assistant/adr/021-conversation-workspace.md)。
 
-- B 收到 A 直接发起的轮次时记录配对来源和当时的审批授权修订。助手委派、自动化发送和 B 自己加入后的轮次都不产生 A 可处理的审批。审批位置变化只更新审批授权修订，已进入执行流程的操作仍可在 B 本机处理。关闭后重新开启只适用于新请求。关闭执行或聊天、解除配对会同时撤回原执行权限和待批票据。
-- [桌面审批入口](../../internal/app/peer_approvals.go)使用独立的 `POST /v2/chat/approvals`。`pending_approvals` 仅传导航信息。用户打开指定会话后，`approval_details` 才返回同一张待批卡的原因、目标和脱敏命令预览。普通聊天、历史、通知和 CLI/MCP 不传远端卡片。桌面由 Asterhand 的本机人机入口提交决定。B 信任授权节点上运行的 Asterhand，不对 Windows 当前操作者另作生物识别或身份验证。
-- 远端 `approve_tool` 限定目标角色、会话、轮次操作、票据以及 `allow_once` 或 `deny`。B 将配对修订检查、决定与撤权串行处理。双方在同一工作区票据上竞争，首先收到且通过校验的决定生效。超时、决定已生效、票据失效均不能再次批准。传输错误仅提示重新查看状态。编程协作者自己的审批仍在运行它的节点上处理。
+- B 收到 A 直接发起的轮次时记录统一来源 `TurnOrigin`（含配对来源与当时的审批授权修订）。助手委派、自动化发送和 B 自己加入后的轮次都不产生 A 可处理的审批。配对撤权遵循 5 行分级契约：仅关闭 `allow_approve` 只撤销该对端的远端审批资格，保留本机待批票据与原执行授权（重新开启只适用于新请求，旧票据不复活）；关闭 `allow_execute` 遍历该节点所有受影响角色与工作区撤销原执行授权与待批票据，保留受限记忆与聊天；关闭 `allow_chat` 或解除配对遍历所有受影响角色撤销聊天准入、执行授权、取消在途生成并清理未接纳请求与暂存图片；已独立启动的后台命令与 Worker 继续按自身生命周期运行。
+- [桌面审批入口](../../internal/app/peer_approvals.go)使用独立的 `POST /v2/chat/approvals`。单节点 `pending_approvals` 与 `inbox` 支持 `Target{Node: X, Role: ""}` 聚合查询（响应保持 `resp.Target == r.Target`，每条内层结果携带精确非空 `(Node, Role)`）；桌面跨设备审批总览采用独立视图/聚合动作在本地汇总已校验的各节点结果。用户打开指定会话后，`approval_details` 绑定精确 `(Node, Role, Conversation)` 返回同一张待批卡的原因、目标和脱敏命令预览。普通聊天、历史、通知和 CLI/MCP 不传远端卡片。桌面由 Asterhand 的本机人机入口提交决定。B 信任授权节点上运行的 Asterhand，不对 Windows 当前操作者另作生物识别或身份验证。
+- 远端 `approve_tool` 严格绑定精确 `(Node, Role, Conversation, Operation, ApprovalID)` 以及 `allow_once` 或 `deny`。B 在临界区内先校验角色、会话、轮次、操作与票据一致性，再与配对修订检查、撤权串行处理。双方在同一工作区票据上竞争，首先收到且通过校验的决定生效。超时、决定已生效、票据失效均不能再次批准。传输错误仅提示重新查看状态。编程协作者自己的审批仍在运行它的节点上处理。
 
 ## 新版设备协作
 
 ### 角色与共享范围
 
-配对确认设备身份。设备提供角色目录，稳定目标为 `(node_id, role_id)`。当前公开角色只有 `default`，原有 ID 永久指向该角色。默认选择仅用于新对话。将来角色可分别映射到同一 Gateway 下的 Agent、工作区、记忆与工具策略。工作区本身不承担角色间权限隔离，实际准入仍取决于角色能力、节点策略与来源授权。助手间委派按角色间调用计数，包括未来的同节点委派。
+配对确认设备身份。设备在 Peer Protocol `v3` `/v1/info` 下发受字节预算约束的活跃角色目录（`roles`）与 `roles_revision`，稳定目标为 `(node_id, role_id)`。内置 `default` 角色永久承接旧版默认助手且不可归档或删除；新建角色使用不可变定长 `r_<16位小写十六进制>` ID，分别映射到单受管 Gateway 下的独立 Agent、工作区、记忆与工具策略。跨节点权限遵循设备配对开关（`allow_chat` / `allow_execute` / `allow_approve`）与目标角色自身权限的交集 4 行矩阵；归档角色从活跃目录移除、强制关闭工具且拒绝新发送，仅向原授权配对保留既有会话的只读历史访问（严禁远端访问其工作区）。助手间委派统一按 `TurnOrigin.Depth` 计数并持久化不可变委派关系，覆盖同节点角色间单跳委派与跨节点单跳委派，禁止本机角色自委派与二次转派。见 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md)。
 
 目标节点保留完整历史和配对归属。角色目录、按关系展示和通知使用公开节点 ID，不能暴露配对凭据。查看本机某个对端的记录时，从本机筛出该来源的共享会话，再查询该对端允许本节点读取的历史，按原目标打开。断线不扩大权限，也不复制完整历史。本机加入共享时以本机发言，旧请求的来源和审批保持不变。详见[会话语义](../assistant/conversations.md)。
 
@@ -73,8 +73,8 @@ Windows 节点在当前用户交互会话内提供系统托盘，所有正常退
 
 附件上传使用同一配对身份和固定证书连接。只有发送时才经 `POST /v2/chat/images` 逐张传入长度受限的原件，接收方按配对与会话校验归属、视觉能力和摘要。上传不产生模型轮次。所有原件确认后仍由 `/v2/chat` 按消息操作 ID 入队。历史图片读取沿用会话内的 `image_read` 分块请求，禁止无会话读取远端草稿。连续请求可复用当前节点、配对、地址和证书对应的 TLS 连接，每块仍独立鉴权。撤销和重配不继承原会话附件权限。
 
-本机客户端按 node_id 和默认 role_id 选择服务。直聊使用 `/v2/chat` 的会话操作，委派回信使用 `/v2/chat/replies`，两者都绑定配对身份。消息和结果的顺序、去重与断线处理见[会话设计](../assistant/conversations.md)。会话响应仅附带本会话工具的只读展示信息，实时增量限定于核对的轮次。网页读取仅在成功结束后显示筛选过的站点名，省略私有域名、路径和参数。普通会话接口不提供工作区、审批、独立工具记录或脚本状态查询。跨节点人工确认走独立的桌面审批接口。
+本机客户端按稳定 `(node_id, role_id)` 选择服务（`inbox` 与 `pending_approvals` 支持单节点 `role_id=""` 聚合）。直聊使用 `/v2/chat` 的会话操作，委派回信使用 `/v2/chat/replies`（跨节点绑定配对身份，同节点本地委派书签由本机回信循环独立协调、不依赖 `PeerListen`）。消息和结果的顺序、去重与断线处理见[会话设计](../assistant/conversations.md)。会话响应仅附带本会话工具的只读展示信息，实时增量限定于核对的轮次。网页读取仅在成功结束后显示筛选过的站点名，省略私有域名、路径和参数。普通会话接口不提供工作区、审批、独立工具记录或脚本状态查询。跨节点人工确认走独立的桌面审批接口。
 
 ## 本机工作区权限
 
-权限存入 Config.LocalTools，工作区身份由 node_id 与 runtime binding 派生。人工 POST /api/workspace/permission 沿用 Web 认证和 CSRF，先取得会话配置门禁，再比较期望修订；忙时明确拒绝。普通自动化只读权限，文件业务另检查 workspaces scope。内置插件仅获本次 Gateway 的随机私有回调 token，校验运行、会话和策略；不获得 Web、peer 或全量自动化凭据。详见[工作区设计](../assistant/runtime-capabilities.md)。
+节点级 `Config.ConfigVersion = 2` 将联网搜索提升为 `Config.WebSearch`，并将工具总开关、执行模式与专属信任清单下沉至每个 `RoleConfig.Tools`（兼容旧版 `Config.LocalTools` 的停机无损迁移，且保持 `PeerProtocol < 2` 监听迁移护栏不被误触发）。`default` 角色沿用原有工作区与 `workspace_id = Digest(nodeID + ":" + gen)[:32]`；新建角色隔离于 `conversations/runtime-<gen>/roles/<role_id>/{workspace,file-versions}`，其 `workspace_id = Digest(nodeID + ":" + gen + ":" + role_id)[:32]`。人工 `/api/roles/*` 与 `/api/workspace/permission` 沿用 Web 认证和 CSRF，静态配置变更先通过全路径节点 `configuring` 门禁并在锁外停止旧 Gateway 后提交。CLI/MCP 提供 `roles_list/get/create/patch/archive`（遵循防间接提权与 `human_required` 规则），文件业务按精确 `workspace_id` 鉴权。内置插件仅获本次 Gateway 生命代次（`GatewayEpoch`）的私有回调令牌，按 5 类请求分类校验 `(GatewayEpoch, RoleID, AgentID, WorkspaceID, ConversationID, RunID, PolicyRevision)`，绝不回退 `default`。详见[工作区设计](../assistant/runtime-capabilities.md)。

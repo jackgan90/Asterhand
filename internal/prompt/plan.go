@@ -70,6 +70,12 @@ type Model struct {
 	Name     string `json:"model"`
 }
 
+type RolePlan struct {
+	Application Application `json:"application"`
+	Text        string      `json:"text"`
+	Digest      string      `json:"digest"`
+}
+
 type Plan struct {
 	Version     int         `json:"version"`
 	Application Application `json:"application"`
@@ -77,6 +83,9 @@ type Plan struct {
 	Digest      string      `json:"digest"`
 	// Instance is a fresh, non-secret correlation identity per runtime launch.
 	Instance string `json:"instance"`
+	// Roles holds per-role plans with role-specific effective model, tool
+	// capability facts, and guidance in mixed multi-role Gateways.
+	Roles map[string]RolePlan `json:"roles,omitempty"`
 }
 
 //go:embed default-chat.txt

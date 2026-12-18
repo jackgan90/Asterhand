@@ -32,6 +32,13 @@ func (s *Store) StagedPeerImage(owner, sourceID, name, digest string, size int) 
 // caller binds owner to a pairing and conversation. A retry must use the same
 // recipient ID, including after the original has been pinned to a turn.
 func (s *Store) ReceivePeerImage(ctx context.Context, owner, sourceID, name, digest string, size int, src io.Reader) (wire.Image, error) {
+	return s.ReceivePeerImageForRole(ctx, owner, "", sourceID, name, digest, size, src)
+}
+
+// ReceivePeerImageForRole binds roleID from the moment streaming starts so
+// permanent role deletion marks any in-flight transfer revoked and drops its
+// temporary file before publication.
+func (s *Store) ReceivePeerImageForRole(ctx context.Context, owner, roleID, sourceID, name, digest string, size int, src io.Reader) (wire.Image, error) {
 	if owner == "" || !wire.ValidID(sourceID) || name == "" || len(name) > 144 || !utf8.ValidString(name) ||
 		name == "." || name == ".." || snapshotName(name) != name || len(digest) != 2*sha256.Size || src == nil {
 		return wire.Image{}, invalid()
@@ -47,6 +54,13 @@ func (s *Store) ReceivePeerImage(ctx context.Context, owner, sourceID, name, dig
 	s.mu.Lock()
 	s.clean()
 	if prior := s.drafts[id]; prior != nil {
+		if prior.revoked {
+			if !prior.inspecting {
+				s.drop(id)
+			}
+			s.mu.Unlock()
+			return wire.Image{}, wire.FailKey("role_deleted", "err.conv.wrong_node_target")
+		}
 		if prior.inspecting {
 			s.mu.Unlock()
 			return wire.Image{}, wire.FailKey("busy", "err.quickinput.chat_busy_retry")
@@ -70,7 +84,7 @@ func (s *Store) ReceivePeerImage(ctx context.Context, owner, sourceID, name, dig
 	}
 	// Reserve the full size while the stream is in flight. Neither local
 	// uploads nor retries may consume these bytes or see an unfinished file.
-	u := &upload{owner: owner, name: name, offset: size, inspecting: true, tempPath: s.pending(model.ID())}
+	u := &upload{owner: owner, roleID: roleID, name: name, offset: size, inspecting: true, tempPath: s.pending(model.ID())}
 	s.drafts[id] = u
 	s.mu.Unlock()
 
@@ -101,6 +115,10 @@ func (s *Store) ReceivePeerImage(ctx context.Context, owner, sourceID, name, dig
 	if err != nil {
 		s.drop(id)
 		return wire.Image{}, err
+	}
+	if u.revoked {
+		s.drop(id)
+		return wire.Image{}, wire.FailKey("role_deleted", "err.conv.wrong_node_target")
 	}
 	u.file, u.inspecting, u.expires = file, false, time.Now().Add(24*time.Hour)
 	return file.Image, nil

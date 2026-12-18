@@ -13,8 +13,12 @@ import (
 )
 
 func (s *Service) withTransientRead(ctx context.Context, tool, rel string) (func(), error) {
+	return s.withTransientReadMode(ctx, tool, rel, false)
+}
+
+func (s *Service) withTransientReadMode(ctx context.Context, tool, rel string, allowDisabled bool) (func(), error) {
 	s.mu.Lock()
-	if !s.enabled || !platformSupported() {
+	if (!s.enabled && !allowDisabled) || !platformSupported() {
 		s.mu.Unlock()
 		return nil, fail("not_authorized")
 	}
@@ -62,6 +66,16 @@ func (s *Service) Read(name, expected string, offset int64) (Fragment, error) {
 }
 
 func (s *Service) ReadContext(ctx context.Context, name, expected string, offset int64) (Fragment, error) {
+	return s.readContextMode(ctx, name, expected, offset, false)
+}
+
+// ReadArchivedContext allows local host-authorized read-only inspection of an
+// archived role's workspace without re-enabling model tool execution.
+func (s *Service) ReadArchivedContext(ctx context.Context, name, expected string, offset int64) (Fragment, error) {
+	return s.readContextMode(ctx, name, expected, offset, true)
+}
+
+func (s *Service) readContextMode(ctx context.Context, name, expected string, offset int64, allowDisabled bool) (Fragment, error) {
 	rel, err := relative(name, false)
 	if err != nil {
 		return Fragment{}, err
@@ -69,7 +83,7 @@ func (s *Service) ReadContext(ctx context.Context, name, expected string, offset
 	if offset < 0 {
 		return Fragment{}, fail("invalid_offset")
 	}
-	release, err := s.withTransientRead(ctx, "workspace_files.read", rel)
+	release, err := s.withTransientReadMode(ctx, "workspace_files.read", rel, allowDisabled)
 	if err != nil {
 		return Fragment{}, err
 	}
@@ -309,6 +323,16 @@ func (s *Service) Search(base, query, cursor string, content, recursive bool) (P
 }
 
 func (s *Service) SearchContext(ctx context.Context, base, query, cursor string, content, recursive bool) (Page, error) {
+	return s.searchContextMode(ctx, base, query, cursor, content, recursive, false)
+}
+
+// SearchArchivedContext allows local host-authorized read-only listing and
+// search of an archived role's workspace without re-enabling tool execution.
+func (s *Service) SearchArchivedContext(ctx context.Context, base, query, cursor string, content, recursive bool) (Page, error) {
+	return s.searchContextMode(ctx, base, query, cursor, content, recursive, true)
+}
+
+func (s *Service) searchContextMode(ctx context.Context, base, query, cursor string, content, recursive, allowDisabled bool) (Page, error) {
 	rel, err := relative(base, true)
 	if err != nil {
 		return Page{}, err
@@ -320,7 +344,7 @@ func (s *Service) SearchContext(ctx context.Context, base, query, cursor string,
 	if !recursive && !content && query == "" {
 		tool = "workspace_files.list"
 	}
-	release, err := s.withTransientRead(ctx, tool, rel)
+	release, err := s.withTransientReadMode(ctx, tool, rel, allowDisabled)
 	if err != nil {
 		return Page{}, err
 	}

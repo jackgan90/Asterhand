@@ -1,21 +1,25 @@
 package conversation
 
 func (s *Service) hasQueuedOrActiveSendLocked(convID string) bool {
-	if s.active != nil && s.active.Turn.Conversation == convID && s.active.Turn.Delivery != "rejected" {
-		return true
-	}
-	for _, entry := range s.queue {
-		if entry.item.Kind == "send" && entry.item.Conversation == convID {
+	for _, slot := range s.slots {
+		if slot.active != nil && slot.active.Turn.Conversation == convID && slot.active.Turn.Delivery != "rejected" {
 			return true
+		}
+		for _, entry := range slot.queue {
+			if entry.item.Kind == "send" && entry.item.Conversation == convID {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func (s *Service) queuedFirstTextLocked(convID string) string {
-	for _, entry := range s.queue {
-		if entry.item.Kind == "send" && entry.item.Conversation == convID && entry.request.Text != "" {
-			return entry.request.Text
+	for _, slot := range s.slots {
+		for _, entry := range slot.queue {
+			if entry.item.Kind == "send" && entry.item.Conversation == convID && entry.request.Text != "" {
+				return entry.request.Text
+			}
 		}
 	}
 	return ""
@@ -68,18 +72,20 @@ func (s *Service) listSnapshotLocked() listViewSnapshot {
 	for id := range s.titleBackfillQueued {
 		snap.titlePending[id] = true
 	}
-	if s.active != nil && s.active.Turn.Delivery != "rejected" {
-		snap.queuedSend[s.active.Turn.Conversation] = true
-	}
-	for _, entry := range s.queue {
-		if entry.item.Kind != "send" {
-			continue
+	for _, slot := range s.slots {
+		if slot.active != nil && slot.active.Turn.Delivery != "rejected" {
+			snap.queuedSend[slot.active.Turn.Conversation] = true
 		}
-		id := entry.item.Conversation
-		snap.queuedSend[id] = true
-		if _, exists := snap.queuedPreview[id]; !exists {
-			if preview := FallbackTitle(entry.request.Text); preview != "" {
-				snap.queuedPreview[id] = preview
+		for _, entry := range slot.queue {
+			if entry.item.Kind != "send" {
+				continue
+			}
+			id := entry.item.Conversation
+			snap.queuedSend[id] = true
+			if _, exists := snap.queuedPreview[id]; !exists {
+				if preview := FallbackTitle(entry.request.Text); preview != "" {
+					snap.queuedPreview[id] = preview
+				}
 			}
 		}
 	}
@@ -140,7 +146,7 @@ func (s *Service) reconcileLegacyActivity() error {
 		return err
 	}
 	for _, item := range convs {
-		if item.Version != catalogVersion || item.Conversation.Target != s.Target() || item.ActivityTracked {
+		if item.Version != catalogVersion || item.Conversation.Target.Node != s.catalog.nodeID || item.ActivityTracked {
 			continue
 		}
 		id := item.Conversation.ID

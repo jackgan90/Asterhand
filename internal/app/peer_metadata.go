@@ -104,7 +104,11 @@ func (a *App) receiveMetadata(w http.ResponseWriter, r *http.Request, p model.Pe
 // Paired node views expose the other device's last observed grants to us.
 // Do not reuse them for admission, which belongs to the receiving device.
 func pairedNodeView(p model.Peer, observed peer.Observation, cached bool, online any) map[string]any {
-	view := map[string]any{"node_id": p.ID, "roles": wire.PublishedRoles(), "name": p.Name, "online": online, "cached": cached}
+	roles := wire.PublishedRoles()
+	if len(observed.Info.Roles) > 0 {
+		roles = append(wire.Roles(nil), observed.Info.Roles...)
+	}
+	view := map[string]any{"node_id": p.ID, "roles": roles, "name": p.Name, "online": online, "cached": cached}
 	if observed.Checked == "" {
 		return view
 	}
@@ -112,6 +116,9 @@ func pairedNodeView(p model.Peer, observed peer.Observation, cached bool, online
 	view["protocol"] = observed.Info.Protocol
 	view["allow_chat"] = observed.Info.Chat
 	view["allow_execute"] = observed.Info.Execute
+	if observed.Info.RolesRevision != "" {
+		view["roles_revision"] = observed.Info.RolesRevision
+	}
 	if checked, err := time.Parse(time.RFC3339Nano, observed.Checked); err == nil {
 		view["age_seconds"] = max(0, int64(time.Since(checked).Seconds()))
 	}

@@ -8,9 +8,9 @@ A 的界面或助手 → A 的会话客户端 → 配对节点信道 → B 的�
 
 ## 本机持续聊天
 
-[本机持续聊天计划](../development/features/local-node-chat/plan.md)将快捷输入扩展为当前节点默认助手的持续文本会话，当前源码已接入。非提权 UI 经受限桥和会话客户端访问节点会话服务，再由独立 runtime 适配器管理持久会话；正文权威在目标节点的 harness，agentd 保存绑定与请求恢复元数据。详细契约见[持续会话设计](../assistant/conversations.md)。
+[本机持续聊天计划](../development/features/local-node-chat/plan.md)与[单节点多角色计划](../development/features/multi-role-system/plan.md)将持续文本会话扩展为“单机单节点多角色”架构。非提权 UI 经受限桥和会话客户端访问节点会话服务，再由独立 runtime 适配器通过单受管 OpenClaw Gateway（`agents.ownership: "explicit"` + `agents.entries`）管理各角色的独立 Agent、工作区与长期记忆；正文权威在目标节点的 harness，agentd 保存角色注册表（`config_version = 2`）、绑定与请求恢复元数据，并通过后端无关的 `RoleMetadataAdapter` 执行三方条件 CAS 元数据防漂移同步。详细契约见[持续会话设计](../assistant/conversations.md)、[ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md)与 [ADR-AST-023](../assistant/adr/023-host-runtime-role-metadata-sync.md)。
 
-聊天轮次、后台命令和编程协作者使用各自的生命周期。[本机助手工具](../assistant/runtime-capabilities.md)受节点本身的配置约束。普通远程聊天可使用目标助手自己的记忆。打开执行开关后，目标节点按本机权限选择工具。
+聊天轮次按角色槽独立调度（带节点级公平并发上限），与后台命令和编程协作者使用各自的生命周期。[本机助手工具](../assistant/runtime-capabilities.md)按逐角色配置（工具总开关、执行模式与专属信任清单）与配对授权的交集裁决；未归档且开启工具的角色在远端仅获聊天许可时保留受限长期记忆，打开执行开关后按该角色本机策略选择工具。
 
 ## 系统边界
 
@@ -39,7 +39,7 @@ Go 是核心服务语言，运行节点使用预编译程序，无需安装 Go�
 
 Windows 桌面图标、原 start.ps1 和可选登录后启动共享固定启动器。托盘直接属于节点进程，桌面图标的创建选择不影响它。正常退出先停止接收新请求，再取消本机执行并等待持久化与进程清理；远端已启动的后台工作继续。实现和支持边界见 [安装设计](../installation/design.md) 与 [桌面入口决策](../installation/adr/004-desktop-launcher-and-tray.md)。
 
-全局快捷输入默认 Ctrl+Alt+J，通过现有 Web 独立设置，只保存到本机节点数据目录。浮层使用随包资源和受限原生桥，草稿与待发正文保留在进程内存，已接收的聊天正文由会话运行时持久保存。从桌面呼出时默认新建本机问题，`@` 选角色，继续对话沿用原目标。会话列表聚合双向话题，已读和审批独立。`/` 单行输入进入本地命令搜索，由用户确认后独立启动预注册脚本，不经过模型。面板初始化、注册冲突与渲染故障独立降级，节点服务继续；线程和恢复契约见 [快捷输入宿主决策](../installation/adr/006-global-hotkey-input-surface.md)，命令启动边界见[本地命令决策](../executors/adr/002-local-command-launch-boundary.md)。
+全局快捷输入默认 Ctrl+Alt+J，通过现有 Web 独立设置，只保存到本机节点数据目录。浮层使用随包资源和受限原生桥，草稿与待发正文保留在进程内存，已接收的聊天正文由会话运行时持久保存。从桌面呼出空白快捷输入时默认定位上次选中的本机活跃角色（`last_local_role_id`，缺失或归档时回退 `default`），`@` 统一按 `角色名(节点名)` 选择本机或配对活跃角色，继续对话沿用原目标。会话列表聚合双向与同节点委派话题，已读和审批独立。`/` 单行输入进入本地命令搜索，由用户确认后独立启动预注册脚本，不经过模型。面板初始化、注册冲突与渲染故障独立降级，节点服务继续；线程和恢复契约见 [快捷输入宿主决策](../installation/adr/006-global-hotkey-input-surface.md)，命令启动边界见[本地命令决策](../executors/adr/002-local-command-launch-boundary.md)。
 
 ## 状态权威
 

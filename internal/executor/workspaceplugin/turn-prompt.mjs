@@ -5,8 +5,10 @@ import {conversationKey} from './role.mjs';
 // The Gateway is shared by all conversations. Build both the capability
 // summary and tool filter from the current turn, never the previous one.
 export async function turnPrompt(client, context) {
-  if (!conversationKey(context.sessionKey)) return {toolsAllow: []};
-  const policy = await client.request('chat/policy');
+  const conversation = conversationKey(context?.sessionKey);
+  if (!conversation) return {toolsAllow: []};
+  const policyPayload = context?.runId ? {conversation, run: context.runId} : {conversation};
+  const policy = await client.request('chat/policy', policyPayload);
   const toolsAllow = toolsForTurn(policy);
   if (!policy.chat) return {toolsAllow};
   const guidance = ['本轮可用工具 ' + JSON.stringify(toolsAllow)];

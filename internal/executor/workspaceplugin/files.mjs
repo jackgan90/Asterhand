@@ -160,13 +160,18 @@ export function fileClient(config) {
   if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || !token || !config.policy) {
     throw new Error('Invalid private workspace service');
   }
+  const envelope = {};
+  if (Number.isInteger(config.gatewayEpoch) && config.gatewayEpoch > 0) envelope.gateway_epoch = config.gatewayEpoch;
+  if (typeof config.roleId === 'string' && config.roleId) envelope.role_id = config.roleId;
+  if (typeof config.agentId === 'string' && config.agentId) envelope.agent_id = config.agentId;
+  if (typeof config.workspaceId === 'string' && config.workspaceId) envelope.workspace_id = config.workspaceId;
   const request = async (action, payload = {}, timeoutMs = 12000, signal = undefined) => {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
-      body: JSON.stringify({action, ...payload}),
+      body: JSON.stringify({...envelope, action, ...payload}),
       signal: fetchSignal,
     });
     if (response.status === 429) throw coded('busy', 'Workspace bridge is busy');

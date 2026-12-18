@@ -151,13 +151,14 @@ func TestImageFailureEvictionReleasesOnlyUnreferencedOwnerUploads(t *testing.T) 
 	queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, ImageIDs: []string{keep}})
 	removed := &queuedOperation{request: Request{ImageOwner: owner, ImageIDs: []string{discard, keep, other}}}
 	s.mu.Lock()
-	s.queueFailures = []*queuedOperation{removed}
+	slot := s.slotLocked(DefaultRole)
+	slot.queueFailures = []*queuedOperation{removed}
 	for i := 1; i < QueueMessageLimit; i++ {
-		s.queueFailures = append(s.queueFailures, &queuedOperation{})
+		slot.queueFailures = append(slot.queueFailures, &queuedOperation{})
 	}
 	failed := &queuedOperation{item: QueueItem{Kind: "send", State: "failed"}}
-	s.queue = []*queuedOperation{failed}
-	settled := s.settleQueueFailureLocked(failed)
+	slot.queue = []*queuedOperation{failed}
+	settled := s.settleQueueFailureLocked(slot, failed)
 	s.mu.Unlock()
 	if !settled {
 		t.Fatal("failed item not retained")

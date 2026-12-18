@@ -1,8 +1,10 @@
 # 文档导航
 
+[单节点多角色系统](development/features/multi-role-system/plan.md)将节点模型演进为「单机单节点管理多个独立角色（每角色独立记忆、工作区、人设、可选模型覆盖与粗粒度工具/审批权限）」，提供同节点/跨节点单跳角色委派、Peer 协议 v3 角色目录、宿主↔运行时适配器层元数据防漂移同步（人工确认）、Web「设置 → 角色」六页结构及全界面 `角色名(节点名)` 展示；架构决策见 [ADR-AST-022](assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](assistant/adr/023-host-runtime-role-metadata-sync.md)，原生多角色预检见[预检记录](development/features/multi-role-system/preflight.md)。
+
 [多节点助手网络](development/features/agent-node-network/plan.md)涵盖单机多实例、旧任务退役、Tailscale 配对、跨节点聊天、记忆与后台结果。开发时按[脚本指南](../scripts/README.md)启动测试组。
 
-[角色寻址与共享会话](development/features/role-aware-conversations/plan.md)说明如何从双方查找同一段聊天、辨认发言来源和在接收端审批或加入。当前只提供默认角色。
+[角色寻址与共享会话](development/features/role-aware-conversations/plan.md)说明如何从双方查找同一段聊天、辨认发言来源和在接收端审批或加入；其角色地址现已由[单节点多角色系统](development/features/multi-role-system/plan.md)扩展为完整的多角色运行时与生命周期管理。
 
 [个人助手本机路径只读访问](development/features/host-readonly-access/plan.md)已完成实现、工程验证和领域文档同步，待联合 Review 与本机人工验收。五项只读工具可直接读取非敏感本机路径，写入和记忆仍限于工作区。权限准则和保护目标见[本机只读访问和路径验证](assistant/runtime-capabilities.md#本机只读访问和路径验证)与 [ADR-AST-017](assistant/adr/017-host-readonly-filesystem-access.md)。
 

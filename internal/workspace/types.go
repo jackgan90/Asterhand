@@ -95,6 +95,9 @@ type Scope struct {
 	Source          string `json:"source,omitempty"`
 	Grant           string `json:"grant,omitempty"`
 	DelegationDepth uint8  `json:"delegation_depth,omitempty"`
+	OriginKind      string `json:"origin_kind,omitempty"`
+	SourceRole      string `json:"source_role_id,omitempty"`
+	RoleID          string `json:"role_id,omitempty"`
 	Conversation    string `json:"conversation_id,omitempty"`
 	Turn            string `json:"turn_id,omitempty"`
 	Policy          string `json:"policy_revision"`

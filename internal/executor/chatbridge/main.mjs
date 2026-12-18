@@ -47,7 +47,7 @@ async function submit(command) {
   let history;
   try { history = await readHistory(command.binding); }
   catch { throw failure('rejected', 'err.chatbridge.preflight_failed', 'Pre-send session verification failed. Draft preserved; refresh to verify binding.'); }
-  promptMonitor.begin(command.run, command.binding.session);
+  promptMonitor.begin(command.run, command.binding.session, command.binding.role_id || 'default');
   const result = await gateway.rpc('chat.send', {
     sessionKey: sessionKey(command.binding), sessionId: command.binding.session, message: command.text,
     ...(attachments.length ? {attachments} : {}),
@@ -62,7 +62,7 @@ async function submit(command) {
     catch { /* Existing reconciliation will query the original identity again. */ }
   }
   return {...receipt,
-    prompt: await promptMonitor.status(command.run, command.binding.session)};
+    prompt: await promptMonitor.status(command.run, command.binding.session, false, command.binding.role_id || 'default')};
 }
 
 async function handle(command) {
@@ -74,13 +74,14 @@ async function handle(command) {
     promptMonitor = new PromptMonitor(command.prompt, command.prompt_instance, async identity => {
       const result = await gateway.rpc('asterhand.chat.promptStatus', identity, 1000);
       return result.record;
-    });
+    }, command.role_prompts);
     await gateway.start(command);
     return {};
   }
   if (bootstrapped && ['connect', 'connection'].includes(command.action)) {
     if (command.action === 'connect') void gateway.ensureConnected().catch(() => {});
-    return connection.snapshot(gateway);
+    const agent = command.binding?.role_id ? agentForRole(command.binding.role_id) : undefined;
+    return connection.snapshot(gateway, agent);
   }
   const binding = command.binding;
   if (!bootstrapped || !binding || !validID(binding.key) || binding.runtime !== 'openclaw' ||
@@ -123,7 +124,7 @@ async function handle(command) {
       if (!validID(command.run)) throw failure('invalid_request', 'err.chatbridge.invalid_run', 'Invalid turn ID.');
       const history = await readHistory(binding, {inputRunIds: [command.run]});
       const result = observation(history, command.run, command.started, gateway.started, streams.get(command.run, sessionKey(binding)));
-      return {...result, prompt: await promptMonitor.status(command.run, binding.session, result.stopped)};
+      return {...result, prompt: await promptMonitor.status(command.run, binding.session, result.stopped, binding.role_id || 'default')};
     }
     case 'cancel': {
       if (!validID(command.run)) throw failure('invalid_request', 'err.chatbridge.invalid_run', 'Invalid turn ID.');
@@ -150,7 +151,7 @@ async function dispatch(line) {
   let command;
   try {
     command = JSON.parse(line);
-    if (typeof command.id !== 'string' || command.id.length > 32 || ++inflight > 16) process.exit(3);
+    if (typeof command.id !== 'string' || command.id.length > 32 || ++inflight > 32) process.exit(3);
     const result = await handle(command);
     if (byteSize(result) > 64 * 1024) throw failure('unavailable', 'err.chatbridge.page_oversized', 'Conversation result exceeds pagination limit.');
     reply({id: command.id, result});

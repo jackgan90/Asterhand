@@ -158,4 +158,17 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 选择、粘贴与拖放对应 conversations_image_upload，发送共用 conversations_send 的 image_ids，缩略图、预览和保存对应 conversations_image_read，按会话授权。CLI、MCP 均使用有序分块，失败只影响该操作。预览开关和缩放属于本地展示。人类聊天框的文字草稿接口在添加图片或已有附件时返回 `busy`，附件变更使旧修订失效。桌面内部的 `image_discard` 只回收失败批次中的临时上传。自动化客户端通过自己的分块上传和发送操作管理图片，桌面回收不涉及这些附件。
 
+## 节点多角色管理
+
+对应[单节点多角色系统计划](../development/features/multi-role-system/plan.md)与 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md)、[ADR-AST-023](../assistant/adr/023-host-runtime-role-metadata-sync.md)，节点级角色生命周期与多角色寻址登记如下（机器映射位于 [contracts/automation-coverage.json](../../contracts/automation-coverage.json)，UI 守卫 [tests/automation-coverage.test.mjs](../../tests/automation-coverage.test.mjs) 按 **HTTP 方法 + 归一化路径模板** 校验 `/api/roles*` 端点）：
+
+| 人类操作 / Web 入口 | 公共操作（CLI 与 MCP 等价） | 分类与规则 |
+|---|---|---|
+| 查看本节点角色列表与单角色详情（`GET /api/roles`、`GET /api/roles/{id}`） | `roles_list`、`roles_get` | 只读查询：`roles_list` 返回按字节预算分页的轻量摘要（`limit`/`cursor`，省略完整 `persona` 与原始 `TrustRules` 路径），`roles_get` 返回完整 `persona`、`workspace_id` 与脱敏 `metadata_sync` 状态（均仅暴露 `trust_rule_count`，绝不泄露宿主机路径） |
+| 新建与编辑角色基础属性（`POST /api/roles`、`PATCH /api/roles/{id}`） | `roles_create`、`roles_patch` | **防提权边界**：自动化 `roles_create` 强制 `tools.enabled = false`（忽略调用方开启请求）；`roles_patch` 校验 `expected_revision`，仅允许修改名称、简介、人设与节点 Provider 范围内的 `model_override`，修改名称前在角色同步锁内实时提取 `IDENTITY.md` 防绕过漂移确认，禁止授予工具权限 |
+| 归档角色与恢复工具关闭角色（`POST /api/roles/{id}/archive`、`POST /api/roles/{id}/unarchive` 针对 `tools.enabled = false` 角色） | `roles_archive`（`archived: true \| false`） | 校验 `expected_revision`；禁止归档 `default` 角色；归档后保留只读历史、记忆与本机授权只读工作区查验（`workspace_files_list/search/read`、`workspace_versions_list/get`），并立即拒绝新轮次、写入、版本恢复与模型工具调用；`archived=false` 仅允许自动化恢复 `tools.enabled = false` 的角色，工具开启角色返回 `human_required` |
+| 恢复工具开启的已归档角色、彻底删除角色、修改单角色工具权限/执行模式/信任规则、确认宿主↔运行时名称漂移（`POST /api/roles/{id}/unarchive` 针对 `tools.enabled = true`、`DELETE /api/roles/{id}`、`POST /api/roles/{id}/workspace/permission`、`POST /api/roles/{id}/metadata-sync/resolve`） | 无（Web「设置 → 角色」人工专用入口） | **人工例外**（`human`）：涉及工具执行提权、不可逆物理清除角色数据及宿主/运行时元数据冲突确认，绝不开放给 CLI/MCP 或模型代办 |
+| 选定本机/跨节点指定角色发起会话、读写工作区、委派与查历史 | 既有 `conversations_*`、`conversation_results`、`node_chat_*`、`workspaces_get`、`conversations_capabilities` 支持可选 `role_id`（缺省 `"default"` 或按 `conversation_id` 反查）；`workspace_files_*`、`workspace_versions_*`、`workspace_operations_*` 通过 `roles_list`/`roles_get`/`workspaces_get` 返回的精确 `workspace_id` 寻址对应角色工作区 | 同一角色槽、工作区隔离与单跳委派（`delegation_depth = 1`）规则在 UI、CLI、MCP 与平台桥间保持一致；`nodes_list` / `nodes_get` 返回活跃角色目录（含单响应预算分页与确定性截断） |
+
+
 聊天图片的子资源、通道、曝光及像素读取沿用 `conversations_image_read`。附加视图等价于读出 preview 并重新上传。显式生成由 `conversations_image_generate` 提供，使用会话目标的 execute 权限。

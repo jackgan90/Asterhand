@@ -173,18 +173,56 @@ export function fragmentBytes(bytes, id, offset) {
 }
 
 // Stream snapshots replace each other; no token queue grows while the UI is
-// hidden. At most 16 recent runs and 8 KiB text per run are retained in RAM.
+// hidden. Active runs (one per session) are never evicted while in flight;
+// settled runs are evicted first to keep total retained runs bounded at 16
+// (or active.size when more than 16 distinct sessions run concurrently).
 export class StreamState {
-  constructor() { this.runs = new Map(); }
+  constructor() {
+    this.active = new Map();          // `${session}\0${runId}` -> run
+    this.activeBySession = new Map(); // session -> `${session}\0${runId}`
+    this.settled = new Map();         // `${session}\0${runId}` -> run (LRU)
+  }
+
+  get runs() {
+    return new Map([...this.settled, ...this.active]);
+  }
+
+  _key(runId, sessionKey) {
+    return `${sessionKey}\0${runId}`;
+  }
+
+  _settleKey(key, run) {
+    this.active.delete(key);
+    if (this.activeBySession.get(run.session) === key) {
+      this.activeBySession.delete(run.session);
+    }
+    if (this.settled.has(key)) this.settled.delete(key);
+    this.settled.set(key, run);
+    this._trimSettled();
+  }
+
+  _trimSettled() {
+    const maxSettled = Math.max(0, 16 - this.active.size);
+    while (this.settled.size > maxSettled) {
+      this.settled.delete(this.settled.keys().next().value);
+    }
+  }
 
   event(frame) {
     const event = frame.payload;
     if (frame.event !== 'chat' || !event?.runId || !event.sessionKey) return;
-    let run = this.runs.get(event.runId);
+    const key = this._key(event.runId, event.sessionKey);
+    let run = this.active.get(key) ?? this.settled.get(key);
     if (!run) {
-      if (this.runs.size >= 16) this.runs.delete(this.runs.keys().next().value);
+      const prevKey = this.activeBySession.get(event.sessionKey);
+      if (prevKey && prevKey !== key) {
+        const prevRun = this.active.get(prevKey);
+        if (prevRun) this._settleKey(prevKey, prevRun);
+      }
       run = {seq: -1, text: '', session: event.sessionKey, truncated: false};
-      this.runs.set(event.runId, run);
+      this.active.set(key, run);
+      this.activeBySession.set(event.sessionKey, key);
+      this._trimSettled();
     }
     if (event.seq <= run.seq) return;
     run.seq = event.seq;
@@ -195,11 +233,15 @@ export class StreamState {
         run.truncated = run.text.length < text.length;
       }
     }
-    if (['final', 'error', 'aborted'].includes(event.state)) run.terminal = event.state;
+    if (['final', 'error', 'aborted'].includes(event.state)) {
+      run.terminal = event.state;
+      this._settleKey(key, run);
+    }
   }
 
   get(run, session) {
-    const value = this.runs.get(run);
+    const key = this._key(run, session);
+    const value = this.active.get(key) ?? this.settled.get(key);
     return value?.session === session ? value : null;
   }
 }

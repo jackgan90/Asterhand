@@ -127,7 +127,7 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 	if err := executor.ValidateSelection(c); err != nil {
 		return automation.Outcome{}, err
 	}
-	release, err := a.settingsAdmissionLocked(before, c, false)
+	release, err := a.settingsAdmissionLocked(ctx, before, c, false)
 	if err != nil {
 		return automation.Outcome{}, err
 	}
@@ -141,7 +141,11 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 	}
 	_, err = a.Config.UpdateOperation(call.Identity, func(latest config.Config) (config.Config, error) {
 		next := c
-		next.LocalTools = latest.LocalTools
+		next.ConfigVersion = latest.ConfigVersion
+		next.Roles = config.CloneRoles(latest.Roles)
+		next.RolesRevision = latest.RolesRevision
+		next.WebSearch = latest.EffectiveWebSearch()
+		next.LocalTools = config.LocalToolPolicy{}
 		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
 		return next, nil
 	})

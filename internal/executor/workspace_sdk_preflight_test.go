@@ -70,14 +70,20 @@ const displayMod = await import(pathToFileURL(path.join(pluginDir, 'tool-display
 
 const registered = [];
 const hooks = [];
-const allowed = production.tools.allow ?? [];
+const allowed = production.agents?.entries?.main?.tools?.allow ?? production.tools?.allow ?? [];
 const denyList = production.tools.deny;
 const entry = production.plugins.entries[pluginMod.default.id];
 const api = {
   config: production,
   pluginConfig: entry?.config,
-  registerTool(tool) {
-    registered.push(tool);
+  registerTool(toolOrFactory) {
+    if (typeof toolOrFactory === 'function') {
+      const built = toolOrFactory({agentId: 'main', workspaceDir: workDir, sessionKey: 'agent:main:asterhand:preflight'});
+      if (Array.isArray(built)) registered.push(...built);
+      else if (built) registered.push(built);
+      return;
+    }
+    registered.push(toolOrFactory);
   },
   on(name) {
     hooks.push(name);
@@ -117,7 +123,8 @@ const coreSurface = createOpenClawCodingTools(coreOptions);
 // The production allowlist hides core tools. Inspect construction independently
 // while retaining the production feature switches (including tools.web).
 const {allow: _allow, deny: _deny, sandbox: _toolSandbox, ...constructionTools} = production.tools;
-const unfiltered = createOpenClawCodingTools({...coreOptions, config: {...production, tools: constructionTools}});
+const unfilteredAgents = production.agents ? {...production.agents, entries: undefined} : undefined;
+const unfiltered = createOpenClawCodingTools({...coreOptions, config: {...production, agents: unfilteredAgents, tools: constructionTools}});
 const coreNames = [...new Set(unfiltered.map(t => t.name.toLowerCase()))];
 const nonCoreMatcher = toolPolicy.createToolPolicyMatcher({deny: coreNames}, false);
 const checkCollisions = names => names.filter(name => coreNames.includes(name.toLowerCase()) || !nonCoreMatcher(name));

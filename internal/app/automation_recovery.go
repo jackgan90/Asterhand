@@ -29,12 +29,16 @@ func (a *App) reconcileAutomationOperationContext(ctx context.Context, receipt o
 		if ref := a.recoverNodeChatContext(ctx, receipt); ref != nil {
 			summary = ref
 		}
+	case "roles_create":
+		if ref := a.recoverRoleCreate(receipt); ref != nil {
+			summary = ref
+		}
 	case "drafts_commit":
 		return a.reconcileEditorCommit(receipt)
 	case "workspace_files_mutate", "workspace_versions_restore", "workspace_operations_resolve":
-		files, err := a.Chat.Workspace()
+		files, _, err := a.workspaceByID(receipt.Target)
 		if err != nil {
-			return receipt, err
+			return receipt, nil
 		}
 		op, err := files.Operation(receipt.NativeID())
 		if receipt.Name == "workspace_operations_resolve" {

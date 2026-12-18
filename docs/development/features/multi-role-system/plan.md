@@ -210,7 +210,7 @@ Go 私有桥维护由宿主显式建立的 `RuntimeTurnBinding{GatewayEpoch, Rol
 | 4. `acquire`、文件读写、脚本、联网、媒体、平台工具 | 必须命中已登记调用的完整 `(CallID, RoleID, RunID, PolicyRevision, WorkspaceID)` |
 | 5. `seal`、`end`、`cancel` | 必须命中原批次或原调用的完整所属关系；**`seal` 逐项复核归属与当前最新权限**，撤权后允许清理但严禁借封存准入任何新执行 |
 
-- JS 插件工具执行身份：按角色隔离 `fileClient`、`memoryFiles`、`coordinator` 与 `registerAgentWorkspaceAccess(wsDir, ...)`；调用登记键绑定 `gateway_epoch + agent_id + run_id + native_tool_call_id`（M0-5 验证具上下文的工具工厂，绝不遍历队列盲配 `nativeID`）；`memory_search` 显式传入当前绑定 `agentId`。
+- JS 插件工具执行身份：按角色隔离 `fileClient`、`memoryFiles`、`coordinator` 与 `registerAgentWorkspaceAccess(wsDir, ...)`；协调器内存登记键与桥请求信封绑定 `gateway_epoch + agent_id + run_id + native_tool_call_id`（M0-5 验证具上下文的工具工厂，绝不遍历队列盲配 `nativeID`），而持久化/投影的工具操作 ID 保持跨重启稳定的 `sha256(run_id:native_tool_call_id)` 以与 `timeline.mjs` 历史富化及前端实时→历史去重保持一致；`memory_search` 显式传入当前绑定 `agentId`。
 - 四层职责：① Gateway Agent 静态配置（对工具关闭或归档角色声明 `tools.deny: ["*"]`）；② `before_prompt_build` 按精确轮次绑定收缩 `toolsAllow`；③ Go 私有桥做全部副作用最终授权；④ `llm_input` 仅负责观察核对与诊断证据。
 - 跨节点有效权限 4 行矩阵：
 

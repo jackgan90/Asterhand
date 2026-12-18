@@ -5,9 +5,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {StreamState} from '../internal/executor/chatbridge/projection.mjs';
+import {StreamState, visibleMessage} from '../internal/executor/chatbridge/projection.mjs';
+import {toolResults} from '../internal/executor/chatbridge/timeline.mjs';
+import {loadRoleMap} from '../internal/executor/chatbridge/role.mjs';
 import {PromptMonitor} from '../internal/executor/chatbridge/prompt-state.mjs';
 import {ConnectionState} from '../internal/executor/chatbridge/connection.mjs';
+import {createBatchCoordinator} from '../internal/executor/workspaceplugin/batch.mjs';
+import {ChatWindow} from '../internal/quickinput/assets/chat-model.mjs';
+import {buildTimelineEntries} from '../internal/quickinput/assets/chat-tool-group.mjs';
 
 test('StreamState protects active long turn across 25 short turns on another role', () => {
   const state = new StreamState();
@@ -230,6 +235,105 @@ test('mixed Gateway promptplugin and PromptMonitor enforce distinct per-role mod
     assert.equal(defStatus.state, 'applied');
     assert.equal(defStatus.revision, defApp.revision);
   } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('multi-role workspace tool IDs match timeline projection and deduplicate live tools before assistant text', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'asterhand-tool-id-parity-'));
+  const roleMapPath = join(root, 'role-map.json');
+  const defaultMapPath = join(root, 'default-map.json');
+  await writeFile(roleMapPath, JSON.stringify({
+    version: 1,
+    gateway_epoch: 3,
+    roles: {
+      default: {role_id: 'default', agent_id: 'main', tools_enabled: true},
+      r_0123456789abcdef: {role_id: 'r_0123456789abcdef', agent_id: 'role_r_0123456789abcdef', tools_enabled: true},
+    },
+  }));
+  await writeFile(defaultMapPath, JSON.stringify({
+    version: 1,
+    gateway_epoch: 0,
+    roles: {
+      default: {role_id: 'default', agent_id: 'main', tools_enabled: true},
+    },
+  }));
+  assert.equal(loadRoleMap(roleMapPath), true);
+  try {
+    for (const {agentId, sessionKey, runId} of [
+      {agentId: 'main', sessionKey: 'agent:main:asterhand:conv_weather_01234567', runId: 'run_weather_main_001'},
+      {agentId: 'role_r_0123456789abcdef', sessionKey: 'agent:role_r_0123456789abcdef:asterhand:conv_weather_01234568', runId: 'run_weather_role_002'},
+    ]) {
+      const registered = [];
+      const client = {
+        workspace: 'C:/ws',
+        async request(action, body) {
+          if (action === 'register') registered.push(body);
+          return {};
+        },
+      };
+      const coord = createBatchCoordinator(client, {gatewayEpoch: 3, agentId});
+      const nativeCalls = [
+        {id: 'call_ws_1', name: 'web_search', arguments: {query: 'shanghai weather'}},
+        {id: 'call_wf_2', name: 'web_fetch', arguments: {url: 'https://example.test/weather'}},
+      ];
+      for (const call of nativeCalls) {
+        const res = await coord.beforeToolCall(
+          {toolName: call.name, params: call.arguments, runId, toolCallId: call.id},
+          {runId, toolCallId: call.id, sessionKey},
+        );
+        assert.equal(res, undefined);
+      }
+      assert.equal(registered.length, 2);
+
+      const history = {
+        messages: [
+          {role: 'user', content: '今天上海天气怎么样', __openclaw: {id: 'msg_user_00000001', runId}},
+          {
+            role: 'assistant',
+            content: [
+              {type: 'toolCall', id: 'call_ws_1', name: 'web_search', arguments: {query: 'shanghai weather'}},
+              {type: 'toolCall', id: 'call_wf_2', name: 'web_fetch', arguments: {url: 'https://example.test/weather'}},
+              {type: 'text', text: '上海今天湿冷有雨。'},
+            ],
+            __openclaw: {id: 'msg_asst_00000001', runId},
+          },
+          {role: 'toolResult', toolCallId: 'call_ws_1', isError: false, __openclaw: {runId}},
+          {role: 'toolResult', toolCallId: 'call_wf_2', isError: false, __openclaw: {runId}},
+        ],
+      };
+      const results = toolResults(history);
+      const userMsg = visibleMessage(history.messages[0], 8192, results);
+      const asstMsg = visibleMessage(history.messages[1], 8192, results);
+      const persistedToolIDs = asstMsg.blocks.filter(b => b.type === 'tool').map(b => b.tool.id);
+
+      // Operation IDs registered in workspace.Service MUST match timeline.mjs toolBlock IDs
+      // so enrichHistoryTools and ChatWindow live->persisted deduplication both succeed.
+      assert.deepEqual(registered.map(r => r.id), persistedToolIDs);
+
+      const liveActivities = registered.map((r, idx) => ({
+        id: r.id,
+        turn_id: runId,
+        tool: r.tool,
+        state: 'completed',
+        sequence: idx + 1,
+      }));
+      const win = new ChatWindow();
+      win.apply({messages: [userMsg], cursor: 'c1', has_more: false}, false, {id: runId});
+      win.mergeActivities(liveActivities, runId);
+      // Persisted assistant reply arrives while currentTurn is still the completed turn.
+      win.apply({messages: [userMsg, asstMsg], cursor: 'c2', has_more: false}, false, {id: runId, assistant_message_id: asstMsg.id});
+      // Subsequent reconcile re-delivering the same completed activities must not re-append them after the reply.
+      win.mergeActivities(liveActivities, runId);
+
+      const entries = buildTimelineEntries(win.messages);
+      assert.deepEqual(entries.map(e => e.type), ['message', 'tool-group', 'message']);
+      assert.equal(entries[0].message.role, 'user');
+      assert.equal(entries[1].tools.length, 2);
+      assert.equal(entries[2].message.role, 'assistant');
+    }
+  } finally {
+    loadRoleMap(defaultMapPath);
     await rm(root, {recursive: true, force: true});
   }
 });

@@ -224,7 +224,8 @@ function createBatchQueue(client) {
 
 export function createBatchCoordinator(client, options = {}) {
   const q = createBatchQueue(client);
-  const idPrefix = options.gatewayEpoch && options.agentId ? `${options.gatewayEpoch}:${options.agentId}:` : '';
+  const recordKeyPrefix = options.gatewayEpoch && options.agentId ? `${options.gatewayEpoch}:${options.agentId}:` : '';
+  const recordKeyFor = (run, nativeID) => `${recordKeyPrefix}${run}:${nativeID}`;
 
   async function beforeToolCall(event, context) {
     const run = context.runId ?? event.runId;
@@ -235,7 +236,11 @@ export function createBatchCoordinator(client, options = {}) {
     }
     if (context.abortSignal?.aborted) return {block: true, blockReason: 'Workspace check failed: cancelled'};
     const batchState = q.ensureBatch(run, conversation);
-    const id = createHash('sha256').update(`${idPrefix}${run}:${nativeID}`).digest('hex');
+    // Keep operation ID aligned with chatbridge/timeline.mjs (`sha256(run:nativeID)`) so
+    // persisted history enrichment and UI live-to-history deduplication stay restart-stable;
+    // multi-role and epoch isolation are enforced by the bridge envelope and per-role services.
+    const id = createHash('sha256').update(`${run}:${nativeID}`).digest('hex');
+    const recordKey = recordKeyFor(run, nativeID);
     const inputFingerprint = createHash('sha256').update(JSON.stringify([event.toolName, event.params])).digest('hex');
     const summary = summarizeToolCall(event.toolName, event.params, client.workspace ?? '');
     const record = {
@@ -244,7 +249,7 @@ export function createBatchCoordinator(client, options = {}) {
       summary, enteredExecute: false, arrived: false, sealItem: null, localError: null,
     };
     batchState.records.push(record);
-    q.recordsByKey.set(`${run}:${nativeID}`, record);
+    q.recordsByKey.set(recordKey, record);
     q.enqueueNative(nativeID, record);
     try {
       await client.request('register', {
@@ -255,7 +260,7 @@ export function createBatchCoordinator(client, options = {}) {
     } catch (error) {
       const idx = batchState.records.indexOf(record);
       if (idx >= 0) batchState.records.splice(idx, 1);
-      q.recordsByKey.delete(`${run}:${nativeID}`);
+      q.recordsByKey.delete(recordKey);
       q.dequeueNative(nativeID, event.toolName, context.sessionKey);
       if (!batchState.records.length && q.openBatches.get(run) === batchState) q.openBatches.delete(run);
       return {block: true, blockReason: `Workspace check failed: ${errorCode(error)}`};
@@ -266,8 +271,9 @@ export function createBatchCoordinator(client, options = {}) {
     const run = context.runId ?? event.runId;
     const nativeID = context.toolCallId ?? event.toolCallId;
     if (!run || !nativeID) return;
-    const record = q.recordsByKey.get(`${run}:${nativeID}`);
-    q.recordsByKey.delete(`${run}:${nativeID}`);
+    const recordKey = recordKeyFor(run, nativeID);
+    const record = q.recordsByKey.get(recordKey);
+    q.recordsByKey.delete(recordKey);
     if (!record || record.enteredExecute) return;
     q.dequeueNative(nativeID, record.tool, record.sessionKey);
     record.arrived = true;
@@ -284,7 +290,7 @@ export function createBatchCoordinator(client, options = {}) {
   async function runTool(toolName, nativeID, params, signal, executeFn, runtimeCtx) {
     const record = q.dequeueNative(nativeID, toolName, runtimeCtx?.sessionKey ?? '');
     if (!record) throw coded('not_authorized', 'Missing authorized workspace tool registration');
-    q.recordsByKey.delete(`${record.run}:${record.nativeID}`);
+    q.recordsByKey.delete(recordKeyFor(record.run, record.nativeID));
     record.enteredExecute = true;
     record.arrived = true;
     record.batch.executionStarted = true;

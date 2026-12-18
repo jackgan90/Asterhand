@@ -31,7 +31,8 @@ func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 	}
 	other := uploadDraft(t, s, "another")
 	s.mu.Lock()
-	s.queueFailures = []*queuedOperation{
+	slot := s.slotLocked(DefaultRole)
+	slot.queueFailures = []*queuedOperation{
 		{request: Request{Source: source, ImageOwner: owner, ImageIDs: []string{old, pinned}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
 		{request: Request{Source: "A.other", ImageOwner: "another", ImageIDs: []string{other}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
 	}
@@ -73,16 +74,20 @@ func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 func TestPeerRevokeIsScopedToActiveAndQueuedSource(t *testing.T) {
 	s, rt, _ := queueFixture(t)
 	rt.dispatchGate = make(chan struct{})
-	target := queueCallOK(t, s, Request{Action: "prepare", Operation: model.ID()}).Conversation
+	delegationID := model.ID()
+	target := queueCallOK(t, s, Request{
+		Action: "prepare", Operation: model.ID(),
+		Source: "A.pair", DelegationDepth: 1, SourceRole: DefaultRole, DelegationID: delegationID,
+	}).Conversation
 	first := queuedRequest(target.ID, "one")
-	first.Source, first.Grant, first.DelegationDepth = "A.pair", "first", 1
+	first.Source, first.Grant, first.DelegationDepth, first.SourceRole, first.DelegationID = "A.pair", "first", 1, DefaultRole, delegationID
 	queueCallOK(t, s, first)
 	launch := waitQueueSend(t, rt)
 	if launch.submission.DelegationDepth != 1 || launch.submission.Grant != first.Grant {
 		t.Fatal("queue did not preserve the admitted turn scope")
 	}
 	pending := queuedRequest(target.ID, "two")
-	pending.Source, pending.DelegationDepth = first.Source, 1
+	pending.Source, pending.DelegationDepth, pending.SourceRole, pending.DelegationID = first.Source, 1, DefaultRole, delegationID
 	queueCallOK(t, s, pending)
 	s.RevokePeer("A.anotherpair")
 	s.RevokePeer(first.Source)

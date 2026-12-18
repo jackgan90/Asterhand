@@ -211,6 +211,12 @@ func (s *Service) runTitleSummary(summarizer TitleSummarizer, job titleSummaryJo
 	titleCtx, cancel := context.WithTimeout(s.ctx, titleSummaryTimeout)
 	defer cancel()
 	input, readyForSummary := s.buildTitleSummaryInput(titleCtx, job, cachedAnchor)
+	if input.RoleID == "" {
+		input.RoleID = job.binding.Role
+		if input.RoleID == "" {
+			input.RoleID = DefaultRole
+		}
+	}
 	if !readyForSummary || (input.UserText == "" && input.AssistantText == "") {
 		s.mu.Lock()
 		if !readyForSummary && s.titleAttemptedOp[job.convID] == job.operation {

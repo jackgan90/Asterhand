@@ -127,7 +127,8 @@ function createSearchFilesTool(client, coordinator) {
   };
 }
 
-function createMemoryTools(api, memory, coordinator) {
+function createMemoryTools(api, memory, coordinator, agentId) {
+  const boundAgentId = agentId || agentForRole();
   return [
     {
       name: 'memory_search',
@@ -148,7 +149,7 @@ function createMemoryTools(api, memory, coordinator) {
       prepareArguments: normalizeMemorySearchArgs,
       execute: (toolCallId, params, signal) =>
         coordinator.runTool('memory_search', toolCallId, params, signal, async ctx => {
-          const {manager} = await getActiveMemorySearchManager({cfg: api.config, agentId: agentForRole(), purpose: 'default'});
+          const {manager} = await getActiveMemorySearchManager({cfg: api.config, agentId: boundAgentId, purpose: 'default'});
           if (!manager?.sync || !manager?.search) throw new Error('Native memory index is unavailable');
           const results = await memory.withCall({id: ctx.id, tracker: ctx.tracker, signal: ctx.signal}, async () => {
             await manager.sync({reason: 'memory_search', force: true});
@@ -227,7 +228,8 @@ function createProgressCardTool(progressProto, coordinator) {
   };
 }
 
-export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK}) {
+export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK, agentId, modelHasVision}) {
+  const hasVision = typeof modelHasVision === 'boolean' ? modelHasVision : api.pluginConfig.modelHasVision === true;
   const readers = buildCodingToolSet(client.workspace, client.bootstrapBridge, readCodingToolConfig);
   const writers = buildCodingToolSet(client.workspace, client.bootstrapBridge, writeCodingToolConfig);
   const progressProto = buildProgressTool(client.workspace);
@@ -259,11 +261,11 @@ export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK
   }
 
   tools.push(createSearchFilesTool(client, coordinator));
-  tools.push(...createMemoryTools(api, memory, coordinator));
+  tools.push(...createMemoryTools(api, memory, coordinator, agentId));
   tools.push(createProgressCardTool(progressProto, coordinator));
   tools.push(...createExecTools(client, coordinator));
   tools.push(...createWebTools(client, coordinator));
-  tools.push(...createMediaTools(client, coordinator, api.pluginConfig.modelHasVision === true, mediaSDK));
+  tools.push(...createMediaTools(client, coordinator, hasVision, mediaSDK));
   tools.push(...createPlatformTools(client, coordinator));
   return tools;
 }

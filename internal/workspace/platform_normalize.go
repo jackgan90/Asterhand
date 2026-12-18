@@ -97,6 +97,7 @@ func platformFieldValid(field platformField, value any) bool {
 }
 
 var platformDrivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+var platformRoleIDPattern = regexp.MustCompile(`^r_[0-9a-f]{16}$`)
 
 func defaultPlatformAction(tool string, a PlatformArgs) string {
 	switch tool {
@@ -265,6 +266,11 @@ func normalizePlatformOptions(tool, action string, a PlatformArgs) bool {
 		}
 	case "coding_worker_wait":
 		return !(action == "wait" && a.Has("wait_seconds") && a.Int("wait_seconds") == 0 || a.Has("after_seq") && a.Has("before_seq"))
+	case "node_chat_send":
+		if a.Has("role_id") {
+			roleID := a.String("role_id")
+			return roleID == "default" || platformRoleIDPattern.MatchString(roleID)
+		}
 
 	}
 	return true

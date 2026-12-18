@@ -64,6 +64,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.workersAPI(w, r)
 		return
 	}
+	if r.URL.Path == "/api/roles" || strings.HasPrefix(r.URL.Path, "/api/roles/") {
+		a.rolesAPI(w, r)
+		return
+	}
+	if r.URL.Path == "/api/ui-pref/last-local-role" {
+		a.uiPrefLastLocalRoleAPI(w, r)
+		return
+	}
 	reqLocale := a.requestLocale(r)
 	switch r.URL.Path {
 	case "/api/info":

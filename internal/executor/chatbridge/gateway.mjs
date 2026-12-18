@@ -174,9 +174,14 @@ export class Gateway {
     for (;;) {
       try { return await this.rpc(method, params); }
       catch (error) {
-        // This native error explicitly precedes admission and persistence.
-        // Other errors, especially unknown writes, are never replayed.
-        if (error.native?.details?.code !== 'agent-database-inspection-pending' || Date.now() >= deadline) throw error;
+        // These native errors explicitly precede admission and persistence:
+        // agent-database-inspection-pending (all reads) and
+        // SessionMutationFactsUnavailableError on sessions.create after crash recovery.
+        const pendingInspection = error.native?.details?.code === 'agent-database-inspection-pending';
+        const mutationFactsPending = method === 'sessions.create' &&
+          error.native?.code === 'UNAVAILABLE' &&
+          String(error.native?.message ?? '').includes('SessionMutationFactsUnavailableError');
+        if ((!pendingInspection && !mutationFactsPending) || Date.now() >= deadline) throw error;
         await delay(500);
       }
     }

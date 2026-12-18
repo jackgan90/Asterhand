@@ -32,15 +32,18 @@ func TestLocalToolsDefaultAndSavedChoice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := LocalToolPolicy{
+			wantTools := RoleToolPolicy{
 				Enabled:       tc.enabled,
 				Revision:      tc.revision,
 				ExecutionMode: ExecutionModeStandard,
-				TrustRevision: "default-trust-v1",
-				WebSearch:     WebSearchPolicy{Provider: "builtin", Revision: DefaultWebSearchRevision},
+				TrustRevision: DefaultRoleTrustRevision,
 			}
-			if got := manager.Get().LocalTools; !reflect.DeepEqual(got, want) {
-				t.Fatalf("loaded policy: %+v; want %+v", got, want)
+			wantWS := WebSearchPolicy{Provider: "builtin", Revision: DefaultWebSearchRevision}
+			if got := manager.Get().DefaultRole().Tools; !reflect.DeepEqual(got, wantTools) {
+				t.Fatalf("loaded policy: %+v; want %+v", got, wantTools)
+			}
+			if got := manager.Get().EffectiveWebSearch(); !reflect.DeepEqual(got, wantWS) {
+				t.Fatalf("loaded web search: %+v; want %+v", got, wantWS)
 			}
 			c := manager.Get()
 			c.Name = "renamed node"
@@ -51,8 +54,8 @@ func TestLocalToolsDefaultAndSavedChoice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reopened.Get().LocalTools; !reflect.DeepEqual(got, want) {
-				t.Fatalf("unrelated save or restart changed policy: %+v; want %+v", got, want)
+			if got := reopened.Get().DefaultRole().Tools; !reflect.DeepEqual(got, wantTools) {
+				t.Fatalf("unrelated save or restart changed policy: %+v; want %+v", got, wantTools)
 			}
 		})
 	}
@@ -63,7 +66,7 @@ func TestLocalToolsTrustUpdatePreservesToolRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := manager.Get().LocalTools
+	before := manager.Get().DefaultRole().Tools
 	updated, err := manager.UpdateLocalToolsTrust(func(cur LocalToolPolicy) (LocalToolPolicy, error) {
 		cur.ExecutionMode = ExecutionModeTurbo
 		cur.TrustRules = append(cur.TrustRules, TrustRule{
@@ -137,7 +140,7 @@ func TestConcurrentTrustUpdateAndGeneralConfigSavePreservesRevocation(t *testing
 	}
 	wg.Wait()
 
-	got := manager.Get().LocalTools
+	got := manager.Get().DefaultRole().Tools
 	if got.ExecutionMode != ExecutionModeStandard {
 		t.Fatalf("lost ExecutionModeStandard revert under concurrent save: %+v", got)
 	}

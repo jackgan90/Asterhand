@@ -63,6 +63,7 @@ type Conversation struct {
 	SourceRole     string    `json:"source_role_id,omitempty"`
 	Delegated      bool      `json:"delegated,omitempty"`
 	AccessClosed   bool      `json:"access_closed"`
+	RoleArchived   bool      `json:"role_archived"`
 	ID             string    `json:"id"`
 	Target         Target    `json:"target"`
 	RoleRevision   string    `json:"role_revision"`
@@ -137,11 +138,16 @@ type Request struct {
 	RelationNode     string            `json:"relation_node_id,omitempty"`
 	JoinShared       bool              `json:"join_shared,omitempty"`
 	Automation       bool              `json:"automation,omitempty"`
+	RememberRole     bool              `json:"remember_role,omitempty"`
 	Source           string            `json:"-"`
 	Include          func(string) bool `json:"-"`
 	Grant            string            `json:"-"`
+	AuthSource       string            `json:"-"`
+	AuthGrant        string            `json:"-"`
 	ApprovalRevision string            `json:"-"`
 	DelegationDepth  uint8             `json:"delegation_depth,omitempty"`
+	SourceRole       string            `json:"source_role_id,omitempty"`
+	DelegationID     string            `json:"delegation_id,omitempty"`
 	ImagePrompt      string            `json:"image_prompt,omitempty"`
 	ImageIDs         []string          `json:"image_ids,omitempty"`
 	Quality          string            `json:"quality,omitempty"`
@@ -160,6 +166,24 @@ type Request struct {
 	DraftRevision    uint64            `json:"draft_revision,omitempty"`
 	ApprovalID       string            `json:"approval_id,omitempty"`
 	Decision         string            `json:"decision,omitempty"`
+}
+
+// EffectiveAuthSource returns the pairing identity governing execution
+// authorization, preserving remote provenance across same-node delegation.
+func (r Request) EffectiveAuthSource() string {
+	if r.Source != "" {
+		return r.Source
+	}
+	return r.AuthSource
+}
+
+// EffectiveAuthGrant returns the execution grant revision governing execution
+// authorization, preserving remote provenance across same-node delegation.
+func (r Request) EffectiveAuthGrant() string {
+	if r.Source != "" {
+		return r.Grant
+	}
+	return r.AuthGrant
 }
 
 type NodeChoice struct {
@@ -188,11 +212,22 @@ type Inbox struct {
 	Latest      *Conversation `json:"latest,omitempty"`
 }
 
+// RoleSyncAlert is a local-only plain-text metadata drift notice for Quick-Input.
+type RoleSyncAlert struct {
+	RoleID      string `json:"role_id"`
+	RoleName    string `json:"role_name"`
+	Status      string `json:"status"`
+	BackendName string `json:"backend_name,omitempty"`
+}
+
 type Response struct {
 	Inbox               *Inbox             `json:"inbox,omitempty"`
 	PendingApprovals    []PendingApproval  `json:"pending_approvals,omitempty"`
 	ConversationVersion string             `json:"conversation_version,omitempty"`
 	Nodes               []NodeChoice       `json:"nodes,omitempty"`
+	HistoryTargets      []NodeChoice       `json:"history_targets,omitempty"`
+	LastLocalRole       string             `json:"last_local_role_id,omitempty"`
+	RoleSyncAlerts      []RoleSyncAlert    `json:"role_sync_alerts,omitempty"`
 	Results             *ResultPage        `json:"results,omitempty"`
 	GenerationEnabled   bool               `json:"generation_enabled,omitempty"`
 	Media               *ImageResult       `json:"media,omitempty"`
@@ -207,6 +242,7 @@ type Response struct {
 	Target              Target             `json:"target"`
 	Capabilities        Capabilities       `json:"capabilities"`
 	CanSend             bool               `json:"can_send"`
+	RoleArchived        bool               `json:"role_archived,omitempty"`
 	Busy                bool               `json:"busy"`
 	ActiveConversation  string             `json:"active_conversation,omitempty"`
 	Conversations       []Conversation     `json:"conversations,omitempty"`
@@ -303,10 +339,21 @@ func (r Request) Validate() error {
 		return FailKey("invalid_request", "err.conv.wire.invalid_page")
 	}
 	if r.RelationNode != "" && (r.Action != "list" || !ValidID(r.RelationNode)) ||
-		(r.JoinShared || r.Automation) && r.Action != "enqueue" && r.Action != "submit" {
+		(r.JoinShared || r.Automation) && r.Action != "enqueue" && r.Action != "submit" ||
+		r.RememberRole && r.Action != "peer_hello" {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
-	if r.DelegationDepth > 1 || r.DelegationDepth != 0 && r.Action != "enqueue" && r.Action != "submit" {
+	if r.DelegationDepth > 1 {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
+	if r.DelegationDepth != 0 {
+		if r.Action != "prepare" && r.Action != "enqueue" && r.Action != "submit" {
+			return FailKey("invalid_request", "err.conv.wire.extra_fields")
+		}
+		if !ValidRoleID(r.SourceRole) || !ValidID(r.DelegationID) {
+			return FailKey("invalid_request", "err.conv.wire.invalid_ids")
+		}
+	} else if r.SourceRole != "" || r.DelegationID != "" {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	if err := r.validateImages(); err != nil {
@@ -319,11 +366,17 @@ func (r Request) Validate() error {
 		if r.Target != (Target{}) {
 			return FailKey("invalid_request", "err.conv.wire.hello_has_target")
 		}
-	} else if !ValidID(r.Target.Node) || !PublishedRoles().Contains(r.Target.Role) {
+	} else if !ValidID(r.Target.Node) {
+		return FailKey("invalid_target", "err.conv.wire.invalid_target")
+	} else if r.Target.Role == "" {
+		if r.Action != "inbox" && r.Action != "pending_approvals" {
+			return FailKey("invalid_target", "err.conv.wire.invalid_target")
+		}
+	} else if !ValidRoleID(r.Target.Role) {
 		return FailKey("invalid_target", "err.conv.wire.invalid_target")
 	}
 	needsConversation := r.Action == "mark_read" || r.Action == "results" || r.Action == "activities" || r.Action == "approve_tool" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
-	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item"
+	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "approve_tool"
 	needsConversation = needsConversation || r.Action == "approval_details"
 	if (needsConversation && !ValidID(r.Conversation)) ||
 		(r.Action == "select" && r.Conversation != "" && !ValidID(r.Conversation)) ||

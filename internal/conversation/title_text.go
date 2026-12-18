@@ -34,6 +34,7 @@ var (
 
 // TitleInput holds bounded plain-text excerpts from the first turn for background summarization.
 type TitleInput struct {
+	RoleID        string
 	UserText      string
 	AssistantText string
 }

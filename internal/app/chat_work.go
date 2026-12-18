@@ -16,8 +16,9 @@ import (
 // A watch contains no command arguments, worker prompt, or executable request.
 // Before admission the operation receipt is the only way to recover its run.
 type chatWork struct {
-	ResultAttempts         int   `json:",omitempty"`
-	RetryAfter             int64 `json:",omitempty"`
+	ResultAttempts         int    `json:",omitempty"`
+	RetryAfter             int64  `json:",omitempty"`
+	RoleID                 string `json:"role_id,omitempty"`
 	ID, Conversation, Turn string
 	Kind, Target, Label    string
 	Operation, Execution   string
@@ -47,7 +48,18 @@ func (a *App) reserveChatWork(req workspace.PlatformRequest, kind, target, label
 	if _, loaded := a.chatLaunching.LoadOrStore(id, true); loaded {
 		return nil, platformError("conflict")
 	}
-	w := &chatWork{ID: id, Conversation: req.Conversation, Turn: req.Turn, Kind: kind, Target: target, Label: platformPreview(label, 96), Operation: req.OperationID}
+	roleID := req.RoleID
+	if storedRole, ok := a.conversationRoleID(req.Conversation); ok {
+		if roleID != "" && roleID != storedRole {
+			a.chatLaunching.Delete(id)
+			return nil, platformError("invalid_request")
+		}
+		roleID = storedRole
+	}
+	if roleID == "" {
+		roleID = conversation.DefaultRole
+	}
+	w := &chatWork{RoleID: roleID, ID: id, Conversation: req.Conversation, Turn: req.Turn, Kind: kind, Target: target, Label: platformPreview(label, 96), Operation: req.OperationID}
 	if kind == "command" {
 		w.Operation = operations.NewID(time.Now())
 	}
@@ -81,7 +93,7 @@ func (a *App) linkChatWork(w *chatWork, execution string) {
 	}
 	defer a.chatLaunching.Delete(w.ID)
 	w.Execution, w.Receipt = execution, nil
-	_ = a.Store.Put("chat-watch", w.ID, w)
+	_, _ = a.Store.UpdateIfPresent("chat-watch", w.ID, w)
 }
 
 func (a *App) rejectChatWork(w *chatWork) {

@@ -18,7 +18,7 @@ func (a *App) registerChatResults(r *automation.Registry) {
 	}, func(v conversationResultsInput) string { return v.Conversation }, func(p automation.Principal, v conversationResultsInput) error {
 		return p.Require("conversations", v.Conversation)
 	}, func(ctx context.Context, call automation.Call, v conversationResultsInput) (automation.Outcome, error) {
-		request := a.chatRequest("results", v.Role)
+		request := a.chatRequestForConversation("results", v.Role, v.Conversation)
 		request.Conversation, request.Offset = v.Conversation, v.After
 		reply, err := a.Chat.Call(ctx, request)
 		if err != nil {

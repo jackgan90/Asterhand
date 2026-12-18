@@ -20,6 +20,22 @@ const MaxResultBytes = 8 << 10
 
 // Optional so an unavailable provider never prevents factual delivery.
 func (s *Service) SummarizeBackground(ctx context.Context, facts string) string {
+	return s.SummarizeBackgroundForRole(ctx, DefaultRole, facts)
+}
+
+func (s *Service) SummarizeBackgroundForRole(ctx context.Context, roleID, facts string) string {
+	if roleID == "" {
+		roleID = DefaultRole
+	}
+	if summarizer, ok := s.runtime.(interface {
+		SummarizeBackgroundForRole(context.Context, string, string) (string, error)
+	}); ok {
+		text, err := summarizer.SummarizeBackgroundForRole(ctx, roleID, facts)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(text)
+	}
 	summarizer, ok := s.runtime.(interface {
 		SummarizeBackground(context.Context, string) (string, error)
 	})
@@ -60,31 +76,39 @@ func (s *Service) appendResults(conversation, id string, next any, items []Resul
 		item.Sequence, item.CreatedAt = 0, time.Now().UTC()
 		entries = append(entries, store.PeerResult{ID: item.ID, Digest: model.Hash([]string{item.Turn, item.Kind, item.Text}), Value: item})
 	}
-	if _, err := s.catalog.conversation(conversation); err != nil {
+	convRec, err := s.catalog.conversation(conversation)
+	if err != nil {
 		return err
+	}
+	roleID := convRec.Conversation.Target.Role
+	if roleID == "" {
+		roleID = DefaultRole
 	}
 	db, ok := s.catalog.store.(*store.Store)
 	if !ok {
 		return FailKey("unavailable", "err.conv.wire.unavailable")
 	}
 	var added bool
-	var err error
+	localDelegated := false
 	if id != "" {
-		added, err = db.CommitPeerReply(conversation, id, next, entries)
+		added, err = db.CommitPeerReply(conversation, roleID, id, next, entries)
 	} else {
 		entry := entries[0]
-		added, err = db.InsertChatResult(conversation, entry.ID, entry.Digest, entry.Value)
+		localDelegated = s.catalog.isLocalDelegatedTurn(conversation, items[0].Turn)
+		added, err = db.InsertChatResultWithNotice(conversation, roleID, entry.ID, entry.Digest, entry.Value, !localDelegated, !localDelegated)
 	}
 	if errors.Is(err, store.ErrConflict) {
 		return FailKey("conflict", "err.conv.op_bound_other")
 	}
 	if added {
 		s.changed(conversation)
-		s.mu.Lock()
-		handler := s.onCompleted
-		s.mu.Unlock()
-		if handler != nil {
-			handler()
+		if !localDelegated {
+			s.mu.Lock()
+			handler := s.onCompleted
+			s.mu.Unlock()
+			if handler != nil {
+				handler()
+			}
 		}
 	}
 	return err

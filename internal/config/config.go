@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/llm"
@@ -21,8 +22,12 @@ const Version = "0.1.0-alpha.2"
 var SourceDigest = "development"
 
 type Config struct {
+	ConfigVersion          int                        `json:"config_version,omitempty"`
 	PeerProtocol           int                        `json:"peer_protocol,omitempty"`
-	LocalTools             LocalToolPolicy            `json:"local_runtime_tools,omitempty"`
+	WebSearch              WebSearchPolicy            `json:"web_search,omitzero"`
+	Roles                  []RoleConfig               `json:"roles,omitempty"`
+	RolesRevision          string                     `json:"roles_revision,omitempty"`
+	LocalTools             LocalToolPolicy            `json:"local_runtime_tools,omitzero"` // Legacy v1 read-only migration field; cleared in v2.
 	Revision               string                     `json:"revision,omitempty"`
 	Publication            *operations.Publication    `json:"automation_publication,omitempty"`
 	NodeID                 string                     `json:"node_id"`
@@ -104,25 +109,47 @@ func Open(home string) (*Manager, error) {
 	m := &Manager{Home: abs}
 	b, err := os.ReadFile(filepath.Join(abs, "config.json"))
 	if err == nil {
-		err = json.Unmarshal(b, &m.cfg)
+		if err = json.Unmarshal(b, &m.cfg); err != nil {
+			return nil, err
+		}
+		// Keep legacy PeerProtocol < 2 listener cleanup untouched; never widen to < 3.
 		if m.cfg.PeerProtocol < 2 {
 			m.cfg.PeerListen = ""
 			m.cfg.Endpoint = ""
 			m.cfg.PeerProtocol = 2
 		}
+		if m.cfg.ConfigVersion > CurrentConfigVersion {
+			return nil, ErrConfigVersionNewer
+		}
+		if m.cfg.ConfigVersion >= CurrentConfigVersion {
+			if err = validateV2Config(m.cfg); err != nil {
+				return nil, err
+			}
+			m.cfg = normalize(m.cfg)
+			return m, validateV2Config(m.cfg)
+		}
+		m.cfg = migrateV1ToV2(m.cfg)
 		m.cfg = normalize(m.cfg)
-		return m, err
+		if err = validateV2Config(m.cfg); err != nil {
+			return nil, err
+		}
+		return m, m.Save(m.cfg)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	m.cfg = Config{
-		PeerProtocol: 2,
-		NodeID:       model.ID(),
-		Name:         i18n.T(i18n.Effective(), "common.default_node_name"),
-		NameDefault:  true,
-		WebListen:    "127.0.0.1:17432",
-		PeerListen:   "",
+		ConfigVersion: CurrentConfigVersion,
+		PeerProtocol:  CurrentPeerProtocol,
+		NodeID:        model.ID(),
+		Name:          i18n.T(i18n.Effective(), "common.default_node_name"),
+		NameDefault:   true,
+		WebListen:     "127.0.0.1:17432",
+		PeerListen:    "",
+		WebSearch:     normalizeWebSearch(WebSearchPolicy{}),
+		Roles:         []RoleConfig{newDefaultRole(now, RoleToolPolicy{})},
+		RolesRevision: model.ID(),
 	}
 	return m, m.Save(m.cfg)
 }
@@ -153,6 +180,8 @@ func (m *Manager) Get() Config {
 	c := m.cfg
 	c.RuntimeOptions = cloneOptions(c.RuntimeOptions)
 	c.RuntimeOptionsExplicit = maps.Clone(c.RuntimeOptionsExplicit)
+	c.Roles = CloneRoles(c.Roles)
+	c.WebSearch.CredentialRefs = maps.Clone(c.WebSearch.CredentialRefs)
 	c.LocalTools.TrustRules = cloneTrustRules(c.LocalTools.TrustRules)
 	c.LocalTools.WebSearch.CredentialRefs = maps.Clone(c.LocalTools.WebSearch.CredentialRefs)
 	return c
@@ -187,18 +216,37 @@ func (m *Manager) save(c Config, identity *operations.Identity) error {
 }
 
 func (m *Manager) saveLocked(c Config, identity *operations.Identity) error {
+	if c.ConfigVersion > CurrentConfigVersion {
+		return ErrConfigVersionNewer
+	}
+	if c.ConfigVersion < CurrentConfigVersion {
+		c = migrateV1ToV2(c)
+	}
+	if err := validateV2Config(c); err != nil {
+		return err
+	}
 	c = normalize(c)
+	if err := validateV2Config(c); err != nil {
+		return err
+	}
 	c.RuntimeOptions = cloneOptions(c.RuntimeOptions)
 	c.RuntimeOptionsExplicit = maps.Clone(c.RuntimeOptionsExplicit)
-	c.LocalTools.TrustRules = cloneTrustRules(c.LocalTools.TrustRules)
-	c.LocalTools.WebSearch.CredentialRefs = maps.Clone(c.LocalTools.WebSearch.CredentialRefs)
+	c.Roles = CloneRoles(c.Roles)
+	c.WebSearch.CredentialRefs = maps.Clone(c.WebSearch.CredentialRefs)
+	c.LocalTools = LocalToolPolicy{}
 	if m.journal != nil {
 		if err := m.completePublication(); err != nil {
 			return err
 		}
 	}
-	c.Publication = m.Get().Publication
+	prev := m.Get()
+	c.Publication = prev.Publication
 	c.Revision = model.ID()
+	if c.RolesRevision == "" || rolesCatalogDigest(prev.Roles) != rolesCatalogDigest(c.Roles) {
+		c.RolesRevision = model.ID()
+	} else if prev.RolesRevision != "" {
+		c.RolesRevision = prev.RolesRevision
+	}
 	if identity != nil {
 		if m.journal == nil {
 			return operations.ErrMissing

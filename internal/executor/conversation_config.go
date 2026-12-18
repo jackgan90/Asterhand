@@ -16,13 +16,13 @@ func conversationConfig(c config.Config, options openClawOptions, provider provi
 		"gateway": map[string]any{"mode": "local", "bind": "loopback", "port": port,
 			"auth":      map[string]any{"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}"},
 			"controlUi": map[string]any{"enabled": false}},
-		"agents": map[string]any{"defaults": map[string]any{"model": c.LLM.Model,
-			"imageMaxDimensionPx": 2048,
-			"workspace":           filepath.Join(root, "workspace"), "skipBootstrap": false,
-			"heartbeat":  map[string]any{"every": "0m"},
-			"compaction": map[string]any{"memoryFlush": map[string]any{"enabled": false}},
-			"models":     map[string]any{c.LLM.Model: map[string]any{"agentRuntime": map[string]any{"id": "openclaw"}}}}},
-		"tools": map[string]any{"deny": []string{"*"}, "toolSearch": false, "codeMode": map[string]any{"enabled": false}},
+		"tools": map[string]any{
+			"deny":         []string{"*"},
+			"toolSearch":   false,
+			"codeMode":     map[string]any{"enabled": false},
+			"agentToAgent": map[string]any{"enabled": false},
+			"sessions":     map[string]any{"visibility": "self"},
+		},
 		"plugins": map[string]any{"slots": map[string]any{"memory": "none"}, "allow": []string{provider.PluginID},
 			"load":    map[string]any{"paths": []string{options.ProviderPaths[c.LLM.Provider]}},
 			"entries": map[string]any{provider.PluginID: map[string]any{"enabled": true}}},
@@ -33,6 +33,7 @@ func conversationConfig(c config.Config, options openClawOptions, provider provi
 		"discovery": map[string]any{"mdns": map[string]any{"mode": "off"}},
 		"update":    map[string]any{"checkOnStart": false},
 	}
+	configureOpenClawAgents(value, c, root, nil, false)
 	configureConversationPrompt(value, root, promptEnabled)
 	var access *workspace.Transport
 	if len(transports) > 0 {

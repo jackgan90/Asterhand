@@ -39,7 +39,8 @@
       "token": {"type": "string"},
       "policy": {"type": "string"},
       "modelHasVision": {"type": "boolean"},
-      "userHome": {"type": "string"}
+      "userHome": {"type": "string"},
+      "roleMapPath": {"type": "string"}
     },
     "required": ["workspace", "endpoint", "token", "policy"],
     "additionalProperties": false

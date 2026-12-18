@@ -6,6 +6,7 @@ import {backgroundResults} from './chat-results.mjs';
 import {conversationClient} from './chat-client.mjs';
 import {conversationAccess, participants, targetKey} from './chat-participants.mjs';
 import {chatAttention} from './chat-attention.mjs';
+import {chatRoleSync} from './chat-role-sync.mjs';
 import {ChatWindow, awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
 import {messageRenderer} from './chat-renderer.mjs';
 import {ChatOutbox} from './chat-outbox.mjs';
@@ -109,7 +110,7 @@ export function chatPanel(bridge, editor) {
     if (query('image-add')) query('image-add').disabled = access.locked();
     if (query('image-generate')) query('image-generate').disabled = access.locked() || Boolean(images?.busy || images?.items.length >= 4);
     const active = queue.enabled ? queue.state.active : turn;
-    stopButton.hidden = active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active);
+    images?.syncLocked?.(); stopButton.hidden = active?.conversation_id !== selected || active?.delivery !== 'accepted' || !unsettled(active);
     stopButton.disabled = Boolean(stoppingOperation || otherSender(active));
     olderButton.hidden = !windowState.hasMore;
   };
@@ -160,13 +161,17 @@ export function chatPanel(bridge, editor) {
   const client = conversationClient(bridge, editor, envelope, receipt);
   const draftsByNode = new Map();
   const people = participants(client);
-  const access = conversationAccess(people, client, query);
-  function fillNodes(choices) {
-    people.populate(choices);
+  const access = conversationAccess(people, client, query, () => { if (client.node) void client.call('nodes').then(fillNodes).catch(() => {}); }, res => { if (res.can_send !== undefined) canSend = res.can_send !== false; fillNodes(res); });
+  const roleSync = chatRoleSync(query('chat-role-sync'), client);
+  function fillNodes(data) {
+    const isFullLocalDir = Boolean(data && (data.localDirectory || (!client.remote && Array.isArray(data.nodes))));
+    const isLocalResp = Boolean(data && (data.localDirectory || (!Array.isArray(data) && !client.remote)));
+    people.populate(Array.isArray(data) ? data : data?.nodes, isFullLocalDir ? (data.history_targets ?? []) : undefined);
+    navigation.reconcileLocalTarget(isLocalResp ? (data.last_local_role_id || '') : '', isFullLocalDir);
+    roleSync.update(isLocalResp ? (data.role_sync_alerts ?? []) : undefined);
     historyList.directoryChanged();
-    access.show();
-    navigation.update();
-    unread.visible();
+    access.syncDirectory?.(data, isFullLocalDir); access.show(); updateButtons(); navigation.update(); unread.visible();
+    if (!selected) { if (access.archived) sayKey('quickinput.people.role_archived'); else if (lastStatus?.key === 'quickinput.people.role_archived') sayKey('quickinput.chat_hint'); }
   }
   const queue = operationQueue(client, outbox);
   const isBusy = () => Boolean(sending || nodeBusy || unsettled(turn) || outbox.pending(selected) || queue.waiting);
@@ -191,13 +196,13 @@ export function chatPanel(bridge, editor) {
     drafts, onSelect: entry => openAddress(entry.address, entry.id ? entry : null, '', {quick:entry.quick, latest:entry.unread}),
     onReveal:confirmVisible, preserveReading,
   });
-  const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons,
-    preserveReading, submit, view:() => ({expanded,ready,started,quick,id:selected})});
+  const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons, isArchived: () => access.archived,
+    preserveReading, submit, view:() => ({expanded,ready,started,quick,id:selected,hasPendingOrImages:Boolean(sending||creatingRequest||pending||outbox.pending('')||images?.items?.length||images?.busy)})});
   const unread = chatUnread({client, people, button:query('chat-unread'), listen, historyList, changed, openAddress,
     current:() => ({id:selected,selection,visible,reading:visible && expanded && !historyList.covering && followsLatest()})});
   cleanup.push(unread.pause);
-  const attention = chatAttention({client, bridge, jump, changed, onItems:historyList.approvals, approve:approveTool, nodeName:people.nodeName,
-    expand:() => setExpanded(true), refreshInbox:() => {historyList.refresh(people.current());unread.visible();}});
+  const attention = chatAttention({client, bridge, jump, changed, onItems:historyList.approvals, approve:approveTool, nodeName:people.nodeName, assistant:people.assistant,
+    expand:() => setExpanded(true), refreshInbox: all => {historyList.refresh(people.current());unread.visible();if(all&&client.node&&!client.remote)void client.call('nodes').then(fillNodes).catch(()=>{});}});
   cleanup.push(attention.dispose);
 
   function changed(id) {
@@ -239,16 +244,12 @@ export function chatPanel(bridge, editor) {
   }
   async function approveTool(approvalID, decision, operationID) {
     const id = selected, version = selection;
-    if (client.remote && (!operationID || !['deny','allow_once'].includes(decision))) return;
+    const opID = operationID || queue.state?.active?.operation_id || turn?.operation_id || '';
+    if (client.remote && (!opID || !['deny','allow_once'].includes(decision))) return;
     const response = await client.call('approve_tool', {
-      conversation_id: id,
-      approval_id: approvalID,
-      decision,
-      ...((operationID || turn?.operation_id) ? {operation_id:operationID || turn.operation_id} : {}),
-    }).catch(err => {
-      if (version === selection) sayError(err);
-      throw err;
-    }).finally(() => { if (version === selection) attention.refresh(); });
+      conversation_id: id, approval_id: approvalID, decision, ...(opID ? {operation_id:opID} : {}),
+    }).catch(err => { if (version === selection) sayError(err); throw err; })
+      .finally(() => { if (version === selection) attention.refresh(); });
     if (id !== selected || version !== selection) return;
     if (response.execution_mode) updateExecutionMode(response.execution_mode);
     applyActivitiesPage(response.activities);
@@ -327,12 +328,12 @@ export function chatPanel(bridge, editor) {
       let hello = await client.call('hello');
       if (destination !== version) return;
       if (hello.restoreTarget) {
-        fillNodes(hello.nodes);
+        fillNodes({...hello, localDirectory: true});
         if (expanded && visible && client.local) attention.show(selected, client.generation);
         hello = await client.call('hello');
         if (destination !== version) return;
       }
-      fillNodes(hello.nodes);
+      fillNodes(hello);
       if (!started) {
         const id = hello.envelope.selection_cleared ? '' : hello.envelope.selected || hello.envelope.pending?.conversation_id || '';
         quick = !expanded && !id;
@@ -364,7 +365,7 @@ export function chatPanel(bridge, editor) {
       if (explicitTarget) {
         if (!selected && inNewDraft) {
           void safely(() => client.call('select', {conversation_id: ''}));
-          sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+          sayKey(access.archived ? 'quickinput.people.role_archived' : canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
         } else if (selected) {
           const response = await client.call('select', {conversation_id:selected});
           if (destination !== version) return;
@@ -381,11 +382,11 @@ export function chatPanel(bridge, editor) {
           inNewDraft = true;
           updateConversationName();
           if (sending) sayTurn();
-          else sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+          else sayKey(access.archived ? 'quickinput.people.role_archived' : canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
         } else if (sending || selected) {
           sayTurn();
         } else {
-          sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+          sayKey(access.archived ? 'quickinput.people.role_archived' : canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
         }
       }
       if (destination !== version) return;
@@ -454,7 +455,7 @@ export function chatPanel(bridge, editor) {
     updateConversationName();
     paint();
     updateButtons();
-    sayKey(canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
+    sayKey(access.archived ? 'quickinput.people.role_archived' : canSend ? 'quickinput.ui.start_new_hint' : 'quickinput.ui.configure_model_hint');
     if (notifyHost && ready) void safely(() => client.call('select', {conversation_id: ''}));
     schedule();
   }
@@ -851,7 +852,7 @@ export function chatPanel(bridge, editor) {
     void safely(async () => {
       const change = !people.same(address) || !ready;
       if (to.quick) setExpanded(false);
-      if (change) switchTarget(address);
+      if (change) switchTarget(address, Boolean(options.rememberLocalRole)); else if (options.rememberLocalRole && address.node_id === client.local) void client.rememberLocalRole(address.role_id); else if (!entry && client.remote) access.probeRemote();
       drafts.switchTo(from,to,snapshot,beforeMention);
       quick = to.quick;
       jumpLatest = Boolean(options.latest || approvalID);
@@ -872,7 +873,7 @@ export function chatPanel(bridge, editor) {
     return true;
   }
 
-  function switchTarget(address) {
+  function switchTarget(address, rememberLocalRole = false) {
     destination++;
     connecting = null;
     clearTimeout(timer);
@@ -883,7 +884,7 @@ export function chatPanel(bridge, editor) {
     titles.clearTitleRefresh();
     draftsByNode.set(targetKey(people.current()), outbox.entries);
     outbox.entries = draftsByNode.get(targetKey(address)) ?? new Map();
-    client.choose(address.node_id, address.role_id);
+    client.choose(address.node_id, address.role_id, rememberLocalRole);
     fillNodes();
     queue.reset();
     pending = null;
@@ -957,7 +958,7 @@ export function chatPanel(bridge, editor) {
       if (!ready) void connect(); else {
         historyList.workspace(expanded);
         unread.visible();
-        if (client.node) void client.call('nodes').then(fillNodes).catch(() => {});
+        if (client.node) { void client.call('nodes').then(fillNodes).catch(() => {}); if (!selected && client.remote) access.probeRemote(); }
         if (expanded && selected && !historyLoaded && !queue.creating(selected)) void safely(() => history());
         paint(); schedule(); titles.resumePendingTitleRefresh();
       }

@@ -23,6 +23,9 @@ type PlatformBridge interface {
 
 type PlatformRequest struct {
 	Tool, Action, OperationID string
+	Source, Grant             string
+	RoleID                    string
+	DelegationDepth           uint8
 	Conversation, Turn        string
 	Started                   time.Time
 	Args                      PlatformArgs

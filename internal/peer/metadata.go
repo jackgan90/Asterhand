@@ -7,24 +7,36 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
-const ProtocolVersion = 2
+const (
+	ProtocolVersion          = 3
+	MaxInfoRoles             = 32
+	MaxInfoHistoryRoles      = 64
+	MaxInfoRolesBytes        = 16 * 1024
+	MaxInfoHistoryRolesBytes = 16 * 1024
+)
 
 // Info is the entire public response to an authenticated metadata check.
 // These grants describe the remote node's policy toward us, never ours toward it.
 type Info struct {
-	NodeID   string `json:"node_id"`
-	Name     string `json:"name"`
-	Endpoint string `json:"endpoint"`
-	Protocol int    `json:"protocol"`
-	Chat     bool   `json:"allow_chat"`
-	Execute  bool   `json:"allow_execute"`
+	NodeID        string            `json:"node_id"`
+	Name          string            `json:"name"`
+	Endpoint      string            `json:"endpoint"`
+	Protocol      int               `json:"protocol"`
+	Chat          bool              `json:"allow_chat"`
+	Execute       bool              `json:"allow_execute"`
+	Roles         []wire.RoleChoice `json:"roles,omitempty"`
+	HistoryRoles  []wire.RoleChoice `json:"history_roles,omitempty"`
+	RolesRevision string            `json:"roles_revision,omitempty"`
 }
 
 type Observation struct {
@@ -80,7 +92,7 @@ func (m *Manager) CachedInfo(p model.Peer) (Observation, bool) {
 	if p.Revoked || p.PairID == "" || m.Store.Get("peer-info", p.ID, &cached) != nil {
 		return Observation{}, false
 	}
-	if cached.PairID != p.PairID || cached.Info.NodeID != p.ID || cached.Info.Protocol != ProtocolVersion {
+	if cached.PairID != p.PairID || cached.Info.NodeID != p.ID || cached.Info.Protocol != ProtocolVersion || validateInfoRoles(cached.Info.Roles) != nil || validateHistoryRoles(cached.Info.HistoryRoles) != nil {
 		return Observation{}, false
 	}
 	return cached.Observation, true
@@ -178,11 +190,91 @@ func (m *Manager) observe(ctx context.Context, p model.Peer, currentEndpoint str
 	if err := request(ctx, p, http.MethodGet, "/v1/info", nil, &info); err != nil {
 		return Info{}, err
 	}
-	if info.NodeID != p.ID || info.Protocol != ProtocolVersion || strings.TrimSpace(info.Name) == "" || len(info.Name) > 80 || len(info.Endpoint) > 2048 || info.Execute && !info.Chat {
+	if info.NodeID != p.ID || info.Protocol != ProtocolVersion || strings.TrimSpace(info.Name) == "" || len(info.Name) > 80 || len(info.Endpoint) > 2048 || len(info.RolesRevision) > 128 || info.Execute && !info.Chat {
 		return Info{}, i18n.Err("err.peer.metadata_mismatch")
+	}
+	if err := validateInfoRoles(info.Roles); err != nil {
+		return Info{}, err
+	}
+	if err := validateHistoryRoles(info.HistoryRoles); err != nil {
+		return Info{}, err
 	}
 	if err := endpoint(info.Endpoint); err != nil {
 		return Info{}, err
 	}
 	return info, nil
+}
+
+func validateInfoRoles(roles []wire.RoleChoice) error {
+	if len(roles) == 0 || len(roles) > MaxInfoRoles {
+		return i18n.Err("err.peer.metadata_mismatch")
+	}
+	seen := make(map[string]bool, len(roles))
+	defaults := 0
+	for _, r := range roles {
+		if !wire.ValidRoleID(r.Role) || seen[r.Role] {
+			return i18n.Err("err.peer.metadata_mismatch")
+		}
+		seen[r.Role] = true
+		if r.Default {
+			if r.Role != wire.DefaultRole {
+				return i18n.Err("err.peer.metadata_mismatch")
+			}
+			defaults++
+		}
+		if !validPeerDisplayText(r.Name, 120) || !validPeerDisplayText(r.Description, 500) {
+			return i18n.Err("err.peer.metadata_mismatch")
+		}
+		if r.Role != wire.DefaultRole && strings.TrimSpace(r.Name) == "" {
+			return i18n.Err("err.peer.metadata_mismatch")
+		}
+	}
+	if defaults != 1 {
+		return i18n.Err("err.peer.metadata_mismatch")
+	}
+	raw, err := json.Marshal(roles)
+	if err != nil || len(raw) > MaxInfoRolesBytes {
+		return i18n.Err("err.peer.metadata_mismatch")
+	}
+	return nil
+}
+
+func validateHistoryRoles(roles []wire.RoleChoice) error {
+	if len(roles) == 0 {
+		return nil
+	}
+	if len(roles) > MaxInfoHistoryRoles {
+		return i18n.Err("err.peer.metadata_mismatch")
+	}
+	seen := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		if !wire.ValidRoleID(r.Role) || r.Role == wire.DefaultRole || r.Default || seen[r.Role] {
+			return i18n.Err("err.peer.metadata_mismatch")
+		}
+		seen[r.Role] = true
+		if !validPeerDisplayText(r.Name, 120) || !validPeerDisplayText(r.Description, 500) || strings.TrimSpace(r.Name) == "" {
+			return i18n.Err("err.peer.metadata_mismatch")
+		}
+	}
+	raw, err := json.Marshal(roles)
+	if err != nil || len(raw) > MaxInfoHistoryRolesBytes {
+		return i18n.Err("err.peer.metadata_mismatch")
+	}
+	return nil
+}
+
+func validPeerDisplayText(s string, maxBytes int) bool {
+	if len(s) > maxBytes || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || isBidiControlRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isBidiControlRune(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F || r == 0x061C
 }

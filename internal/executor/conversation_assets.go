@@ -2,7 +2,6 @@ package executor
 
 import (
 	"embed"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,13 +53,8 @@ func openClawMediaSession(role, key string) (string, error) {
 	if role == "" {
 		role = conversation.DefaultRole
 	}
-	var binding struct {
-		Role  string `json:"role_id"`
-		Agent string `json:"agent_id"`
-	}
-	data, err := chatBridgeFiles.ReadFile("chatbridge/role.json")
-	if err != nil || json.Unmarshal(data, &binding) != nil || role != binding.Role || binding.Agent == "" {
+	if !config.ValidRoleID(role) {
 		return "", conversation.FailKey("binding_changed", "err.conv.runtime.binding_unavailable")
 	}
-	return "agent:" + binding.Agent + ":asterhand:" + strings.ToLower(key), nil
+	return "agent:" + OpenClawAgentID(role) + ":asterhand:" + strings.ToLower(key), nil
 }

@@ -92,7 +92,7 @@ func TestWebSearchHumanAPIAndAutomationReadOnly(t *testing.T) {
 		}
 		input["expected_revision"] = saved.Revision
 	}
-	conf := a.Config.Get().LocalTools.WebSearch
+	conf := a.Config.Get().EffectiveWebSearch()
 	active := conf.CredentialRefs["tavily"]
 	refs, _ := filepath.Glob(filepath.Join(a.Config.Home, "web_search_tavily_*.secret"))
 	if len(refs) != 1 || filepath.Base(refs[0]) != active+".secret" {
@@ -246,12 +246,12 @@ func checkWebSearchProjection(t *testing.T, response []byte, saved workspace.Web
 func TestWebSearchCredentialCommitFailurePreservesOldReference(t *testing.T) {
 	a := newNode(t, &fakeExecutor{}).app
 	provider, oldKey, newKey := "brave", "fixture-original", "fixture-uncommitted"
-	initial := a.Config.Get().LocalTools.WebSearch
+	initial := a.Config.Get().EffectiveWebSearch()
 	saved, err := a.updateWebSearch(t.Context(), webSearchSettingsInput{ExpectedRevision: initial.Revision, Provider: &provider, APIKey: &oldKey})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRef := a.Config.Get().LocalTools.WebSearch.CredentialRefs[provider]
+	oldRef := a.Config.Get().EffectiveWebSearch().CredentialRefs[provider]
 	path := filepath.Join(a.Config.Home, "config.json")
 	backup := filepath.Join(a.Config.Home, "config.backup")
 	if err := os.Rename(path, backup); err != nil {
@@ -268,7 +268,7 @@ func TestWebSearchCredentialCommitFailurePreservesOldReference(t *testing.T) {
 	if conversation.PublicError(err).Code != "io_error" {
 		t.Fatal("commit failure did not surface", err)
 	}
-	after := a.Config.Get().LocalTools.WebSearch
+	after := a.Config.Get().EffectiveWebSearch()
 	keys, _ := filepath.Glob(filepath.Join(a.Config.Home, "web_search_brave_*.secret"))
 	if len(keys) != 1 || after.Revision != saved.Revision || after.CredentialRefs[provider] != oldRef {
 		t.Fatal("failed commit changed the active config or left an uncommitted key")

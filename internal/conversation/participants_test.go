@@ -21,7 +21,7 @@ func TestRoleRoutingAndAuthorIdentity(t *testing.T) {
 	if !(Binding{}).matchesRole(old.Role) || (Binding{}).matchesRole(teacher.Role) {
 		t.Fatal("legacy binding must stay with the original assistant")
 	}
-	binding := createRecord(teacher, op, Descriptor{}).Binding
+	binding := createRecord(teacher, "", op, Descriptor{}).Binding
 	if !binding.matchesRole(teacher.Role) || binding.matchesRole(ci.Role) {
 		t.Fatal("role was not bound to the runtime conversation")
 	}
@@ -56,7 +56,7 @@ func TestHistoryAuthorIndexOnlyUsesMatchingTurns(t *testing.T) {
 	} {
 		var p participants
 		record := turnRecord{Target: target, Source: tc.source, DelegationDepth: tc.depth, Turn: Turn{ID: model.ID(), Conversation: id, UserMessage: model.ID()}}
-		record.Turn.Author = turnAuthor(target, tc.source, tc.depth, tc.automation)
+		record.Turn.Author = turnAuthor(target, tc.source, "", tc.depth, tc.automation)
 		record.restoreAuthor()
 		p.remember(record.Turn)
 		for _, m := range []Message{{Role: "user", Turn: record.Turn.ID}, {Role: "user", ID: record.Turn.UserMessage}} {

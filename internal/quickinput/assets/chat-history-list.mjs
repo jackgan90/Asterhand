@@ -52,7 +52,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
 
   function choices() {
     if (!filters || !shown()) return;
-    const rows = people.targets();
+    const rows = people.historyTargets ? people.historyTargets() : people.targets();
     const names = new Map(rows.map(a => [a.node_id, people.nodeName(a.node_id)]));
     for (const source of sources) for (const entry of source.entries) {
       const id = entry.source_node_id;
@@ -213,7 +213,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     syncVisibility();
     if (!client.local) return;
     generation++;
-    const targets = people.targets();
+    const targets = people.historyTargets ? people.historyTargets() : people.targets();
     if (!targets.some(a => targetKey(a) === role)) role = '';
     // A wider directory can display the known subset while its own first
     // page loads. Never reuse the narrower query's offset or pending reads.
@@ -322,11 +322,16 @@ export function createHistoryList({list, button, client, people, getView, onSele
     refresh(address) {
       if (!mounted) return;
       if (!sources.length) return show();
-      read(address ? sources.filter(s => targetKey(s.address) === targetKey(address)) : sources, true);
+      if (!address) return read(sources, true);
+      const matched = address.role_id === ''
+        ? sources.filter(s => s.address.node_id === address.node_id)
+        : sources.filter(s => targetKey(s.address) === targetKey(address));
+      read(matched, true);
     },
     directoryChanged() {
       if (!mounted) return;
-      const recipients = people.targets().filter(a => (!role || targetKey(a) === role) && related(a));
+      const all = people.historyTargets ? people.historyTargets() : people.targets();
+      const recipients = all.filter(a => (!role || targetKey(a) === role) && related(a));
       if (!recipients.length || recipients.length !== sources.length ||
           recipients.some(a => !sources.some(s => targetKey(s.address) === targetKey(a)))) show();
       else {choices(); render();}

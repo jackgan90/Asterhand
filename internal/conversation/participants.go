@@ -10,14 +10,18 @@ import (
 
 // Only the authenticated source determines the sending node. A human typing
 // on A is not the assistant running on A. Neither is an OpenClaw role string.
-func turnAuthor(target Target, source string, depth uint8, automated bool) Author {
+func turnAuthor(target Target, source, sourceRole string, depth uint8, automated bool) Author {
 	a := Author{AuthorNode: target.Node, AuthorKind: "user"}
 	if source != "" {
 		a.AuthorNode, _, _ = strings.Cut(source, ".")
 	}
 	switch {
 	case depth != 0:
-		a.AuthorKind, a.AuthorRole = "agent", DefaultRole
+		role := sourceRole
+		if role == "" {
+			role = DefaultRole
+		}
+		a.AuthorKind, a.AuthorRole = "agent", role
 	case automated:
 		a.AuthorKind = "automation"
 	}
@@ -26,7 +30,7 @@ func turnAuthor(target Target, source string, depth uint8, automated bool) Autho
 
 func (record *turnRecord) restoreAuthor() {
 	if record.Turn.AuthorKind == "" {
-		record.Turn.Author = turnAuthor(record.Target, record.Source, record.DelegationDepth, false)
+		record.Turn.Author = turnAuthor(record.Target, record.Source, record.SourceRole, record.DelegationDepth, false)
 		// Older turns authenticate the originating node but do not tell
 		// us whether a person or an automation client submitted the input.
 		if record.DelegationDepth == 0 {
@@ -91,19 +95,24 @@ func (p *participants) annotate(id string, target Target, m *Message) {
 // peer names and grants change independently of the conversation. Project
 // them on read only. An old pairing never inherits the replacement's grants.
 type originView struct {
-	owners map[string]string
-	peers  map[string]model.Peer
+	owners      map[string]string
+	peers       map[string]model.Peer
+	delegations map[string]delegationRelation
 }
 
 func (c catalog) listOrigins(ids []string) (originView, error) {
 	view := originView{peers: make(map[string]model.Peer)}
+	var err error
+	view.delegations, err = c.listDelegations(ids)
+	if err != nil {
+		return view, err
+	}
 	records, ok := c.store.(interface {
 		ChatOwners([]string) (map[string]string, error)
 	})
 	if !ok {
 		return view, nil
 	}
-	var err error
 	view.owners, err = records.ChatOwners(ids)
 	if err != nil || len(view.owners) == 0 {
 		return view, err
@@ -118,35 +127,55 @@ func (c catalog) listOrigins(ids []string) (originView, error) {
 	return view, nil
 }
 
-func (c catalog) project(conv *Conversation, source string, peer model.Peer) {
+func (c catalog) project(conv *Conversation, source string, peer model.Peer, rel *delegationRelation) {
 	c.people.mu.RLock()
 	conv.SourceKind = c.people.first[conv.ID].kind
 	c.people.mu.RUnlock()
-	if source == "" {
-		return
+	if conv.Target.Role != "" {
+		conv.RoleArchived = c.roleState(conv.Target.Role).Archived
 	}
-	node, pair, ok := strings.Cut(source, ".")
-	conv.Shared, conv.SourceNode, conv.AccessClosed = true, node, true
-	if ok && pair != "" && node == peer.ID && peer.PairID == pair {
-		conv.SourceName, conv.AccessClosed = peer.Name, peer.Revoked || !peer.Chat
+	if source != "" {
+		node, pair, ok := strings.Cut(source, ".")
+		conv.Shared, conv.SourceNode, conv.AccessClosed = true, node, true
+		if ok && pair != "" && node == peer.ID && peer.PairID == pair {
+			conv.SourceName, conv.AccessClosed = peer.Name, peer.Revoked || !peer.Chat
+		}
+		if conv.SourceKind == "agent" {
+			conv.Delegated = true
+			conv.SourceRole = DefaultRole
+		}
 	}
-	conv.Delegated = conv.SourceKind == "agent"
-	if conv.Delegated {
-		conv.SourceRole = DefaultRole
+	if rel != nil {
+		conv.Delegated = true
+		if conv.SourceKind == "" {
+			conv.SourceKind = "agent"
+		}
+		conv.SourceNode = rel.SourceNode
+		conv.SourceRole = rel.SourceRole
 	}
 }
 
 func (c catalog) projectList(conv *Conversation, view originView) {
 	source := view.owners[conv.ID]
 	node, _, _ := strings.Cut(source, ".")
-	c.project(conv, source, view.peers[node])
+	var rel *delegationRelation
+	if r, ok := view.delegations[conv.ID]; ok {
+		rel = &r
+	}
+	c.project(conv, source, view.peers[node], rel)
 }
 
 func (c catalog) projectOne(conv *Conversation) error {
+	var rel *delegationRelation
+	if r, ok, err := c.delegation(conv.ID); err != nil {
+		return err
+	} else if ok {
+		rel = &r
+	}
 	var source string
 	if err := c.store.Get("chat-peer-owner", conv.ID, &source); err != nil {
 		if isMissing(err) {
-			c.project(conv, "", model.Peer{})
+			c.project(conv, "", model.Peer{}, rel)
 			return nil
 		}
 		return err
@@ -156,7 +185,7 @@ func (c catalog) projectOne(conv *Conversation) error {
 	if err := c.store.Get("peer", node, &peer); err != nil && !isMissing(err) {
 		return err
 	}
-	c.project(conv, source, peer)
+	c.project(conv, source, peer, rel)
 	return nil
 }
 
@@ -188,15 +217,21 @@ func (c catalog) annotateReply(r Request, response *Response) error {
 			return err
 		}
 	}
+	target := c.target
+	if response.Conversation != nil && response.Conversation.Target.Node != "" {
+		target = response.Conversation.Target
+	} else if r.Target.Node != "" && r.Target.Role != "" {
+		target = r.Target
+	}
 	if page := response.Page; page != nil {
 		// Some runtimes reuse their history slice for the same cursor.
 		page.Messages = append([]Message{}, page.Messages...)
 		for i := range page.Messages {
-			c.people.annotate(r.Conversation, c.target, &page.Messages[i])
+			c.people.annotate(r.Conversation, target, &page.Messages[i])
 		}
 	}
 	if response.Live != nil {
-		c.people.annotate(r.Conversation, c.target, response.Live)
+		c.people.annotate(r.Conversation, target, response.Live)
 	}
 	if item := response.QueueItem; item != nil && item.Turn != nil {
 		item.Author = item.Turn.Author

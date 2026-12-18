@@ -8,11 +8,22 @@ const manifest=JSON.parse(await text('contracts/automation-coverage.json'));
 test('every UI endpoint and closed native action has an explicit coverage classification',async()=>{
   const known=new Set([...manifest.groups.map(g=>g.id),...Object.keys(manifest.exceptions)]);
   const endpoints=new Set();
+  const methodRoutes=new Set();
+  const normalizePath=raw=>raw.replace(/\?.*$/,'').replace(/\$\{[^}]+\}/g,'{id}');
   for(const file of await readdir(new URL('web/',root))){
     if(!/\.(mjs|js)$/.test(file))continue;
-    for(const match of (await text('web/'+file)).matchAll(/['"`]((?:\/api\/)[a-zA-Z0-9_\/-]+)/g))endpoints.add(match[1]);
+    const src=await text('web/'+file);
+    for(const match of src.matchAll(/\b(api|post|patch|del)\(\s*(['"`])(\/api\/roles[^'"`]*)\2/g)){
+      const fn=match[1],path=normalizePath(match[3]);
+      const method=fn==='post'?'POST':fn==='patch'?'PATCH':fn==='del'?'DELETE':'GET';
+      methodRoutes.add(`${method} ${path}`);
+    }
+    for(const match of src.matchAll(/['"`](\/api\/[a-zA-Z0-9_\/-]+)/g)){
+      if(!match[1].startsWith('/api/roles'))endpoints.add(match[1]);
+    }
   }
-  assert.deepEqual([...endpoints].sort(),Object.keys(manifest.web_endpoints).sort(),'Update the coverage map and prove equivalent CLI/MCP behavior for new UI operations.');
+  const actual=[...endpoints,...methodRoutes].sort();
+  assert.deepEqual(actual,Object.keys(manifest.web_endpoints).sort(),'Update the coverage map and prove equivalent CLI/MCP behavior for new UI operations.');
   for(const classification of Object.values(manifest.web_endpoints))assert.ok(known.has(classification));
   for(const [file,mapping] of Object.entries(manifest.native_actions)){
     const source=await text(file);

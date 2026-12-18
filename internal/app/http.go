@@ -244,7 +244,13 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/info" && r.Method == "GET" {
 		c := a.Config.Get()
-		send(w, 200, peer.Info{NodeID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint, Protocol: peer.ProtocolVersion, Chat: p.Chat, Execute: p.Execute})
+		roles, rolesRev := a.activeWireRoles()
+		historyRoles := a.peerArchivedHistoryRoles(p)
+		send(w, 200, peer.Info{
+			NodeID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint,
+			Protocol: peer.ProtocolVersion, Chat: p.Chat, Execute: p.Execute,
+			Roles: roles, HistoryRoles: historyRoles, RolesRevision: rolesRev,
+		})
 		return
 	}
 	if r.URL.Path == "/v1/metadata" {

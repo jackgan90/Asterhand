@@ -11,28 +11,24 @@ import (
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
-// Service has one node-wide generation slot. It shares no scheduling state with
-// file tasks. The catalog persists identities; queued text lives only in RAM
-// until Runtime takes durable custody of the message body.
+// Service manages per-role conversation slots under a node-wide concurrency cap.
+// The catalog persists identities; queued text lives only in RAM until Runtime
+// takes durable custody of the message body.
 type Service struct {
 	generator             ImageGenerator
 	generating            sync.Mutex
 	media                 *chatmedia.Store
 	imageDrafts           map[string]imageDraft
-	dispatchImages        []string
-	queue                 []*queuedOperation
-	queuePaused           string
-	queueFailures         []*queuedOperation
-	queueWake             chan struct{}
-	queueStarted          bool
-	queueRevision         uint64
 	mu                    sync.Mutex
-	observe               sync.Mutex
 	catalog               catalog
 	runtime               Runtime
-	active                *turnRecord
-	dispatching           bool
-	creating              map[string]bool
+	slots                 map[string]*roleSlot
+	fairOrder             []string
+	fairCursor            int
+	fairPreferred         string
+	fairWakeAt            time.Time
+	maxConcurrentTurns    int
+	roleLookup            RoleLookup
 	stopping              bool
 	configuring           bool
 	fault                 error
@@ -43,6 +39,7 @@ type Service struct {
 	close                 sync.Once
 	closeErr              error
 	onCompleted           func()
+	onTurnSettled         func(string)
 	onChanged             func(string)
 	firstUserText         map[string]pendingOpCandidate
 	earliestHistoryUser   map[string]historyAnchor
@@ -64,14 +61,39 @@ func (s *Service) SetCompletionHandler(handler func()) {
 	s.mu.Unlock()
 }
 
+// SetTurnSettledHandler registers a callback invoked outside mu whenever a
+// role's active turn settles (completed, failed, cancelled, or interrupted).
+func (s *Service) SetTurnSettledHandler(handler func(roleID string)) {
+	s.mu.Lock()
+	s.onTurnSettled = handler
+	s.mu.Unlock()
+}
+
 func New(node string, records *store.Store, runtime Runtime) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{catalog: catalog{store: records, people: &participants{}, target: Target{Node: node, Role: DefaultRole}}, runtime: runtime,
-		creating: map[string]bool{}, queueWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
-		firstUserText: map[string]pendingOpCandidate{}, earliestHistoryUser: map[string]historyAnchor{},
-		titleInFlight: map[string]bool{}, titleAttemptedOp: map[string]string{},
-		titleSummaryQueued: map[string]int{}, titleBackfillInFlight: map[string]bool{},
-		titleBackfillDone: map[string]bool{}, titleBackfillQueued: map[string]int{}}
+	s := &Service{
+		runtime:               runtime,
+		slots:                 map[string]*roleSlot{},
+		maxConcurrentTurns:    DefaultMaxConcurrentTurns,
+		ctx:                   ctx,
+		cancel:                cancel,
+		firstUserText:         map[string]pendingOpCandidate{},
+		earliestHistoryUser:   map[string]historyAnchor{},
+		titleInFlight:         map[string]bool{},
+		titleAttemptedOp:      map[string]string{},
+		titleSummaryQueued:    map[string]int{},
+		titleBackfillInFlight: map[string]bool{},
+		titleBackfillDone:     map[string]bool{},
+		titleBackfillQueued:   map[string]int{},
+	}
+	s.catalog = catalog{
+		store:       records,
+		people:      &participants{},
+		nodeID:      node,
+		target:      Target{Node: node, Role: DefaultRole},
+		lookupState: s.roleState,
+	}
+	s.slotLocked(DefaultRole)
 	s.recoverCatalog()
 	s.recoverQueueIntents()
 	if s.fault == nil {
@@ -96,12 +118,18 @@ func (s *Service) recoverCatalog() {
 		if !record.Unsettled {
 			continue
 		}
-		if s.active != nil {
-			s.fault = FailKey("recovery_required", "err.conv.multiple_unreconciled")
-			return
+		roleID := record.roleID()
+		slot := s.slotLocked(roleID)
+		if slot.fault != nil {
+			continue
+		}
+		if slot.active != nil {
+			slot.fault = FailKey("recovery_required", "err.conv.multiple_unreconciled")
+			slot.active = nil
+			continue
 		}
 		copy := record
-		s.active = &copy
+		slot.active = &copy
 		// A catalog write may have failed between reserving the turn and touching
 		// its conversation. Restore the metadata pointer without replaying text.
 		item, err := s.catalog.conversation(record.Turn.Conversation)
@@ -110,8 +138,8 @@ func (s *Service) recoverCatalog() {
 			err = s.catalog.saveConversation(item)
 		}
 		if err != nil {
-			s.fault = err
-			return
+			slot.fault = err
+			slot.active = nil
 		}
 	}
 }
@@ -126,13 +154,44 @@ func (s *Service) Start() {
 			for {
 				select {
 				case <-ticker.C:
-					_, _, _ = s.reconcile(s.ctx, "")
+					s.reconcileActiveSlots()
 				case <-s.ctx.Done():
 					return
 				}
 			}
 		}()
 	})
+}
+
+func (s *Service) reconcileActiveSlots() {
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		return
+	}
+	var roleIDs []string
+	for _, id := range s.sortedSlotIDsLocked() {
+		slot := s.slots[id]
+		if slot.active != nil && !slot.dispatching && slot.fault == nil {
+			roleIDs = append(roleIDs, id)
+		}
+	}
+	s.mu.Unlock()
+	if len(roleIDs) == 0 {
+		return
+	}
+	if len(roleIDs) == 1 {
+		_, _, _ = s.reconcileRole(s.ctx, roleIDs[0], "")
+		return
+	}
+	for _, roleID := range roleIDs {
+		roleID := roleID
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			_, _, _ = s.reconcileRole(s.ctx, roleID, "")
+		}()
+	}
 }
 
 func (s *Service) Call(ctx context.Context, request Request) (response Response, err error) {
@@ -146,18 +205,32 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if err := request.Validate(); err != nil {
 		return response, err
 	}
-	if request.Action != "hello" && request.Target != s.Target() {
-		return response, FailKey("wrong_target", "err.conv.wrong_node_target")
+	target, roleState, err := s.resolveTarget(request.Action, request.Target)
+	if err != nil {
+		return response, err
+	}
+	response.Target = target
+	roleID := target.Role
+	if roleID == "" && request.Action == "hello" {
+		roleID = DefaultRole
 	}
 	s.mu.Lock()
-	fault, stopping := s.fault, s.stopping
-	response.Busy = s.active != nil
-	if s.active != nil {
-		response.ActiveConversation = s.active.Turn.Conversation
+	fault, stopping, configuring := s.fault, s.stopping, s.configuring
+	var roleFault error
+	if roleID != "" {
+		slot := s.slotLocked(roleID)
+		roleFault = slot.fault
+		response.Busy = slot.active != nil
+		if slot.active != nil {
+			response.ActiveConversation = slot.active.Turn.Conversation
+		}
 	}
 	s.mu.Unlock()
 	if fault != nil {
 		return response, fault
+	}
+	if roleFault != nil {
+		return response, roleFault
 	}
 	if stopping {
 		return response, FailKey("stopping", "err.conv.stopping_draft_kept")
@@ -169,18 +242,21 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		if request.Source != "" {
 			return Response{}, FailKey("forbidden", "err.peer.chat_denied")
 		}
-		return Response{Target: s.Target(), PendingApprovals: s.pendingApprovals()}, nil
+		return Response{Target: target, PendingApprovals: s.pendingApprovals(target.Role)}, nil
 	}
 	if request.Action == "results" {
+		if _, err := s.catalog.conversationForTarget(request.Conversation, target); err != nil {
+			return response, err
+		}
 		page, err := s.Results(request.Conversation, int64(request.Offset), 0)
 		if err == nil && request.Source == "" {
-			conv := Conversation{ID: request.Conversation}
+			conv := Conversation{ID: request.Conversation, Target: target}
 			if err = s.catalog.projectOne(&conv); err != nil {
 				return response, err
 			}
 			page.ConversationVersion = withAccess(page.ConversationVersion, &conv)
 		}
-		return Response{Target: s.Target(), Results: &page}, err
+		return Response{Target: target, Results: &page}, err
 	}
 	response.GenerationEnabled = s.generator != nil
 	if request.Action == "image_generate" {
@@ -200,16 +276,22 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 			s.clearImageDraft(request)
 		}
 		s.mu.Lock()
-		response.Queue = s.queueSnapshotLocked()
-		if request.Action == "hello" {
-			response.DraftImages, response.DraftQuality = s.imageDraftLocked(draftKey("", request.RestoreSlot))
+		if slotRole := roleID; slotRole != "" {
+			response.Queue = s.queueSnapshotLocked(s.slotLocked(slotRole))
+		}
+		if request.Action == "hello" || (request.Action == "peer_hello" && request.Source == "") {
+			response.DraftImages, response.DraftQuality = s.imageDraftLocked(draftKey(request.ImageOwner, request.RestoreSlot))
 		}
 		s.mu.Unlock()
 	}()
-	descriptor, describeErr := s.runtime.Describe()
+	descriptor, describeErr := s.describeRole(roleID)
 	response.Capabilities, response.CanSend = descriptor.Capabilities, descriptor.CanSend
+	if roleState.Archived {
+		response.RoleArchived = true
+		response.CanSend = false
+	}
 	response.Prompt = descriptor.Prompt.Normalize()
-	if files, wsErr := s.Workspace(); wsErr == nil && files != nil {
+	if files, wsErr := s.workspaceForRole(roleID); wsErr == nil && files != nil {
 		if st := files.Status(); st.Authorized && st.ExecutionMode != "" {
 			response.ExecutionMode = st.ExecutionMode
 		}
@@ -229,24 +311,34 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		response.Activities, err = s.approveTool(request)
 		return response, err
 	case "connect", "connection":
-		if runtime, ok := s.runtime.(interface {
-			Connection(context.Context, bool) string
-		}); ok && describeErr == nil {
-			response.Connection = runtime.Connection(ctx, request.Action == "connect")
+		if configuring {
+			response.Connection = "unavailable"
+			return response, nil
+		}
+		if describeErr == nil {
+			if roleConn, ok := s.runtime.(interface {
+				ConnectionForRole(context.Context, string, bool) string
+			}); ok {
+				response.Connection = roleConn.ConnectionForRole(ctx, roleID, request.Action == "connect")
+			} else if runtime, ok := s.runtime.(interface {
+				Connection(context.Context, bool) string
+			}); ok {
+				response.Connection = runtime.Connection(ctx, request.Action == "connect")
+			}
 		}
 		return response, nil
 	case "prepare", "enqueue", "queue", "queue_item":
 		if describeErr != nil && (request.Action == "prepare" || request.Action == "enqueue") {
 			return response, describeErr
 		}
-		return s.queueCall(request, response)
-	case "hello":
+		return s.queueCall(request, roleState, response)
+	case "hello", "peer_hello":
 		return response, describeErr
 	case "list":
 		s.mu.Lock()
 		snap := s.listSnapshotLocked()
 		s.mu.Unlock()
-		convs, err := s.catalog.list(request.Offset, request.Source, func(row conversationRecord) bool {
+		convs, err := s.catalog.list(target.Role, request.Offset, request.Source, func(row conversationRecord) bool {
 			return snap.visible(row) && matchesRelation(row.Conversation, request.RelationNode) && (request.Include == nil || request.Include(row.Conversation.ID))
 		})
 		for i := range convs {
@@ -263,7 +355,7 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		if describeErr != nil {
 			return response, describeErr
 		}
-		item, err := s.create(ctx, request.Operation)
+		item, err := s.create(ctx, target, roleState.Revision, request.Operation)
 		response.Conversation = &item
 		return response, err
 	case "submit":
@@ -279,10 +371,11 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 }
 
 func (s *Service) readOrCancel(ctx context.Context, request Request, response Response) (Response, error) {
-	item, err := s.catalog.conversation(request.Conversation)
+	item, err := s.catalog.conversationForTarget(request.Conversation, request.Target)
 	if err != nil {
 		return response, err
 	}
+	roleID := item.roleID()
 	if request.Action == "history" {
 		response.ConversationVersion = s.conversationVersion(item)
 	}
@@ -301,7 +394,7 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 		record, err := s.catalog.turn(request.Operation)
 		if err != nil {
 			if (request.Action == "reconcile" || request.Action == "cancel") && isMissing(err) {
-				if queued, source, ok, promoted := s.queuedTurn(request.Conversation, request.Operation); ok {
+				if queued, source, ok, promoted := s.queuedTurn(roleID, request.Conversation, request.Operation); ok {
 					if request.Action == "cancel" && request.Source != "" && source != request.Source {
 						return response, FailKey("forbidden", "err.peer.chat_denied")
 					}
@@ -316,12 +409,12 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 						response.Activities = &wire.ToolActivityPage{}
 						return response, nil
 					}
-					record.Turn, record.Source = queued, source
+					record.Turn, record.Source, record.Target = queued, source, request.Target
 					err = nil
 				}
 			}
 		}
-		if err != nil || record.Turn.Conversation != request.Conversation {
+		if err != nil || record.Turn.Conversation != request.Conversation || record.Target != request.Target {
 			return response, FailKey("not_found", "err.conv.op_wrong_conversation")
 		}
 		if request.Action == "cancel" && request.Source != "" && record.Source != request.Source {
@@ -360,7 +453,7 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 		return response, nil
 	case "history":
 		if response.Turn != nil && (response.Turn.Delivery != "accepted" || response.Turn.Persistence != "saved") {
-			turn, _, reconcileErr := s.reconcile(ctx, response.Turn.Operation)
+			turn, _, reconcileErr := s.reconcileRole(ctx, roleID, response.Turn.Operation)
 			if reconcileErr == nil {
 				response.Turn = turn
 			}
@@ -399,12 +492,12 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 		fallthrough
 	case "reconcile":
 		if response.Turn != nil {
-			response.Turn, response.Live, err = s.reconcile(ctx, response.Turn.Operation)
+			response.Turn, response.Live, err = s.reconcileRole(ctx, roleID, response.Turn.Operation)
 			if snap, catErr := s.conversationSnapshot(request.Conversation); catErr == nil {
 				response.Conversation = &snap
 			}
 			if err == nil {
-				if acts, actErr := s.activities(Request{Conversation: request.Conversation, Operation: response.Turn.Operation, Offset: request.Offset}); actErr == nil && acts != nil {
+				if acts, actErr := s.activities(Request{Target: request.Target, Conversation: request.Conversation, Operation: response.Turn.Operation, Offset: request.Offset}); actErr == nil && acts != nil {
 					response.Activities = acts
 				}
 			}
@@ -414,18 +507,28 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 	return response, FailKey("unsupported", "err.conv.unsupported_action")
 }
 
-func (s *Service) create(ctx context.Context, operation string) (Conversation, error) {
+func (s *Service) create(ctx context.Context, target Target, roleRevision string, operation string) (Conversation, error) {
 	s.mu.Lock()
 	if s.stopping || s.configuring {
 		s.mu.Unlock()
 		return Conversation{}, FailKey("busy", "err.conv.busy_switching")
 	}
-	descriptor, err := s.runtime.Describe()
+	slot := s.slotLocked(target.Role)
+	if slot.fault != nil {
+		err := slot.fault
+		s.mu.Unlock()
+		return Conversation{}, err
+	}
+	descriptor, err := s.describeRole(target.Role)
 	if err != nil {
 		s.mu.Unlock()
 		return Conversation{}, err
 	}
-	item := createRecord(s.Target(), operation, descriptor)
+	item := createRecord(target, roleRevision, operation, descriptor)
+	if err := s.catalog.claimOperation(operation, opClaim{Target: target, Kind: "create", Conversation: item.Conversation.ID}); err != nil {
+		s.mu.Unlock()
+		return Conversation{}, err
+	}
 	old, err := s.catalog.conversation(item.Conversation.ID)
 	if err == nil {
 		item = old
@@ -436,7 +539,7 @@ func (s *Service) create(ctx context.Context, operation string) (Conversation, e
 		s.mu.Unlock()
 		return Conversation{}, err
 	}
-	if item.Conversation.State == "ready" || s.creating[item.Conversation.ID] {
+	if item.Conversation.State == "ready" || slot.creating[item.Conversation.ID] {
 		s.mu.Unlock()
 		return item.Conversation, nil
 	}
@@ -459,16 +562,17 @@ func (s *Service) finishCreation(ctx context.Context, item conversationRecord) (
 		s.mu.Unlock()
 		return item, nil
 	}
-	if s.stopping || s.configuring || s.creating[item.Conversation.ID] {
+	slot := s.slotLocked(item.roleID())
+	if s.stopping || s.configuring || slot.creating[item.Conversation.ID] {
 		s.mu.Unlock()
 		return item, FailKey("busy", "err.conv.busy_creating_refresh")
 	}
-	s.creating[item.Conversation.ID] = true
+	slot.creating[item.Conversation.ID] = true
 	s.wg.Add(1)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.creating, item.Conversation.ID)
+		delete(slot.creating, item.Conversation.ID)
 		s.mu.Unlock()
 		s.wg.Done()
 	}()
@@ -491,20 +595,35 @@ func (s *Service) finishCreation(ctx context.Context, item conversationRecord) (
 // BeginConfiguration closes admission atomically with the busy check. The app
 // must defer the returned release until credentials and settings are settled.
 func (s *Service) BeginConfiguration() (func(), error) {
+	release, _, err := s.BeginConfigurationWithBusyRoles()
+	return release, err
+}
+
+// BeginConfigurationWithBusyRoles closes admission atomically across all roles
+// and reports any busy role IDs when L1 static configuration cannot proceed yet.
+func (s *Service) BeginConfigurationWithBusyRoles() (func(), []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopping || s.configuring || s.active != nil || len(s.creating) != 0 || len(s.queue) != 0 {
-		return nil, FailKey("busy", "err.conv.busy_before_model_settings")
+	if s.stopping || s.configuring || s.hasAnyWorkLocked() {
+		return nil, s.busyRoleIDsLocked(), FailKey("busy", "err.conv.busy_before_model_settings")
 	}
 	s.configuring = true
 	var once sync.Once
-	return func() { once.Do(func() { s.mu.Lock(); s.configuring = false; s.mu.Unlock() }) }, nil
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			s.configuring = false
+			s.wakeWaitingRolesLocked()
+			s.drainNextBackfillLocked()
+			s.mu.Unlock()
+		})
+	}, nil, nil
 }
 
 func (s *Service) BeginStop(confirmed bool, otherAdmission ...func() bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !confirmed && (s.active != nil || len(s.creating) != 0 || len(s.queue) != 0) {
+	if !confirmed && s.hasAnyWorkLocked() {
 		return false
 	}
 	for _, ready := range otherAdmission {
@@ -520,23 +639,41 @@ func (s *Service) Close() error {
 	s.close.Do(func() {
 		s.BeginStop(true)
 		s.mu.Lock()
-		s.discardQueueLocked()
-		var operation string
-		if s.active != nil {
-			operation = s.active.Turn.Operation
+		type activeTurn struct {
+			roleID    string
+			operation string
+		}
+		var active []activeTurn
+		for _, id := range s.sortedSlotIDsLocked() {
+			slot := s.slots[id]
+			s.discardQueueLocked(slot)
+			if slot.active != nil {
+				active = append(active, activeTurn{roleID: id, operation: slot.active.Turn.Operation})
+			}
 		}
 		s.mu.Unlock()
-		if operation != "" {
+		if len(active) > 0 {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_ = s.cancelTurn(ctx, operation)
-			_, _, _ = s.reconcile(ctx, operation)
+			var cancelWG sync.WaitGroup
+			for _, a := range active {
+				a := a
+				cancelWG.Add(1)
+				go func() {
+					defer cancelWG.Done()
+					_ = s.cancelTurn(ctx, a.operation)
+					_, _, _ = s.reconcileRole(ctx, a.roleID, a.operation)
+				}()
+			}
+			cancelWG.Wait()
 			cancel()
 		}
 		s.cancel()
 		s.closeErr = s.runtime.Close()
 		s.wg.Wait()
 		s.mu.Lock()
-		s.queue = nil
+		for _, slot := range s.slots {
+			slot.queue = nil
+		}
 		s.mu.Unlock()
 	})
 	return s.closeErr

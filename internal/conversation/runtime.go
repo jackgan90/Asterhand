@@ -33,6 +33,8 @@ type InputImage struct {
 type Submission struct {
 	Source, Grant   string
 	DelegationDepth uint8
+	OriginKind      string
+	SourceRole      string
 	Images          []InputImage
 	Quality         string
 	ID              string

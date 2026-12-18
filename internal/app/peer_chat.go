@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +17,97 @@ type chatRouter struct{ a *App }
 
 func deniedChat() error { return conversation.FailKey("forbidden", "err.peer.chat_denied") }
 
+func localImageOwner(roleID string) string {
+	if roleID == "" || roleID == conversation.DefaultRole {
+		return ""
+	}
+	return "local-role:" + roleID
+}
+
+// fitLocalDirectoryFrame keeps aggregated multi-node local hello responses safely
+// inside Quick-Input's 128 KiB IPC frame limit by progressively shedding optional
+// descriptions and shortening display names BEFORE ever trimming target entries,
+// preserving all active and archived history target IDs across large directories.
+func fitLocalDirectoryFrame(resp *conversation.Response) {
+	const maxLocalDirectoryBytes = 96 * 1024
+	if resp == nil {
+		return
+	}
+	sizeOf := func() int {
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			return maxLocalDirectoryBytes + 1
+		}
+		return len(raw)
+	}
+	if sizeOf() <= maxLocalDirectoryBytes {
+		return
+	}
+	// Stage 1: drop optional descriptions and redundant node names already carried in Nodes.
+	knownNodes := make(map[string]bool, len(resp.Nodes))
+	for i := range resp.Nodes {
+		knownNodes[resp.Nodes[i].Node] = true
+		for j := range resp.Nodes[i].Roles {
+			resp.Nodes[i].Roles[j].Description = ""
+		}
+	}
+	for i := range resp.HistoryTargets {
+		if knownNodes[resp.HistoryTargets[i].Node] {
+			resp.HistoryTargets[i].Name = ""
+		}
+		for j := range resp.HistoryTargets[i].Roles {
+			resp.HistoryTargets[i].Roles[j].Description = ""
+		}
+	}
+	if sizeOf() <= maxLocalDirectoryBytes {
+		return
+	}
+	// Stage 2-3: progressively shorten display names while keeping every active & archived role ID.
+	for _, lim := range []struct{ nodeBytes, roleBytes int }{{48, 32}, {24, 16}} {
+		for i := range resp.Nodes {
+			resp.Nodes[i].Name = sanitizeDisplaySegment(resp.Nodes[i].Name, lim.nodeBytes)
+			for j := range resp.Nodes[i].Roles {
+				resp.Nodes[i].Roles[j].Name = sanitizeDisplaySegment(resp.Nodes[i].Roles[j].Name, lim.roleBytes)
+			}
+		}
+		for i := range resp.HistoryTargets {
+			if resp.HistoryTargets[i].Name != "" {
+				resp.HistoryTargets[i].Name = sanitizeDisplaySegment(resp.HistoryTargets[i].Name, lim.nodeBytes)
+			}
+			for j := range resp.HistoryTargets[i].Roles {
+				resp.HistoryTargets[i].Roles[j].Name = sanitizeDisplaySegment(resp.HistoryTargets[i].Roles[j].Name, lim.roleBytes)
+			}
+		}
+		if sizeOf() <= maxLocalDirectoryBytes {
+			return
+		}
+	}
+	// Stage 4: omit HistoryTargets role names (UI falls back to role_id) and tighten active names.
+	for i := range resp.HistoryTargets {
+		for j := range resp.HistoryTargets[i].Roles {
+			resp.HistoryTargets[i].Roles[j].Name = ""
+		}
+	}
+	for i := range resp.Nodes {
+		resp.Nodes[i].Name = sanitizeDisplaySegment(resp.Nodes[i].Name, 16)
+		for j := range resp.Nodes[i].Roles {
+			resp.Nodes[i].Roles[j].Name = sanitizeDisplaySegment(resp.Nodes[i].Roles[j].Name, 12)
+		}
+	}
+	if sizeOf() <= maxLocalDirectoryBytes {
+		return
+	}
+	// Stage 5: absolute IPC frame safety fuse for pathological >2000-role payloads.
+	for len(resp.HistoryTargets) > 0 && sizeOf() > maxLocalDirectoryBytes {
+		last := &resp.HistoryTargets[len(resp.HistoryTargets)-1]
+		if len(last.Roles) > 1 {
+			last.Roles = last.Roles[:len(last.Roles)-1]
+		} else {
+			resp.HistoryTargets = resp.HistoryTargets[:len(resp.HistoryTargets)-1]
+		}
+	}
+}
+
 func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conversation.Response, error) {
 	a := router.a
 	var resp conversation.Response
@@ -25,23 +117,42 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 	if r.Action == "peer_hello" {
 		a.peerMedia.resetReads()
 	}
-	if r.Action == "hello" || r.Target == a.Chat.Target() {
-		if r.Action == "peer_hello" {
-			r.Action = "hello"
-			r.Target = conversation.Target{}
+	if r.Action == "hello" || r.Target.Node == a.Chat.Target().Node {
+		if r.Source == "" && r.ImageOwner == "" && r.Target.Node == a.Chat.Target().Node {
+			r.ImageOwner = localImageOwner(r.Target.Role)
+		}
+		if r.Action == "peer_hello" && r.RememberRole && r.Source == "" && wire.ValidRoleID(r.Target.Role) {
+			_ = a.SetLastLocalRoleID(r.Target.Role)
 		}
 		result, err := a.Chat.Call(ctx, r)
+		if r.Action == "hello" || (r.Action == "peer_hello" && r.Source == "") {
+			if r.Action == "hello" {
+				a.refreshLocalRoleSyncReadOnly(ctx)
+			} else {
+				a.refreshSingleLocalRoleSyncReadOnly(ctx, r.Target.Role)
+			}
+			result.LastLocalRole = a.LastLocalRoleID()
+			result.RoleSyncAlerts = a.localRoleSyncAlerts()
+		}
 		if r.Action == "hello" {
 			c := a.Config.Get()
-			result.Nodes = []wire.NodeChoice{{Node: c.NodeID, Name: c.Name, Roles: wire.PublishedRoles()}}
+			localRoles, _ := a.activeWireRoles()
+			result.Nodes = []wire.NodeChoice{{Node: c.NodeID, Name: c.Name, Roles: compactNodeRoles(localRoles, 120)}}
+			if archived := a.archivedLocalWireRoles(); len(archived) > 0 {
+				result.HistoryTargets = []wire.NodeChoice{{Node: c.NodeID, Name: c.Name, Roles: archived}}
+			}
 			var peers []model.Peer
 			if c.PeerListen != "" && a.Store.List("peer", &peers) == nil {
 				for _, p := range peers {
 					if !p.Revoked && p.PairID != "" {
-						result.Nodes = append(result.Nodes, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: wire.PublishedRoles()})
+						result.Nodes = append(result.Nodes, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120)})
+						if hr := a.cachedPeerHistoryRoles(p); len(hr) > 0 {
+							result.HistoryTargets = append(result.HistoryTargets, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: hr})
+						}
 					}
 				}
 			}
+			fitLocalDirectoryFrame(&result)
 		}
 		return result, err
 	}
@@ -79,6 +190,9 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 	}
 	// Only the local service can provide a choice of destinations.
 	resp.Nodes = nil
+	resp.HistoryTargets = nil
+	resp.LastLocalRole = ""
+	resp.RoleSyncAlerts = nil
 	resp.PendingApprovals = nil
 	if r.Action != "inbox" {
 		resp.Inbox = nil
@@ -87,15 +201,20 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 		if summary.UnreadCount < 0 || (summary.Latest == nil) != (summary.UnreadCount == 0) {
 			return conversation.Response{Target: r.Target}, deniedChat()
 		}
-		if latest := summary.Latest; latest != nil &&
-			(latest.Target != r.Target || !conversation.ValidID(latest.ID) || latest.ActivitySeq <= 0 || !latest.Unread) {
-			return conversation.Response{Target: r.Target}, deniedChat()
+		if latest := summary.Latest; latest != nil {
+			targetMatch := latest.Target == r.Target
+			if r.Target.Role == "" {
+				targetMatch = latest.Target.Node == r.Target.Node && wire.ValidRoleID(latest.Target.Role)
+			}
+			if !targetMatch || !conversation.ValidID(latest.ID) || latest.ActivitySeq <= 0 || !latest.Unread {
+				return conversation.Response{Target: r.Target}, deniedChat()
+			}
 		}
 	}
 	a.observePeerImageReceipts(p, &resp)
 	resp.DraftImages, resp.DraftQuality, resp.GenerationEnabled = nil, "", false
 	if r.Action == "peer_hello" {
-		resp.DraftImages, resp.DraftQuality = a.Chat.DraftForSlot(outgoingImageOwner(p, ""), r.RestoreSlot)
+		resp.DraftImages, resp.DraftQuality = a.Chat.DraftForSlot(outgoingImageOwner(p, r.Target.Role, ""), r.RestoreSlot)
 	}
 	if r.Action != "image_read" {
 		resp.Media = nil
@@ -110,7 +229,7 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 }
 
 func peerAction(r conversation.Request) bool {
-	if r.JoinShared || r.RelationNode != "" {
+	if r.JoinShared || r.RelationNode != "" || r.RememberRole {
 		return false
 	}
 	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" || r.Transfer != nil && r.Action != "image_read" {
@@ -147,7 +266,11 @@ func (a *App) receiveChat(w http.ResponseWriter, r *http.Request, p model.Peer) 
 		return
 	}
 	resp, err := a.peerConversation(r.Context(), p, request)
-	resp.Target = a.Chat.Target()
+	if request.Target.Node != "" {
+		resp.Target = request.Target
+	} else {
+		resp.Target = a.Chat.Target()
+	}
 	if err != nil {
 		resp.Error = conversation.PublicError(err)
 	}
@@ -159,7 +282,7 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 	if err := r.Validate(); err != nil {
 		return empty, err
 	}
-	if !peerAction(r) || r.Target != a.Chat.Target() || !p.Chat || p.Revoked || p.PairID == "" {
+	if !peerAction(r) || r.Target.Node != a.Chat.Target().Node || !p.Chat || p.Revoked || p.PairID == "" {
 		return empty, deniedChat()
 	}
 	source := p.ID + "." + p.PairID
@@ -172,18 +295,12 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 	if ok, _ := a.checkChatTurn(source, r.Grant); !ok {
 		return empty, deniedChat()
 	}
-	// Older senders only marked the operation. Keep that marker restrictive.
-	if r.Action == "enqueue" && strings.HasPrefix(r.Operation, "agent_") {
-		r.DelegationDepth = 1
-	}
 	r.Source = source
 	owns := func(id string) bool {
 		return a.ownsPeerConversation(source, id)
 	}
 	switch r.Action {
 	case "peer_hello":
-		r.Action = "hello"
-		r.Target = conversation.Target{}
 	case "prepare":
 		// Scope idempotent creation to this pairing, including re-pairs of the same device.
 		r.Operation = model.Hash([]string{source, r.Operation})[:32]
@@ -217,6 +334,9 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 func filterPeerChat(resp *conversation.Response, owns func(string) bool) {
 	resp.PendingApprovals = nil
 	resp.Nodes = nil
+	resp.HistoryTargets = nil
+	resp.LastLocalRole = ""
+	resp.RoleSyncAlerts = nil
 	resp.Prompt = prompt.Application{}
 	resp.ExecutionMode = ""
 	resp.GenerationEnabled = false

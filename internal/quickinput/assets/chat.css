@@ -26,6 +26,14 @@ header nav, .chat-session-bar nav { display: flex; min-width: 0; gap: 6px; white
 header strong { white-space: nowrap; margin-inline-end: 10px; }
 #chat-participants { flex: none; padding: 6px 18px; font-size: 12px; border-top: 1px solid var(--line); }
 #chat-participants[data-shared=true] { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+#chat-role-sync {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 6px 18px; font-size: 12px; border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--state-interrupted, #fbbf24) 10%, transparent);
+  color: var(--fg);
+}
+.chat-role-sync-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-role-sync-dismiss { flex: none; padding: 1px 6px; font-size: 12px; line-height: 1.2; }
 #chat-route, #chat-audience, #chat-list-status, .chat-conv-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #chat-route { font-weight: 500; }
 #chat-audience, #chat-list-status, .chat-conv-route { font-size: 11px; color: var(--muted); }
@@ -123,6 +131,7 @@ main:has(#command-panel:not([hidden])) .chat-actions:has(#chat-status[data-idle=
 .chat-role-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
 .chat-role-row button { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; min-width: 0; text-align: left; }
 .chat-role-row button:first-child small {float: right; color: var(--muted); margin-inline-start: 8px; }
+.chat-role-row .chat-role-desc { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 .chat-role-row button + button { font-size: 12px; color: var(--accent); border-color: transparent; }
 .chat-role-row button:first-child[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .chat-role-search button { flex: none; }

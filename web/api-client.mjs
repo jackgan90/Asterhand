@@ -34,6 +34,8 @@ export function apiClient({fetch: request = globalThis.fetch, EventSource: Sourc
     return requestJSON(path, options);
   }
   const post = (path, data = {}) => api(path, {method:"POST", body:JSON.stringify(data)});
+  const patch = (path, data = {}) => api(path, {method:"PATCH", body:JSON.stringify(data)});
+  const del = (path, data = {}) => api(path, {method:"DELETE", body:JSON.stringify(data)});
   function authenticate(token, isCurrent = () => true) {
     const transaction = authentication.then(async () => {
       if (!isCurrent()) return;
@@ -46,5 +48,5 @@ export function apiClient({fetch: request = globalThis.fetch, EventSource: Sourc
     authentication = transaction.catch(() => {});
     return transaction;
   }
-  return {api, post, authenticate, stream:page => new Source(page ? '/api/stream?editor_page='+encodeURIComponent(page) : '/api/stream')};
+  return {api, post, patch, del, authenticate, stream:page => new Source(page ? '/api/stream?editor_page='+encodeURIComponent(page) : '/api/stream')};
 }

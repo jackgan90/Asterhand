@@ -13,28 +13,28 @@ func TestWebSearchPolicyCopiesAcrossManagerBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := m.Get()
-	c.LocalTools.WebSearch = WebSearchPolicy{Provider: "exa", Revision: "test", CredentialRefs: map[string]string{"exa": "web_search_exa_old"}}
+	c.WebSearch = WebSearchPolicy{Provider: "exa", Revision: "test", CredentialRefs: map[string]string{"exa": "web_search_exa_old"}}
 	normalized := normalize(c)
-	normalized.LocalTools.WebSearch.CredentialRefs["exa"] = "web_search_exa_normalize_mutation"
-	if c.LocalTools.WebSearch.CredentialRefs["exa"] != "web_search_exa_old" {
+	normalized.WebSearch.CredentialRefs["exa"] = "web_search_exa_normalize_mutation"
+	if c.WebSearch.CredentialRefs["exa"] != "web_search_exa_old" {
 		t.Fatal("normalize aliased caller configuration")
 	}
 	if err := m.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	c.LocalTools.WebSearch.CredentialRefs["exa"] = "web_search_exa_save_mutation"
+	c.WebSearch.CredentialRefs["exa"] = "web_search_exa_save_mutation"
 	snapshot := m.Get()
-	snapshot.LocalTools.WebSearch.CredentialRefs["exa"] = "web_search_exa_get_mutation"
+	snapshot.WebSearch.CredentialRefs["exa"] = "web_search_exa_get_mutation"
 
-	_, err = m.UpdateLocalToolsWebSearch(func(policy WebSearchPolicy) (WebSearchPolicy, error) {
+	_, err = m.UpdateWebSearch(func(policy WebSearchPolicy) (WebSearchPolicy, error) {
 		policy.CredentialRefs["exa"] = "web_search_exa_discarded"
 		return policy, errors.New("abort")
 	})
-	if err == nil || m.Get().LocalTools.WebSearch.CredentialRefs["exa"] != "web_search_exa_old" {
+	if err == nil || m.Get().EffectiveWebSearch().CredentialRefs["exa"] != "web_search_exa_old" {
 		t.Fatal("unsaved configuration escaped into committed state")
 	}
 	var retained map[string]string
-	saved, err := m.UpdateLocalToolsWebSearch(func(policy WebSearchPolicy) (WebSearchPolicy, error) {
+	saved, err := m.UpdateWebSearch(func(policy WebSearchPolicy) (WebSearchPolicy, error) {
 		retained = policy.CredentialRefs
 		policy.CredentialRefs["exa"] = "web_search_exa_new"
 		return policy, nil
@@ -43,15 +43,15 @@ func TestWebSearchPolicyCopiesAcrossManagerBoundaries(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	retained["exa"], saved.CredentialRefs["exa"] = "web_search_exa_retained", "web_search_exa_returned"
-	if latest := m.Get(); latest.LocalTools.WebSearch.CredentialRefs["exa"] != "web_search_exa_new" ||
-		latest.LocalTools.Revision != c.LocalTools.Revision {
-		t.Fatal("search edit mutated another revision or aliased configuration", latest.LocalTools)
+	if latest := m.Get(); latest.EffectiveWebSearch().CredentialRefs["exa"] != "web_search_exa_new" ||
+		latest.DefaultRole().Tools.Revision != c.DefaultRole().Tools.Revision {
+		t.Fatal("search edit mutated another revision or aliased configuration", latest.WebSearch)
 	}
 	if _, err := os.Stat(filepath.Join(m.Home, "config.json")); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(m.Home)
-	if err != nil || reopened.Get().LocalTools.WebSearch.CredentialRefs["exa"] != "web_search_exa_new" {
+	if err != nil || reopened.Get().EffectiveWebSearch().CredentialRefs["exa"] != "web_search_exa_new" {
 		t.Fatal("committed reference was not persisted", err)
 	}
 }

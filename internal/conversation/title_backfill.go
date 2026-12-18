@@ -92,7 +92,7 @@ func (s *Service) enqueueOrStartBackfillLocked(job titleBackfillJob) {
 		return
 	}
 	job.binding = current.Binding
-	if len(s.titleBackfillInFlight) >= maxConcurrentBackfills {
+	if s.configuring || len(s.titleBackfillInFlight) >= maxConcurrentBackfills {
 		upsertBoundedJob(&s.titleBackfillQueue, s.titleBackfillQueued, convID, job, func(j titleBackfillJob) string { return j.convID })
 		return
 	}
@@ -107,7 +107,7 @@ func (s *Service) startBackfillLocked(job titleBackfillJob) {
 
 func (s *Service) drainNextBackfillLocked() {
 	for len(s.titleBackfillQueue) > 0 && len(s.titleBackfillInFlight) < maxConcurrentBackfills {
-		if s.stopping || s.ctx.Err() != nil {
+		if s.stopping || s.configuring || s.ctx.Err() != nil {
 			return
 		}
 		job := popBoundedJob(&s.titleBackfillQueue, s.titleBackfillQueued, func(j titleBackfillJob) string { return j.convID })

@@ -115,7 +115,7 @@ func TestPeerDirectChatUsesTargetModelAndLiveDirectionalGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer, err := b.agentAnswer(ctx, p, id, &conversation.Turn{ID: "test-turn-0000000001", AssistantMessage: "native-message-000002"})
+	answer, err := b.agentAnswer(ctx, p, target, id, &conversation.Turn{ID: "test-turn-0000000001", AssistantMessage: "native-message-000002"})
 	if err != nil || answer != "received" {
 		t.Fatalf("expected complete final answer, got %q: %v", answer, err)
 	}
@@ -131,22 +131,35 @@ func TestPeerDirectChatUsesTargetModelAndLiveDirectionalGrants(t *testing.T) {
 func TestPeerDelegationDepthOverWire(t *testing.T) {
 	origin, b, rt := pairedChatFixture(t)
 	changeIncoming(t, b, origin.app, true, true)
+	delegationID := model.ID()
 	message := nodeChatRequest(b.Chat.Target().Node, "enqueue", "", model.ID())
-	message.Text, message.DelegationDepth = "hello", 1
+	message.Text, message.DelegationDepth, message.SourceRole, message.DelegationID = "hello", 1, conversation.DefaultRole, delegationID
 	reply, err := origin.app.enqueueNodeChat(t.Context(), message, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sub := readSubmission(t, rt); sub.DelegationDepth != 1 || sub.Grant == "" {
+	if sub := readSubmission(t, rt); sub.DelegationDepth != 1 || sub.Grant == "" || sub.SourceRole != conversation.DefaultRole {
 		t.Fatalf("explicit depth lost: %+v", sub)
 	}
+	// Follow-up from same delegation source succeeds; different source role is rejected.
 	message.Conversation = reply.Conversation.ID
-	message.Operation, message.DelegationDepth = "agent_"+model.ID(), 0
+	message.Operation = model.ID()
 	if _, err = origin.app.enqueueNodeChat(t.Context(), message, nil); err != nil {
 		t.Fatal(err)
 	}
 	if sub := readSubmission(t, rt); sub.DelegationDepth != 1 {
-		t.Fatalf("legacy delegation lost: %+v", sub)
+		t.Fatalf("follow-up delegation lost: %+v", sub)
+	}
+	spoof := message
+	spoof.Operation, spoof.SourceRole = model.ID(), "r_0123456789abcdef"
+	if _, err = origin.app.enqueueNodeChat(t.Context(), spoof, nil); err == nil {
+		t.Fatal("accepted follow-up from mismatched source role")
+	}
+	// Depth 0 must not carry SourceRole/DelegationID, and depth 2 is invalid.
+	badZero := message
+	badZero.Operation, badZero.DelegationDepth = model.ID(), 0
+	if badZero.Validate() == nil {
+		t.Fatal("accepted depth 0 with delegation source metadata")
 	}
 	message.Operation, message.DelegationDepth = model.ID(), 2
 	if message.Validate() == nil {

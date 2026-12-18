@@ -77,7 +77,7 @@ func TestPeerResultsCommitOnceWithBookmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := []PeerResult{{"first", "text", "answer"}, {"first", "changed", "conflict"}}
-	if _, err = s.CommitPeerReply("conversation", "operation", "after", items); !errors.Is(err, ErrConflict) {
+	if _, err = s.CommitPeerReply("conversation", "default", "operation", "after", items); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
 	var state string
@@ -88,15 +88,15 @@ func TestPeerResultsCommitOnceWithBookmark(t *testing.T) {
 		t.Fatal("partially published", e)
 	}
 	for i := range 2 {
-		added, e := s.CommitPeerReply("conversation", "operation", "after", items[:1])
+		added, e := s.CommitPeerReply("conversation", "default", "operation", "after", items[:1])
 		if e != nil || added != (i == 0) {
 			t.Fatal(added, e)
 		}
 	}
-	if _, err = s.CommitPeerReply("conversation", "operation", nil, nil); err != nil {
+	if _, err = s.CommitPeerReply("conversation", "default", "operation", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.CommitPeerReply("conversation", "operation", "late", nil); err == nil {
+	if _, err = s.CommitPeerReply("conversation", "default", "operation", "late", nil); err == nil {
 		t.Fatal("revived deleted bookmark")
 	}
 }

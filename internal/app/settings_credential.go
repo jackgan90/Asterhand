@@ -33,7 +33,7 @@ func (a *App) settingsCredential(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	c := a.Config.Get()
-	release, guardErr := a.settingsAdmissionLocked(c, c, true)
+	release, guardErr := a.settingsAdmissionLocked(r.Context(), c, c, true)
 	if guardErr != nil {
 		a.fail(w, r, http.StatusConflict, guardErr)
 		return

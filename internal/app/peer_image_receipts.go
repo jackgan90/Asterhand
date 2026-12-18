@@ -12,7 +12,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
-type peerImageOperation struct{ node, pair, conversation, operation string }
+type peerImageOperation struct{ node, pair, role, conversation, operation string }
 type peerImageReceipt struct {
 	owner   string
 	ids     []string
@@ -60,11 +60,15 @@ func (a *App) observePeerImageReceipts(p model.Peer, resp *conversation.Response
 		return
 	}
 	var confirmed []peerImageReceipt
+	roleID := resp.Target.Role
+	if roleID == "" {
+		roleID = wire.DefaultRole
+	}
 	observe := func(turn *wire.Turn) {
 		if turn == nil || turn.Delivery != "queued" && turn.Delivery != "accepted" && turn.Delivery != "rejected" {
 			return
 		}
-		key := peerImageOperation{p.ID, p.PairID, turn.Conversation, turn.Operation}
+		key := peerImageOperation{p.ID, p.PairID, roleID, turn.Conversation, turn.Operation}
 		if receipt, ok := m.receipts[key]; ok {
 			delete(m.receipts, key)
 			if turn.Delivery != "rejected" {
@@ -123,13 +127,13 @@ func validPeerImageHeader(h peerImageHeader, n int, size int64) bool {
 
 // Discard is best effort. Only a batch that was never submitted or was
 // explicitly refused can be released; an ambiguous enqueue must reconcile.
-func (a *App) discardPeerUploads(ctx context.Context, p model.Peer, conv string, ids []string) {
+func (a *App) discardPeerUploads(ctx context.Context, p model.Peer, roleID, conv string, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	header := peerImageHeader{Conversation: conv, DiscardIDs: ids}
+	header := peerImageHeader{Role: roleID, Conversation: conv, DiscardIDs: ids}
 	var reply peerImageReply
 	_ = a.Peers.SendChatImage(ctx, p, header, strings.NewReader(""), 0, &reply)
 }

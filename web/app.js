@@ -12,6 +12,7 @@ import {nodeSettings} from "./node-settings.mjs";
 import {localCommands} from "./local-commands.mjs";
 import {liveEditors} from "./live-editors.mjs";
 import {toolSettings} from "./tool-settings.mjs";
+import {rolesSettings} from "./roles-settings.mjs";
 import {harnessesSettings} from "./harnesses-settings.mjs";
 import {workersPanel} from "./workers-panel.mjs";
 
@@ -43,7 +44,8 @@ export function mountApp() {
   const workers = workersPanel({...client, listen, session, notice, confirm:actions.confirm, copy:actions.copy});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
   const nodes = nodeController({...client, session, guarded, notice, actions, listen, infoChanged:() => paintConnection()});
-  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
+  const roles = rolesSettings({...client, listen, session, refreshPeers:nodes.refresh});
+  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
   settingsTabs($("#settings"), listen);
   const paintConnection = () => {
     if (onlineState === "unauthenticated") {
@@ -73,6 +75,7 @@ export function mountApp() {
     settings.relocalize();
     commands.relocalize();
     tools.relocalize();
+    roles.relocalize();
     harnesses.relocalize();
     workers.relocalize();
   };
@@ -137,7 +140,7 @@ export function mountApp() {
     refreshDesktop:syncDesktopStream,
     refreshWorkers:async () => { await workers.refreshIfOpen(); },
     connection,
-    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); workers.stop(); notices.stop(); },
+    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); roles.stop(); workers.stop(); notices.stop(); },
     failed:error => {
       if (error?.messageKey === "err.http.login_link_required") return;
       notice(localizeError(error));

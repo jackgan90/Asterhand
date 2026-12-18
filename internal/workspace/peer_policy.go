@@ -33,7 +33,7 @@ func (s *Service) chatPolicy() turnPolicyView {
 
 func policyForScope(scope Scope, check func(string, string) (bool, bool)) turnPolicyView {
 	if scope.Source == "" {
-		return turnPolicyView{Chat: true, Execute: true}
+		return turnPolicyView{Chat: true, Execute: true, DelegationDepth: scope.DelegationDepth}
 	}
 	policy := turnPolicyView{Remote: true, DelegationDepth: scope.DelegationDepth}
 	if check != nil {

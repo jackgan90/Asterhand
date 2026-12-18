@@ -165,6 +165,9 @@ func TestTerminalWorkerResultReadRetriesAreDurableAndBounded(t *testing.T) {
 	a := &App{Store: db}
 	id := model.ID()
 	w := chatWork{ID: id, Kind: "worker", Execution: model.ID()}
+	if err := db.Put("chat-watch", id, w); err != nil {
+		t.Fatal(err)
+	}
 	facts := &chatWorkFacts{state: workers.TurnCompleted}
 	now := time.Now()
 	for attempt, seconds := range []int{2, 4, 8} {

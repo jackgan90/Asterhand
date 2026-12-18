@@ -2,7 +2,7 @@
 
 ## 多节点助手网络
 
-[助手网络计划](../development/features/agent-node-network/plan.md)取代旧版一次性任务目标。日常协作通过直聊和助手间委派完成，目标拥有会话与执行权。既支持仅聊天的长期角色，也支持使用本机工具。单机多实例属于正式架构，先提供开发启动入口。
+[助手网络计划](../development/features/agent-node-network/plan.md)与[单节点多角色计划](../development/features/multi-role-system/plan.md)取代旧版一次性任务目标。正式拓扑为“单机单节点管理多个独立角色”，日常协作通过直聊与同节点/跨节点单跳角色委派完成，目标节点及目标角色拥有会话、独立工作区、记忆与执行权。既支持仅聊天的长期角色，也支持开启受控本机工具的角色。单机多实例保留为开发与跨节点协议测试基础设施。
 
 本文定义首版范围，并保留 [原始需求](origin.md) 的追溯关系。实现支持边界见 [平台矩阵](../testing/platforms.md)，重要范围变化记录于 ADR。
 
@@ -37,8 +37,8 @@
 | R17 | 可配置 LLM provider | 配置边界清晰，仅 DeepSeek 为首版必测 provider |
 | R18 | 默认 DeepSeek，重视速度成本 | 已确认；具体模型和版本按依赖清单验证 |
 | R19 | Coding subscription 备选 | 具体 harness 接入后处理，首版无登录要求 |
-| R20 | 多角色，同机或跨机 | 首版通用助手；角色扩展保留边界 |
-| R21 | coder、teacher、advisor、news 等 | 后续按场景实现 |
+| R20 | 多角色，同机或跨机 | 已纳入正式架构：单机单节点管理多角色（内置 `default` 与自定义角色），跨机按 `角色名(节点名)` 协作 |
+| R21 | coder、teacher、advisor、news 等 | 支持逐角色自定义名称、简介、人设、可选模型覆盖与独立工具/记忆边界；定时巡检后置 |
 | R22 | 按在线资源动态分配 | 首版明确指定节点，自动 placement 后置 |
 | R23 | Skills 与 memory | 优先复用运行时，不自建同步系统 |
 | R24 | 自进化、理解用户 | 长期候选经验、验证、版本发布、回滚；首版不自动修改核心 |
@@ -68,7 +68,7 @@
 
 ## 明确排除
 
-每个节点当前仅启用默认角色。快捷输入和会话支持选择配对设备上的助手，目标节点管理历史与执行。支持同机隔离的开发实例，暂不开放同节点多角色管理。详细边界见[助手需求](../assistant/requirements.md)和[会话工作区计划](../development/features/conversation-workspace/plan.md)。
+每个节点以内置 `default` 角色承接原有默认助手，并支持管理多个独立角色（每节点最多 32 个活跃角色、64 个总角色）。快捷输入和会话按 `角色名(节点名)` 选择本机或配对设备上的活跃角色，支持同节点与跨节点单跳委派；定时主动巡检（Scheduler）、跨节点角色配置/记忆云同步、配对页逐角色权限矩阵与新老节点混跑兼容不在本期范围。详细边界见[助手需求](../assistant/requirements.md)、[单节点多角色计划](../development/features/multi-role-system/plan.md)和 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md)。
 
 不自动选择目标，不提供全局调度、跨节点任务接管、全网强一致数据库、跨节点通用 DAG、A2A 兼容层、原生手机 App、微信、主动推送、全网会话同步、完整多仓库更新、自动知识发布。本地手动触发的静态脚本 DAG 作为快捷命令扩展，范围见[脚本图设计](../executors/script-graphs.md)。
 

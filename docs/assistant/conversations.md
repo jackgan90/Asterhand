@@ -130,8 +130,8 @@ Agent 委派在发出前保存原节点的会话、轮次和远端会话、操�
 
 | 对象 | 必要信息与不变量 |
 |---|---|
-| ChatTarget | `node_id`、`role_id`；首版解析为当前节点与稳定默认角色 ID，显示名只用于展示 |
-| Conversation | Asterhand `conversation_id`、目标、创建时间、角色配置修订、运行时绑定引用；由目标节点分配并维护 |
+| ChatTarget | `node_id`、`role_id`；稳定标识节点与角色（`default` 或定长 `r_<16hex>`），显示名统一格式化为 `角色名(节点名)`，仅用于展示 |
+| Conversation | Asterhand `conversation_id`、目标 `(node_id, role_id)`、创建时间、角色配置修订、可选不可变委派关系元数据、归档标记（`role_archived`）、运行时绑定引用；由目标节点分配并维护 |
 | RuntimeBinding | runtime 类型、逻辑实例/配置引用、原生会话引用与存储代次；适配器私有，独立于进程 PID 和临时端口 |
 | Submission | `request_id`、conversation、已认证发起身份、规范化内容摘要；确认丢失时保持相同身份 |
 | Turn | 一次用户提交产生的处理过程；公共 `turn_id` 与原生 run ID 可不同，由适配器关联 |
@@ -146,10 +146,10 @@ Agent 委派在发出前保存原节点的会话、轮次和远端会话、操�
 
 ## 最小会话契约与能力声明
 
-- `hello.nodes[].roles` 给出本机可寻址角色，当前固定 `default`。`list` 未指定关系时列出调用者可读的记录。在本机传 `relation_node_id` 为本机 ID 时只看本机创建的记录，指定其他节点时只看该来源的入站记录。远端 `list` 由接收端按配对过滤。界面按目标与会话 ID 区分来往记录。
-- `shared`、`source_node_id`、`source_node_name`、`delegated` 和可选 `source_role_id` 描述创建来源，`access_closed` 标识旧配对或已关闭的共享。`author_kind` 区分 `user`、`automation`、`agent`、`assistant` 和 `unknown`。按会话中的轮次 ID 或用户消息 ID 关联作者，消息的模型角色字段保持原义。
-- 本机向收到的会话发言时，`enqueue` 或 `submit` 每次都要显式携带 `join_shared=true`。服务在准入与队列实际派发时复查。对端不能代替本机声明加入，也不能停止本机加入后新发起的回复。转为只读后可以保留旧记录。新建仅本机会话不复制共享对话正文。
-- `history` 和 `results` 用 `conversation_version` 标记当前会话活动。可见窗口发现新版本时补读历史及当前轮次，后台结果仍按原序号核对。`pending_approvals` 从本机和已授权的执行设备收集索引，进入对应话题后才经 `approval_details` 读取远程审批卡，`approve_tool` 在执行端处理，桌面提示省略命令与聊天内容。待审批入口可定位原会话，切换时保护用户输入，审批不要求加入。作出决定时按原审批 ID、原轮次和当前权限复查。
+- 目录三层分离：`hello.nodes[].roles` 仅给出活跃可发送角色供 `@`、新对话与委派菜单使用；经授权的 `history_targets` 包含仍有历史的已归档角色供历史列表只读发现，不进入 `@` 菜单；历史名称摘要与会话快照保证归档/已删角色在历史视图稳定展示。会话投影以独立 `role_archived: true` 标记已归档角色并锁定输入（与配对 `access_closed` 解耦）。
+- `shared`、`source_node_id`、`source_node_name`、`delegated` 和可选 `source_role_id` 描述创建来源，`access_closed` 标识旧配对或已关闭的共享。`TurnOrigin{Kind, NodeID, RoleID, PairSource, Depth}` 统一表达本机直聊、自动化、同节点角色委派与跨节点委派；委派会话持久化不可变委派关系（禁止本机角色自委派），同节点委派会话一旦由本机人类直接追问即单向原子关闭模型委派续写资格。`author_kind` 区分 `user`、`automation`、`agent`、`assistant` 和 `unknown`。按会话中的轮次 ID 或用户消息 ID 关联作者，消息的模型角色字段保持原义。
+- 本机向收到的跨节点共享会话发言时，`enqueue` 或 `submit` 每次都要显式携带 `join_shared=true`（同节点委派会话由本机用户直接追问无需 `join_shared`，但触发上述续写关闭）。服务在准入与队列实际派发时复查。对端不能代替本机声明加入，也不能停止本机加入后新发起的回复。转为只读后可以保留旧记录。新建仅本机会话不复制共享对话正文。
+- `history` 和 `results` 用 `conversation_version` 标记当前会话活动。可见窗口发现新版本时补读历史及当前轮次，后台结果仍按原序号核对。单节点 `inbox` 与 `pending_approvals` 支持 `Target{Node: X, Role: ""}` 聚合（返回 `resp.Target == r.Target` 且内层条目携带精确非空 `Target`）；桌面跨设备审批总览采用独立视图/动作在本地汇总已校验的各节点结果。进入对应话题后才经 `approval_details` 读取远程审批卡，`approve_tool` 严格绑定精确 `(Node, Role, Conversation, Operation, ApprovalID)` 在执行端处理，桌面提示省略命令与聊天内容。待审批入口可定位原会话，切换时保护用户输入，审批不要求加入。作出决定时按原审批 ID、原轮次、原操作与当前权限复查。
 - 托盘按本机当前轮次和后台缓存的有效远端审批提示决定是否显示“查看待审批”，打开菜单不发起网络请求。点击菜单项或审批通知时再次检查，已清空就不唤起窗口。聊天收到跳转请求后重读列表，单项直达话题，多项展开供选择。成功读到空列表时隐藏按钮并收起列表，保持当前话题和草稿。读取失败时重试，避免把错误显示为零条审批。
 
 下表定义产品语义，封闭请求、响应和错误的字段权威是 internal/conversation/wire/protocol.go，首版没有独立 HTTP 聊天路径。原生会话 ID 与生命周期留在适配器绑定中；消息 ID 作为不透明引用，首个适配器将服务分配的 turn ID 用作原生幂等 run ID。
@@ -173,7 +173,7 @@ Agent 委派在发出前保存原节点的会话、轮次和远端会话、操�
 ## 发送、去重和草稿
 
 1. 编辑器在首次跨越可能丢失响应的通信边界前，为发送意图取得稳定操作 ID，连同已完成 IME 的文本快照及草稿修订提交。原生主进程在转交会话服务前绑定该 ID、会话、快照和修订；服务端校验身份、会话、能力、大小和执行槽。
-2. 每节点最多一个聊天生成轮次，独立于命令和 Worker 的并发名额；启动、创建或已有生成期间，发送进入节点主进程的有界内存 FIFO。新建依赖先执行，每条固定提交时的目标、操作 ID、正文及草稿修订；切换界面不改目标。读取历史和列表不占生成队列。
+2. `conversation.Service` 按角色维护独立 `roleSlot`（各自独立的活跃轮次、独立 `observe` 互斥锁、最多 8 条 / 128 KiB 待发队列、近期失败快照与恢复故障隔离），共享节点级总活跃并发上限（默认 4，轮转公平派发，等待额度时不持角色锁）、单一 `chatmedia.Store`（按角色逻辑 owner 隔离与 SQLite 媒体引用账本/GC）和全路径 L1 `configuring` 静态配置门禁。节点范围内 `operation_id` 通过 SQLite 原子唯一性校验全局去重；读取历史和列表不占生成队列。
 3. 在交给 runtime 前持久保存请求元数据（ID、摘要、会话、绑定和待确认状态）。正文在接收确认前保留在原生内存草稿/有界发送快照中。
 4. 只有已验证的 runtime 持久接收凭据才可映射为 accepted。网络响应、run ID、started 字样或屏幕上出现文本本身均不足以证明已持久接收。
 5. 发送意图生效时立即将输入区显示转移到临时气泡。节点确认 `queued` 后可清除该修订的编辑器恢复快照，由节点队列继续托管正文；这与 runtime 的持久 `accepted` 分开。用户后来输入的新内容及新修订保持，迟到确认和失败恢复都不得覆盖。UI 中的临时气泡按请求身份合并为原生消息，不按文本相等去重。
@@ -228,7 +228,7 @@ Gateway 连接只取得 `operator.read` 与 `operator.write`。`sessions.compact
 
 会话配置/state/workspace 位于节点数据目录内独立且受保护的子目录，与个人 OpenClaw home 和其他节点的数据目录隔离。不同 Gateway 不共享需要独占写入的 state。地址由实例管理分配并认证，不能固定全机唯一端口或接管已存在的不明 Gateway。
 
-配置继承当前节点选择的模型 provider、model 和 credential_ref。模型密钥由适配器注入 Gateway 环境，UI、任务文本、会话目录与诊断均不公开明文。工具权限默认为开启，`asterhand-workspace` 注册 15 项工具，包括由 Go 经纪出站的 `web_search`、`web_fetch` 和受 Go 文件桥控制的 `read_pdf`、`read_image`。工具开启时，`tools.deny` 同时屏蔽原生 `pdf` 与 `view_image`。两种权限状态均以 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 关闭 OpenClaw 核心同名工具构造。总开关关闭时不加载工作区插件，并用 `tools.deny: ["*"]`、关闭 tool search 和代码模式使有效工具集为空。原生 shell、skills 执行、任意插件发现、外部渠道发送和自动任务保持关闭。管理命令设置 `commands.allowFrom: {"*": []}`，适配器拒绝去除前导空白后以 `/` 开头的输入并保留草稿。见[工具映射](runtime-capabilities.md#首个-openclaw-映射)。
+配置按锁定版 `2026.10.7` 现行多 Agent 契约生成：`agents.ownership: "explicit"`、`agents.defaults.systemAgent: {agentId: "main"}`、`agents.defaults.models` 登记节点默认模型与所有活跃角色覆盖模型的去重并集、`agents.entries` 为 `main`（`default`）及每个 `role_r_<16hex>` 声明独立 `workspace` 与 `model`（见[M0 预检说明](../development/features/multi-role-system/preflight.md)）。顶层 `tools` 统一关闭 `web`、`agentToAgent`（`enabled: false`）、`sessions` 跨会话可见性（`visibility: "self"`）、tool search、代码模式及原生禁止工具，**不在顶层设置 `tools.allow` 或 `tools.sandbox.tools.allow`**；每个启用工具的活跃角色在其 `agents.entries.<agentId>` 下独立声明受管 `sandbox`（`backend: "asterhand-files"`, `scope: "agent"`, `docker.workdir: <roleWorkspace>`）与 `tools` 白名单，工具关闭或已归档的角色则显式声明 `sandbox: {mode: "off"}` 与 `tools: {deny: ["*"]}`（归档角色保留条目直至彻底删除以确保原历史只读可用）。模型密钥由适配器注入 Gateway 环境；`StreamState`、`PromptMonitor` 与 `promptplugin` `observations` 均排除活跃轮次免受 16 项 LRU 淘汰并按 `(sessionKey, runId)` 隔离，`connection.mjs` 按角色有效模型/配置版本跟踪模型失败状态；`sessions.create` 对 Gateway 崩毁重启后短暂出现的 `SessionMutationFactsUnavailableError` 做有限前置重试。见[工具映射](runtime-capabilities.md#首个-openclaw-映射)。
 
 本机默认助手按[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)优先支持在原位置查看普通文件。工具开启时，`read_file`、`list_dir`、`search_files`、`read_pdf` 和 `read_image` 在按需询问和极速免审下均可读取盘符绝对路径、`~/` 及工作区相对的 `../`。适配器从 Go 注入真实用户主目录 `userHome`，Gateway 仍使用独立的 `HOME`。Go 将外部读目标归入 `HostReadRoot`，核对 `DefaultProtectedDirs`，并以 `GetFinalPathNameByHandle` 复核实际打开的目标。写入和记忆留在工作区，确认模式管理 `exec_command` 的外部目录和系统能力访问。公共工作区入口沿用原有授权。见[本机只读访问和路径验证](runtime-capabilities.md#本机只读访问和路径验证)。
 
@@ -272,11 +272,11 @@ Hermes、DeepSeek harness、Pi 等仅为候选，不声明已支持。每个适�
 
 工具循环留给 harness，授权、执行范围、去重和产物证据在对应服务落实。聊天停止针对当前轮次。已启动的后台命令和 Worker 由目标节点管理。本机文件、记忆、进度、受限脚本、联网与媒体读取工具见[工作区设计](runtime-capabilities.md)。批准执行仍由目标节点的人完成。
 
-### 单机多节点与角色
+### 单机多节点与多角色架构
 
-物理机器可以运行多个节点。数据目录、凭据、会话目录、缓存、端口和运行时实例相互隔离，同机也校验身份。开发入口、快捷键和管理方式见[单机多节点](../development/features/local-node-instances/plan.md)。
+正式形态为“单机单节点管理多个独立角色”（见 [ADR-AST-022](adr/022-single-node-multi-role-architecture.md)）：`default` 角色零搬迁沿用原工作区，新建角色拥有不可变定长 `r_<16hex>` ID（映射到 OpenClaw `agentId = "role_r_<16hex>"`）、独立工作区/记忆/人设/可选模型覆盖/工具开关与信任清单，并在 SQLite 独立表维护 `last_local_role_id`、元数据防漂移对账状态（`role-sync`）与可恢复硬删除状态机（`role-delete`）。单机多节点（`dev-nodes`）明确定位为开发与跨节点协议测试基础设施，实例间数据目录、凭据、会话目录、缓存、端口和运行时完全隔离，见[单机多节点](../development/features/local-node-instances/plan.md)。
 
-角色是行为、模型偏好、工具策略、memory scope、预算和能力要求的配置，不强制一角色一进程。首版只绑定默认角色。未来切角色默认打开另一个会话，记忆按节点/角色/会话有明确作用域；权限收紧执行时生效，扩大权限需明确授权。角色与工程治理文档分离，不自动共享原生 memory，也不将角色 ID 写成 OpenClaw agent key。
+切角色默认打开该角色的新对话草稿或历史会话，记忆按 `(node_id, role_id)` 物理隔离；静态配置变更（建角色、归档/恢复/删除、切模型覆盖、开关工具、改节点默认模型/密钥）通过全路径节点级 `configuring` 门禁（L1）在锁外停止旧 Gateway 后提交，名称/简介/人设/执行模式/信任清单/搜索源保持按角色热生效。角色与工程治理文档分离，不自动共享原生 memory。
 
 ### 跨机器聊天与通信
 

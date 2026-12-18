@@ -144,7 +144,7 @@ func TestSharedChatRelationshipAndAutomation(t *testing.T) {
 	}
 	readSubmission(t, rt)
 	message := roleChatRequest(target.Node, "default", "enqueue", "", "agent_"+model.ID())
-	message.DelegationDepth, message.Text = 1, "check CI"
+	message.DelegationDepth, message.SourceRole, message.DelegationID, message.Text = 1, conversation.DefaultRole, model.ID(), "check CI"
 	remote, err := a.enqueueNodeChat(t.Context(), message, nil)
 	if err != nil {
 		t.Fatal(err)

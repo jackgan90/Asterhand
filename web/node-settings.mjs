@@ -19,6 +19,7 @@ export function nodeSettings({
   shortcut,
   autostart,
   tools,
+  roles,
   harnesses,
   guarded,
   refreshPeers,
@@ -376,6 +377,7 @@ export function nodeSettings({
     void shortcut?.open?.();
     void autostart?.open?.();
     void tools?.open?.();
+    void roles?.open?.();
     void harnesses?.open?.();
     let data = null;
     let needTrailingReload = false;

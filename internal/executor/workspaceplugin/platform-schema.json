@@ -182,7 +182,7 @@
     },
     "node_chat_send": {
       "subsystem": "nodes",
-      "description": "When the user requests another node's help, send a text message to the paired assistant identified by nodes_list. Omit conversation_id for a new conversation. For follow-ups reuse that assistant's returned conversation_id. Acknowledge sending promptly. The remote reply and subsequent execution reports will appear here automatically.",
+      "description": "When the user requests another role or node's help, send a text message to the target role identified by nodes_list. Omit conversation_id for a new conversation. For follow-ups reuse that role's returned conversation_id. Acknowledge sending promptly. The reply and subsequent execution reports will appear here automatically.",
       "fields": "target_node_id role_id conversation_id text",
       "required": "target_node_id text",
       "fieldOverrides": {
@@ -192,7 +192,7 @@
   },
   "fields": {
     "target_node_id": {"type": "string", "maxLength": 128},
-    "role_id": {"type": "string", "enum": ["default"]},
+    "role_id": {"type": "string", "maxLength": 64},
     "conversation_id": {"type": "string", "maxLength": 128},
     "command_id": {
       "type": "string",

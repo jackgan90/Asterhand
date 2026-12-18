@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
-	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
@@ -50,7 +49,8 @@ func (a *App) registerAutomationNodes(r *automation.Registry) {
 func (a *App) automationNode(id string) (map[string]any, error) {
 	c := a.Config.Get()
 	if id == c.NodeID {
-		return map[string]any{"node_id": c.NodeID, "roles": wire.PublishedRoles(), "name": c.Name, "version": config.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "automation_api": automation.APIVersion}, nil
+		roles, rolesRev := a.activeWireRoles()
+		return map[string]any{"node_id": c.NodeID, "roles": roles, "roles_revision": rolesRev, "name": c.Name, "version": config.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "automation_api": automation.APIVersion}, nil
 	}
 	peer, err := a.Peers.Get(id)
 	if err != nil || peer.Revoked {
@@ -78,13 +78,17 @@ func (a *App) automationNodesList(ctx context.Context, call automation.Call, v a
 			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid node cursor")
 		}
 	}
+	const nodesListPageBytes = 48 * 1024
 	items := []any{}
+	pageBytes := 0
 	if v.Cursor == "" && call.Principal.Allows("node", a.Config.Get().NodeID) {
 		local, err := a.automationNode(a.Config.Get().NodeID)
 		if err != nil {
 			return automation.Outcome{}, err
 		}
+		encoded, _ := json.Marshal(local)
 		items = append(items, local)
+		pageBytes += len(encoded)
 	}
 	rows, next, err := a.Store.PageRows("peer", before, limit)
 	if err != nil {
@@ -96,7 +100,6 @@ func (a *App) automationNodesList(ctx context.Context, call automation.Call, v a
 			next, hasNext = before, true
 			break
 		}
-		before = row.RowID
 		var peer model.Peer
 		if err = json.Unmarshal(row.Body, &peer); err != nil {
 			return automation.Outcome{}, err
@@ -104,9 +107,16 @@ func (a *App) automationNodesList(ctx context.Context, call automation.Call, v a
 		if !peer.Revoked && call.Principal.Allows("node", peer.ID) {
 			data, err := a.automationNode(peer.ID)
 			if err == nil {
+				encoded, _ := json.Marshal(data)
+				if len(items) > 0 && pageBytes+len(encoded) > nodesListPageBytes {
+					next, hasNext = before, true
+					break
+				}
 				items = append(items, data)
+				pageBytes += len(encoded)
 			}
 		}
+		before = row.RowID
 	}
 	nextCursor := ""
 	if hasNext {

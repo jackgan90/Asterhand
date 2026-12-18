@@ -10,18 +10,54 @@ import (
 )
 
 func chatFingerprint(c config.Config, options openClawOptions, key string) string {
+	type roleFP struct {
+		ID            string
+		ModelOverride string
+		Archived      bool
+		ToolsEnabled  bool
+		ToolsRevision string
+	}
+	roles := make([]roleFP, 0, len(c.Roles))
+	if len(c.Roles) == 0 && c.ConfigVersion < config.CurrentConfigVersion {
+		def := c.DefaultRole()
+		roles = append(roles, roleFP{
+			ID:            def.ID,
+			ModelOverride: def.ModelOverride,
+			Archived:      def.Archived,
+			ToolsEnabled:  def.EffectiveToolsEnabled(),
+			ToolsRevision: def.Tools.Revision,
+		})
+	} else {
+		for _, r := range c.Roles {
+			roles = append(roles, roleFP{
+				ID:            r.ID,
+				ModelOverride: r.ModelOverride,
+				Archived:      r.Archived,
+				ToolsEnabled:  r.EffectiveToolsEnabled(),
+				ToolsRevision: r.Tools.Revision,
+			})
+		}
+	}
 	return model.Hash(struct {
 		Options              openClawOptions
 		Provider, Model, Key string
-		ToolsEnabled         bool
-		ToolsRevision        string
-	}{options, c.LLM.Provider, c.LLM.Model, model.Digest([]byte(key)), c.LocalTools.Enabled, c.LocalTools.Revision})
+		Roles                []roleFP
+	}{options, c.LLM.Provider, c.LLM.Model, model.Digest([]byte(key)), roles})
 }
 
 // Connection never submits a model message. Only an explicit connect may
 // cold-start the shared runtime or retry a failed startup.
 func (r *ConversationRuntime) Connection(ctx context.Context, connect bool) string {
-	descriptor, err := r.Describe()
+	return r.ConnectionForRole(ctx, config.DefaultRoleID, connect)
+}
+
+// ConnectionForRole checks or establishes the chatbridge connection for a
+// specific role without invoking the model.
+func (r *ConversationRuntime) ConnectionForRole(ctx context.Context, roleID string, connect bool) string {
+	if roleID == "" {
+		roleID = config.DefaultRoleID
+	}
+	descriptor, err := r.DescribeRole(roleID)
 	if err != nil || !descriptor.CanSend || r.ctx.Err() != nil {
 		return "unavailable"
 	}
@@ -29,7 +65,8 @@ func (r *ConversationRuntime) Connection(ctx context.Context, connect bool) stri
 	if connect {
 		intent = startOnDemand
 	}
-	process, attempt, err := r.beginStartupFor(ctx, conversation.Binding{Runtime: "openclaw", Generation: chatBindingID()}, intent)
+	binding := conversation.Binding{Runtime: "openclaw", Generation: chatBindingID(), Role: roleID}
+	process, attempt, err := r.beginStartupFor(ctx, binding, intent)
 	if err != nil {
 		return "unavailable"
 	}
@@ -45,7 +82,7 @@ func (r *ConversationRuntime) Connection(ctx context.Context, connect bool) stri
 	if connect {
 		action = "connect"
 	}
-	if process.call(readCtx, chatCommand{Action: action}, &snapshot) != nil {
+	if process.call(readCtx, chatCommand{Action: action, Binding: binding}, &snapshot) != nil {
 		return "unavailable"
 	}
 	switch snapshot.State {

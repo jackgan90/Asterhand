@@ -14,7 +14,7 @@ import (
 )
 
 type nodeChatReadInput struct {
-	Role         string                      `json:"role_id,omitempty" enum:"default"`
+	Role         string                      `json:"role_id,omitempty"`
 	Target       string                      `json:"target_node_id"`
 	Action       string                      `json:"action" enum:"list,history,results,reconcile,queue_item,message,image_read"`
 	Conversation string                      `json:"conversation_id,omitempty"`
@@ -26,13 +26,13 @@ type nodeChatReadInput struct {
 	Draft        bool                        `json:"draft,omitempty" description:"For image_read, use the local upload ID and the conversation_id used at upload. Otherwise use the conversation and image ID from remote history."`
 }
 type nodeChatImageUploadInput struct {
-	Role         string                     `json:"role_id,omitempty" enum:"default"`
+	Role         string                     `json:"role_id,omitempty"`
 	Target       string                     `json:"target_node_id"`
 	Conversation string                     `json:"conversation_id,omitempty" description:"Use the same conversation_id for every chunk and for node_chat_send. Omit for a new conversation."`
 	Transfer     conversation.ImageTransfer `json:"transfer"`
 }
 type nodeChatSendInput struct {
-	Role         string   `json:"role_id,omitempty" enum:"default"`
+	Role         string   `json:"role_id,omitempty"`
 	Mode         string   `json:"mode,omitempty" enum:"message,quoted_command" description:"Send a message (default) or quote command text literally, as in local chat."`
 	Target       string   `json:"target_node_id"`
 	Conversation string   `json:"conversation_id,omitempty" description:"Omit to create a new conversation on the paired node"`
@@ -41,7 +41,7 @@ type nodeChatSendInput struct {
 	Quality      string   `json:"quality,omitempty" enum:"auto,low,high" description:"Image quality. Only supply with image_ids."`
 }
 type nodeChatStopInput struct {
-	Role         string `json:"role_id,omitempty" enum:"default"`
+	Role         string `json:"role_id,omitempty"`
 	Target       string `json:"target_node_id"`
 	Conversation string `json:"conversation_id"`
 	Operation    string `json:"turn_operation_id"`
@@ -52,7 +52,7 @@ func (v nodeChatStopInput) ReceiptConversation() string        { return v.Conver
 func (v nodeChatImageUploadInput) ReceiptConversation() string { return v.Conversation }
 
 type nodeChatReceipt struct {
-	Role         string `json:"role_id,omitempty" enum:"default"`
+	Role         string `json:"role_id,omitempty"`
 	Target       string `json:"target_node_id"`
 	Conversation string `json:"conversation_id"`
 	Operation    string `json:"turn_operation_id"`
@@ -91,7 +91,10 @@ func nodeChatRequest(target, action, conversationID, operation string) conversat
 }
 
 func roleChatRequest(node, role, action, conversationID, operation string) conversation.Request {
-	return conversation.Request{Target: wire.PublishedRoles().Resolve(node, role), Action: action, Conversation: conversationID, Operation: operation}
+	if role == "" {
+		role = wire.DefaultRole
+	}
+	return conversation.Request{Target: wire.Target{Node: node, Role: role}, Action: action, Conversation: conversationID, Operation: operation}
 }
 
 func (a *App) automationNodeChatImageUpload(ctx context.Context, call automation.Call, v nodeChatImageUploadInput) (automation.Outcome, error) {
@@ -198,7 +201,8 @@ func (a *App) enqueueNodeChat(ctx context.Context, req conversation.Request, bef
 	}
 	router := chatRouter{a}
 	if conversationID == "" {
-		prepare := roleChatRequest(node, req.Target.Role, "prepare", "", model.Hash([]string{"node-chat-create", node, operationID})[:32])
+		prepare := roleChatRequest(node, req.Target.Role, "prepare", "", model.Hash([]string{"node-chat-create", node, req.Target.Role, operationID})[:32])
+		prepare.DelegationDepth, prepare.SourceRole, prepare.DelegationID = req.DelegationDepth, req.SourceRole, req.DelegationID
 		prepared, err := router.Call(ctx, prepare)
 		if err != nil {
 			return empty, err

@@ -59,9 +59,15 @@ func describeAutomationResults(r *automation.Registry) {
 	set("node_version", resultObject("version api_version platform source_digest", "", "", nil))
 	set("node_status node_start node_stop", resultObject("node_id instance_id version", "running stopping", "", nil))
 	set("capabilities", resultObject("api_version node_id instance_id caller_id policy_revision cli_path", "", "server_time_ms", map[string]any{"roles": arrayOf(text), "toolsets": object, "operations": arrayOf(resultObject("name role toolset", "write batch", "", nil)), "limits": object}))
-	nodeView := resultObject("node_id name version checked_at automation_api", "cached allow_chat allow_execute", "age_seconds protocol", map[string]any{"online": map[string]any{"type": []string{"boolean", "string"}}, "capabilities": object})
+	nodeView := resultObject("node_id name version checked_at automation_api roles_revision", "cached allow_chat allow_execute", "age_seconds protocol", map[string]any{
+		"online":       map[string]any{"type": []string{"boolean", "string"}},
+		"capabilities": object,
+		"roles":        arrayOf(automation.Schema[wire.RoleChoice]()),
+	})
 	set("nodes_get nodes_capabilities", nodeView)
 	set("nodes_list", resultObject("next", "", "", map[string]any{"items": arrayOf(nodeView)}))
+	set("roles_list", resultObject("next", "", "", map[string]any{"items": arrayOf(automation.Schema[AutomationRoleSummary]())}))
+	set("roles_get roles_create roles_patch roles_archive", automation.Schema[AutomationRoleDetail]())
 	chat := resultObject("connection active_conversation_id next", "can_send busy", "", map[string]any{
 		"target": automation.Schema[conversation.Target](), "capabilities": automation.Schema[conversation.Capabilities](),
 		"conversation": automation.Schema[conversation.Conversation](), "turn": object, "live": automation.Schema[conversation.Message](),

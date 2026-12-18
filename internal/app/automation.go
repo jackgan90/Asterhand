@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 
 	"github.com/jackgan90/Asterhand/internal/editors"
 	"github.com/jackgan90/Asterhand/internal/launch"
@@ -69,6 +70,7 @@ func (a *App) registerAutomation(r *automation.Registry) {
 	a.registerAutomationConversations(r)
 	a.registerAutomationWorkspace(r)
 	a.registerAutomationSettings(r)
+	a.registerAutomationRoles(r)
 	a.registerAutomationNodes(r)
 	a.registerLiveEditors(r)
 	a.registerAutomationDiagnostics(r)
@@ -198,6 +200,15 @@ func authorizeReceipt(r *automation.Registry, p automation.Principal, rec operat
 		if err := p.Require("conversations", ref.Conversation); err != nil {
 			return err
 		}
+	case strings.HasPrefix(rec.Name, "roles_"):
+		if strings.HasPrefix(rec.Target, "role:") {
+			roleID := strings.TrimPrefix(rec.Target, "role:")
+			if !wire.ValidRoleID(roleID) {
+				return automation.Fail("forbidden", "Invalid role receipt target")
+			}
+			return p.Require("node", rec.Node)
+		}
+		return p.Require("node", rec.Target)
 	case strings.HasPrefix(rec.Name, "commands_"), strings.HasPrefix(rec.Name, "runs_"), strings.HasPrefix(rec.Name, "logs_"):
 		family = "commands"
 	case strings.HasPrefix(rec.Name, "conversations_"), strings.HasPrefix(rec.Name, "turns_"), strings.HasPrefix(rec.Name, "messages_"):

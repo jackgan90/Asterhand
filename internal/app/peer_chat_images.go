@@ -27,8 +27,11 @@ func outgoingImageDraft(r conversation.Request) bool {
 	return false
 }
 
-func outgoingImageOwner(p model.Peer, caller string) string {
-	return model.Hash([]string{"outgoing", p.ID, p.PairID, caller})
+func outgoingImageOwner(p model.Peer, roleID, caller string) string {
+	if roleID == "" {
+		roleID = wire.DefaultRole
+	}
+	return model.Hash([]string{"outgoing", p.ID, p.PairID, roleID, caller})
 }
 
 func incomingImageOwner(source, conversationID string) string {
@@ -43,7 +46,7 @@ func (a *App) ownsPeerConversation(source, id string) bool {
 func (a *App) editPeerDraft(ctx context.Context, p model.Peer, r conversation.Request) (conversation.Response, error) {
 	remote := r.Target
 	r.Target = a.Chat.Target()
-	r.ImageOwner = outgoingImageOwner(p, r.ImageOwner)
+	r.ImageOwner = outgoingImageOwner(p, remote.Role, r.ImageOwner)
 	resp, err := a.Chat.Call(ctx, r)
 	resp.Target = remote
 	return resp, err
@@ -52,6 +55,7 @@ func (a *App) editPeerDraft(ctx context.Context, p model.Peer, r conversation.Re
 type peerImageHeader struct {
 	DiscardIDs   []string `json:"discard_ids,omitempty"`
 	Probe        bool     `json:"probe,omitempty"`
+	Role         string   `json:"role_id,omitempty"`
 	Conversation string   `json:"conversation_id"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -71,7 +75,7 @@ func imageTransferFailed() error {
 
 func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.Request) (conversation.Response, error) {
 	empty := conversation.Response{Target: r.Target}
-	owner := outgoingImageOwner(p, r.ImageOwner)
+	owner := outgoingImageOwner(p, r.Target.Role, r.ImageOwner)
 	files, err := a.Chat.OutboundImages(owner, r.ImageIDs)
 	if err != nil {
 		return empty, err
@@ -84,23 +88,29 @@ func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.R
 		}
 		return empty, err
 	}
+	if hello.RoleArchived {
+		return empty, conversation.FailKey("role_archived", "err.conv.role_archived")
+	}
+	if !hello.CanSend {
+		return empty, conversation.FailKey("unavailable", "err.conv.wire.unavailable")
+	}
 	if err := conversation.CheckImageInput(hello.Capabilities); err != nil {
 		return empty, err
 	}
-	key := peerImageOperation{p.ID, p.PairID, r.Conversation, r.Operation}
+	key := peerImageOperation{p.ID, p.PairID, r.Target.Role, r.Conversation, r.Operation}
 	if !a.peerMedia.trackImages(key, owner, r.ImageIDs) {
 		return empty, conversation.FailKey("busy", "err.quickinput.chat_reconcile_first")
 	}
 	r.ImageIDs = make([]string, len(files))
 	for i, file := range files {
-		image, err := a.uploadPeerImage(ctx, p, r.Conversation, file)
+		image, err := a.uploadPeerImage(ctx, p, r.Target.Role, r.Conversation, file)
 		if err != nil {
 			a.peerMedia.forget(key)
 			// No enqueue yet. Preserve completed originals for the next probe
 			// on transport errors, transient contention and service restarts.
 			switch conversation.PublicError(err).Code {
-			case "invalid_image", "image_too_large", "model_no_vision", "unsupported", "forbidden", "rejected", "not_found", "invalid_request":
-				a.discardPeerUploads(ctx, p, r.Conversation, r.ImageIDs[:i])
+			case "invalid_image", "image_too_large", "model_no_vision", "unsupported", "forbidden", "rejected", "not_found", "invalid_request", "role_archived", "role_deleted":
+				a.discardPeerUploads(ctx, p, r.Target.Role, r.Conversation, r.ImageIDs[:i])
 			}
 			return empty, err
 		}
@@ -110,22 +120,22 @@ func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.R
 	// using the original operation, exactly like a text-only message.
 	resp, err := a.callPeerChat(ctx, p, r)
 	if resp.Turn != nil && resp.Turn.Delivery == "rejected" {
-		a.discardPeerUploads(ctx, p, r.Conversation, r.ImageIDs)
+		a.discardPeerUploads(ctx, p, r.Target.Role, r.Conversation, r.ImageIDs)
 	} else if err != nil && resp.Turn == nil {
 		code := conversation.PublicError(err).Code
 		if code != "unavailable" && code != "unknown" {
 			a.peerMedia.forget(key)
-			a.discardPeerUploads(ctx, p, r.Conversation, r.ImageIDs)
+			a.discardPeerUploads(ctx, p, r.Target.Role, r.Conversation, r.ImageIDs)
 		}
 	}
 	return resp, err
 }
 
-func (a *App) uploadPeerImage(ctx context.Context, p model.Peer, conv string, file chatmedia.File) (conversation.Image, error) {
+func (a *App) uploadPeerImage(ctx context.Context, p model.Peer, roleID, conv string, file chatmedia.File) (conversation.Image, error) {
 	ctx, cancel := context.WithTimeout(ctx, wire.ImageUploadTimeout)
 	defer cancel()
 	m := file.Image
-	header := peerImageHeader{Conversation: conv, ID: m.ID, Name: m.Name, Digest: file.Hash, Size: m.Size, Probe: true}
+	header := peerImageHeader{Role: roleID, Conversation: conv, ID: m.ID, Name: m.Name, Digest: file.Hash, Size: m.Size, Probe: true}
 	var probe peerImageReply
 	if err := a.Peers.SendChatImage(ctx, p, header, strings.NewReader(""), 0, &probe); err != nil {
 		return conversation.Image{}, imageTransferFailed()
@@ -177,9 +187,39 @@ func (a *App) receivePeerImage(w http.ResponseWriter, r *http.Request, p model.P
 		send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(deniedChat())})
 		return
 	}
+	if header.Role != "" {
+		if !wire.ValidRoleID(header.Role) {
+			send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(deniedChat())})
+			return
+		}
+		if convRole, ok := a.conversationRoleID(header.Conversation); ok && convRole != header.Role {
+			send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(deniedChat())})
+			return
+		}
+	}
 	if len(header.DiscardIDs) != 0 {
 		a.Chat.DiscardPeerUploads(incomingImageOwner(source, header.Conversation), header.DiscardIDs)
 		send(w, http.StatusOK, peerImageReply{})
+		return
+	}
+	targetRole := header.Role
+	if convRole, ok := a.conversationRoleID(header.Conversation); ok {
+		targetRole = convRole
+	}
+	if targetRole == "" {
+		targetRole = conversation.DefaultRole
+	}
+	roleSt := a.LookupRoleState(targetRole)
+	if roleSt.Deleted || roleSt.Deleting {
+		send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(conversation.FailKey("role_deleted", "err.conv.wrong_node_target"))})
+		return
+	}
+	if !roleSt.Exists {
+		send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(conversation.FailKey("wrong_target", "err.conv.wrong_node_target"))})
+		return
+	}
+	if roleSt.Archived {
+		send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(conversation.FailKey("role_archived", "err.conv.role_archived"))})
 		return
 	}
 	if header.Probe {
@@ -200,6 +240,20 @@ func (a *App) receivePeerImage(w http.ResponseWriter, r *http.Request, p model.P
 			a.Chat.DiscardPeerUploads(owner, []string{image.ID})
 		}
 		err = deniedChat()
+	} else if err == nil {
+		if st := a.LookupRoleState(targetRole); st.Deleted || st.Deleting || !st.Exists || st.Archived {
+			if image.ID != "" {
+				a.Chat.DiscardPeerUploads(owner, []string{image.ID})
+			}
+			switch {
+			case st.Deleted || st.Deleting:
+				err = conversation.FailKey("role_deleted", "err.conv.wrong_node_target")
+			case !st.Exists:
+				err = conversation.FailKey("wrong_target", "err.conv.wrong_node_target")
+			default:
+				err = conversation.FailKey("role_archived", "err.conv.role_archived")
+			}
+		}
 	}
 	if err != nil {
 		send(w, http.StatusOK, peerImageReply{Error: conversation.PublicError(err)})

@@ -132,6 +132,11 @@ function normalizeOptions(tool, action, a) {
     case 'coding_worker_wait':
       if (action === 'wait' && a.wait_seconds === 0 || has(a, 'after_seq') && has(a, 'before_seq')) throw invalid(rule);
       break;
+    case 'node_chat_send':
+      if (has(a, 'role_id') && a.role_id !== 'default' && !/^r_[0-9a-f]{16}$/.test(a.role_id)) {
+        throw invalid('Parameter "role_id" for node_chat_send must be "default" or a role ID like "r_<16 hex>".');
+      }
+      break;
 
   }
 }

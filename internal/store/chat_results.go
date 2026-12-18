@@ -8,7 +8,17 @@ import (
 
 // InsertChatResult allocates a sequence per conversation. The history cursor
 // used by the model is independent of this durable stream.
-func (s *Store) InsertChatResult(conversation, id, digest string, value any) (bool, error) {
+func (s *Store) InsertChatResult(conversation, roleID, id, digest string, value any) (bool, error) {
+	return s.InsertChatResultWithNotice(conversation, roleID, id, digest, value, true, true)
+}
+
+// InsertChatResultWithNotice records a durable background result and controls
+// whether local/peer unread notices are raised (for example, suppressing a
+// duplicate B-side local unread when a same-node delegation mirrors to A).
+func (s *Store) InsertChatResultWithNotice(conversation, roleID, id, digest string, value any, notifyLocal, notifyPeer bool) (bool, error) {
+	if roleID == "" {
+		return false, ErrInvalidRoleID
+	}
 	body, err := json.Marshal(value)
 	if err != nil {
 		return false, err
@@ -20,7 +30,7 @@ func (s *Store) InsertChatResult(conversation, id, digest string, value any) (bo
 		return false, err
 	}
 	defer tx.Rollback()
-	added, err := insertChatResult(tx, conversation, id, digest, body)
+	added, err := insertChatResultWithNotice(tx, conversation, roleID, id, digest, body, notifyLocal, notifyPeer)
 	if err != nil {
 		return false, err
 	}
@@ -32,7 +42,14 @@ type resultDB interface {
 	execer
 }
 
-func insertChatResult(db resultDB, conversation, id, digest string, body []byte) (bool, error) {
+func insertChatResult(db resultDB, conversation, roleID, id, digest string, body []byte) (bool, error) {
+	return insertChatResultWithNotice(db, conversation, roleID, id, digest, body, true, true)
+}
+
+func insertChatResultWithNotice(db resultDB, conversation, roleID, id, digest string, body []byte, notifyLocal, notifyPeer bool) (bool, error) {
+	if roleID == "" {
+		return false, ErrInvalidRoleID
+	}
 	var previous string
 	err := db.QueryRow("SELECT digest FROM chat_results WHERE conversation=? AND id=?", conversation, id).Scan(&previous)
 	if err == nil {
@@ -51,7 +68,7 @@ func insertChatResult(db resultDB, conversation, id, digest string, body []byte)
 	}
 	// Background results may contain command output and paths. Publish only
 	// their arrival, in the same transaction as the message and bookmark.
-	err = noteChatActivity(db, conversation, ChatEvent{Kind: "result", Local: true, Peer: true})
+	err = noteChatActivity(db, conversation, roleID, ChatEvent{Kind: "result", Local: notifyLocal, Peer: notifyPeer})
 	return err == nil, err
 }
 

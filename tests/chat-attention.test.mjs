@@ -109,7 +109,7 @@ test('local inbox remains local on a remote target, opens a ticket without joini
     await h.resultTick(180);
     const button = h.elements.get('chat-approvals-button');
     assert.equal(button.hidden, false);
-    assert.deepEqual(h.requests.find(r => r.action === 'pending_approvals').target, target);
+    assert.deepEqual(h.requests.find(r => r.action === 'pending_approvals').target, {node_id: target.node_id, role_id: ''});
     await button.fire('click');
     const list = h.elements.get('chat-approvals');
     assert.equal(list.hidden, false);

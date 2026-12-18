@@ -25,7 +25,7 @@ func (router desktopChatRouter) Call(ctx context.Context, r conversation.Request
 	if err := r.Validate(); err != nil {
 		return conversation.Response{}, err
 	}
-	if r.Target == a.Chat.Target() {
+	if r.Target.Node == a.Chat.Target().Node {
 		if r.Action == "approval_details" {
 			return conversation.Response{}, deniedChat()
 		}
@@ -107,7 +107,7 @@ dispatch:
 }
 
 func (a *App) peerPendingApprovals(ctx context.Context, p model.Peer) ([]wire.PendingApproval, error) {
-	return a.queryPeerApprovals(ctx, p, nodeChatRequest(p.ID, "pending_approvals", "", ""))
+	return a.queryPeerApprovals(ctx, p, conversation.Request{Target: wire.Target{Node: p.ID, Role: ""}, Action: "pending_approvals"})
 }
 
 func (a *App) queryPeerApprovals(ctx context.Context, p model.Peer, r conversation.Request) ([]wire.PendingApproval, error) {
@@ -126,7 +126,11 @@ func (a *App) queryPeerApprovals(ctx context.Context, p model.Peer, r conversati
 		return nil, resp.Error
 	}
 	for _, item := range resp.PendingApprovals {
-		if item.Target != r.Target || item.SourceNode != a.Chat.Target().Node ||
+		targetMatch := item.Target == r.Target
+		if r.Target.Role == "" {
+			targetMatch = item.Target.Node == r.Target.Node && wire.ValidRoleID(item.Target.Role)
+		}
+		if !targetMatch || item.SourceNode != a.Chat.Target().Node ||
 			!wire.ValidID(item.Conversation) || !wire.ValidID(item.Operation) || !wire.ValidID(item.Approval) {
 			return nil, deniedChat()
 		}
@@ -152,8 +156,11 @@ func (a *App) receivePeerApproval(w http.ResponseWriter, req *http.Request, p mo
 		a.fail(w, req, http.StatusBadRequest, err)
 		return
 	}
-	resp := wire.Response{Target: a.Chat.Target()}
-	if r.Validate() != nil || r.Target != resp.Target || !permittedApprovalRequest(r) || a.Config.Get().PeerListen == "" {
+	resp := wire.Response{Target: r.Target}
+	if resp.Target.Node == "" {
+		resp.Target = a.Chat.Target()
+	}
+	if r.Validate() != nil || r.Target.Node != a.Chat.Target().Node || !permittedApprovalRequest(r) || a.Config.Get().PeerListen == "" {
 		resp.Error = wire.PublicError(deniedChat())
 	} else if r.Action != "pending_approvals" || p.Approve && p.Chat && p.Execute {
 		err := a.Peers.WithApprovalAccess(p, func(current model.Peer) error {

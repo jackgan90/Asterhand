@@ -7,7 +7,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
-func (a *App) workspaceActivityFilter(p automation.Principal, v automation.WorkspaceActivities) (string, error) {
+func (a *App) workspaceActivityFilter(p automation.Principal, wsRole string, v automation.WorkspaceActivities) (string, error) {
 	if v.After < 0 {
 		return "", automation.Fail("invalid_cursor", "Negative activity sequence")
 	}
@@ -19,6 +19,11 @@ func (a *App) workspaceActivityFilter(p automation.Principal, v automation.Works
 			return "", automation.Fail("invalid_parameters", "A conversation is required for a turn")
 		}
 		return "", nil
+	}
+	if wsRole != "" {
+		if convRole, ok := a.conversationRoleID(v.Conversation); ok && convRole != wsRole {
+			return "", automation.Fail("wrong_workspace", "Conversation belongs to a different role workspace")
+		}
 	}
 	return a.Chat.WorkspaceTurn(v.Conversation, v.Turn)
 }
@@ -33,11 +38,11 @@ func activityAccess(p automation.Principal, op workspace.Operation) error {
 func (a *App) registerAutomationActivities(r *automation.Registry) {
 	automation.Register(r, automation.Definition{Name: "turn_activities_list", Description: "Read bounded durable tool metadata and model-declared progress after a sequence", Role: "read"}, nil, nil,
 		func(ctx context.Context, call automation.Call, v automation.WorkspaceActivities) (automation.Outcome, error) {
-			files, err := a.publicWorkspace(call.Principal, v.Workspace, true)
+			files, wsRole, err := a.publicWorkspaceForRole(call.Principal, "", v.Workspace, true, true)
 			if err != nil {
 				return automation.Outcome{}, err
 			}
-			turn, err := a.workspaceActivityFilter(call.Principal, v)
+			turn, err := a.workspaceActivityFilter(call.Principal, wsRole, v)
 			if err != nil {
 				return automation.Outcome{}, err
 			}
@@ -45,9 +50,16 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 			return automation.Outcome{Data: map[string]any{"items": items, "next": next}}, nil
 		})
 	for _, name := range []string{"turn_activities_get", "workspace_versions_get", "workspace_operations_get"} {
-		automation.Register(r, automation.Definition{Name: name, Description: "Read one durable operation and its actual per-file outcomes without file contents", Role: "read"}, nil, nil,
+		opName := name
+		automation.Register(r, automation.Definition{Name: opName, Description: "Read one durable operation and its actual per-file outcomes without file contents", Role: "read"}, nil, nil,
 			func(ctx context.Context, call automation.Call, v automation.WorkspaceObject) (automation.Outcome, error) {
-				files, err := a.publicWorkspace(call.Principal, v.Workspace, true)
+				var files *workspace.Service
+				var err error
+				if opName == "workspace_versions_get" {
+					files, _, err = a.publicWorkspaceReadOnly(call.Principal, v.Workspace)
+				} else {
+					files, err = a.publicWorkspace(call.Principal, v.Workspace, true)
+				}
 				if err != nil {
 					return automation.Outcome{}, err
 				}
@@ -82,11 +94,11 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 		})
 	automation.Register(r, automation.Definition{Name: "artifacts_list", Description: "List stable references to changed files, bound to the operation and content revision", Role: "read"}, nil, nil,
 		func(ctx context.Context, call automation.Call, v automation.WorkspaceActivities) (automation.Outcome, error) {
-			files, err := a.publicWorkspace(call.Principal, v.Workspace, true)
+			files, wsRole, err := a.publicWorkspaceForRole(call.Principal, "", v.Workspace, true, true)
 			if err != nil {
 				return automation.Outcome{}, err
 			}
-			turn, err := a.workspaceActivityFilter(call.Principal, v)
+			turn, err := a.workspaceActivityFilter(call.Principal, wsRole, v)
 			if err != nil {
 				return automation.Outcome{}, err
 			}

@@ -4,21 +4,23 @@
 
 ## 持续会话路径
 
-自动化客户端通过同一 `conversation.Service` 访问本机默认助手，复用原操作身份、队列和原生收据。快捷聊天草稿通过[编辑器接口](../automation/draft-handoff.md)续改并使用当前窗口的发送动作。
+自动化客户端通过同一 `conversation.Service` 访问本机及已配对节点的角色（含 `roles_list/get/create/patch/archive` 与多角色 `conversations_*`/`node_chat_*`），复用原操作身份、逐角色队列和原生收据。快捷聊天草稿通过[编辑器接口](../automation/draft-handoff.md)续改并延续原自动化主体授权边界。
 
-[持续会话设计](conversations.md)是本机快捷聊天的数据、运行时与恢复契约权威，关联 [ADR-AST-005](adr/005-conversation-runtime-and-transport-boundaries.md)。跨节点会话同样使用这份契约。
+[持续会话设计](conversations.md)是本机与跨节点多角色持续会话的数据、运行时与恢复契约权威，关联 [ADR-AST-005](adr/005-conversation-runtime-and-transport-boundaries.md)、[ADR-AST-022](adr/022-single-node-multi-role-architecture.md)与 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
 
-独立会话服务位于 `internal/conversation`，运行时适配器位于 `internal/executor/conversation*.go`。首个实现使用受管 OpenClaw Gateway，正文和上下文保存在其独立持久目录，节点保存会话绑定、请求恢复元数据和独立的后台结果消息。当前节点/默认角色支持文本多轮、流式回复、历史分页和停止；默认启用受控工具，包括本机只读、工作区文件修改、记忆检索和进度，用户可关闭工具，已有明确选择保持。管理命令保持关闭。模型配置与工具诊断独立，纯聊天无需设置文件目录。
+独立会话服务位于 `internal/conversation`（按 `roleSlot` 隔离并发槽并受节点级公平并发上限约束），运行时适配器位于 `internal/executor/conversation*.go`。首个实现采用单受管 OpenClaw Gateway（`agents.ownership: "explicit"`、`agents.defaults.systemAgent` 与 `agents.entries`）托管本节点全部角色，各角色独立维护原生 Agent、工作区、记忆库、可选模型覆盖与工具策略；正文和上下文保存在其独立持久目录，节点保存角色注册表（`config_version = 2`）、会话绑定、请求恢复元数据、元数据防漂移对账状态（`role-sync`）与独立的后台结果消息。管理命令保持关闭。模型配置与工具诊断独立，纯聊天无需设置文件目录。
 
-UI 经受限 IPC 访问会话服务，不接触 Gateway 凭据或厂商协议。公共层显式区分节点、角色、会话与轮次，当前使用默认角色，按目标节点选择本地或远程会话。锁定运行时的接入决策与验证边界见[功能计划](../development/features/local-node-chat/plan.md)；尚未完成的真实模型、实体 IME 与安装验收单独列出。
+UI 经受限 IPC 访问会话服务，不接触 Gateway 凭据或厂商协议。公共层显式区分节点、角色、会话与轮次，全界面统一以 `角色名(节点名)` 呈现交互对象。锁定运行时的多角色预检验实见[M0 预检说明](../development/features/multi-role-system/preflight.md)。
 
-## 角色选择与设备授权
+## 角色选择、元数据防漂移与设备授权
 
-快捷输入开启本机新问题，`@` 选择目标角色。会话列表按话题聚合本机与双向记录，继续原话题时沿用原角色和执行设备。见[会话窗口与人工确认](adr/021-conversation-workspace.md)。
+快捷输入空白唤起时定位上次选中的本机活跃角色（`last_local_role_id`，缺失或归档时回退 `default`），`@` 统一按 `角色名(节点名)` 选择本机或配对节点的活跃角色。会话列表按话题聚合本机、同节点委派与跨节点双向记录（已归档角色的历史经授权的历史目标索引只读发现，不进入 `@` 发送菜单），继续原话题时沿用原角色和执行设备。见[会话窗口与人工确认](adr/021-conversation-workspace.md)与[单节点多角色架构](adr/022-single-node-multi-role-architecture.md)。
 
-直接选择 B 时，A 使用[节点协议](../node/design.md)访问 B 的助手。B 负责会话、模型调用、助手记忆和工具执行。用户也可以在 A 的对话中让 A 的助手向 B 发送请求。A 的助手有权使用节点工具时，可通过 `nodes_list` 查找目标，调用 `node_chat_send` 发送文字，随后由原会话接收后台回复。直接选择 B 时，B 可按授权向 C 委派一次。由助手委派收到的轮次不得列举节点或再次转派。
+宿主 `config.json` 是角色配置的唯一权威，独立于后端运行时私有文件；运行时适配器层提供后端无关的 `RoleMetadataAdapter` 接口（初版同步 `name` 字段，支持扩展）及统一 `ReconcileRoleMetadata` 三类操作（`auto_reconcile` / `adopt_backend` / `keep_host`），通过类型化名称基线（`NameBaseline`）与条件 CAS 写回防止宿主配置与 OpenClaw `IDENTITY.md` 发生漂移。检测到后端改名或冲突时执行显式人工确认，不静默覆盖宿主配置；详见 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
 
-设备配对后默认允许聊天和记忆。其他工具受对端授予的范围和目标设备本地设置约束，权限变更由本机用户处理。对端缓存只用于展示，模型输出和请求正文不能更改权限或工程治理规则。旧文件任务、路由和回调插件中的派单能力按[退役方案](../tasks/design.md)退出。
+直接选择远端或本机角色时，发起端使用[节点协议](../node/design.md)或本机服务访问目标角色，目标节点负责会话、模型调用、该角色记忆与工具执行。具备权限的角色可通过 `nodes_list` 与 `node_chat_send` 向同节点其他活跃角色或配对节点活跃角色发起单跳委派（`delegation_depth = 1`，禁止本机自委派），受托轮次不得再次列举或转派；同节点本地委派回信由本机回信循环独立协调，不依赖 `PeerListen`。
+
+设备配对后默认允许聊天，跨节点有效工具权限由配对开关与目标角色自身配置按 4 行矩阵求交，撤权遵循 5 行分级契约；权限变更由本机用户处理。对端缓存只用于展示，模型输出、原生身份文件与请求正文不能更改权限或工程治理规则。旧文件任务、路由和回调插件中的派单能力按[退役方案](../tasks/design.md)退出。
 
 ## 本机诊断
 
@@ -56,7 +58,7 @@ executor 层统一提供 `capabilities.chat` 与 `capabilities.probe`，各自�
 
 ## 本机工具能力
 
-[能力设计](runtime-capabilities.md)定义持续会话的工作区授权、原生工具适配、出站、文件版本与恢复。工具默认开启，根据策略开放的能力涵盖文件、记忆、进度、受限脚本、联网和本机媒体读取。`read_pdf` 与 `read_image` 共用总开关。会话适配器根据已选模型派生 `modelHasVision` 并传给工作区插件。纯文本模型仍可提取 PDF 文本、读取图片元信息，需要视觉时收到 `model_no_vision`。总开关关闭时有效工具集为空。会话正文与原生工具结果由 Gateway 保存，节点侧只保存有界活动和文件修改日志。公共聊天历史保留工具活动、有界目标摘要与状态，图像字节供原生模型上下文使用。工具授权由节点配置裁决，模型提示词、对端描述和外部自动化凭据均不能扩大这一授权。
+[能力设计](runtime-capabilities.md)定义多角色持续会话的逐角色工作区授权、原生工具适配、出站、文件版本与恢复。每个角色独立维护工具总开关、执行模式（`standard`/`turbo`）与专属信任清单，物理工作区按角色隔离；会话适配器按角色有效模型派生 `modelHasVision` 并传给该角色工作区上下文。纯文本模型仍可提取 PDF 文本、读取图片元信息，需要视觉时收到 `model_no_vision`。工具总开关关闭或角色已归档时有效工具集为空。会话正文与原生工具结果由 Gateway 按 Agent 保存，节点侧只保存有界活动和文件修改日志。公共聊天历史保留工具活动、有界目标摘要与状态，图像字节供原生模型上下文使用。工具授权由节点与角色配置裁决，模型提示词、原生身份文件、对端描述和外部自动化凭据均不能扩大这一授权。
 
 Asterhand 本机持续聊天面向单机个人用户，日常查看文件时可直接读原位置。遇到尚未明确外部路径范围的只读或信息获取工具，参考 Claude Code、Codex CLI、OpenClaw 和 Hermes Agent 的使用场景，默认允许访问普通本机路径，并针对明确的风险限制目标。实现和审校均以[个人助手本机只读访问决策](adr/017-host-readonly-filesystem-access.md)为准。
 

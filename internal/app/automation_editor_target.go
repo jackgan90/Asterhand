@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	convwire "github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/drafts"
 	"github.com/jackgan90/Asterhand/internal/localcommands/wire"
 )
@@ -23,7 +24,7 @@ func (a *App) validateLiveTarget(kind string, t drafts.Target) error {
 		}
 	case "chat":
 		want.Conversation, want.Role = t.Conversation, t.Role
-		if t.Conversation != "" && !conversation.ValidID(t.Conversation) || t.Role != conversation.DefaultRole {
+		if t.Conversation != "" && !conversation.ValidID(t.Conversation) || !convwire.ValidRoleID(t.Role) {
 			return automation.Fail("invalid_parameters", "Invalid conversation target")
 		}
 	case "settings":

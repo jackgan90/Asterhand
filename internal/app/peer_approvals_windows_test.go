@@ -68,6 +68,8 @@ func setupPeerApproval(t *testing.T, author string) (*App, *App, wire.Request) {
 	msg.Text, msg.Automation = "fixture", author == "automation"
 	if author == "agent" {
 		msg.DelegationDepth = 1
+		msg.SourceRole = conversation.DefaultRole
+		msg.DelegationID = model.ID()
 	}
 	reply, err := a.enqueueNodeChat(t.Context(), msg, nil)
 	if err != nil {

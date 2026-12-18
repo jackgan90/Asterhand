@@ -77,6 +77,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	c := a.Config.Get()
 	if r.Method == "GET" {
 		_, err := a.Config.Key()
+		c.WebSearch = config.WebSearchPolicy{}
 		c.LocalTools.WebSearch = config.WebSearchPolicy{}
 		send(w, 200, map[string]any{"config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil, "home": a.Config.Home, "providers": llm.Available(), "runtimes": executor.Available()})
 		return
@@ -115,7 +116,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 		reject(400, err)
 		return
 	}
-	release, guardErr := a.settingsAdmissionLocked(before, c, input.Key != "" || input.DeleteKey)
+	release, guardErr := a.settingsAdmissionLocked(r.Context(), before, c, input.Key != "" || input.DeleteKey)
 	if guardErr != nil {
 		reject(409, guardErr)
 		return
@@ -136,7 +137,11 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	applySettings := func(latest config.Config) (config.Config, error) {
 		next := c
-		next.LocalTools = latest.LocalTools
+		next.ConfigVersion = latest.ConfigVersion
+		next.Roles = config.CloneRoles(latest.Roles)
+		next.RolesRevision = latest.RolesRevision
+		next.WebSearch = latest.EffectiveWebSearch()
+		next.LocalTools = config.LocalToolPolicy{}
 		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
 		return next, nil
 	}

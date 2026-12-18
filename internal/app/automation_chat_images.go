@@ -20,6 +20,14 @@ type generateImageInput struct {
 	Prompt       string `json:"prompt" description:"Generate a single image draft from this text, up to 4096 UTF-8 bytes"`
 }
 
+func (a *App) chatRequestForExistingConversation(action, convID string) (conversation.Request, error) {
+	roleID, ok := a.conversationRoleID(convID)
+	if !ok {
+		return conversation.Request{}, chatError(conversation.FailKey("not_found", "err.conv.not_found"))
+	}
+	return a.chatRequest(action, roleID), nil
+}
+
 func (a *App) registerChatImages(r *automation.Registry) {
 	automation.Register(r, automation.Definition{Name: "conversations_image_generate", Description: "Generate one image draft using the explicitly enabled local image service. Does not send it.", Role: "execute", Write: true, Batch: true},
 		func(v generateImageInput) string { return v.Conversation },
@@ -33,7 +41,10 @@ func (a *App) registerChatImages(r *automation.Registry) {
 			if err := call.Check(); err != nil {
 				return automation.Outcome{}, err
 			}
-			req := a.chatRequest("image_generate", "")
+			req, err := a.chatRequestForExistingConversation("image_generate", v.Conversation)
+			if err != nil {
+				return automation.Outcome{}, err
+			}
 			req.ImagePrompt = v.Prompt
 			req.ImageOwner = imageOwner(call.Principal, v.Conversation)
 			result, err := a.Chat.Call(ctx, req)
@@ -59,11 +70,18 @@ func (a *App) registerChatImages(r *automation.Registry) {
 				if err := call.Check(); err != nil {
 					return automation.Outcome{}, err
 				}
-				req := a.chatRequest(action, "")
-				req.ImageOwner = imageOwner(call.Principal, v.Conversation)
-				if action == "image_read" {
+				var req conversation.Request
+				if action == "image_upload" {
+					var reqErr error
+					req, reqErr = a.chatRequestForExistingConversation(action, v.Conversation)
+					if reqErr != nil {
+						return automation.Outcome{}, reqErr
+					}
+				} else {
+					req = a.chatRequestForConversation(action, "", v.Conversation)
 					req.Conversation = v.Conversation
 				}
+				req.ImageOwner = imageOwner(call.Principal, v.Conversation)
 				req.Transfer = &v.Transfer
 				result, err := a.Chat.Call(ctx, req)
 				if err != nil {

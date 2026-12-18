@@ -13,12 +13,14 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/prompt"
+	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
 type chatCommand struct {
-	Attachments      []clawAttachment     `json:"attachments,omitempty"`
-	Prompt           *prompt.Application  `json:"prompt,omitempty"`
-	PromptInstance   string               `json:"prompt_instance,omitempty"`
+	Attachments      []clawAttachment              `json:"attachments,omitempty"`
+	Prompt           *prompt.Application           `json:"prompt,omitempty"`
+	RolePrompts      map[string]prompt.Application `json:"role_prompts,omitempty"`
+	PromptInstance   string                        `json:"prompt_instance,omitempty"`
 	ID               string               `json:"id"`
 	Action           string               `json:"action"`
 	Binding          conversation.Binding `json:"binding"`
@@ -43,6 +45,8 @@ type chatResult struct {
 type chatProcess struct {
 	mediaPort  int
 	mediaToken string
+	transport  *workspace.Transport
+	epoch      uint64
 	input      io.WriteCloser
 	output     io.ReadCloser
 	cleanup    func()
@@ -153,12 +157,12 @@ func (p *chatProcess) takeWaiter(id string) chan chatResult {
 	return waiter
 }
 
-// The bridge terminates on its 17th concurrent command. A cancelled UI read
+// The bridge terminates on its 33rd concurrent command. A cancelled UI read
 // may already be running there, so count it until its reply actually arrives.
-// Keep room for connect, submit, observe and cancel even during rapid browsing.
+// Reserve 8 slots for connect, submit, observe and cancel across up to 4 concurrent roles.
 const (
-	bridgeConcurrency  = 16
-	bridgeHistoryLimit = bridgeConcurrency - 4
+	bridgeConcurrency  = 32
+	bridgeHistoryLimit = bridgeConcurrency - 8
 )
 
 func (p *chatProcess) call(ctx context.Context, command chatCommand, result any) error {

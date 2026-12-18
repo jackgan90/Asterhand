@@ -1,21 +1,23 @@
 import {t} from './i18n.mjs';
-import {targetKey} from './chat-participants.mjs';
 
-// Counts come from each host. Reading a directory, selecting a role, or
-// receiving a notification cannot advance a conversation's read position.
+// Counts come from each host once per node (aggregate inbox across all roles).
+// Reading a directory, selecting a role, or receiving a notification never
+// advances a conversation's read position.
 export function chatUnread({client, people, button, historyList, current, changed, openAddress, listen}) {
   const snapshots = new Map();
   const ticks = new Map();
   let timer, generation = 0, running = false, queued = false;
   let pendingRead, marking, opening = false;
   const total = () => [...snapshots.values()].reduce((n, item) => n + (item.unread_count || 0), 0);
+  const jumpAddress = item => item?.latest?.target?.node_id
+    ? item.latest.target : {node_id: item.node_id, role_id: 'default'};
   function render() {
     if (!button) return;
     const count = total();
     button.hidden = !count;
     button.textContent = t('quickinput.nav.unread', {count});
     button.title = [...snapshots.values()].filter(item => item.latest)
-      .map(item => people.assistant(item.address) + ' · ' + t('quickinput.nav.unread', {count:item.unread_count})).join('\n');
+      .map(item => people.assistant(jumpAddress(item)) + ' · ' + t('quickinput.nav.unread', {count:item.unread_count})).join('\n');
   }
   function open() {
     if (!client.local || !current().visible) {opening = true; return;}
@@ -24,7 +26,8 @@ export function chatUnread({client, people, button, historyList, current, change
     const direct = total() === 1 && item?.latest && !item.failed;
     historyList.inbox({showList:!direct});
     if (direct) {
-      return openAddress(item.address, {...item.latest, address:item.address}, '', {latest:true});
+      const addr = jumpAddress(item);
+      return openAddress(addr, {...item.latest, address:addr}, '', {latest:true});
     }
   }
   if (button) listen(button, 'click', open);
@@ -36,35 +39,37 @@ export function chatUnread({client, people, button, historyList, current, change
   async function poll() {
     if (running) {queued = true; return;}
     const version = generation;
-    const targets = people.targets(), keys = new Set(targets.map(targetKey));
+    const nodeIDs = [...new Set(people.targets().map(a => a.node_id))];
+    const keys = new Set(nodeIDs);
     for (const key of snapshots.keys()) if (!keys.has(key)) snapshots.delete(key);
     render();
     running = true;
     // A slow or disconnected recipient must not block this node's inbox.
-    targets.sort((a,b) => Number(b.node_id === client.local) - Number(a.node_id === client.local));
+    nodeIDs.sort((a,b) => Number(b === client.local) - Number(a === client.local));
     async function worker() {
-      while (version === generation && targets.length) {
-        const address = targets.shift(), key = targetKey(address);
-        const last = snapshots.get(key);
-        if (ticks.get(key) > Date.now()) continue;
+      while (version === generation && nodeIDs.length) {
+        const node_id = nodeIDs.shift();
+        const last = snapshots.get(node_id);
+        if (ticks.get(node_id) > Date.now()) continue;
         try {
-          const inbox = await client.inbox(address);
+          const inbox = await client.inbox({node_id, role_id:''});
           if (version !== generation) return;
-          const next = {...inbox, address};
-          snapshots.set(key, next);
-          ticks.delete(key);
+          const next = {...inbox, node_id};
+          snapshots.set(node_id, next);
+          ticks.delete(node_id);
           const delta = last?.failed || last?.unread_count !== next.unread_count ||
             last?.latest?.id !== next.latest?.id || last?.latest?.activity_seq !== next.latest?.activity_seq;
           if (delta && (last || next.unread_count)) {
-            historyList.refresh(address);
-            if (people.same(address) && next.latest?.id === current().id) changed(next.latest.id);
+            historyList.refresh({node_id, role_id:''});
+            const latestAddr = next.latest ? jumpAddress(next) : null;
+            if (latestAddr && people.same(latestAddr) && next.latest?.id === current().id) changed(next.latest.id);
           }
           render();
         } catch (error) {
           if (version !== generation || error.code === 'switched') return;
           const attempts = Math.min(4, (last?.attempts || 0) + 1);
-          ticks.set(key, Date.now() + 3000 * 2 ** attempts);
-          snapshots.set(key, {...(error.code === 'forbidden' || error.code === 'not_found' ? {} : last), address, failed:true, attempts});
+          ticks.set(node_id, Date.now() + 3000 * 2 ** attempts);
+          snapshots.set(node_id, {...(error.code === 'forbidden' || error.code === 'not_found' ? {} : last), node_id, failed:true, attempts});
           render();
         }
       }

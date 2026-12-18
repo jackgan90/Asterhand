@@ -14,8 +14,9 @@ import (
 var ErrUnchanged = i18n.Err("err.store.unchanged")
 var ErrConflict = i18n.Err("err.store.conflict")
 var ErrNotFound = i18n.Err("err.store.not_found")
+var ErrInvalidRoleID = errors.New("role_id is required")
 
-const SchemaVersion = 6 // v6 starts read positions only for new visible chat activity.
+const SchemaVersion = 7 // v7 adds role_id activity/notice indexing, two-endpoint replies, and media ref ledger.
 
 type Store struct {
 	mu sync.Mutex
@@ -42,7 +43,7 @@ func Open(path string) (*Store, error) {
 		return nil, i18n.ErrArgs("err.store.schema_newer", map[string]string{"schema": strconv.Itoa(schema), "supported": strconv.Itoa(SchemaVersion)})
 	}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;"); err == nil && schema < SchemaVersion {
-		err = upgrade(db)
+		err = upgrade(db, path)
 	}
 	if err != nil {
 		db.Close()
@@ -81,6 +82,46 @@ func (s *Store) Put(kind, id string, v any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return put(s.db, kind, id, v)
+}
+
+// PutIfAbsent atomically inserts (kind, id) only if no record exists yet.
+func (s *Store) PutIfAbsent(kind, id string, v any) (bool, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec("INSERT OR IGNORE INTO records(kind,id,body) VALUES(?,?,?)", kind, id, b)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// UpdateIfPresent atomically updates an existing (kind, id) record without
+// recreating a deleted row. Returns false if no matching row exists.
+func (s *Store) UpdateIfPresent(kind, id string, v any) (bool, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec("UPDATE records SET body=? WHERE kind=? AND id=?", b, kind, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *Store) Delete(kind, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec("DELETE FROM records WHERE kind=? AND id=?", kind, id)
+	return err
 }
 func (s *Store) Modify(kind, id string, fn func([]byte) (any, error)) error {
 	s.mu.Lock()

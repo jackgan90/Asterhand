@@ -373,3 +373,63 @@ test('an accepted local receipt in hello also clears matching attachments after 
   assert.deepEqual(h.calls('image_draft').map(r=>[r.target.node_id,r.image_ids]),[[target.node_id,['kept']]]);
   assert.equal(h.elements.get('image-draft-count').textContent,'1 / 4');
 });
+
+test('archived role draft locks image removal and quality changes without sending image_draft and unlocks on restore (R4-P2-2)',async t=>{
+  const h=imageHarness(t);
+  const roleB='r_1111111111111111';
+  let archived=false;
+  const localWithRoles=()=>({
+    node_id:target.node_id,
+    name:'Local',
+    roles:archived ? [{role_id:'default',name:'',default:true}] : [
+      {role_id:'default',name:'',default:true},
+      {role_id:roleB,name:'画师'},
+    ],
+  });
+  h.restore('');
+  h.override('hello',()=>({
+    nodes:[localWithRoles()],
+    history_targets:archived ? [{node_id:target.node_id,name:'Local',roles:[{role_id:roleB,name:'画师'}]}] : [],
+    last_local_role_id:archived ? 'default' : roleB,
+    generation_enabled:true,
+    capabilities:{image_input:true},
+  }));
+  h.override('peer_hello',r=>({
+    target:r.target,
+    generation_enabled:true,
+    capabilities:{image_input:true},
+    role_archived:archived && r.target.role_id===roleB,
+  }));
+
+  await h.open();
+  await flush();
+  assert.equal(h.panel.liveTarget().role_id,roleB);
+  await h.paste([file('draft-pic')]);
+  assert.equal(h.elements.get('image-draft-count').textContent,'1 / 4');
+  const draftCallsBefore=h.calls('image_draft').length;
+
+  // Archive roleB and refocus -> remove button & quality select MUST be disabled and ignore interactions.
+  archived=true;
+  h.bridge.emit({kind:'focus'});
+  await flush();
+  const tile=byClass(h.elements.get('image-draft'),'draft-tile')[0];
+  const removeBtn=tile.children[2];
+  const qualitySel=h.elements.get('image-quality');
+  assert.equal(removeBtn.disabled,true);
+  assert.equal(qualitySel.disabled,true);
+
+  removeBtn.onclick();
+  qualitySel.value='high';
+  await qualitySel.fire('change');
+  await flush();
+  assert.equal(h.elements.get('image-draft-count').textContent,'1 / 4');
+  assert.equal(qualitySel.value,'auto');
+  assert.equal(h.calls('image_draft').length,draftCallsBefore);
+
+  // Restore roleB -> controls re-enable cleanly.
+  archived=false;
+  h.bridge.emit({kind:'focus'});
+  await flush();
+  assert.equal(removeBtn.disabled,false);
+  assert.equal(qualitySel.disabled,false);
+});

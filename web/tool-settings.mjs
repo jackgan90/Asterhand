@@ -70,7 +70,7 @@ export function toolSettings({api,post,listen,session}) {
       modeTurbo.disabled=!state?.supported||!authorized;
     }
     renderAllowed(authorized);
-    webSearch.show(state?.supported===true&&authorized);
+    webSearch.show(state?.supported===true);
     const key=(!state&&loading)?'web.settings.tools.loading':message;
     setText(status,t(key));
     setTone(status,(!loading&&!saving&&key!=='web.settings.tools.hint')?'error':'');

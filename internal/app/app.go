@@ -96,6 +96,7 @@ type App struct {
 
 	webSearchMu sync.Mutex
 	chatRuntime *executor.ConversationRuntime
+	roleSync    *executor.RoleMetadataCoordinator
 }
 
 func New(c *config.Manager, x executor.Executor) (*App, error) {
@@ -151,6 +152,20 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.updateDesktopAppearance(preferences)
 	a.chatRuntime = executor.NewConversationRuntime(c)
 	a.Chat = conversation.New(c.Get().NodeID, s, a.chatRuntime)
+	a.Chat.SetRoleLookup(a.LookupRoleState)
+	a.roleSync = executor.NewRoleMetadataCoordinator(
+		c,
+		s,
+		executor.NewOpenClawMetadataAdapter(a.chatRuntime),
+		a.Chat.RoleBusy,
+		func(string) {
+			_ = a.chatRuntime.SyncRolePrompts()
+			a.requestPeerSync()
+			if a.Input != nil {
+				a.Input.ChatChanged("")
+			}
+		},
+	)
 	a.Chat.EnableImages(filepath.Join(c.Home, "conversations", "images"))
 	if os.Getenv("ASTERHAND_IMAGE_GENERATOR") == "sd-webui" {
 		a.Chat.EnableImageGeneration(executor.LocalSDWebUI())
@@ -158,6 +173,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.Input.SetConversationClient(desktopChatRouter{a})
 	a.chatRuntime.CheckTurn = a.checkChatTurn
 	a.Chat.SetCompletionHandler(a.Input.ReplyCompleted)
+	a.Chat.SetTurnSettledHandler(func(roleID string) { a.scheduleRoleMetadataSync(roleID, false) })
 	a.Chat.SetChangeHandler(a.Input.ChatChanged)
 	a.Chat.SetApprovalHandler(a.Input.ApprovalPending)
 	exePath, _ := os.Executable()
@@ -208,6 +224,8 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		return "", err
 	}
 	a.webAddress = web.Addr().String()
+	a.ResumePendingRoleDeletes(ctx)
+	a.reconcileAllRolesOnStartup(ctx)
 	a.Chat.Start()
 	a.startChatResults(ctx)
 	a.startPeerReplies(ctx)

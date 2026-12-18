@@ -25,10 +25,12 @@ type File struct {
 
 type upload struct {
 	owner, name string
+	roleID      string
 	tempPath    string
 	offset      int
 	pinned      bool
 	inspecting  bool
+	revoked     bool
 	expires     time.Time
 	file        File
 }
@@ -44,7 +46,21 @@ type Store struct {
 	removed    map[string]struct{}
 	cacheMu    sync.Mutex
 	trimMu     sync.Mutex
+	objectMu   sync.Mutex
+	onPersist  func(conv, imageID, hash string) error
 	previews   map[string]*mediaWork
+}
+
+// SetPersistRefHook registers a callback invoked under objectMu whenever a
+// content-addressed image blob and conversation ref are durably written
+// (covering user uploads, peer images, and runtime remote_ imports).
+func (s *Store) SetPersistRefHook(fn func(conv, imageID, hash string) error) {
+	if s == nil {
+		return
+	}
+	s.objectMu.Lock()
+	s.onPersist = fn
+	s.objectMu.Unlock()
 }
 
 func Open(root string) *Store {
@@ -166,6 +182,43 @@ func (s *Store) DiscardIncoming(ownerPrefix string) {
 	}
 }
 
+// TagDraftRole records the owning roleID on a staged draft (desktop,
+// CLI/MCP automation, image generation, or incoming peer upload) so permanent
+// role deletion can immediately reclaim its unpinned staging quota.
+func (s *Store) TagDraftRole(id, roleID string) {
+	if s == nil || id == "" || roleID == "" {
+		return
+	}
+	s.mu.Lock()
+	if u := s.drafts[id]; u != nil {
+		u.roleID = roleID
+	}
+	s.mu.Unlock()
+}
+
+// PurgeRoleDrafts discards all unpinned temporary drafts tagged with roleID
+// (or owned by local-role:<roleID>) that are not live elsewhere. Any upload or
+// streaming peer transfer still being received/inspected is marked revoked so
+// it is dropped immediately before publication.
+func (s *Store) PurgeRoleDrafts(roleID string, live map[string]bool) {
+	if s == nil || roleID == "" {
+		return
+	}
+	localOwner := "local-role:" + roleID
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.live = live
+	for id, u := range s.drafts {
+		if (u.roleID == roleID || u.owner == localOwner) && !u.pinned && !live[id] {
+			if u.inspecting {
+				u.revoked = true
+			} else {
+				s.drop(id)
+			}
+		}
+	}
+}
+
 // UpdateOwnerReferences receives a complete snapshot of references from all
 // editors, the queue and dispatching turn. Only the specified owner's unclaimed
 // temporary files can be discarded.
@@ -182,6 +235,10 @@ func (s *Store) UpdateOwnerReferences(owner string, live map[string]bool, discar
 }
 
 func (s *Store) Upload(ctx context.Context, owner string, t wire.ImageTransfer) (wire.ImageResult, error) {
+	return s.UploadForRole(ctx, owner, "", t)
+}
+
+func (s *Store) UploadForRole(ctx context.Context, owner, roleID string, t wire.ImageTransfer) (wire.ImageResult, error) {
 	s.once.Do(s.initDirs)
 	var r wire.ImageResult
 	if !t.Valid(true) {
@@ -191,15 +248,19 @@ func (s *Store) Upload(ctx context.Context, owner string, t wire.ImageTransfer) 
 	if err != nil || len(data) == 0 {
 		return r, invalid()
 	}
-	return s.appendData(ctx, owner, t, data)
+	return s.appendData(ctx, owner, roleID, t, data)
 }
 
 func (s *Store) StagePNG(ctx context.Context, owner string, data []byte) (wire.ImageResult, error) {
+	return s.StagePNGForRole(ctx, owner, "", data)
+}
+
+func (s *Store) StagePNGForRole(ctx context.Context, owner, roleID string, data []byte) (wire.ImageResult, error) {
 	s.once.Do(s.initDirs)
 	if len(data) == 0 || len(data) > MaxBytes {
 		return wire.ImageResult{}, limit()
 	}
-	return s.appendData(ctx, owner, wire.ImageTransfer{Name: "generated.png", Final: true}, data)
+	return s.appendData(ctx, owner, roleID, wire.ImageTransfer{Name: "generated.png", Final: true}, data)
 }
 
 const (
@@ -227,7 +288,7 @@ func snapshotName(name string) string {
 	}, name)
 }
 
-func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransfer, data []byte) (wire.ImageResult, error) {
+func (s *Store) appendData(ctx context.Context, owner, roleID string, t wire.ImageTransfer, data []byte) (wire.ImageResult, error) {
 	var r wire.ImageResult
 	s.mu.Lock()
 	s.clean()
@@ -244,12 +305,15 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 			s.mu.Unlock()
 			return r, invalid()
 		}
-		s.drafts[id] = &upload{owner: owner, name: name, tempPath: s.pending(id), expires: time.Now().Add(20 * time.Minute)}
+		s.drafts[id] = &upload{owner: owner, roleID: roleID, name: name, tempPath: s.pending(id), expires: time.Now().Add(20 * time.Minute)}
 	}
 	u := s.drafts[id]
-	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting {
+	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting || u.revoked {
 		s.mu.Unlock()
 		return r, invalid()
+	}
+	if roleID != "" && u.roleID == "" {
+		u.roleID = roleID
 	}
 	if total+len(data) > maxPendingBytes || t.Offset+len(data) > MaxBytes {
 		s.drop(id)
@@ -283,6 +347,10 @@ func (s *Store) appendData(ctx context.Context, owner string, t wire.ImageTransf
 	if err != nil {
 		s.drop(id)
 		return wire.ImageResult{}, err
+	}
+	if u.revoked {
+		s.drop(id)
+		return wire.ImageResult{}, wire.FailKey("role_deleted", "err.conv.wrong_node_target")
 	}
 	u.inspecting = false
 	u.file = file
@@ -358,7 +426,10 @@ type stored struct {
 
 func (s *Store) persist(conv string, f *File) error {
 	path := s.object(f.Hash)
-	if err := os.Link(f.Path, path); err != nil && !os.IsExist(err) {
+	s.objectMu.Lock()
+	defer s.objectMu.Unlock()
+	linkErr := os.Link(f.Path, path)
+	if linkErr != nil && !os.IsExist(linkErr) {
 		data, e := os.ReadFile(f.Path)
 		if e != nil || model.Digest(data) != f.Hash || os.WriteFile(path, data, 0600) != nil {
 			return invalid()
@@ -366,8 +437,15 @@ func (s *Store) persist(conv string, f *File) error {
 	}
 	f.Path = path
 	b, _ := json.Marshal(stored{f.Image, f.Hash})
-	if err := os.WriteFile(s.ref(conv, f.Image.ID), b, 0600); err != nil {
+	refPath := s.ref(conv, f.Image.ID)
+	if err := os.WriteFile(refPath, b, 0600); err != nil {
 		return invalid()
+	}
+	if s.onPersist != nil && conv != "" {
+		if err := s.onPersist(conv, f.Image.ID, f.Hash); err != nil {
+			_ = os.Remove(refPath)
+			return invalid()
+		}
 	}
 	return nil
 }

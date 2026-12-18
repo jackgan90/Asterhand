@@ -20,7 +20,19 @@ func chatError(err error) error {
 }
 
 func (a *App) chatRequest(action, role string) conversation.Request {
-	return conversation.Request{Action: action, Target: wire.PublishedRoles().Resolve(a.Config.Get().NodeID, role)}
+	if role == "" {
+		role = wire.DefaultRole
+	}
+	return conversation.Request{Action: action, Target: wire.Target{Node: a.Config.Get().NodeID, Role: role}}
+}
+
+func (a *App) chatRequestForConversation(action, role, conversationID string) conversation.Request {
+	if role == "" && conversationID != "" {
+		if storedRole, ok := a.conversationRoleID(conversationID); ok {
+			role = storedRole
+		}
+	}
+	return a.chatRequest(action, role)
 }
 
 // publicChat explicitly selects visible data. Runtime binding details, prompt
@@ -103,7 +115,7 @@ func (a *App) registerAutomationConversations(r *automation.Registry) {
 		return p.Require("conversations", v.ID)
 	},
 		func(ctx context.Context, call automation.Call, v automation.ConversationID) (automation.Outcome, error) {
-			request := a.chatRequest("select", v.Role)
+			request := a.chatRequestForConversation("select", v.Role, v.ID)
 			request.Conversation = v.ID
 			reply, err := a.Chat.Call(ctx, request)
 			return automation.Outcome{Data: publicChat(call.Principal, reply)}, chatError(err)
@@ -138,14 +150,14 @@ func (a *App) registerAutomationConversations(r *automation.Registry) {
 }
 
 func (a *App) automationConversationList(ctx context.Context, call automation.Call, v automation.ConversationList) (automation.Outcome, error) {
-	if v.Role != "" && !wire.PublishedRoles().Contains(v.Role) {
+	if v.Role != "" && !wire.ValidRoleID(v.Role) {
 		return automation.Outcome{}, automation.Fail("unsupported", "Role is not available")
 	}
 	limit, err := automation.PageLimit(v.Limit)
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	binding := []any{"conversations", call.Principal.ID, call.Principal.Scopes["conversations"], v.IncludeEmpty}
+	binding := []any{"conversations", call.Principal.ID, call.Principal.Scopes["conversations"], v.IncludeEmpty, v.Role}
 	if v.RelationNode != "" {
 		if !conversation.ValidID(v.RelationNode) {
 			return automation.Outcome{}, automation.Fail("invalid_parameters", "Invalid relation node")
@@ -163,7 +175,7 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid row cursor")
 		}
 	}
-	items, next, err := a.Chat.ListRelated(before, limit, v.IncludeEmpty, v.RelationNode, func(id string) bool { return call.Principal.Allows("conversations", id) })
+	items, next, err := a.Chat.ListRelatedForRole(before, limit, v.IncludeEmpty, v.RelationNode, v.Role, func(id string) bool { return call.Principal.Allows("conversations", id) })
 	nextCursor := ""
 	if next != 0 {
 		nextCursor = automation.EncodeCursor(binding, "", strconv.FormatInt(next, 10))
@@ -187,7 +199,7 @@ func (a *App) automationConversationCreate(ctx context.Context, call automation.
 }
 
 func (a *App) automationConversationSend(ctx context.Context, call automation.Call, v automation.ConversationSend) (automation.Outcome, error) {
-	request := a.chatRequest("enqueue", v.Role)
+	request := a.chatRequestForConversation("enqueue", v.Role, v.ID)
 	request.Automation, request.JoinShared = true, v.JoinShared
 	request.Conversation, request.Operation, request.Text = v.ID, call.Identity.NativeID(), v.Text
 	if len(v.ImageIDs) != 0 {
@@ -214,7 +226,7 @@ func (a *App) automationConversationSend(ctx context.Context, call automation.Ca
 }
 
 func (a *App) automationTurn(ctx context.Context, call automation.Call, v automation.TurnInput, stop bool) (automation.Outcome, error) {
-	request := a.chatRequest("queue_item", v.Role)
+	request := a.chatRequestForConversation("queue_item", v.Role, v.Conversation)
 	request.Conversation, request.Operation = v.Conversation, v.Operation
 	if !conversation.ValidID(v.Operation) {
 		return automation.Outcome{}, automation.Fail("invalid_parameters", "An exact turn_operation_id is required")
@@ -277,7 +289,7 @@ func (a *App) automationMessages(ctx context.Context, call automation.Call, v au
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	request := a.chatRequest("history", v.Role)
+	request := a.chatRequestForConversation("history", v.Role, v.Conversation)
 	request.Conversation = v.Conversation
 	if cursor.After != "" {
 		request.Offset, err = strconv.Atoi(cursor.After)
@@ -303,7 +315,7 @@ func (a *App) automationMessage(ctx context.Context, call automation.Call, v aut
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	request := a.chatRequest("message", v.Role)
+	request := a.chatRequestForConversation("message", v.Role, v.Conversation)
 	request.Conversation, request.Message = v.Conversation, v.Message
 	if cursor.After != "" {
 		request.Offset, err = strconv.Atoi(cursor.After)

@@ -158,7 +158,8 @@ test('human settings switch providers, clear and discard secrets, reload conflic
   enabled.checked = false;
   enabled.fire('change');
   await tick();
-  assert.equal(section.hidden, true);
+  // Web Search is a node-level service and remains visible even when the default role disables tools.
+  assert.equal(section.hidden, false);
   dialog.close();
   assert.equal(input.value, '');
 });

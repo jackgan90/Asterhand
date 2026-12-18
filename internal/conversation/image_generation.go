@@ -15,7 +15,11 @@ type ImageGenerator interface {
 func (s *Service) EnableImageGeneration(g ImageGenerator) { s.generator = g }
 
 func (s *Service) generate(ctx context.Context, r Request) (Response, error) {
-	out := Response{Target: s.Target(), GenerationEnabled: s.generator != nil}
+	target := r.Target
+	if target.Node == "" {
+		target = s.Target()
+	}
+	out := Response{Target: target, GenerationEnabled: s.generator != nil}
 	if s.generator == nil || s.media == nil {
 		return out, FailKey("unsupported", "err.chatimage.generation_disabled")
 	}
@@ -31,7 +35,33 @@ func (s *Service) generate(ctx context.Context, r Request) (Response, error) {
 	if err != nil || ctx.Err() != nil {
 		return out, FailKey("generation_failed", "err.chatimage.generation_failed")
 	}
-	v, err := s.media.StagePNG(ctx, r.ImageOwner, data)
+	roleID := target.Role
+	if roleID == "" {
+		roleID = DefaultRole
+	}
+	st := s.roleState(roleID)
+	if st.Deleted || st.Deleting {
+		return out, FailKey("role_deleted", "err.conv.wrong_node_target")
+	}
+	if !st.Exists {
+		return out, FailKey("wrong_target", "err.conv.wrong_node_target")
+	}
+	if st.Archived {
+		return out, FailKey("role_archived", "err.conv.role_archived")
+	}
+	v, err := s.media.StagePNGForRole(ctx, r.ImageOwner, roleID, data)
+	if err == nil && v.ID != "" {
+		if st = s.roleState(roleID); st.Deleted || st.Deleting || !st.Exists || st.Archived {
+			s.DiscardPeerUploads(r.ImageOwner, []string{v.ID})
+			if st.Deleted || st.Deleting {
+				return out, FailKey("role_deleted", "err.conv.wrong_node_target")
+			}
+			if !st.Exists {
+				return out, FailKey("wrong_target", "err.conv.wrong_node_target")
+			}
+			return out, FailKey("role_archived", "err.conv.role_archived")
+		}
+	}
 	out.Media = &v
 	return out, err
 }

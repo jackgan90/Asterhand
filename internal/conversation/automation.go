@@ -15,6 +15,10 @@ func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed f
 }
 
 func (s *Service) ListRelated(before int64, limit int, includeEmpty bool, relation string, allowed func(string) bool) ([]Conversation, int64, error) {
+	return s.ListRelatedForRole(before, limit, includeEmpty, relation, "", allowed)
+}
+
+func (s *Service) ListRelatedForRole(before int64, limit int, includeEmpty bool, relation, roleID string, allowed func(string) bool) ([]Conversation, int64, error) {
 	const conversationPageByteBudget = 44 * 1024
 	if rowPager, ok := s.catalog.store.(interface {
 		PageRows(string, int64, int) ([]store.PagedRow, int64, error)
@@ -26,7 +30,7 @@ func (s *Service) ListRelated(before int64, limit int, includeEmpty bool, relati
 		if err != nil {
 			return nil, 0, err
 		}
-		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, relation, allowed)
+		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, relation, roleID, allowed)
 	}
 	if pager, ok := s.catalog.store.(interface {
 		Page(string, int64, int) ([]json.RawMessage, int64, error)
@@ -42,12 +46,12 @@ func (s *Service) ListRelated(before int64, limit int, includeEmpty bool, relati
 		for i, raw := range rawRows {
 			rows[i] = store.PagedRow{Body: raw}
 		}
-		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, relation, allowed)
+		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, relation, roleID, allowed)
 	}
 	return nil, 0, FailKey("unsupported", "err.conv.capability_unsupported")
 }
 
-func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, relation string, allowed func(string) bool) ([]Conversation, int64, error) {
+func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, relation, roleID string, allowed func(string) bool) ([]Conversation, int64, error) {
 	records := make([]conversationRecord, len(rows))
 	ids := make([]string, len(rows))
 	for i, row := range rows {
@@ -69,9 +73,13 @@ func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRo
 	var lastProcessedRowID int64
 	for i, row := range rows {
 		item := records[i]
+		if item.Conversation.Target.Role == "" {
+			item.Conversation.Target.Role = item.roleID()
+		}
 		s.catalog.projectList(&item.Conversation, view)
 		showActivity(&item.Conversation, activity[item.Conversation.ID])
-		if item.Version == catalogVersion && item.Conversation.Target == s.Target() &&
+		if item.Version == catalogVersion && item.Conversation.Target.Node == s.catalog.nodeID &&
+			(roleID == "" || item.Conversation.Target.Role == roleID) &&
 			(includeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) && matchesRelation(item.Conversation, relation) {
 			conv := snap.decorate(item.Conversation)
 			encoded, err := json.Marshal(conv)
@@ -98,27 +106,45 @@ func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRo
 // OperationStatus only consults metadata/receipts and never re-enqueues a body.
 func (s *Service) OperationStatus(operation string) (*Conversation, *Turn, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if record, err := s.catalog.turn(operation); err == nil {
+		s.mu.Unlock()
 		return nil, &record.Turn, nil
 	} else if !isMissing(err) {
+		s.mu.Unlock()
 		return nil, nil, err
 	}
 	var intent queueIntent
 	if err := s.catalog.store.Get("chat-intent", operation, &intent); err == nil {
+		s.mu.Unlock()
 		return nil, &intent.Turn, nil
 	} else if !isMissing(err) {
+		s.mu.Unlock()
 		return nil, nil, err
+	}
+	var claim opClaim
+	if err := s.catalog.store.Get("chat-op", operation, &claim); err == nil && claim.Kind == "create" && claim.Conversation != "" {
+		item, err := s.catalog.conversation(claim.Conversation)
+		s.mu.Unlock()
+		if err != nil {
+			if PublicError(err).Code == "not_found" {
+				return nil, nil, store.ErrNotFound
+			}
+			return nil, nil, err
+		}
+		conv := item.Conversation
+		return &conv, nil, s.catalog.projectOne(&conv)
 	}
 	// Conversation IDs depend only on target and operation, not on runtime
 	// configuration, so an old receipt remains queryable after model changes.
-	id := createRecord(s.Target(), operation, Descriptor{}).Conversation.ID
+	id := createRecord(s.Target(), "", operation, Descriptor{}).Conversation.ID
 	item, err := s.catalog.conversation(id)
+	s.mu.Unlock()
 	if err != nil {
 		if PublicError(err).Code == "not_found" {
 			return nil, nil, store.ErrNotFound
 		}
 		return nil, nil, err
 	}
-	return &item.Conversation, nil, s.catalog.projectOne(&item.Conversation)
+	conv := item.Conversation
+	return &conv, nil, s.catalog.projectOne(&conv)
 }

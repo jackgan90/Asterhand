@@ -193,7 +193,7 @@ export function chatPanel(bridge, editor) {
     list, button: query('chat-history'), client, people, listen, setExpanded, safely,
     isVisible: () => visible,
     getView: () => ({selected, localTitles: titles.localTitles, activeDelivery: queue.state?.active?.delivery || ''}),
-    drafts, onSelect: entry => openAddress(entry.address, entry.id ? entry : null, '', {quick:entry.quick, latest:entry.unread}),
+    drafts, onSelect: entry => openAddress(entry.address, entry.id ? entry : null, '', {quick:entry.quick, expand:true, latest:entry.unread}),
     onReveal:confirmVisible, preserveReading,
   });
   const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons, isArchived: () => access.archived,
@@ -850,8 +850,8 @@ export function chatPanel(bridge, editor) {
     const to = {address,id:entry?.id || '',quick:Boolean(options.quick)};
     navigation.savePosition(from.address,selected,scroll,render.expandedGroups());
     void safely(async () => {
-      const change = !people.same(address) || !ready;
-      if (to.quick) setExpanded(false);
+      const change = !people.same(address) || !ready, expand = options.expand ?? !to.quick;
+      if (!expand) setExpanded(false);
       if (change) switchTarget(address, Boolean(options.rememberLocalRole)); else if (options.rememberLocalRole && address.node_id === client.local) void client.rememberLocalRole(address.role_id); else if (!entry && client.remote) access.probeRemote();
       drafts.switchTo(from,to,snapshot,beforeMention);
       quick = to.quick;
@@ -862,7 +862,7 @@ export function chatPanel(bridge, editor) {
         if (!quick) navigation.rememberDraft(address);
         enterNewDraft(!change);
       }
-      setExpanded(!quick);
+      setExpanded(expand);
       if (change) await connect();
       else if (entry) {
         const version = selection;

@@ -67,6 +67,8 @@ test('fresh sessions ignore recent incoming chats; relation filters cover both h
   assert.equal(list.children.length, 2);
   assert.match(list.textContent, /Private.*仅本机/);
   await list.children[0].fire('click');await flush();
+  assert.equal(h.get('chat-panel').hidden, false);
+  assert.equal(h.get('chat-sidebar').hidden, true);
   assert.equal(h.editor.snapshot().text,'mine only');
   assert.equal(h.panel.liveTarget().conversation_id, '');
 });

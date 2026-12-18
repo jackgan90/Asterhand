@@ -333,7 +333,7 @@ Go 私有桥维护由宿主显式建立的 `RuntimeTurnBinding{GatewayEpoch, Rol
    5. 偏好缺失或角色已归档时回退 `default`。
    - 仅用户显式选择本机角色时串行带修订更新偏好；`hello`、恢复握手、回执与审批跳转不覆写。
 4. **Web 设置弹窗 6 分页**：
-   - `通用`、`角色`（新增：左栏角色列表 + 归档折叠 + 新建；右栏基础名称、纯文本元数据同步条、模型覆盖、2 档工具开关及专属信任清单、归档/恢复与彻底删除，页尾默认折叠的「高级设置」收纳简介与人设指令）、`模型与服务`（原「助手」演进）、`快捷输入`、`编程智能体`、`关于`。
+   - `通用`、`角色`（新增：左栏角色列表 + 归档折叠 + 新建；右栏编辑态移除中部保存按钮，角色名称失焦/Enter 与模型覆盖切换即时生效并支持失败回滚与 `✓ 已保存` 轻提示，配合纯文本元数据同步条、2 档工具开关及专属信任清单、归档/恢复与彻底删除，页尾默认折叠的「高级设置」收纳简介与人设指令并在有未保存改动时展示局部「保存修改 / 取消」；新建角色态在页尾统一展示「创建角色 / 取消」）、`模型与服务`（原「助手」演进）、`快捷输入`、`编程智能体`、`关于`。
 
 ---
 
@@ -380,6 +380,9 @@ Go 私有桥维护由宿主显式建立的 `RuntimeTurnBinding{GatewayEpoch, Rol
 - 所有新增职责按独立模块新建文件，避免继续膨胀已达或超 800 行的既有文件：
   - Go 后端新增：`internal/config/roles.go`、`internal/executor/role_workspaces.go`、`internal/executor/role_metadata.go`、`internal/executor/openclaw_roles.go`、`internal/executor/identity_doc.go`、`internal/workspace/identity_file.go`、`internal/conversation/role_slots.go`、`internal/app/roles_api.go`、`internal/app/automation_roles.go`、`internal/app/local_delegation.go`、`internal/app/role_delete.go`；
   - 前端新增：`web/roles-settings.mjs`、`web/roles.css`、`internal/quickinput/assets/chat-role-sync.mjs`。
+- **800 行职责评估**：
+  - `web/roles-settings.mjs`（977 物理行，未达 1000 行上限）：集中承担设置「角色」分页的状态机、列表/详情渲染、串行队列即时提交与生命周期/漂移同步控制，所有子函数均控制在 75 行以内；其内部共享 `items`、`formBaseline`、`readGen`/`writeGen` 与 `enqueue` 串行链，强行拆分会增加跨模块状态同步与回滚复杂度，当前保持单文件高内聚。
+  - `tests/web-roles-settings.test.mjs`（814 物理行，未达 1000 行上限）：单文件集中覆盖角色设置分页的全部交互、即时保存回滚、跨端冲突与元数据漂移回归用例，共享同一轻量 DOM 夹具，保持单文件便于定位与回归。
 - 实施过程中若需对既有超 1000 行文件做结构化拆分，将按[开发规范](../../../../AGENTS.md)先评估并征得用户同意后再实施。
 
 ---

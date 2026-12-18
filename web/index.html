@@ -237,23 +237,28 @@
                     <button type="button" id="roles-sync-keep" class="secondary" data-i18n="web.roles.sync_keep">保持宿主名称并写回</button>
                   </div>
                 </div>
+                <small id="role-status" class="roles-status" role="status"></small>
                 <form id="roles-form">
-                  <label class="field">
-                    <span data-i18n="web.roles.name_label">角色名称</span>
+                  <div class="field">
+                    <div class="field-head">
+                      <label for="role-name" data-i18n="web.roles.name_label">角色名称</label>
+                      <span id="role-name-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark">✓ 已保存</span>
+                    </div>
                     <input id="role-name" name="name" placeholder="例如 英语老师" data-i18n-placeholder="web.roles.name_placeholder" />
-                  </label>
-                  <label class="field">
-                    <span data-i18n="web.roles.model_label">模型覆盖</span>
+                    <small id="role-name-status" role="status"></small>
+                  </div>
+                  <div class="field">
+                    <div class="field-head">
+                      <label for="role-model-override" data-i18n="web.roles.model_label">模型覆盖</label>
+                      <span id="role-model-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark">✓ 已保存</span>
+                    </div>
                     <select id="role-model-override" name="model_override"></select>
-                  </label>
+                    <small id="role-model-status" role="status"></small>
+                  </div>
                   <label id="role-create-tools-row" class="toggle-row" hidden>
                     <span data-i18n="web.roles.tools_enable_label">允许该角色调用工具</span>
                     <input id="role-create-tools-enabled" type="checkbox" class="switch" checked />
                   </label>
-                  <div class="actions">
-                    <button type="submit" id="role-save-btn" data-i18n="web.roles.save_button">保存修改</button>
-                    <small id="role-status" role="status"></small>
-                  </div>
                 </form>
                 <div id="role-tools-section" class="roles-section" hidden>
                   <h4 data-i18n="web.roles.tools_title">工具权限与信任规则</h4>
@@ -305,11 +310,20 @@
                       <span data-i18n="web.roles.persona_label">人设指令</span>
                       <textarea id="role-persona" name="persona" form="roles-form" rows="4" placeholder="定义该角色的行为风格、专业边界与长期目标" data-i18n-placeholder="web.roles.persona_placeholder"></textarea>
                     </label>
-                    <div class="actions">
-                      <button type="submit" form="roles-form" id="role-advanced-save-btn" data-i18n="web.roles.save_button">保存修改</button>
+                    <div class="roles-advanced-foot">
+                      <div id="role-advanced-actions" class="actions compact" hidden>
+                        <button type="button" id="role-advanced-save-btn" data-i18n="web.roles.save_button">保存修改</button>
+                        <button type="button" id="role-advanced-cancel-btn" class="quiet" data-i18n="web.roles.cancel_button">取消</button>
+                      </div>
+                      <span id="role-advanced-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark">✓ 已保存</span>
+                      <small id="role-advanced-status" role="status"></small>
                     </div>
                   </div>
                 </details>
+                <div id="role-create-actions" class="actions roles-create-actions" hidden>
+                  <button type="submit" form="roles-form" id="role-create-submit-btn" data-i18n="web.roles.create_submit">创建角色</button>
+                  <button type="button" id="role-create-cancel-btn" class="quiet" data-i18n="web.roles.cancel_button">取消</button>
+                </div>
               </div>
             </div>
           </section>

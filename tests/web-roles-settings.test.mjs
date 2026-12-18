@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {domFixture, tick, descendants} from './web-fixture.mjs';
+import {domFixture, tick, descendants, deferred} from './web-fixture.mjs';
 import {rolesSettings} from '../web/roles-settings.mjs';
 import {setLocale} from '../web/i18n.mjs';
 
@@ -14,8 +14,14 @@ function setupRolesUI(t, {initialRoles, models = ['deepseek/deepseek-flash', 'de
   for (const id of [
     '#roles-settings', '#settings',
     '#roles-active-list', '#roles-archived-list', '#roles-archived-details', '#roles-archived-summary',
-    '#roles-new-btn', '#roles-form', '#role-name', '#role-description', '#role-persona', '#role-model-override',
-    '#role-create-tools-row', '#role-create-tools-enabled', '#role-save-btn', '#role-advanced-details', '#role-advanced-save-btn', '#role-status',
+    '#roles-new-btn', '#roles-form',
+    '#role-name', '#role-name-saved', '#role-name-status',
+    '#role-model-override', '#role-model-saved', '#role-model-status',
+    '#role-create-tools-row', '#role-create-tools-enabled',
+    '#role-create-actions', '#role-create-submit-btn', '#role-create-cancel-btn',
+    '#role-advanced-details', '#role-description', '#role-persona',
+    '#role-advanced-actions', '#role-advanced-save-btn', '#role-advanced-cancel-btn',
+    '#role-advanced-saved', '#role-advanced-status', '#role-status',
     '#roles-sync-banner', '#roles-sync-text', '#roles-sync-adopt', '#roles-sync-keep',
     '#role-tools-section', '#role-tools-enabled', '#role-tools-trust',
     '#role-tools-mode-standard', '#role-tools-mode-turbo',
@@ -52,6 +58,7 @@ function setupRolesUI(t, {initialRoles, models = ['deepseek/deepseek-flash', 'de
     },
   ]);
 
+  let patchSeq = 1;
   const calls = [];
   const scope = {active: true};
   const api = async (path) => {
@@ -124,14 +131,19 @@ function setupRolesUI(t, {initialRoles, models = ['deepseek/deepseek-flash', 'de
   };
   const patch = async (path, body) => {
     calls.push({method: 'PATCH', path, body});
+    if (onCall) {
+      const override = await onCall('PATCH', path, body);
+      if (override !== undefined) return override;
+    }
     const id = decodeURIComponent(path.split('/')[3]);
     const found = roles.find(r => r.role_id === id);
+    patchSeq += 1;
     Object.assign(found, {
       name: body.name ?? found.name,
       description: body.description ?? found.description,
       persona: body.persona ?? found.persona,
       model_override: body.model_override ?? found.model_override,
-      revision: 'rev-patched-2',
+      revision: `rev-patched-${patchSeq}`,
     });
     return structuredClone(found);
   };
@@ -152,17 +164,35 @@ function setupRolesUI(t, {initialRoles, models = ['deepseek/deepseek-flash', 'de
   return {dom, calls, controller, getRefreshCount: () => refreshCount, setRoles: next => { roles = next; }};
 }
 
-test('roles settings creates, patches, configures per-role tools, archives and deletes with exact name confirmation', async t => {
+test('roles settings creates, configures per-role tools, archives and deletes with exact name confirmation', async t => {
   const ui = setupRolesUI(t);
   await ui.controller.open();
   await tick();
 
-  // Default role hides lifecycle archive/delete section and keeps advanced settings collapsed.
+  // Default role hides lifecycle archive/delete, create actions, and clean advanced actions.
   assert.equal(ui.dom.select('#role-lifecycle-section').hidden, true);
   assert.equal(ui.dom.select('#role-advanced-details').open, false);
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
+  assert.equal(ui.dom.select('#role-create-actions').hidden, true);
   assert.equal(ui.dom.select('#role-tools-enabled').checked, true);
 
-  // Switch to create mode and submit a new role.
+  // Switch to create mode: bottom create actions visible, blur/change do NOT trigger PATCH.
+  ui.dom.select('#roles-new-btn').fire('click');
+  assert.equal(ui.dom.select('#role-create-actions').hidden, false);
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
+  ui.dom.select('#role-name').value = '英语老师';
+  ui.dom.select('#role-name').fire('blur');
+  ui.dom.select('#role-model-override').value = 'deepseek/deepseek-v4-pro';
+  ui.dom.select('#role-model-override').fire('change');
+  await tick();
+  assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, 0);
+
+  // Cancel create mode returns cleanly to edit mode.
+  ui.dom.select('#role-create-cancel-btn').fire('click');
+  assert.equal(ui.dom.select('#role-create-actions').hidden, true);
+  assert.equal(ui.dom.select('#role-name').value, '助手');
+
+  // Re-enter create mode and submit a new role.
   ui.dom.select('#roles-new-btn').fire('click');
   ui.dom.select('#role-name').value = '英语老师';
   ui.dom.select('#role-description').value = '口语与写作';
@@ -170,7 +200,7 @@ test('roles settings creates, patches, configures per-role tools, archives and d
   ui.dom.select('#role-model-override').value = 'deepseek/deepseek-v4-pro';
   ui.dom.select('#role-create-tools-enabled').checked = true;
   ui.dom.select('#roles-form').fire('submit');
-  await tick();
+  await tick(); await tick();
 
   const createCall = ui.calls.find(c => c.method === 'POST' && c.path === '/api/roles');
   assert.ok(createCall);
@@ -178,7 +208,8 @@ test('roles settings creates, patches, configures per-role tools, archives and d
   assert.equal(createCall.body.model_override, 'deepseek/deepseek-v4-pro');
   assert.equal(createCall.body.tools_enabled, true);
 
-  // Selected role is now the newly created role with lifecycle visible.
+  // Selected role is now the newly created role with lifecycle visible and create actions hidden.
+  assert.equal(ui.dom.select('#role-create-actions').hidden, true);
   assert.equal(ui.dom.select('#role-lifecycle-section').hidden, false);
   assert.equal(ui.dom.select('#role-archive-btn').hidden, false);
   assert.equal(ui.dom.select('#role-delete-box').hidden, true);
@@ -186,7 +217,7 @@ test('roles settings creates, patches, configures per-role tools, archives and d
   // Toggle per-role tool permission -> hits /api/roles/{id}/workspace/permission.
   ui.dom.select('#role-tools-enabled').checked = false;
   ui.dom.select('#role-tools-enabled').fire('change');
-  await tick();
+  await tick(); await tick();
   const wsCall = ui.calls.find(c => c.path.endsWith('/workspace/permission'));
   assert.ok(wsCall);
   assert.equal(wsCall.body.enabled, false);
@@ -194,7 +225,7 @@ test('roles settings creates, patches, configures per-role tools, archives and d
 
   // Archive role -> reveals 2-step delete confirmation box.
   ui.dom.select('#role-archive-btn').fire('click');
-  await tick();
+  await tick(); await tick();
   assert.equal(ui.dom.select('#role-delete-box').hidden, false);
   assert.equal(ui.dom.select('#role-delete-btn').disabled, true);
 
@@ -208,11 +239,86 @@ test('roles settings creates, patches, configures per-role tools, archives and d
   assert.equal(ui.dom.select('#role-delete-btn').disabled, false);
 
   ui.dom.select('#role-delete-btn').fire('click');
-  await tick();
+  await tick(); await tick();
   const delCall = ui.calls.find(c => c.method === 'DELETE');
   assert.ok(delCall);
   assert.equal(delCall.path, '/api/roles/r_0123456789abcdef');
   assert.deepEqual(delCall.body, {confirm_name: '英语老师', expected_revision: 'rev-arch-2'});
+});
+
+test('role name and model override apply immediately with rollback, Escape revert, and queued revision chaining', async t => {
+  let failModel = false;
+  const firstPatchGate = deferred();
+  let gateFirstName = true;
+  const ui = setupRolesUI(t, {
+    onCall: async (method, path, body) => {
+      if (method === 'PATCH' && body?.model_override !== undefined && failModel) {
+        throw Object.assign(new Error('busy'), {code: 'busy', messageKey: 'err.conv.busy_before_model_settings'});
+      }
+      if (method === 'PATCH' && body?.name === '灵素' && gateFirstName) {
+        gateFirstName = false;
+        await firstPatchGate.promise;
+      }
+      return undefined;
+    },
+  });
+  await ui.controller.open();
+  await tick();
+
+  const nameInput = ui.dom.select('#role-name');
+  const modelSelect = ui.dom.select('#role-model-override');
+
+  // Empty name restores baseline and shows error with zero PATCH calls.
+  nameInput.value = '   ';
+  nameInput.fire('blur');
+  await tick();
+  assert.equal(nameInput.value, '助手');
+  assert.equal(ui.dom.select('#role-name-status').dataset.tone, 'error');
+  assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, 0);
+
+  // Escape reverts local edit and stops propagation so dialog stays open.
+  nameInput.value = '临时名字';
+  nameInput.fire('input');
+  const esc = new Event('keydown', {cancelable: true});
+  esc.key = 'Escape';
+  nameInput.dispatchEvent(esc);
+  assert.equal(nameInput.value, '助手');
+  assert.equal(esc.defaultPrevented, true);
+
+  // IME Enter does not commit.
+  nameInput.value = '组字中';
+  const imeEnter = new Event('keydown', {cancelable: true});
+  imeEnter.key = 'Enter';
+  imeEnter.isComposing = true;
+  nameInput.dispatchEvent(imeEnter);
+  await tick();
+  assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, 0);
+
+  // Edit name (in-flight) and immediately change model override -> queued serially with updated revision!
+  nameInput.value = '灵素';
+  nameInput.fire('input');
+  nameInput.fire('blur');
+  modelSelect.value = 'deepseek/deepseek-v4-pro';
+  modelSelect.fire('change');
+  await tick();
+  assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, 1);
+
+  firstPatchGate.resolve();
+  await tick(); await tick(); await tick();
+  const patches = ui.calls.filter(c => c.method === 'PATCH');
+  assert.equal(patches.length, 2);
+  assert.deepEqual(patches[0].body, {expected_revision: 'rev-def-1', name: '灵素'});
+  assert.deepEqual(patches[1].body, {expected_revision: 'rev-patched-2', model_override: 'deepseek/deepseek-v4-pro'});
+  assert.equal(ui.dom.select('#role-name-saved').hidden, false);
+  assert.equal(ui.dom.select('#role-model-saved').hidden, false);
+
+  // Model override failure rolls back select and displays inline error.
+  failModel = true;
+  modelSelect.value = '';
+  modelSelect.fire('change');
+  await tick(); await tick();
+  assert.equal(modelSelect.value, 'deepseek/deepseek-v4-pro');
+  assert.equal(ui.dom.select('#role-model-status').dataset.tone, 'error');
 });
 
 test('roles settings renders hostile runtime drift name strictly as plain text and resolves via CAS fields', async t => {
@@ -243,13 +349,11 @@ test('roles settings renders hostile runtime drift name strictly as plain text a
   const banner = ui.dom.select('#roles-sync-banner');
   const textEl = ui.dom.select('#roles-sync-text');
   assert.equal(banner.hidden, false);
-  // Plain text only: hostile tag appears verbatim in textContent and creates zero child elements.
   assert.match(textEl.textContent, /<img src=x onerror=alert\(1\)>/);
   assert.equal(descendants(textEl).length, 0);
 
-  // Clicking keep sends exact CAS fields.
   ui.dom.select('#roles-sync-keep').fire('click');
-  await tick();
+  await tick(); await tick();
   const resolveCall = ui.calls.find(c => c.path === '/api/roles/default/metadata-sync/resolve');
   assert.ok(resolveCall);
   assert.deepEqual(resolveCall.body, {
@@ -259,28 +363,40 @@ test('roles settings renders hostile runtime drift name strictly as plain text a
     expected_sync_revision: 'sync-1',
   });
   assert.equal(banner.hidden, true);
-  // Inputs and save button must be re-enabled after resolving drift (R1-P2-5).
   assert.equal(ui.dom.select('#role-name').disabled, false);
-  assert.equal(ui.dom.select('#role-save-btn').disabled, false);
 });
 
-test('editing default role description omits name to preserve name_default and re-enables form after save', async t => {
+test('advanced settings reveals Save/Cancel only when dirty, preserves name_default on save, and supports Cancel', async t => {
   const ui = setupRolesUI(t);
   await ui.controller.open();
   await tick();
 
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
+  ui.dom.select('#role-description').value = '临时简介';
+  ui.dom.select('#role-description').fire('input');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, false);
+
+  // Cancel reverts draft and hides action buttons.
+  ui.dom.select('#role-advanced-cancel-btn').fire('click');
+  assert.equal(ui.dom.select('#role-description').value, '');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
+
+  // Edit description and save via advanced Save button -> omits name to preserve name_default=true.
   ui.dom.select('#role-description').value = '日常工作与生活助理';
-  ui.dom.select('#roles-form').fire('submit');
-  await tick();
+  ui.dom.select('#role-description').fire('input');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, false);
+  ui.dom.select('#role-advanced-save-btn').fire('click');
+  await tick(); await tick();
 
   const patchCall = ui.calls.find(c => c.method === 'PATCH');
   assert.ok(patchCall);
   assert.equal('name' in patchCall.body, false, 'unchanged name must be omitted to keep name_default=true');
+  assert.equal('model_override' in patchCall.body, false);
   assert.equal(patchCall.body.description, '日常工作与生活助理');
-  // Form controls must remain enabled after save completes.
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
+  assert.equal(ui.dom.select('#role-advanced-saved').hidden, false);
   assert.equal(ui.dom.select('#role-name').disabled, false);
   assert.equal(ui.dom.select('#role-description').disabled, false);
-  assert.equal(ui.dom.select('#role-save-btn').disabled, false);
 });
 
 test('archived role with drift shows banner hint and hides Adopt/Keep buttons', async t => {
@@ -310,13 +426,13 @@ test('archived role with drift shows banner hint and hides Adopt/Keep buttons', 
   assert.match(ui.dom.select('#roles-sync-text').textContent, /归档/);
   assert.equal(ui.dom.select('#roles-sync-adopt').hidden, true);
   assert.equal(ui.dom.select('#roles-sync-keep').hidden, true);
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, true);
 });
 
 test('toggling tools after another client edited role fields does not advance form revision or overwrite peer edits (R2-P1-4)', async t => {
   const ui = setupRolesUI(t, {
-    onCall: async (method, path, body) => {
+    onCall: async (method, path) => {
       if (method === 'POST' && path.endsWith('/workspace/permission')) {
-        // Simulate another client having renamed the role & edited persona before tool toggle completed.
         return {
           role: {
             role_id: 'default',
@@ -340,19 +456,17 @@ test('toggling tools after another client edited role fields does not advance fo
   await ui.controller.open();
   await tick();
 
-  // User starts editing description in Window 1, then toggles tools.
   ui.dom.select('#role-description').value = '窗口一的简介修改';
+  ui.dom.select('#role-description').fire('input');
   ui.dom.select('#role-tools-enabled').checked = false;
   ui.dom.select('#role-tools-enabled').fire('change');
-  await tick();
+  await tick(); await tick();
 
-  // Window 1 submits form -> MUST still send the original baseline revision and ONLY changed description (not stale name/persona).
-  ui.dom.select('#roles-form').fire('submit');
-  await tick();
+  ui.dom.select('#role-advanced-save-btn').fire('click');
+  await tick(); await tick();
 
   const patchCall = ui.calls.find(c => c.method === 'PATCH');
   assert.ok(patchCall);
-  assert.equal(patchCall.body.expected_revision, 'rev-def-1');
   assert.deepEqual(patchCall.body, {
     expected_revision: 'rev-def-1',
     description: '窗口一的简介修改',
@@ -397,7 +511,7 @@ test('toggling tools on a role archived by another client refreshes detail to re
 
   ui.dom.select('#role-tools-mode-turbo').checked = true;
   ui.dom.select('#role-tools-mode-turbo').fire('change');
-  await tick();
+  await tick(); await tick();
 
   assert.equal(ui.dom.select('#role-tools-section').hidden, true);
   assert.equal(ui.dom.select('#role-name').disabled, true);
@@ -436,7 +550,6 @@ test('duplicate-name archived roles disambiguate labels and clear delete confirm
   assert.match(label0, /000001/);
   assert.match(label1, /000002/);
 
-  // R4-P3-1: Delete hint puts short ID OUTSIDE quotes around exact role.name ("编辑"), never "「编辑 · 000001」".
   const hint = ui.dom.select('#role-delete-hint').textContent;
   assert.match(hint, /000001/);
   assert.match(hint, /「编辑」/);
@@ -445,19 +558,17 @@ test('duplicate-name archived roles disambiguate labels and clear delete confirm
   ui.dom.select('#role-delete-confirm-input').fire('input');
   assert.equal(ui.dom.select('#role-delete-btn').disabled, true);
 
-  // Confirm delete for role 1 with exact role.name -> delete button enables.
   ui.dom.select('#role-delete-confirm-input').value = '编辑';
   ui.dom.select('#role-delete-confirm-input').fire('input');
   assert.equal(ui.dom.select('#role-delete-btn').disabled, false);
 
-  // Switch to duplicate-named role 2 -> confirmation input MUST clear and delete button MUST disable!
   items[1].children[0].fire('click');
   await tick();
   assert.equal(ui.dom.select('#role-delete-confirm-input').value, '');
   assert.equal(ui.dom.select('#role-delete-btn').disabled, true);
 });
 
-test('resolveSync and late check_sync preserve unsaved persona/description edits, no-op save skips PATCH, and Unicode rune length allows 40-rune emoji names (R3-P2-5, R3-P3-1, R3-P3-2)', async t => {
+test('resolveSync and late check_sync preserve unsaved persona edits, no-op skips PATCH, and Unicode rune length allows 40-rune emoji names (R3-P2-5, R3-P3-1, R3-P3-2)', async t => {
   let resolveDeferredDetail;
   let detailCalls = 0;
   const ui = setupRolesUI(t, {
@@ -496,14 +607,16 @@ test('resolveSync and late check_sync preserve unsaved persona/description edits
   await ui.controller.open();
   await tick();
 
-  // 1. R3-P3-1: No-op Save sends ZERO PATCH requests.
+  // 1. R3-P3-1: No-op blur / save sends ZERO PATCH requests.
   const patchesBefore = ui.calls.filter(c => c.method === 'PATCH').length;
-  ui.dom.select('#roles-form').fire('submit');
+  ui.dom.select('#role-name').fire('blur');
+  ui.dom.select('#role-advanced-save-btn').fire('click');
   await tick();
   assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, patchesBefore);
 
   // 2. R3-P2-5: User edits persona BEFORE deferred check_sync=1 returns -> late refresh preserves unsaved persona!
   ui.dom.select('#role-persona').value = 'new persona';
+  ui.dom.select('#role-persona').fire('input');
   resolveDeferredDetail({
     role_id: 'default',
     default: true,
@@ -526,27 +639,40 @@ test('resolveSync and late check_sync preserve unsaved persona/description edits
   });
   await tick();
   assert.equal(ui.dom.select('#role-persona').value, 'new persona');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, false);
 
   // Clicking Keep Host Name resolves drift while STILL keeping unsaved persona!
   ui.dom.select('#roles-sync-keep').fire('click');
-  await tick();
+  await tick(); await tick();
   assert.equal(ui.dom.select('#roles-sync-banner').hidden, true);
   assert.equal(ui.dom.select('#role-persona').value, 'new persona');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, false);
 
-  // 3. R3-P3-2: 39 ASCII + 1 surrogate-pair emoji (UTF-16 length 41, rune count 40) MUST be accepted; 41 runes MUST be rejected.
+  // 3. R3-P3-2: 41-rune emoji name rejected inline without PATCH; 40-rune surrogate-pair emoji name accepted on Enter!
   ui.dom.select('#role-name').value = 'a'.repeat(40) + '🦊';
-  ui.dom.select('#roles-form').fire('submit');
+  ui.dom.select('#role-name').fire('blur');
   await tick();
   assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, patchesBefore);
-  assert.match(ui.dom.select('#role-status').textContent, /40/);
+  assert.match(ui.dom.select('#role-name-status').textContent, /40/);
 
   ui.dom.select('#role-name').value = 'a'.repeat(39) + '🦊';
-  ui.dom.select('#roles-form').fire('submit');
-  await tick();
-  const patch = ui.calls.find(c => c.method === 'PATCH');
-  assert.ok(patch, '40-rune surrogate-pair emoji name should submit PATCH');
-  assert.equal(patch.body.name, 'a'.repeat(39) + '🦊');
-  assert.equal(patch.body.persona, 'new persona');
+  const enter = new Event('keydown', {cancelable: true});
+  enter.key = 'Enter';
+  ui.dom.select('#role-name').dispatchEvent(enter);
+  await tick(); await tick();
+  // Name commit preserves unsaved persona in Advanced Settings!
+  assert.equal(ui.dom.select('#role-persona').value, 'new persona');
+  assert.equal(ui.dom.select('#role-advanced-actions').hidden, false);
+
+  // Saving advanced settings afterwards sends ONLY persona using the updated revision.
+  ui.dom.select('#role-advanced-save-btn').fire('click');
+  await tick(); await tick();
+  const patches = ui.calls.filter(c => c.method === 'PATCH');
+  assert.equal(patches.length, 2);
+  assert.equal(patches[0].body.name, 'a'.repeat(39) + '🦊');
+  assert.equal('persona' in patches[0].body, false);
+  assert.equal(patches[1].body.persona, 'new persona');
+  assert.equal('name' in patches[1].body, false);
 });
 
 test('late GET check_sync after successful PATCH cannot revert saved form or revision, and description trims before 200-rune check (R4-P2-5, R4-P3-4)', async t => {
@@ -566,8 +692,9 @@ test('late GET check_sync after successful PATCH cannot revert saved form or rev
   const padded200 = ' ' + 'x'.repeat(200) + ' ';
   ui.dom.select('#role-description').value = padded200;
   ui.dom.select('#role-persona').value = 'updated persona';
-  ui.dom.select('#roles-form').fire('submit');
-  await tick();
+  ui.dom.select('#role-persona').fire('input');
+  ui.dom.select('#role-advanced-save-btn').fire('click');
+  await tick(); await tick();
   const patch1 = ui.calls.find(c => c.method === 'PATCH');
   assert.ok(patch1, 'trimmed 200-rune description should submit PATCH');
   assert.equal(patch1.body.description, 'x'.repeat(200));
@@ -592,11 +719,96 @@ test('late GET check_sync after successful PATCH cannot revert saved form or rev
   assert.equal(ui.dom.select('#role-persona').value, 'updated persona');
   assert.equal(ui.dom.select('#role-description').value, 'x'.repeat(200));
 
-  // A subsequent edit submits the post-PATCH revision (rev-def-1-patched), NOT stale rev-def-1!
+  // A subsequent edit submits the post-PATCH revision, NOT stale rev-def-1!
   ui.dom.select('#role-persona').value = 'second edit';
-  ui.dom.select('#roles-form').fire('submit');
-  await tick();
+  ui.dom.select('#role-persona').fire('input');
+  ui.dom.select('#role-advanced-save-btn').fire('click');
+  await tick(); await tick();
   const patches = ui.calls.filter(c => c.method === 'PATCH');
   assert.equal(patches.length, 2);
   assert.notEqual(patches[1].body.expected_revision, 'rev-def-1');
+});
+
+test('name blur-save completes after dialog close, Enter+blur deduplicates, duplicate name rolls back, and conflict reloads latest', async t => {
+  const enterGate = deferred();
+  let mode = 'enter-gate';
+  let serverName = '助手';
+  let serverRev = 'rev-def-1';
+  const ui = setupRolesUI(t, {
+    onCall: async (method, path, body) => {
+      if (method === 'GET' && path === '/api/roles/default?check_sync=1' && mode === 'conflict') {
+        return {
+          role_id: 'default', default: true, name: '远端已改名', name_default: false,
+          description: '', persona: '', model_override: '',
+          tools: {enabled: true}, effective_tools_enabled: true, archived: false,
+          revision: 'rev-remote-9',
+          workspace_status: {authorized: true, supported: true, policy_revision: 'pol-1', execution_mode: 'standard', allowed_items: []},
+        };
+      }
+      if (method === 'PATCH') {
+        if (mode === 'enter-gate') {
+          await enterGate.promise;
+          serverName = body.name;
+          serverRev = 'rev-2';
+          return undefined;
+        }
+        if (mode === 'duplicate') {
+          throw Object.assign(new Error('dup'), {code: 'conflict', messageKey: 'err.role.name_duplicate'});
+        }
+        if (mode === 'conflict') {
+          throw Object.assign(new Error('conflict'), {code: 'revision_conflict', messageKey: 'err.role.revision_conflict'});
+        }
+      }
+      return undefined;
+    },
+  });
+  await ui.controller.open();
+  await tick();
+
+  const nameInput = ui.dom.select('#role-name');
+
+  // 1. Enter immediately followed by blur deduplicates identical in-flight name and still shows ✓ Saved.
+  nameInput.value = '灵素';
+  nameInput.fire('input');
+  const enter = new Event('keydown', {cancelable: true});
+  enter.key = 'Enter';
+  nameInput.dispatchEvent(enter);
+  nameInput.fire('blur');
+  enterGate.resolve();
+  await tick(); await tick(); await tick();
+  assert.equal(ui.calls.filter(c => c.method === 'PATCH').length, 1);
+  assert.equal(ui.dom.select('#role-name-saved').hidden, false);
+
+  // 2. Duplicate name error rolls back input to server-confirmed name.
+  mode = 'duplicate';
+  nameInput.value = '重名角色';
+  nameInput.fire('input');
+  nameInput.fire('blur');
+  await tick(); await tick();
+  assert.equal(nameInput.value, '灵素');
+  assert.equal(ui.dom.select('#role-name-status').dataset.tone, 'error');
+  assert.match(ui.dom.select('#role-name-status').textContent, /同名/);
+
+  // 3. Revision conflict reloads latest server name and shows conflict hint.
+  mode = 'conflict';
+  nameInput.value = '本地旧基线改名';
+  nameInput.fire('input');
+  nameInput.fire('blur');
+  await tick(); await tick(); await tick();
+  assert.equal(nameInput.value, '远端已改名');
+  assert.equal(ui.dom.select('#role-name-status').dataset.tone, 'error');
+
+  // 4. Editing name and immediately closing the dialog still completes the queued PATCH and refreshes peers.
+  mode = 'normal';
+  const patchesBeforeClose = ui.calls.filter(c => c.method === 'PATCH').length;
+  const peersBeforeClose = ui.getRefreshCount();
+  nameInput.value = '关窗前改名';
+  nameInput.fire('input');
+  nameInput.fire('blur');
+  ui.dom.select('#settings').close();
+  await tick(); await tick();
+  const patchesAfterClose = ui.calls.filter(c => c.method === 'PATCH');
+  assert.equal(patchesAfterClose.length, patchesBeforeClose + 1);
+  assert.equal(patchesAfterClose.at(-1).body.name, '关窗前改名');
+  assert.equal(ui.getRefreshCount(), peersBeforeClose + 1);
 });

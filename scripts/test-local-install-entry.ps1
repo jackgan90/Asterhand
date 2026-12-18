@@ -371,6 +371,55 @@ function Start-LocalInstalledNode {
     $fwApply = Resolve-LocalFirewallPlan -RequestedMode 'Apply' -SkipTailscale $true -TailscaleInstalled $false
     Assert ($fwApply.action -eq 'apply' -and $fwApply.reason -eq 'explicit_apply' -and $fwApply.strict) 'Explicit Apply must plan strict apply.'
 
+    # Invoke-LocalTailscaleFirewallSync exit-code handling (0=already_active, 2=conflict without UAC, 1->2=applied_with_conflicts, 1->0=applied).
+    $fwSyncDir = Join-Path $OutputDirectory 'firewall-sync-unit'
+    New-Item -ItemType Directory -Path $fwSyncDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $fwSyncDir 'installation.json') -Value '{"schema":1}' -Encoding utf8
+    $fwStubScript = Join-Path $fwSyncDir 'configure-firewall.ps1'
+    $fwStubCalls = Join-Path $fwSyncDir 'stub-calls.txt'
+    Set-Content -LiteralPath $fwStubScript -Encoding utf8 -Value @'
+param([switch]$Check, [switch]$NoPrompt)
+$dir = $PSScriptRoot
+$mode = (Get-Content -LiteralPath (Join-Path $dir 'stub-mode.txt') -Raw).Trim()
+if ($Check) {
+    Add-Content -LiteralPath (Join-Path $dir 'stub-calls.txt') 'check'
+    switch ($mode) {
+        'clean' { exit 0 }
+        'check-conflict' { exit 2 }
+        default { exit 1 }
+    }
+}
+if ($NoPrompt) {
+    Add-Content -LiteralPath (Join-Path $dir 'stub-calls.txt') 'noprompt'
+    if ($mode -eq 'apply-conflict') { exit 2 }
+    exit 0
+}
+'@
+    Set-Content -LiteralPath (Join-Path $fwSyncDir 'stub-mode.txt') -Value 'clean' -Encoding utf8
+    $resClean = Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwAutoTs
+    Assert ($resClean.status -eq 'already_active' -and (@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check') 'Clean check=0 must return already_active without calling -NoPrompt.'
+
+    Remove-Item -LiteralPath $fwStubCalls -Force
+    Set-Content -LiteralPath (Join-Path $fwSyncDir 'stub-mode.txt') -Value 'check-conflict' -Encoding utf8
+    $resCheckConflictAuto = Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwAutoTs -WarningAction SilentlyContinue
+    Assert ($resCheckConflictAuto.status -eq 'conflict' -and (@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check') 'Auto mode with check=2 must skip -NoPrompt/UAC and return conflict.'
+    Remove-Item -LiteralPath $fwStubCalls -Force
+    Expect-Failure { Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwApply } 'conflicting non-installer inbound Block'
+    Assert ((@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check') 'Strict Apply with check=2 must fail without calling -NoPrompt/UAC.'
+
+    Remove-Item -LiteralPath $fwStubCalls -Force
+    Set-Content -LiteralPath (Join-Path $fwSyncDir 'stub-mode.txt') -Value 'apply-conflict' -Encoding utf8
+    $resApplyConflictAuto = Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwAutoTs -WarningAction SilentlyContinue
+    Assert ($resApplyConflictAuto.status -eq 'applied_with_conflicts' -and (@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check,noprompt') 'Auto mode with check=1 and apply=2 must update allow rule and return applied_with_conflicts.'
+    Remove-Item -LiteralPath $fwStubCalls -Force
+    Expect-Failure { Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwApply } 'conflicting non-installer inbound Block'
+    Assert ((@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check,noprompt') 'Strict Apply with check=1 and apply=2 must update allow rule then fail on remaining external conflict.'
+
+    Remove-Item -LiteralPath $fwStubCalls -Force
+    Set-Content -LiteralPath (Join-Path $fwSyncDir 'stub-mode.txt') -Value 'apply-clean' -Encoding utf8
+    $resApplyClean = Invoke-LocalTailscaleFirewallSync -InstallDir $fwSyncDir -Plan $fwApply
+    Assert ($resApplyClean.status -eq 'applied' -and (@(Get-Content -LiteralPath $fwStubCalls) -join ',') -eq 'check,noprompt') 'Clean check=1 -> apply=0 must return applied.'
+
     $fwFixture = Join-Path $OutputDirectory 'firewall-fixture'
     Copy-Item -LiteralPath $detachedFixture -Destination $fwFixture -Recurse
     $fwTarget = Join-Path $OutputDirectory 'firewall-program'
@@ -418,13 +467,15 @@ function Invoke-LocalTailscaleFirewallSync {
     Assert ($fwTimings.firewall_mode -eq 'auto' -and $fwTimings.firewall_status -eq 'applied') 'timings.json did not record applied firewall sync.'
 
     # Auto mode warns and still starts node on firewall failure; Apply mode fails hard before starting node.
+    $beforeAutoFailRuns = @(Get-ChildItem -LiteralPath (Join-Path $fwCache 'runs') -Directory | ForEach-Object { $_.Name })
     Set-Content -LiteralPath (Join-Path $fwFixture 'fail-firewall') -Value '1' -Encoding utf8
     Remove-Item -LiteralPath $fwEvents -Force
     & (Join-Path $fwFixture 'scripts\install-local.ps1') -Go (Join-Path $fwFixture 'compiler.ps1') -InstallDir $fwTarget -CacheDir $fwCache -LaunchMode Direct -Firewall Auto -WarningAction SilentlyContinue
     $eventsAutoFail = @(Get-Content -LiteralPath $fwEvents)
     Assert ($eventsAutoFail.Count -eq 2 -and $eventsAutoFail[0] -eq 'firewall:False' -and $eventsAutoFail[1] -eq 'start:direct') 'Auto mode firewall failure must still start installed node.'
-    $fwRunAutoFail = @(Get-ChildItem -LiteralPath (Join-Path $fwCache 'runs') -Directory | Sort-Object Name | Select-Object -Last 1)[0]
-    $fwTimingsAutoFail = Get-Content -LiteralPath (Join-Path $fwRunAutoFail.FullName 'timings.json') -Raw | ConvertFrom-Json
+    $fwRunAutoFail = @(Get-ChildItem -LiteralPath (Join-Path $fwCache 'runs') -Directory | Where-Object { $beforeAutoFailRuns -notcontains $_.Name })
+    Assert ($fwRunAutoFail.Count -eq 1) 'Expected one new run record for Auto firewall failure.'
+    $fwTimingsAutoFail = Get-Content -LiteralPath (Join-Path $fwRunAutoFail[0].FullName 'timings.json') -Raw | ConvertFrom-Json
     Assert ($fwTimingsAutoFail.firewall_status -eq 'failed' -and $fwTimingsAutoFail.firewall_error -match 'Synthetic UAC cancelled') 'Auto failure must record firewall_status=failed and error.'
 
     Remove-Item -LiteralPath $fwEvents -Force
@@ -434,7 +485,7 @@ function Invoke-LocalTailscaleFirewallSync {
     $checks.Add('local-firewall-plan-prestart-order-auto-fallback-and-apply-strictness')
 
     & (Join-Path $PSScriptRoot 'test-configure-firewall.ps1') -OutputDirectory (Join-Path $OutputDirectory 'configure-firewall')
-    $checks.Add('configure-firewall-script-compliance-and-block-cleanup')
+    $checks.Add('configure-firewall-script-compliance-and-conflict-reporting')
 
     & (Join-Path $PSScriptRoot 'test-installer-bootstrap.ps1') -OutputDirectory (Join-Path $OutputDirectory 'bootstrap')
     $checks.Add('readme-and-guide-one-line-bootstrap-and-parameters')

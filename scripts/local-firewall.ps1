@@ -56,14 +56,28 @@ function Invoke-LocalTailscaleFirewallSync {
     try {
         $global:LASTEXITCODE = 0
         & $scriptPath -Check
-        if ($LASTEXITCODE -eq 0) {
+        $checkExit = $LASTEXITCODE
+        if ($checkExit -eq 0) {
             Write-Host 'Tailscale firewall rule is already active for this version; skipping UAC.'
             return [pscustomobject]@{ status = 'already_active'; reason = [string]$Plan.reason; error = '' }
         }
+        if ($checkExit -eq 2) {
+            $conflictMsg = 'Tailscale allow rule is already active for this version, but conflicting non-installer inbound Block rule(s) were detected and left untouched. Review Windows Defender Firewall rules for TCP 17433.'
+            if ($Plan.strict) { throw $conflictMsg }
+            Write-Warning $conflictMsg
+            return [pscustomobject]@{ status = 'conflict'; reason = [string]$Plan.reason; error = $conflictMsg }
+        }
         $global:LASTEXITCODE = 0
         & $scriptPath -NoPrompt
-        if ($LASTEXITCODE -ne 0) {
-            throw "configure-firewall.ps1 exited with code $LASTEXITCODE."
+        $applyExit = $LASTEXITCODE
+        if ($applyExit -eq 2) {
+            $conflictMsg = 'Tailscale allow rule was updated for this version, but conflicting non-installer inbound Block rule(s) were detected and left untouched. Review Windows Defender Firewall rules for TCP 17433.'
+            if ($Plan.strict) { throw $conflictMsg }
+            Write-Warning $conflictMsg
+            return [pscustomobject]@{ status = 'applied_with_conflicts'; reason = [string]$Plan.reason; error = $conflictMsg }
+        }
+        if ($applyExit -ne 0) {
+            throw "configure-firewall.ps1 exited with code $applyExit."
         }
         return [pscustomobject]@{ status = 'applied'; reason = [string]$Plan.reason; error = '' }
     } catch {

@@ -33,7 +33,7 @@ func resourceTypes() map[string]string {
 	for _, name := range []string{"check", "cross", "alert", "logs", "stop", "gear", "more", "down"} {
 		allowed["icons/"+name+".svg"] = "image/svg+xml"
 	}
-	for _, name := range []string{"input.js", "i18n.mjs", "i18n-catalog.mjs", "input-model.mjs", "composer-layout.mjs", "webview2-bridge.mjs", "chat-client.mjs", "chat-images.mjs", "image-viewer.mjs",
+	for _, name := range []string{"input.js", "window-layout.mjs", "i18n.mjs", "i18n-catalog.mjs", "input-model.mjs", "composer-layout.mjs", "webview2-bridge.mjs", "chat-client.mjs", "chat-images.mjs", "image-viewer.mjs",
 		"chat-model.mjs", "chat-renderer.mjs", "chat-history-view.mjs", "chat-history-list.mjs", "chat-title-refresh.mjs", "chat-ui.mjs", "chat-viewport.mjs", "chat-reconcile.mjs", "chat-submission.mjs", "chat-activities.mjs", "chat-tool-group.mjs", "chat-approval.mjs", "live-input.mjs", "chat-outbox.mjs", "chat-status.mjs", "chat-queue.mjs", "chat-connection.mjs", "notification.mjs", "worker-action.mjs",
 		"chat-results.mjs", "chat-attention.mjs", "chat-participants.mjs", "chat-role-sync.mjs",
 		"chat-drafts.mjs", "chat-navigation.mjs", "chat-unread.mjs", "chat-history-cache.mjs",

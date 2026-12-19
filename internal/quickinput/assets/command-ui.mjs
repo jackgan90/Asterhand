@@ -4,7 +4,7 @@ import {runBusy, runStoppable, runLabel, runTone, summaryLabel, reasonLabel, can
 import {commandResults} from './command-results.mjs';
 import {getLocale, localizeError, localizeMessage, t} from './i18n.mjs';
 
-export function commandPanel(bridge, {input, post, changed, sendText}) {
+export function commandPanel(bridge, {input, post, changed, sendText, homeError}) {
   const root = document.getElementById('command-panel');
   if (!root) return {changed() {}, key() {return false;}, submit() {return false;}, setVisible() {}, relocalize() {}, dispose() {}};
   const list = document.getElementById('command-list'), message = document.getElementById('command-message');
@@ -178,7 +178,7 @@ export function commandPanel(bridge, {input, post, changed, sendText}) {
   async function settings(id = '') {
     clearMessage();
     try { await client.call('settings', {command_id:id}); }
-    catch (error) { if (!disposed) showError(error); }
+    catch (error) { if (!disposed) { if (id) showError(error); else homeError(error); } }
   }
   function textChanged() {
     if (composing || disposed) return;
@@ -216,7 +216,8 @@ export function commandPanel(bridge, {input, post, changed, sendText}) {
   listen(input, 'compositionend', () => {composing = false; textChanged();});
   listen(input, 'input', textChanged);
   listen(run, 'click', submit);
-  listen(document.getElementById('command-settings'), 'click', () => settings());
+  const home = document.getElementById('open-home');
+  if (home) listen(home, 'click', () => settings());
   listen(document.getElementById('command-as-text'), 'click', sendText);
   const unsubscribe = bridge.subscribe(value => {
     if (value.kind === 'init') { ready = true; textChanged(); }

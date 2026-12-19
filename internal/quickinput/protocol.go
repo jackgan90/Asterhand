@@ -14,6 +14,8 @@ import (
 )
 
 type bridgeMessage struct {
+	Edge        int                   `json:"edge,omitempty"`
+	Split       int                   `json:"split,omitempty"`
 	Version     int                   `json:"version"`
 	Kind        string                `json:"kind"`
 	Epoch       string                `json:"generation"`

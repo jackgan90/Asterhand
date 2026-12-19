@@ -236,6 +236,10 @@ func (s *remoteSurface) failure() error {
 	return hostFailure("host_disconnected")
 }
 
+func (s *remoteSurface) OpenQuickInput() {
+	s.activate(hostipc.OpenQuickInput)
+}
+
 func (s *remoteSurface) Toggle() {
 	s.activate(hostipc.Toggle)
 }

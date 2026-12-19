@@ -12,7 +12,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
   const filter = query('chat-filter'), options = query('chat-options');
   const sidebar = query('chat-sidebar'), search = query('chat-search'), unread = query('chat-unread-only');
   const wide = window.matchMedia?.('(min-width: 620px)');
-  let workspace = false, approvals = [], unreadOnly = false, searchText = '';
+  let suspended = false, workspace = false, approvals = [], unreadOnly = false, searchText = '';
   const filters = query('chat-filters'), byNode = query('chat-relation'), byRole = query('chat-role');
   const status = query('chat-list-status'), retry = query('chat-list-retry');
   // A folded sidebar keeps its pages and pending reads. Leaving the workspace
@@ -277,16 +277,12 @@ export function createHistoryList({list, button, client, people, getView, onSele
     listen(search, 'input', () => {searchText = search.value.trim().toLocaleLowerCase(); render();});
     listen(search, 'keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        if (searchText) {search.value = searchText = ''; render();}
-        else {close(); query('input')?.focus();}
-      } else if (event.key === 'Enter') list.children[0]?.click?.();
+      if (event.key === 'Enter') list.children[0]?.click?.();
       else if (event.key === 'ArrowDown') list.children[0]?.focus();
     });
     listen(list, 'keydown', event => {
       if (event.key === 'ArrowDown') event.target.nextElementSibling?.focus();
       else if (event.key === 'ArrowUp') (event.target.previousElementSibling || search).focus();
-      else if (event.key === 'Escape') {close(); query('input')?.focus();}
       else return;
       event.preventDefault();
     });
@@ -318,9 +314,22 @@ export function createHistoryList({list, button, client, people, getView, onSele
     },
     get covering() {return mounted && !wide?.matches;},
     get open() {return shown();},
+    suspend() {
+      // Invalidate in-flight reads but keep the narrow list covering the
+      // thread. Otherwise a visibility change can mark it read.
+      suspended = true;
+      generation++;
+    },
     workspace(value) {
       workspace = value;
+      const resume = suspended && isVisible();
+      if (resume || !value) suspended = false;
       if (!value) close(true);
+      else if (resume && mounted) {
+        const top = list.scrollTop;
+        show(sources);
+        list.scrollTop = top;
+      }
       else if (wide?.matches && !collapsed && !mounted) mount();
     },
     approvals(items) {approvals = items; render();},

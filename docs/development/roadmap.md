@@ -1,5 +1,7 @@
 # 开发路线图
 
+[快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。
+
 [聊天历史内存缓存与切换体验](features/chat-history-cache/plan.md)覆盖快捷输入绘制职责整理、列表与正文即时恢复、缩略图复用和远端断线补读。
 
 [单节点多角色系统](features/multi-role-system/plan.md)（**已完成 M0 原生预检、M1–M4 实现、领域文档同步、工程验证、独立审查收敛与本机用户验收，待双机实机跨节点验收**）：每个节点支持 `default` 与最多 32 个活跃（64 个总计）独立角色，按角色隔离 OpenClaw agent、工作区、记忆、会话槽、文件版本与工具/审批策略，支持无损离线 v1→v2 配置与 SQLite v6→v7 迁移、同节点与跨节点单跳角色委派、Peer 角色目录（当前协议为 v4）、五类工作区桥隔离、宿主↔运行时 `RoleMetadataAdapter` 元数据漂移人工确认同步、Web 设置六页（含独立「角色」页与「模型与服务」页）、CLI/MCP `roles_*` 防提权自动化操作，以及快捷输入全界面 `角色名(节点名)` 展示与 `last_local_role_id` 记忆；决策见 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](../assistant/adr/023-host-runtime-role-metadata-sync.md)。

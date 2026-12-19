@@ -50,7 +50,7 @@ func (s *nativeSurface) bridgeMessage(raw string) {
 	if m.Kind == "ready" && !s.documentReady {
 		s.documentReady = true
 		text, revision := s.draft.Read()
-		if err := s.postJSON(map[string]any{"kind": "init", "generation": s.epoch, "text": text, "revision": revision, "theme": s.theme, "locale": s.locale, "native_corners": s.nativeCorners}); err != nil {
+		if err := s.postJSON(map[string]any{"kind": "init", "generation": s.epoch, "text": text, "revision": revision, "theme": s.theme, "locale": s.locale, "native_corners": s.nativeCorners, "split": s.geometry.prefs.Split}); err != nil {
 			s.ready <- err
 		}
 		return
@@ -66,9 +66,19 @@ func (s *nativeSurface) bridgeMessage(raw string) {
 		}
 	case "input_ready":
 		s.revealPreparedInput(m.ID)
+	case "size_edge":
+		s.startSizing(m.Edge)
+	case "layout_menu":
+		s.layoutMenu()
+	case "sidebar_split":
+		if m.Split >= 0 && m.Split < 10000 && m.Split != s.geometry.prefs.Split {
+			s.geometry.prefs.Split = m.Split
+			s.saveLayout()
+		}
 	case "resize":
 		if validSurfaceHeight(m.Height) && len(m.ID) <= 64 {
 			s.layoutID = m.ID
+			modeChanged := s.inputExpanded != m.Expanded
 			s.inputExpanded = m.Expanded
 			if s.pendingReveal != nil {
 				// Draft switching and cached command choices may each resize.
@@ -76,7 +86,7 @@ func (s *nativeSurface) bridgeMessage(raw string) {
 				s.height = m.Height
 				return
 			}
-			if m.Height != s.height {
+			if modeChanged || m.Height != s.height {
 				s.height = m.Height
 				s.positionCurrent(nil)
 			} else {
@@ -159,6 +169,7 @@ func (s *nativeSurface) UpdateLocale(locale string) error {
 		s.locale = locale
 		s.invalidateLogShell()
 		if hwnd := s.hwnd.Load(); hwnd != 0 {
+			s.updateLayoutMenu()
 			if title, err := windows.UTF16PtrFromString(i18n.T(locale, s.titleKey())); err == nil {
 				uiDLL.NewProc("SetWindowTextW").Call(hwnd, uintptr(unsafe.Pointer(title)))
 			}

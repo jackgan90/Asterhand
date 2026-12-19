@@ -22,6 +22,7 @@ type hostProcess interface {
 
 type activationIntent interface{ valid() bool }
 
+type quickActivation struct{ activationIntent }
 type approvalActivation struct{ activationIntent }
 type workspaceActivation struct {
 	activationIntent
@@ -41,6 +42,12 @@ func applyActivation(intent activationIntent, surface Surface) {
 				target.ReviewApprovals()
 			}
 			return
+		}
+		if _, quick := intent.(quickActivation); quick {
+			if target, ok := surface.(interface{ OpenQuickInput() }); ok {
+				target.OpenQuickInput()
+				return
+			}
 		}
 		surface.Toggle()
 	}

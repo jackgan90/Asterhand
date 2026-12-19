@@ -123,9 +123,8 @@ func TestNativeChatDesktopWindow(t *testing.T) {
 		t.Fatal("restore failed", state)
 	}
 	s.Toggle()
-	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden`)
-	if !experienceState(t, s).visible {
-		t.Fatal("shortcut hid the conversation instead of opening quick input")
+	if experienceState(t, s).visible {
+		t.Fatal("foreground shortcut did not hide the conversation")
 	}
 	s.Toggle()
 	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
@@ -137,7 +136,7 @@ func TestNativeChatDesktopWindow(t *testing.T) {
 		t.Fatal("system close did not hide")
 	}
 	s.Toggle()
-	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden`)
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden`)
 	evaluate(t, s, `document.querySelector('#input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
 	for deadline := time.Now().Add(time.Second); experienceState(t, s).visible; {
 		if time.Now().After(deadline) {

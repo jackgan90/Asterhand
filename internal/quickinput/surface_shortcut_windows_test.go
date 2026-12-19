@@ -24,13 +24,17 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	waitChatScript(t, s, `document.querySelector('#input') && !document.querySelector('#input').disabled`)
 	evaluate(t, s, `const input=document.querySelector('#input');input.value='shortcut draft';input.dispatchEvent(new Event('input'));true`)
 	requireShortcutForeground(t, s, s.hwnd.Load())
+	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
+	const expanded = `!document.querySelector('#chat-panel').hidden && innerHeight>400`
+	waitChatScript(t, s, expanded)
 	cover := shortcutCoverWindow(t, s)
 	requireShortcutForeground(t, s, cover)
 	if !experienceState(t, s).visible {
 		t.Fatal("focus loss hid the chat window")
 	}
 
-	// IsWindowVisible remains true when another window covers the chat.
+	// Observe every change while covered and recalled, not just the final frame.
+	evaluate(t, s, `window.__modeChanged=false;new MutationObserver(()=>window.__modeChanged=true).observe(document.querySelector('#chat-panel'),{attributes:true,attributeFilter:['hidden']});true`)
 	s.Toggle()
 	if state := experienceState(t, s); !state.visible || state.minimized {
 		t.Fatalf("shortcut hid the covered window instead of recalling it: %+v", state)
@@ -39,8 +43,6 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	waitChatScript(t, s, `document.hasFocus() && document.activeElement.id==='input' && document.querySelector('#input').value==='shortcut draft'`)
 
 	s.Toggle()
-	// The WebView decides whether a shortcut in the foreground returns
-	// to the conversation or hides the launcher. Its reply is asynchronous.
 	for deadline := time.Now().Add(2 * time.Second); experienceState(t, s).visible; {
 		if time.Now().After(deadline) {
 			t.Fatal("shortcut did not hide the foreground launcher")
@@ -79,6 +81,7 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	requireShortcutForeground(t, s, cover)
 	s.Toggle()
 	waitChatScript(t, s, `document.hasFocus() && document.activeElement.id==='input' && document.querySelector('#input').value==='shortcut draft'`)
+	waitChatScript(t, s, expanded+" && !window.__modeChanged")
 	t.Log("Covered/hidden/minimized chat recall, foreground shortcut/Escape hiding, previous-window focus and editor draft passed.")
 }
 

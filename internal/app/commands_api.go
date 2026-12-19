@@ -159,7 +159,10 @@ func (a *App) commandCall(ctx context.Context, request commandswire.Request) com
 		if address == "" {
 			return localcommands.Failure(i18n.Err("err.app.web_not_ready"))
 		}
-		fragment := url.Values{"login": {a.loginToken}, "commands": {request.ID}}
+		fragment := url.Values{"login": {a.loginToken}}
+		if request.ID != "" {
+			fragment.Set("commands", request.ID)
+		}
 		if err := desktop.Open("http://" + address + "/#" + fragment.Encode()); err != nil {
 			return localcommands.Failure(err)
 		}

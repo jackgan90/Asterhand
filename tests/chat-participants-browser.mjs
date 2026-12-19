@@ -369,7 +369,7 @@ async function checkCompactPicker(browser) {
   assert.equal(await page.locator('.chat-role-row button + button').count(),2);
   assert.equal(final[0].choices.length,2);
   for (const frame of final) assert.deepEqual(frame,final[0]);
-  await input.press('Escape');
+  await page.locator('#chat-role-cancel').click();
   assert.equal(await page.locator('#chat-roles').isVisible(),false);
   assert.equal(await input.inputValue(),'');
   await page.waitForFunction(h => window.layout.height === h, start.height);
@@ -381,7 +381,7 @@ async function checkCompactPicker(browser) {
   await page.keyboard.insertText('@');
   await page.waitForFunction(h => window.layout.height === h, height);
   const cancelled = await page.evaluate(() => window.layout);
-  await input.press('Escape');
+  await page.locator('#chat-role-cancel').evaluate(el => el.click());
   await page.waitForFunction(h => window.layout.height === h, start.height);
   await page.keyboard.insertText('@');
   await page.waitForFunction(h => window.layout.height === h, height);
@@ -446,7 +446,7 @@ async function checkInputSyntax(browser, locale, width) {
     assert.equal(await input.getAttribute('aria-expanded'),'true');
     await input.press('ArrowDown');
     assert.equal(await input.getAttribute('aria-activedescendant'),'role-1');
-    await input.press('Escape');
+    await page.locator('#chat-role-cancel').click();
     assert.equal(await input.inputValue(),'/sam');
     assert.equal(await input.getAttribute('aria-expanded'),'true');
     assert.equal(await input.getAttribute('aria-controls'),'command-list');
@@ -529,6 +529,17 @@ async function checkSidebar(page, name) {
   await search.fill('Engine');
   await current.waitFor();
   await check(true);
+  const divider = page.locator('#sidebar-divider');
+  const sidebar = page.locator('#chat-sidebar');
+  const before = (await sidebar.boundingBox()).width;
+  const grip = await divider.boundingBox();
+  await page.mouse.move(grip.x + grip.width/2, grip.y + grip.height/2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 58, grip.y + grip.height/2, {steps:6});
+  await page.mouse.up();
+  assert.ok((await sidebar.boundingBox()).width > before + 48);
+  await divider.dblclick();
+  assert.equal((await sidebar.boundingBox()).width, before);
   await toggle.click();
   await check(false);
   await checkLayout(page, name + '-focus');
@@ -612,15 +623,18 @@ async function exercise(browser, locale, width) {
   assert.deepEqual(await page.evaluate(() => window.sent.map(r => [r.target.node_id, r.conversation_id, r.join_shared, r.text])),
     [['local-b', 'incoming', true, 'My draft']]);
   assert.equal(await page.evaluate(() => window.read[0]?.activity_seq), 7);
-  await page.evaluate(() => window.native({kind:'quick_input',toggle:true}));
+  await page.evaluate(() => window.native({kind:'quick_input'}));
   await get('chat-destination').waitFor();
   assert.match(await get('chat-destination').textContent(),/Dev B/);
   await get('input').fill('Only for local');
   await get('input').press('Escape');
+  assert.equal(await page.evaluate(() => window.hides), 1);
+  assert.equal(await get('input').inputValue(), 'Only for local');
+  await get('chat-expand').click();
   await get('chat-join').waitFor();
   assert.equal(await get('input').inputValue(), '');
   await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => window.hides), 1);
+  assert.equal(await page.evaluate(() => window.hides), 2);
   if (width >= 620) await get('chat-history').click();
   await newChat('Dev A');
   assert.match(await get('chat-audience').textContent(), /Dev A/);
@@ -670,13 +684,13 @@ async function checkSidebarReading(page) {
   await input.fill('@');
   await page.locator('#chat-roles').waitFor();
   assert.ok(Math.abs(await bottom()) <= 1, 'opening assistant choices lost the newest message');
-  await input.press('Escape');
+  await page.locator('#chat-role-cancel').click();
   await anchor.evaluate(el => el.scrollIntoView({block:'start'}));
   const top = () => anchor.evaluate(el => el.getBoundingClientRect().top - document.getElementById('chat-scroll').getBoundingClientRect().top);
   const before = await top();
   await input.fill('@Dev A');
   assert.ok(Math.abs(await top() - before) <= 1, 'opening assistant choices moved the reading position');
-  await input.press('Escape');
+  await page.locator('#chat-role-cancel').click();
   assert.ok(Math.abs(await top() - before) <= 1, 'cancelling assistant selection moved the reading position');
   for (const expanded of [false, true]) {
     await toggle.click();

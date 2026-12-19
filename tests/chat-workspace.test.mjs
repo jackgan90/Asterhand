@@ -246,7 +246,7 @@ test('narrow list navigation keeps the wide preference and opening multiple unre
   assert.equal(h.get('chat-unread-only').getAttribute('aria-pressed'),'true');
 });
 
-test('desktop shortcut starts locally and Resume returns to the original remote topic without moving drafts',async t=>{
+test('tray quick input starts locally and Resume returns to the original remote topic without moving drafts',async t=>{
   const h=workspace(t);
   await h.open();
   await h.click('chat-history');
@@ -267,35 +267,60 @@ test('desktop shortcut starts locally and Resume returns to the original remote 
   assert.equal(h.panel.liveTarget().conversation_id,B);
   assert.equal(h.panel.liveTarget().remote,true);
   assert.equal(h.editor.snapshot().text,'on workstation');
-  h.bridge.emit({kind:'quick_input',toggle:true});await flush();
+  h.bridge.emit({kind:'quick_input'});await flush();
   assert.equal(h.editor.snapshot().text,'here only');
-  h.bridge.emit({kind:'quick_input',toggle:true});await flush();
+  await h.click('chat-expand');
   assert.equal(h.editor.snapshot().text,'on workstation');
   assert.equal(h.calls('enqueue').length,0);
   assert.equal(reveals.length,1);
+});
+
+test('a delayed hello respects the final explicit return to quick input across hide and recall',async t=>{
+  const h=workspace(t);
+  h.hold('hello');
+  h.bridge.emit({kind:'focus'});
+  await h.click('chat-expand');
+  assert.equal(h.get('chat-panel').hidden,false);
+  await h.click('chat-expand');
+  assert.equal(h.get('chat-panel').hidden,true);
+  h.bridge.emit({kind:'visibility',visible:false});
+  h.bridge.emit({kind:'visibility',visible:true});
+  h.bridge.emit({kind:'focus'});
+  h.reply('hello');await flush();
+  assert.equal(h.get('chat-panel').hidden,true);
+});
+
+test('narrow recall preserves the conversation list over the thread',async t=>{
+  const h=workspace(t);
+  await h.open();
+  await h.click('chat-history');
+  const list=h.get('chat-sidebar');
+  assert.equal(list.hidden,false);
+  h.bridge.emit({kind:'visibility',visible:false});
+  h.bridge.emit({kind:'visibility',visible:true});
+  h.bridge.emit({kind:'focus'});await flush();
+  assert.equal(list.hidden,false);
+  assert.equal(h.calls('mark_read').length,0);
+  await h.click('chat-history');
+  assert.equal(list.hidden,true);
 });
 
 test('a pending handshake cannot trap the user in the launcher',async t=>{
   const h=workspace(t);
   h.hold('hello');
   h.bridge.emit({kind:'focus'});
-  const post=h.editor.post.bind(h.editor);
-  let hidden=0;
-  h.editor.post=(kind,data)=>kind==='hide' ? ++hidden : post(kind,data);
-  h.bridge.emit({kind:'quick_input',toggle:true});
-  assert.equal(hidden,1);
+  h.bridge.emit({kind:'open_workspace'});
+  h.bridge.emit({kind:'quick_input'});
+  assert.equal(h.get('chat-panel').hidden,true);
   h.bridge.emit({kind:'open_workspace'});
   assert.equal(h.get('chat-panel').hidden,false);
-  h.bridge.emit({kind:'quick_input',toggle:true});
-  assert.equal(h.get('chat-panel').hidden,true);
-  h.bridge.emit({kind:'quick_input',toggle:true});
-  assert.equal(h.get('chat-panel').hidden,false);
-  assert.equal(hidden,1);
+  h.bridge.emit({kind:'visibility',visible:false});
+  h.bridge.emit({kind:'focus'});
   h.reply('hello');await flush();
   assert.equal(h.get('chat-panel').hidden,false);
 });
 
-test('a shortcut arriving before the remote handshake preserves the old draft and keeps a fresh local question',async t=>{
+test('a tray request arriving before the remote handshake preserves the old draft and keeps a fresh local question',async t=>{
   const h=workspace(t);
   h.setDraft('remote before restart');
   h.hold('hello');
@@ -326,7 +351,7 @@ test('returning to a chat restores the reader anchor without borrowing another t
   await h.open();
   const scroll=h.get('chat-scroll');
   scroll.scrollTop=120;
-  h.bridge.emit({kind:'quick_input',toggle:true});await flush();
+  h.bridge.emit({kind:'quick_input'});await flush();
   scroll.scrollTop=0;
   h.bridge.emit({kind:'open_workspace'});await flush();
   assert.equal(h.panel.liveTarget().conversation_id,A);
@@ -338,7 +363,7 @@ test('Resume returns to an unsent new conversation even when another thread has 
   await h.open();
   await h.choose(remote.node_id);
   h.setDraft('for the next CI run');
-  h.bridge.emit({kind:'quick_input',toggle:true});await flush();
+  h.bridge.emit({kind:'quick_input'});await flush();
   assert.equal(h.editor.snapshot().text,'');
   assert.equal(h.panel.liveTarget().remote,false);
   h.bridge.emit({kind:'open_workspace'});await flush();

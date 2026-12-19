@@ -27,6 +27,7 @@ const (
 	Initialize      Kind = "initialize"
 	Ready           Kind = "ready"
 	Toggle          Kind = "toggle"
+	OpenQuickInput  Kind = "quick_input"
 	Theme           Kind = "theme"
 	Locale          Kind = "locale"
 	Snapshot        Kind = "snapshot"
@@ -146,7 +147,7 @@ func (m Message) Validate(fromHost bool) error {
 		case ChatChanged:
 			allowed = (m.ChatID == "" || wire.ValidID(m.ChatID)) &&
 				m == (Message{Version: m.Version, Session: m.Session, Kind: m.Kind, ChatID: m.ChatID})
-		case ReviewApprovals, OpenWorkspace, OpenInbox:
+		case OpenQuickInput, ReviewApprovals, OpenWorkspace, OpenInbox:
 			allowed = m.Request != 0 && m == (Message{Version: m.Version, Session: m.Session, Kind: m.Kind, Request: m.Request})
 		case ChatResult:
 			allowed = wire.ValidID(m.ChatID) && m.ChatReply != nil

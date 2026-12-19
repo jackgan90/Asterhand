@@ -12,7 +12,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   const asText = query('chat-role-as-text');
   const recent = new Map(), positions = new Map();
   let beforeMention = '', mentionQuery = '';
-  let last, mode = '', index = 0, generation = 0, activation = '', temporary = false;
+  let last, mode = '', index = 0, generation = 0, activation = '';
   let preferredLocalRole = 'default';
   const local = () => {
     const activeLocal = people.targets().filter(a => a.node_id === client.local);
@@ -89,7 +89,6 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   function resume() {
     cancel();
     if (!view().started) activation = 'open_workspace';
-    temporary = false;
     if (last && (view().quick || view().id !== last.entry.id || !people.same(last.address))) {
       openAddress(last.address, last.entry.id ? last.entry : null);
     } else {
@@ -98,16 +97,11 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     }
     input?.focus();
   }
-  function quick(toggle = false) {
-    if (toggle && !view().expanded) {
-      if (temporary) resume();
-      else editor.post('hide');
-      return;
-    }
-    temporary = toggle && view().expanded;
+  function quick() {
     cancel();
     if (!client.local || !view().started) {
-      // Desktop navigation must still work while hello is pending or unavailable.
+      // Supersede any earlier Resume even if hello finishes after a hide.
+      activation = 'quick_input';
       if (view().expanded) setExpanded(false);
       return;
     }
@@ -116,16 +110,16 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     else setExpanded(false);
     input?.focus();
   }
-  function applyActivation(kind, toggle) {
+  function applyActivation(kind) {
     if (!client.local || !view().started) {
       activation = kind;
       if (kind === 'open_workspace') setExpanded(true);
-      if (kind === 'quick_input') quick(toggle);
+      if (kind === 'quick_input') quick();
       return;
     }
     activation = '';
     if (kind === 'new') create();
-    else if (kind === 'quick_input') quick(toggle);
+    else if (kind === 'quick_input') quick();
     else resume();
   }
   function choose(address, entry) {
@@ -247,14 +241,8 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   }
   function keydown(event) {
     if (event.isComposing || event.keyCode === 229) return false;
-    if (!mode) {
-      if (event.key === 'Escape' && temporary && !view().expanded) {resume();return true;}
-      return false;
-    }
-    if (event.key === 'Escape') {
-      cancel();
-      input?.focus();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!mode) return false;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const n = choices.children.length;
       index = n ? (n + index + (event.key === 'ArrowDown' ? 1 : -1)) % n : 0;
       mark();
@@ -267,7 +255,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   if (menu) {
     listen(search, 'input', () => {index = 0;paint();});
     listen(search, 'keydown', event => {if (keydown(event)) event.preventDefault();});
-    listen(query('chat-role-cancel'), 'click', () => keydown({key:'Escape'}));
+    listen(query('chat-role-cancel'), 'click', () => {cancel(); input?.focus();});
     if (asText) listen(asText, 'click', () => {
       if (mode !== 'mention' || !editor.liveState() || shortcutQuery(input.value, '@') === null) return;
       close();
@@ -291,7 +279,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     cancel();
     historyList.toggle({...view(),connect});
   });
-  listen(query('chat-expand'), 'click', () => view().expanded ? quick(true) : resume());
+  listen(query('chat-expand'), 'click', () => view().expanded ? quick() : resume());
   return {
     remember, update, close, savePosition, restorePosition,
     forget(address, id) {
@@ -315,8 +303,8 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
       if (people.targets().some(people.same)) return;
       openAddress(local(), null, '', {quick:true});
     },
-    activate({kind, toggle, id}) {
-      applyActivation(kind, toggle);
+    activate({kind, id}) {
+      applyActivation(kind);
       // Measure the actual draft, including when a guarded switch was refused.
       if (id) editor.prepareReveal(id);
     },
@@ -325,9 +313,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     rememberDraft(address) {last = {address,entry:{id:'',title:people.assistant(address)}};},
     groups:(address,id) => positions.get(key(address,id))?.groups ?? [],
     ready() {
-      const restoreTemporary = activation === 'quick_input' && temporary;
       if (activation) applyActivation(activation);
-      if (restoreTemporary) temporary = true;
       update();
     },
     get picking() {return Boolean(mode);},

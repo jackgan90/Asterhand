@@ -48,14 +48,13 @@ func (s *nativeSurface) showInput(trace *quickInputActivationTrace, intent hosti
 		s.sampleActivation(hostipc.ActivationUIStarted, 0, false)
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(s.hwnd.Load())
 		foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
-		kind := string(intent)
-		if intent == hostipc.Toggle {
-			kind = "quick_input"
-		}
-		// Only the editor knows whether the shortcut should switch views
-		// or hide the already compact launcher. Shell restore has no intent.
-		if visible != 0 && foreground == s.hwnd.Load() {
-			_ = s.postJSON(map[string]any{"kind": kind, "toggle": true})
+		minimized, _, _ := uiDLL.NewProc("IsIconic").Call(s.hwnd.Load())
+		if visible != 0 && minimized == 0 && foreground == s.hwnd.Load() {
+			if intent == hostipc.Toggle {
+				s.hide(true)
+			} else {
+				_ = s.postJSON(map[string]string{"kind": string(intent)})
+			}
 			s.finishActivationTrace(hostipc.ActivationInterrupted)
 			return
 		}
@@ -64,12 +63,14 @@ func (s *nativeSurface) showInput(trace *quickInputActivationTrace, intent hosti
 			return
 		}
 		s.previous = foreground
-		if intent == hostipc.Toggle && visible == 0 && (s.inputExpanded || preparing) {
+		if intent == hostipc.OpenQuickInput && visible == 0 && (s.inputExpanded || preparing) {
 			s.prepareQuickInput()
 			return
 		}
 		s.presentInput()
-		_ = s.postJSON(map[string]string{"kind": kind})
+		if intent != hostipc.Toggle {
+			_ = s.postJSON(map[string]string{"kind": string(intent)})
+		}
 	})
 }
 
@@ -208,6 +209,24 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 		return s.logWindowEvent(hwnd, message, wParam, lParam)
 	}
 	switch message {
+	case 0x0083: // WM_NCCALCSIZE: keep the full client area on a resizable popup.
+		return 0
+	case 0x0024: // WM_GETMINMAXINFO
+		s.limitTracking(lParam)
+	case 0x0214: // WM_SIZING
+		s.geometry.sizing = true
+		return 1
+	case 0x00a5: // WM_NCRBUTTONUP
+		if wParam == 2 {
+			s.layoutMenu()
+			return 0
+		}
+		return defaultWindowEvent(hwnd, message, wParam, lParam)
+	case 0x007b: // WM_CONTEXTMENU on the draggable caption
+		if wParam == hwnd && lParam != ^uintptr(0) {
+			s.layoutMenu()
+		}
+		return 0
 	case 0x0005: // WM_SIZE
 		s.windowSizeChanged(hwnd, wParam)
 	case 0x0006: // WM_ACTIVATE: losing focus no longer hides the window.
@@ -222,8 +241,10 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 			_ = s.controller.call(12, 0)
 		}
 	case 0x0232: // WM_EXITSIZEMOVE: only user movement records a new preferred position.
+		s.finishSizing()
 		s.rememberPlacement()
 		s.positionCurrent(nil)
+		_ = s.postJSON(map[string]string{"kind": "size_end"})
 	case 0x007e: // WM_DISPLAYCHANGE
 		s.positionCurrent(nil)
 	case 0x02e0: // WM_DPICHANGED, use the OS-proposed anchor, never the foreground app.
@@ -240,9 +261,16 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 		} // SPI_SETWORKAREA
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
 	case 0x0112: // WM_SYSCOMMAND
-		if wParam&0xfff0 == 0xf030 || wParam&0xfff0 == 0xf000 {
+		if wParam&0xfff0 == restoreSizeCommand {
+			s.resetLayout()
 			return 0
-		} // No maximize/free resize.
+		}
+		if wParam&0xfff0 == 0xf000 {
+			s.beginSizing(wParam & 15)
+		}
+		if wParam&0xfff0 == 0xf030 {
+			return 0
+		} // No maximize.
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
 	case 0x00a3: // WM_NCLBUTTONDBLCLK: title dragging must not add a maximize mode.
 		return 0

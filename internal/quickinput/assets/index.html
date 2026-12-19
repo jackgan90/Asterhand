@@ -7,6 +7,7 @@
     <button id="chat-history" type="button" data-i18n="quickinput.history" aria-controls="chat-sidebar" aria-expanded="false">会话</button>
     <button id="chat-new" type="button" data-i18n="quickinput.new_chat">新对话</button>
     <button id="chat-expand" type="button" aria-expanded="false" aria-controls="chat-panel" data-i18n="quickinput.expand">继续</button>
+    <button id="open-home" type="button" data-i18n-title="quickinput.web_home" data-i18n-aria-label="quickinput.web_home"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="3" width="16.5" height="14" rx="2.5"/><path d="M2 7.5h16M4 5.25h1.4m1.6 0h1.4"/></svg></button>
   </nav></header>
   <nav id="chat-approvals" hidden aria-labelledby="chat-approvals-button"></nav>
   <section id="chat-roles" hidden data-i18n-aria-label="quickinput.people.choose">
@@ -33,6 +34,7 @@
     </div>
     <nav id="chat-conversations" hidden aria-label="历史会话" data-i18n-aria-label="quickinput.conversations_aria"></nav>
     </aside>
+    <div id="sidebar-divider" role="separator" aria-orientation="vertical" data-i18n-aria-label="quickinput.split" data-i18n-title="quickinput.split" tabindex="0"></div>
     <div id="chat-thread">
     <div class="chat-session-bar"><div class="chat-session-identity"><span id="chat-conversation-name" data-i18n="quickinput.default_assistant">本机默认助手</span><span aria-hidden="true"> · </span><span id="chat-connection" data-state="connecting" role="status" data-i18n="quickinput.conn.connecting">连接中</span><span id="chat-turbo-badge" hidden data-i18n="quickinput.turbo_badge" data-i18n-title="quickinput.turbo_badge_hint" title="自动允许模式：脚本以当前 Windows 账户权限运行，可能访问其他普通文件">极速免审</span></div><nav><button id="chat-latest" type="button" data-i18n="quickinput.back_to_latest">回到最新</button><button id="chat-refresh" type="button" data-i18n="quickinput.refresh">刷新</button></nav></div>
     <section id="chat-participants" hidden>
@@ -55,7 +57,7 @@
   <input id="image-picker" type="file" multiple hidden accept=".png,.jpg,.jpeg,.bmp,.gif,.webp,.tga,.dds,.hdr,.rgbe,.exr">
   <textarea id="input" aria-label="快捷输入" data-i18n-aria-label="quickinput.input_aria" spellcheck="false" autocomplete="off" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false"></textarea>
   <section id="command-panel" hidden aria-label="本地快捷命令" data-i18n-aria-label="quickinput.commands_aria">
-    <div class="command-toolbar"><span data-i18n="quickinput.commands_hint">↑↓ 选择 · Enter 执行 · Esc 隐藏</span><span id="command-message" role="status" hidden></span><button id="command-settings" class="icon-button icon-gear" type="button" title="管理命令" aria-label="管理命令" data-i18n-title="quickinput.commands_manage" data-i18n-aria-label="quickinput.commands_manage"></button><button id="command-as-text" type="button" title="以代码块引用原文，发送给聊天" data-i18n-title="quickinput.commands_as_text_title" data-i18n="quickinput.commands_as_text">作为文本发送</button><button id="command-run" type="button" data-i18n="quickinput.commands_run">执行</button></div>
+    <div class="command-toolbar"><span data-i18n="quickinput.commands_hint">↑↓ 选择 · Enter 执行 · Esc 隐藏</span><span id="command-message" role="status" hidden></span><button id="command-as-text" type="button" title="以代码块引用原文，发送给聊天" data-i18n-title="quickinput.commands_as_text_title" data-i18n="quickinput.commands_as_text">作为文本发送</button><button id="command-run" type="button" data-i18n="quickinput.commands_run">执行</button></div>
     <div id="command-list" role="listbox" aria-label="已注册命令" data-i18n-aria-label="quickinput.commands_list_aria"></div>
     <div id="command-empty" hidden></div>
   </section>
@@ -88,4 +90,4 @@
     <button id="image-save" type="button" data-i18n="quickinput.image.save"></button>
   </div>
   <output id="image-feedback" aria-live="polite"></output>
-</dialog></body></html>
+</dialog><div id="resize-grips" aria-hidden="true"></div></body></html>

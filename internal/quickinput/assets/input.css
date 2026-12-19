@@ -30,7 +30,18 @@ header, footer {
 header strong { color: var(--accent); font-weight: 600; letter-spacing: .06em; }
 header strong b { font: inherit; }
 header { app-region: drag; user-select: none; }
-header nav, header nav * { app-region: no-drag; }
+/* The navigation row can fill the caption or wrap. Keep its blank space draggable. */
+header nav button, header nav button * { app-region: no-drag; }
+#resize-grips > div { position: fixed; z-index: 100; app-region: no-drag; user-select: none; }
+.grip-w { inset: 10px auto 10px 0; width: 5px; }
+.grip-e { inset: 10px 0 10px auto; width: 5px; }
+.grip-n { inset: 0 10px auto; height: 5px; }
+.grip-s { inset: auto 10px 0; height: 5px; }
+.grip-nw, .grip-ne, .grip-sw, .grip-se { width: 10px; height: 10px; }
+.grip-nw { top: 0; left: 0; }
+.grip-ne { top: 0; right: 0; }
+.grip-sw { bottom: 0; left: 0; }
+.grip-se { bottom: 0; right: 0; }
 header strong::before { content: "◈"; margin-right: 9px; text-shadow: 0 0 14px #76e1ff99; }
 header span, footer { color: var(--muted); font-size: 12px; }
 textarea {

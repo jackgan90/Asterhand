@@ -128,9 +128,10 @@ export class ComposerLayout {
     this.flush();
   }
 
-  applied(id, height) {
+  applied(id, height, compact = 0) {
     if (this.disposed || id !== String(this.resizeID) || !Number.isFinite(height) || height <= 0) return;
     this.appliedHeight = height;
+    this.compactBase = compact;
     this.schedule();
   }
 
@@ -194,7 +195,8 @@ export class ComposerLayout {
       const retainedHeight = commandPending ? input.getBoundingClientRect().height : 0;
       const available = Math.max(1, window.innerHeight - chrome, retainedHeight);
       const top = input.scrollTop;
-      input.style.height = `${editorHeight}px`;
+      const allocated = this.compactBase > height ? Math.max(editorHeight, Math.min(this.compactBase, window.innerHeight) - chrome) : editorHeight;
+      input.style.height = String(allocated) + "px";
       input.style.maxHeight = `${available}px`;
       const contentHeight = Math.ceil(rows * line + verticalEdges(style));
       const overflows = contentHeight > available + 1;

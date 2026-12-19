@@ -84,6 +84,7 @@ type nativeSurface struct {
 	waiters                       map[string]chan struct{}
 	previous                      uintptr
 	height                        int
+	geometry                      inputGeometry
 	layoutID                      string
 	inputExpanded                 bool
 	pendingReveal                 *inputReveal
@@ -221,8 +222,8 @@ func (s *nativeSurface) createWindow() error {
 		return err
 	}
 	title, _ := windows.UTF16PtrFromString(i18n.T(s.locale, s.titleKey()))
-	const appWindow = 0x00040000                                 // WS_EX_APPWINDOW; no owner or TOOLWINDOW suppression.
-	windowStyle := uintptr(0x80000000 | 0x00080000 | 0x00020000) // POPUP | SYSMENU | MINIMIZEBOX
+	const appWindow = 0x00040000                                              // WS_EX_APPWINDOW; no owner or TOOLWINDOW suppression.
+	windowStyle := uintptr(0x80000000 | 0x00080000 | 0x00020000 | 0x00040000) // POPUP | SYSMENU | MINIMIZEBOX | THICKFRAME
 	extendedStyle := uintptr(appWindow)
 	if s.notification != nil {
 		extendedStyle = 0x08000000 | 0x00000080 | 0x00080000 | wsExTopmost // NOACTIVATE | TOOLWINDOW | LAYERED | TOPMOST
@@ -246,6 +247,9 @@ func (s *nativeSurface) createWindow() error {
 	if s.notification != nil || s.workerAction != nil {
 		uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 0, 2)
 	} else if s.log == nil {
+		s.geometry.prefs = loadLayout(s.home)
+		s.updateLayoutMenu()
+		uiHosts.Store(hwnd, s)
 		s.positionForShow()
 	} else {
 		s.positionLogWindow(s.log.anchor)

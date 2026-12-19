@@ -106,7 +106,7 @@ func TestNativeCompactComposerMention(t *testing.T) {
 			t.Errorf("pass %d: visible role buttons moved: %s", pass, evaluate(t, s, `window.__mention.frames.slice(0,10)`))
 		}
 		if pass == 1 {
-			evaluate(t, s, `document.querySelector('#input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
+			evaluate(t, s, `document.querySelector('#chat-role-cancel').click();true`)
 		} else {
 			composerText(t, s, "")
 		}
@@ -143,7 +143,7 @@ func TestNativeChatComposerMention(t *testing.T) {
               });
           };
           window.__mentionAt=node=>expanded() && menu.hidden && !input.value && !send.disabled &&
-            document.querySelector('#chat-route').textContent.endsWith(node+' 的助手') &&
+            document.querySelector('#chat-route').textContent.endsWith('助手(Asterhand '+node+')') &&
             document.querySelector('#chat-conversation-name').textContent==='新对话';
           return true;
         })()`)
@@ -155,7 +155,7 @@ func TestNativeChatComposerMention(t *testing.T) {
 	}
 	composerText(t, s, "@")
 	waitChatScript(t, s, `window.__mentionOpen(2)`)
-	press("Escape")
+	evaluate(t, s, `document.querySelector('#chat-role-cancel').click();true`)
 	waitChatScript(t, s, `window.__mentionAt('Dev A')`)
 
 	composerText(t, s, "@")

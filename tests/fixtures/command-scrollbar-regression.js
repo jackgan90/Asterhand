@@ -26,7 +26,7 @@
       const samples = [];
       for (let frame = 0; frame < 4; frame++) { await probe.frames(1); samples.push(sample()); }
       probe.release();
-      await probe.wait(() => innerHeight > 240);
+      await probe.wait(() => innerHeight > before.viewport && panel.dataset.layoutSettled === 'true');
       for (let frame = 0; frame < 6; frame++) { await probe.frames(1); samples.push(sample()); }
       return {before, samples, flashes:samples.filter(value => value.outerBar || count <= 8 && value.listBar),
         jumps:samples.filter(value => Math.abs(value.inputBottom - before.inputBottom) > 1 ||
@@ -44,7 +44,7 @@
       const samples = [];
       for (let frame = 0; frame < 4; frame++) { await probe.frames(1); samples.push(sample()); }
       probe.release();
-      await probe.wait(() => innerHeight > 300);
+      await probe.wait(() => innerHeight > before.viewport && panel.dataset.layoutSettled === 'true');
       for (let frame = 0; frame < 6; frame++) { await probe.frames(1); samples.push(sample()); }
       return {before, samples, flashes:samples.filter(value => value.outerBar || value.listBar),
         jumps:samples.filter(value => Math.abs(value.inputBottom - before.inputBottom) > 1 ||

@@ -16,6 +16,7 @@ import {connectionView, remoteReadRetry} from './chat-connection.mjs';
 import {createHistoryCache} from './chat-history-cache.mjs';
 import {createHistoryList} from './chat-history-list.mjs';
 import {createTitleRefresh} from './chat-title-refresh.mjs';
+import {installWindowLayout} from './window-layout.mjs';
 import {createChatViewport} from './chat-viewport.mjs';
 import {createChatReconcile} from './chat-reconcile.mjs';
 import {createChatSubmission} from './chat-submission.mjs';
@@ -214,6 +215,8 @@ export function chatPanel(bridge, editor) {
     query, scroll, state, windowState, outbox, results, client, editor,
     titles, render, updateButtons, sayKey, sayError, sayTurn,
   });
+  const disposeLayout = installWindowLayout({query, listen, editor, bridge, viewport, state, scroll});
+  if (disposeLayout) cleanup.push(disposeLayout);
   reconcile = createChatReconcile({
     state, client, windowState, outbox, queue, results, people, navigation, unread,
     titles, attention, render, viewport, scroll, syncMeta, syncOutbox, updateButtons,
@@ -629,7 +632,7 @@ export function chatPanel(bridge, editor) {
       attention.pause();
       access.leave();
       updateButtons();
-      historyList.workspace(false);
+      historyList.suspend();
       unread.pause();
       navigation.suspend();
       results.pause();

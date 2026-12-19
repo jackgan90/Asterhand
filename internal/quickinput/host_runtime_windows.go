@@ -142,7 +142,7 @@ func serveHostCommand(ctx context.Context, surface *nativeSurface, relay *editor
 		})
 	case hostipc.Accepted:
 		return relay.accept(m)
-	case hostipc.ReviewApprovals, hostipc.OpenWorkspace, hostipc.OpenInbox:
+	case hostipc.OpenQuickInput, hostipc.ReviewApprovals, hostipc.OpenWorkspace, hostipc.OpenInbox:
 		return surface.showInput(nil, m.Kind)
 	case hostipc.ChatChanged:
 		_ = surface.dispatch(ctx, func() {

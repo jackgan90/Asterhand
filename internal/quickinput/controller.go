@@ -407,7 +407,7 @@ func (c *Controller) OnHotkey(id int, combination ...uint32) {
 }
 
 func (c *Controller) Open() error {
-	return c.open(c.captureIntent())
+	return c.open(quickActivation{c.captureIntent()})
 }
 
 func (c *Controller) OpenWorkspace(unread bool) error {

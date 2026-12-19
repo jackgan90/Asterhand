@@ -119,7 +119,7 @@ func TestNativeChatTrayReopenFrames(t *testing.T) {
 		evaluate(t, s, `window.__trayFrames=[];true`)
 		pressCommandEscapeAndWaitHidden(t, s)
 		time.Sleep(delay)
-		if err := s.showInput(nil, hostipc.Toggle); err != nil {
+		if err := s.showInput(nil, hostipc.OpenQuickInput); err != nil {
 			t.Fatal(err)
 		}
 		var height float64

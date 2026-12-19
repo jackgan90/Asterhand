@@ -96,7 +96,11 @@ func (s *PreferencesStore) Save(p Preferences) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".desktop-settings-*")
+	return writePreferenceFile(s.path, b)
+}
+
+func writePreferenceFile(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".desktop-settings-*")
 	if err != nil {
 		return err
 	}
@@ -115,7 +119,7 @@ func (s *PreferencesStore) Save(p Preferences) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return replacePreferences(tmp, s.path)
+	return replacePreferences(tmp, path)
 }
 
 func (s *PreferencesStore) PreserveInvalid() error {

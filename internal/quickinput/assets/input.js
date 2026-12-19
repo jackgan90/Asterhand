@@ -94,15 +94,15 @@ export function inputEditor(bridge) {
     if (action === 'send') { if (!commands.submit()) submit(); }
     else send("hide");
   });
-  // Returning from quick input can leave focus on the page when a read-only
-  // chat has no draft. Keep Escape available without intercepting list or picker keys.
-  listen(document, "keydown", event => {
-    if (event.key !== "Escape" || event.defaultPrevented || !input.readOnly) return;
-    if (event.target !== document.body && !event.target.matches?.("#chat-scroll, #chat-join")) return;
+  // Capture before search, pickers and dialogs consume Escape.
+  const hideOnEscape = event => {
     if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
     event.preventDefault();
-    send("hide");
-  });
+    event.stopImmediatePropagation();
+    if (!event.repeat) send("hide");
+  };
+  window.addEventListener('keydown', hideOnEscape, true);
+  cleanup.push(() => window.removeEventListener('keydown', hideOnEscape, true));
   listen(document, "dragover", event => event.preventDefault());
   listen(document, "drop", event => event.preventDefault());
   function setVisible(value) {
@@ -133,7 +133,7 @@ export function inputEditor(bridge) {
       case "theme": document.documentElement.dataset.theme = message.theme; layout.schedule(); break;
       case "locale": if (message.locale) setLocale(message.locale); break;
       case "layout_applied":
-        if (message.generation === generation) layout.applied(message.id, message.height);
+        if (message.generation === generation) layout.applied(message.id, message.height, message.compact);
         break;
       case "visibility": setVisible(message.visible); break;
       case "focus": setVisible(true); input.focus(); break;
@@ -141,7 +141,7 @@ export function inputEditor(bridge) {
       case "error": setStatusHostError(message); break;
     }
   });
-  commands = commandPanel(bridge, {input, post:send, changed:() => layout.schedule(), sendText:() => {
+  commands = commandPanel(bridge, {input, post:send, homeError:error => setStatusKey(error.messageKey || "err.app.web_not_ready"), changed:() => layout.schedule(), sendText:() => {
     const text = quotedCommand(input.value);
     if (composing || !validDraft(text)) { setStatusKey("quickinput.ime_or_quote_limit"); return; }
     input.value = text; commit(true); commands.changed(); submit();

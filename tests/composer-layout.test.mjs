@@ -47,6 +47,25 @@ test('layout grows and shrinks, deduplicates resize and keeps desired height sep
   assert.equal(h.heights.length, count);
 });
 
+test('a manually enlarged editor stays stable while line wrap allocation is pending', t => {
+  const h = harness(t, 0, false);
+  h.view.innerHeight = 380;
+  h.layout.flush();
+  h.layout.applied(h.requests.at(-1).id, 380, 380);
+  h.layout.flush();
+  const initial = h.input.style.height;
+  assert.ok(parseFloat(initial) > 200);
+  h.input.value = 'text';
+  for (const rows of [2, 1]) {
+    h.setRows(rows);
+    h.layout.flush();
+    assert.equal(h.input.style.height, initial);
+    h.layout.applied(h.requests.at(-1).id, 380, 380);
+    h.layout.flush();
+    assert.equal(h.input.style.height, initial);
+  }
+});
+
 test('a view change reaches the host even when the launcher and workspace measure the same height', t => {
   const h = harness(t);
   h.layout.requestHeight(760);

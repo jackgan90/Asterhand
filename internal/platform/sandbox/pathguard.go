@@ -118,16 +118,16 @@ func CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, workdir string, p
 }
 
 func checkTokenCandidate(tok, wsNorm, tmpNorm, workdir string, protected []normProtected) (string, bool) {
-	abs, norm, ok := normalizeTokenPath(tok)
+	abs, real, ok := normalizeTokenPath(tok)
 	if !ok {
 		tok = trimTokenEnclosure(tok)
 		if workdir == "" || len(tok) > 4096 || !strings.ContainsAny(tok, `/\`) || strings.Contains(tok, "://") || filepath.IsAbs(tok) {
 			return "", false
 		}
 		abs = filepath.Join(workdir, tok)
-		norm = ResolveRealishPath(abs)
+		real = ResolveRealishPath(abs)
 	}
-	return protectedTarget(abs, norm, wsNorm, tmpNorm, protected)
+	return protectedTarget(abs, real, wsNorm, tmpNorm, protected)
 }
 
 // An explicitly granted workspace within a node's own home remains usable.
@@ -144,10 +144,6 @@ func protectedTarget(abs, real, wsNorm, tmpNorm string, protected []normProtecte
 		return p.label, true
 	}
 	return "", false
-}
-
-func withinNormalized(candidate, base string) bool {
-	return base != "" && (candidate == base || strings.HasPrefix(candidate, base+"/"))
 }
 
 func grantedChild(candidate, grant, private string) bool {
@@ -181,15 +177,16 @@ func normalizeTokenPath(tok string) (string, string, bool) {
 	if err != nil {
 		return "", "", false
 	}
-	return abs, normalizeForCompare(ResolveRealishPath(abs)), true
+	return abs, ResolveRealishPath(abs), true
 }
 
 func tokenResolvesWithinAllowed(tok, wsNorm, tmpNorm string) bool {
-	_, norm, ok := normalizeTokenPath(tok)
+	_, real, ok := normalizeTokenPath(tok)
 	if !ok {
 		return false
 	}
-	return PathWithin(norm, wsNorm) || (tmpNorm != "" && PathWithin(norm, tmpNorm))
+	norm := normalizeForCompare(real)
+	return withinNormalized(norm, wsNorm) || (tmpNorm != "" && withinNormalized(norm, tmpNorm))
 }
 
 func trimTokenEnclosure(tok string) string {
@@ -558,8 +555,12 @@ func ExtractExternalPathCandidates(text, workspaceRoot, tempRoot string) []strin
 	var out []string
 	for _, sample := range sampleVariants(text) {
 		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm) {
-			_, norm, ok := normalizeTokenPath(tok)
-			if !ok || PathWithin(norm, wsNorm) || (tmpNorm != "" && PathWithin(norm, tmpNorm)) {
+			_, real, ok := normalizeTokenPath(tok)
+			if !ok {
+				continue
+			}
+			norm := normalizeForCompare(real)
+			if withinNormalized(norm, wsNorm) || (tmpNorm != "" && withinNormalized(norm, tmpNorm)) {
 				continue
 			}
 			resolved := ResolveRealishPath(trimTokenPathTail(tok))

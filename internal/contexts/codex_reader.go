@@ -22,6 +22,7 @@ type codexTurnCheckpoint struct {
 
 type codexParseState struct {
 	raw               *RawConversation
+	nowFn             func() time.Time
 	totalBytes        int64
 	windowIdx         int
 	cumulativeOrdinal int64
@@ -60,10 +61,10 @@ func readCodexConversation(ctx context.Context, userHome, logicalID, hintTurnID,
 		WorkspaceRoot:  wsRoot,
 		CompactionMode: CompactionNone,
 		SourceWindows:  1,
-		FrozenAt:       nowFn().UTC(),
 	}
 	st := &codexParseState{
 		raw:        &raw,
+		nowFn:      nowFn,
 		totalBytes: totalBytes,
 	}
 	for _, step := range chain {
@@ -95,6 +96,9 @@ func verifyCodexSegmentSessionMeta(payload json.RawMessage, step codexChainStep,
 }
 
 func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step codexChainStep, hintCallID string, st *codexParseState) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pf, err := openPinnedReadOnly(sessionsRoot, step.meta.relPath)
 	if err != nil {
 		return err
@@ -104,7 +108,11 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 		return fail("source_lineage_incomplete", "Codex rollout segment changed between discovery and extraction")
 	}
 	if step.isLeaf {
-		st.raw.FrozenAt = time.Now().UTC()
+		nowFn := st.nowFn
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		st.raw.FrozenAt = nowFn().UTC()
 	}
 	var reader io.Reader = pf.Reader()
 	if !step.isLeaf {

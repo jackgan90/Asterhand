@@ -67,8 +67,8 @@ try {
         New-Item -ItemType Directory -Path $workspace | Out-Null
         Set-Content (Join-Path $workspace 'go.mod') 'module asterhand.local/release-output' -Encoding ascii
         $assets = Join-Path $workspace 'assets'
-        if (-not $env:GOCACHE) { $env:GOCACHE = Join-Path $repo 'out/cache/go-build' }
-        if (-not $env:GOMODCACHE) { $env:GOMODCACHE = Join-Path $repo 'out/cache/go-modules' }
+        if (-not $env:GOCACHE) { $env:GOCACHE = Join-Path $repo 'out/release-cache/go-build' }
+        if (-not $env:GOMODCACHE) { $env:GOMODCACHE = Join-Path $repo 'out/release-cache/go-modules' }
         Write-Host 'Preparing pinned build tools and runtime dependencies.'
         & (Join-Path $repo $target.prepare) -Workspace $workspace -Go $Go
         $prepared = Get-Content (Join-Path $workspace 'prepared.json') -Raw | ConvertFrom-Json

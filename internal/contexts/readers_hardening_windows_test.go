@@ -4,11 +4,13 @@ package contexts
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -32,7 +34,7 @@ func TestCodexFileSwapAndSessionMetaReverify(t *testing.T) {
 	}
 	sessionsRoot := filepath.Join(home, ".codex", "sessions")
 	rel := filepath.Join("2026", "12", "01", "rollout-2026-12-01T00-00-00-tid_swap.jsonl")
-	meta, ok, err := readCodexSegmentHeader(sessionsRoot, rel, filepath.Base(rel))
+	meta, ok, err := readCodexSegmentHeader(context.Background(), sessionsRoot, rel, filepath.Base(rel))
 	if err != nil || !ok {
 		t.Fatalf("readCodexSegmentHeader failed: ok=%v err=%v", ok, err)
 	}
@@ -229,15 +231,319 @@ func TestCodexToolRedactionBeforeTruncationAndTruncatedPEM(t *testing.T) {
 	}
 }
 
+func TestCodexExtractHonorsInjectedNowFn(t *testing.T) {
+	home := t.TempDir()
+	ws := filepath.Join(t.TempDir(), "codex-clock-ws")
+	_ = os.MkdirAll(ws, 0700)
+	dayDir := filepath.Join(home, ".codex", "sessions", "2026", "12", "01")
+	_ = os.MkdirAll(dayDir, 0700)
+
+	body := strings.Join([]string{
+		mustJSON(map[string]any{"type": "session_meta", "payload": map[string]any{"id": "tid_clock", "cwd": ws, "history_mode": "paginated"}}),
+		mustJSON(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "item": map[string]any{"type": "UserMessage", "content": []map[string]any{{"type": "text", "text": "check clock"}}}}}),
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(dayDir, "rollout-2026-12-01T00-00-00-tid_clock.jsonl"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	fixedTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.FixedZone("UTC+8", 8*3600))
+	clockCalls := 0
+	snap, err := Extract(context.Background(), ExtractRequest{
+		SourceHarness: harnesses.HarnessCodex,
+		SessionID:     "tid_clock",
+		WorkspaceRoot: ws,
+		UserHome:      home,
+		Now: func() time.Time {
+			clockCalls++
+			return fixedTime
+		},
+	})
+	if err != nil {
+		t.Fatalf("Extract with injected clock failed: %v", err)
+	}
+	wantUTC := fixedTime.UTC()
+	if clockCalls != 1 {
+		t.Fatalf("expected injected clock sampled once at leaf open, got %d calls", clockCalls)
+	}
+	if snap.FrozenAt.Location() != time.UTC {
+		t.Fatalf("expected FrozenAt in time.UTC, got location %v", snap.FrozenAt.Location())
+	}
+	if !snap.FrozenAt.Equal(wantUTC) {
+		t.Fatalf("expected FrozenAt=%s from injected clock, got %s", wantUTC.Format(time.RFC3339), snap.FrozenAt.Format(time.RFC3339))
+	}
+	if !strings.Contains(snap.XMLBody, `frozen_at="`+wantUTC.Format(time.RFC3339)+`"`) {
+		t.Fatalf("XML frozen_at did not use injected clock (%s): %s", wantUTC.Format(time.RFC3339), snap.XMLBody)
+	}
+	// Direct readCodexConversation with nil nowFn must not panic and must populate UTC FrozenAt.
+	rawNilClock, err := readCodexConversation(context.Background(), home, "tid_clock", "", "", ws, nil)
+	if err != nil {
+		t.Fatalf("readCodexConversation with nil nowFn failed: %v", err)
+	}
+	if rawNilClock.FrozenAt.IsZero() || rawNilClock.FrozenAt.Location() != time.UTC {
+		t.Fatalf("expected non-zero UTC FrozenAt for nil nowFn, got %v (loc=%v)", rawNilClock.FrozenAt, rawNilClock.FrozenAt.Location())
+	}
+}
+
 func TestContextTimeoutCancellationDuringFreezeAndRead(t *testing.T) {
+	// 1. Pre-canceled and expired-deadline contexts during FreezeConversationContext.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := FreezeConversationContext(ctx, RawConversation{
+	if _, err := FreezeConversationContext(ctx, RawConversation{
 		SourceHarness: harnesses.HarnessCodex,
 		Turns:         []TurnEntry{{Role: "user", Text: "hello"}},
-	}, DefaultMaxBytes)
-	if err != context.Canceled {
+	}, DefaultMaxBytes); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled from FreezeConversationContext, got %v", err)
+	}
+	dlCtx, dlCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dlCancel()
+	if _, err := FreezeConversationContext(dlCtx, RawConversation{
+		SourceHarness: harnesses.HarnessCodex,
+		Turns:         []TurnEntry{{Role: "user", Text: "hello"}},
+	}, DefaultMaxBytes); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded from FreezeConversationContext, got %v", err)
+	}
+
+	// 2. Mid-stream cancellation and zero-budget cancellation in readJSONLLines.
+	midCtx, midCancel := context.WithCancel(context.Background())
+	stream := "{\"line\":1}\n{\"line\":2}\n{\"line\":3}\n"
+	seen := 0
+	_, err := readJSONLLines(midCtx, strings.NewReader(stream), MaxReadLineBytes, MaxChainReadBytes, true, func(line []byte, _, _ int64) error {
+		seen++
+		midCancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || seen != 1 {
+		t.Fatalf("expected mid-stream context.Canceled after 1 line, got seen=%d err=%v", seen, err)
+	}
+	if _, err := readJSONLLines(ctx, strings.NewReader(stream), MaxReadLineBytes, 0, true, func([]byte, int64, int64) error {
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected zero-budget canceled readJSONLLines to return context.Canceled, got %v", err)
+	}
+	if _, err := readJSONLLines(dlCtx, strings.NewReader(stream), MaxReadLineBytes, 0, true, func([]byte, int64, int64) error {
+		return nil
+	}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected zero-budget expired-deadline readJSONLLines to return context.DeadlineExceeded, got %v", err)
+	}
+
+	// 3. Cancellation occurring inside underlying io.Reader.Read right as io.EOF is returned must never succeed:
+	// covers empty EOF, partial-tail EOF (allowPartialTail=true), exact-budget peek EOF, and zero-budget probe EOF.
+	eofCases := []struct {
+		name             string
+		chunks           [][]byte
+		maxTotalBytes    int64
+		allowPartialTail bool
+		wantCallbacks    int
+	}{
+		{name: "empty_eof", chunks: nil, maxTotalBytes: MaxChainReadBytes, allowPartialTail: true, wantCallbacks: 0},
+		{name: "partial_tail_eof", chunks: [][]byte{[]byte(`{"partial":1}`)}, maxTotalBytes: MaxChainReadBytes, allowPartialTail: true, wantCallbacks: 0},
+		{name: "exact_budget_peek_eof", chunks: [][]byte{[]byte("{\"a\":1}\n")}, maxTotalBytes: int64(len("{\"a\":1}\n")), allowPartialTail: false, wantCallbacks: 1},
+		{name: "zero_budget_probe_eof", chunks: nil, maxTotalBytes: 0, allowPartialTail: true, wantCallbacks: 0},
+	}
+	for _, tc := range eofCases {
+		t.Run(tc.name, func(t *testing.T) {
+			eofCtx, eofCancel := context.WithCancel(context.Background())
+			defer eofCancel()
+			r := &cancelOnEOFReader{chunks: tc.chunks, cancel: eofCancel}
+			cbs := 0
+			_, err := readJSONLLines(eofCtx, r, MaxReadLineBytes, tc.maxTotalBytes, tc.allowPartialTail, func([]byte, int64, int64) error {
+				cbs++
+				return nil
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s: expected context.Canceled when Read cancels at EOF, got %v", tc.name, err)
+			}
+			if cbs != tc.wantCallbacks {
+				t.Fatalf("%s: expected %d callbacks before EOF cancel, got %d", tc.name, tc.wantCallbacks, cbs)
+			}
+		})
+	}
+}
+
+type cancelOnEOFReader struct {
+	chunks [][]byte
+	cancel context.CancelFunc
+	idx    int
+}
+
+func (r *cancelOnEOFReader) Read(p []byte) (int, error) {
+	if r.idx < len(r.chunks) {
+		c := r.chunks[r.idx]
+		r.idx++
+		n := copy(p, c)
+		if r.idx == len(r.chunks) && len(c) > 0 && c[len(c)-1] != '\n' {
+			r.cancel()
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	r.cancel()
+	return 0, io.EOF
+}
+
+func TestCodexMidScanCancellationAndDeadlinePropagation(t *testing.T) {
+	home := t.TempDir()
+	ws := filepath.Join(t.TempDir(), "codex-cancel-ws")
+	_ = os.MkdirAll(ws, 0700)
+	dayDir := filepath.Join(home, ".codex", "sessions", "2026", "12", "01")
+	_ = os.MkdirAll(dayDir, 0700)
+	sessionsRoot := filepath.Join(home, ".codex", "sessions")
+
+	// Empty sessions dir with canceled context must return context.Canceled (not empty, nil).
+	emptySessions := filepath.Join(t.TempDir(), "empty-sessions")
+	_ = os.MkdirAll(emptySessions, 0700)
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, _, err := scanCodexSegments(canceledCtx, emptySessions, "tid_none"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled scanning empty sessions dir, got %v", err)
+	}
+
+	leafA := filepath.Join(dayDir, "rollout-2026-12-01T00-00-01-tid_multi_a.jsonl")
+	leafB := filepath.Join(dayDir, "rollout-2026-12-01T00-00-02-tid_multi_b.jsonl")
+	// Prefix a non-session_meta line so mid-header cancellation happens deterministically inside readCodexSegmentHeader.
+	bodyA := strings.Join([]string{
+		mustJSON(map[string]any{"type": "preamble", "payload": map[string]any{"note": "line1"}}),
+		mustJSON(map[string]any{"type": "session_meta", "payload": map[string]any{"id": "tid_multi", "cwd": ws, "history_mode": "paginated"}}),
+		mustJSON(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "turn_started", "turn_id": "turn_a"}}),
+	}, "\n") + "\n"
+	bodyB := strings.Join([]string{
+		mustJSON(map[string]any{"type": "session_meta", "payload": map[string]any{"id": "tid_multi", "cwd": ws, "history_mode": "paginated"}}),
+		mustJSON(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "turn_started", "turn_id": "turn_b"}}),
+	}, "\n") + "\n"
+	if err := os.WriteFile(leafA, []byte(bodyA), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leafB, []byte(bodyB), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Deterministic mid-header cancellation inside scanCodexSegments using context-scoped hook (no global state):
+	// cancels after line 1 of whichever rollout file is scanned first, exercising scanCodexSegments' error propagation.
+	hdrRawCtx, hdrCancel := context.WithCancel(context.Background())
+	hdrLines := 0
+	hdrCtx := withTestAfterJSONLLine(hdrRawCtx, func() {
+		hdrLines++
+		hdrCancel()
+	})
+	_, _, err := scanCodexSegments(hdrCtx, sessionsRoot, "tid_multi")
+	if !errors.Is(err, context.Canceled) || hdrLines != 1 {
+		t.Fatalf("expected mid-header context.Canceled after 1 line from scanCodexSegments, got err=%v lines=%d", err, hdrLines)
+	}
+
+	_, matching, err := scanCodexSegments(context.Background(), sessionsRoot, "tid_multi")
+	if err != nil || len(matching) != 2 {
+		t.Fatalf("expected 2 sibling leaves, got len=%d err=%v", len(matching), err)
+	}
+	// Construct explicit physicalID order [a, b] so tests never depend on filesystem directory enumeration order.
+	byLeafID := map[string]codexSegmentMeta{}
+	for _, m := range matching {
+		byLeafID[m.physicalID] = m
+	}
+	metaA, okA := byLeafID["a"]
+	metaB, okB := byLeafID["b"]
+	if !okA || !okB {
+		t.Fatalf("expected sibling leaves a and b, got %+v", matching)
+	}
+	orderedLeaves := []codexSegmentMeta{metaA, metaB}
+
+	// Direct readCodexSegmentHeader post-errStopScan cancellation check on leafB (session_meta on line 1).
+	hdrStopRawCtx, hdrStopCancel := context.WithCancel(context.Background())
+	hdrStopLines := 0
+	hdrStopCtx := withTestAfterJSONLLine(hdrStopRawCtx, func() {
+		hdrStopLines++
+		hdrStopCancel()
+	})
+	if _, _, err := readCodexSegmentHeader(hdrStopCtx, sessionsRoot, metaB.relPath, metaB.fileName); !errors.Is(err, context.Canceled) || hdrStopLines != 1 {
+		t.Fatalf("expected readCodexSegmentHeader post-errStopScan context.Canceled at line 1, got err=%v lines=%d", err, hdrStopLines)
+	}
+
+	// 2. Deterministic mid-multi-leaf hint cancellation with explicit order [metaA, metaB]:
+	// metaA finishes (3 lines, no match for turn_b), then cancels on line 1 of metaB -> must return context.Canceled, never source_branch_ambiguous.
+	hintRawCtx, hintCancel := context.WithCancel(context.Background())
+	lineCount := 0
+	hintCtx := withTestAfterJSONLLine(hintRawCtx, func() {
+		lineCount++
+		if lineCount == 4 {
+			hintCancel()
+		}
+	})
+	var totalBytes int64
+	_, err = pickCodexActiveLeaf(hintCtx, sessionsRoot, orderedLeaves, "turn_b", "", &totalBytes)
+	if !errors.Is(err, context.Canceled) || lineCount != 4 {
+		t.Fatalf("expected mid-hint-scan context.Canceled at line 4 from pickCodexActiveLeaf, got err=%v lines=%d", err, lineCount)
+	}
+
+	// 3. Direct codexSegmentContainsHint cancellation on the exact matching line returning errStopScan
+	// (line 3 of metaA, which is also the final line, so only the post-errStopScan ctx.Err() guard catches it).
+	matchRawCtx, matchCancel := context.WithCancel(context.Background())
+	matchLines := 0
+	matchCtx := withTestAfterJSONLLine(matchRawCtx, func() {
+		matchLines++
+		if matchLines == 3 {
+			matchCancel()
+		}
+	})
+	totalBytes = 0
+	found, err := codexSegmentContainsHint(matchCtx, sessionsRoot, metaA.relPath, "turn_a", "", &totalBytes)
+	if found || !errors.Is(err, context.Canceled) || matchLines != 3 {
+		t.Fatalf("expected direct codexSegmentContainsHint to return (false, context.Canceled) on match line 3, got found=%v err=%v lines=%d", found, err, matchLines)
+	}
+
+	// 4. Positive sanity check: valid hint disambiguates cleanly with distinct errStopScan.
+	totalBytes = 0
+	picked, err := pickCodexActiveLeaf(context.Background(), sessionsRoot, orderedLeaves, "turn_b", "", &totalBytes)
+	if err != nil || picked.physicalID != "b" {
+		t.Fatalf("expected hint turn_b to select physicalID=b, got %+v err=%v", picked, err)
+	}
+
+	// 5. Canceled and expired-deadline contexts must take precedence over early-return errors and success fast paths:
+	// missing file (readCodexSegmentHeader), single leaf / multi-leaf without hint (pickCodexActiveLeaf),
+	// and identity-mismatched segment + injected clock (parseCodexSegment).
+	dlCtx, dlCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dlCancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{name: "canceled", ctx: canceledCtx, want: context.Canceled},
+		{name: "deadline_exceeded", ctx: dlCtx, want: context.DeadlineExceeded},
+	} {
+		if _, _, err := scanCodexSegments(tc.ctx, sessionsRoot, "tid_multi"); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from scanCodexSegments, got %v", tc.name, tc.want, err)
+		}
+		if _, _, err := readCodexSegmentHeader(tc.ctx, sessionsRoot, filepath.Join("2026", "12", "01", "missing-rollout.jsonl"), "missing-rollout.jsonl"); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from readCodexSegmentHeader on missing file, got %v", tc.name, tc.want, err)
+		}
+		totalBytes = 0
+		if _, err := pickCodexActiveLeaf(tc.ctx, sessionsRoot, []codexSegmentMeta{metaA}, "", "", &totalBytes); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from pickCodexActiveLeaf with single leaf, got %v", tc.name, tc.want, err)
+		}
+		totalBytes = 0
+		if _, err := pickCodexActiveLeaf(tc.ctx, sessionsRoot, orderedLeaves, "", "", &totalBytes); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from pickCodexActiveLeaf with multi-leaf and no hint, got %v", tc.name, tc.want, err)
+		}
+		totalBytes = 0
+		if _, err := pickCodexActiveLeaf(tc.ctx, sessionsRoot, orderedLeaves, "turn_b", "", &totalBytes); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from pickCodexActiveLeaf with hint, got %v", tc.name, tc.want, err)
+		}
+		mismatched := picked
+		mismatched.fileID.idxLo++
+		clockCalls := 0
+		segRaw := RawConversation{SourceHarness: harnesses.HarnessCodex, WorkspaceRoot: ws}
+		st := &codexParseState{
+			raw: &segRaw,
+			nowFn: func() time.Time {
+				clockCalls++
+				return time.Now()
+			},
+		}
+		if err := parseCodexSegment(tc.ctx, sessionsRoot, ws, codexChainStep{meta: mismatched, isLeaf: true}, "", st); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: expected %v from parseCodexSegment with mismatched identity, got %v", tc.name, tc.want, err)
+		}
+		if clockCalls != 0 {
+			t.Fatalf("%s: expected parseCodexSegment not to sample clock when context already done, got %d calls", tc.name, clockCalls)
+		}
 	}
 }
 

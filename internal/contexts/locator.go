@@ -106,10 +106,22 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 // so bufio pre-reads can never pull unbounded bytes past the 64 MiB ceiling.
 // Returns the actual raw bytes read from r. When allowPartialTail is false, a
 // non-newline-terminated trailing record returns source_lineage_incomplete.
+type jsonlLineHookKey struct{}
+
+func withTestAfterJSONLLine(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, jsonlLineHookKey{}, fn)
+}
+
 func readJSONLLines(ctx context.Context, r io.Reader, maxLineBytes, maxTotalBytes int64, allowPartialTail bool, fn func(line []byte, startOffset, endOffset int64) error) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if maxTotalBytes <= 0 {
 		var probe [1]byte
 		n, rErr := r.Read(probe[:])
+		if cErr := ctx.Err(); cErr != nil {
+			return int64(n), cErr
+		}
 		if n > 0 {
 			return int64(n), fail("source_lineage_incomplete", "Source session exceeds 64 MiB read budget")
 		}
@@ -131,12 +143,19 @@ func readJSONLLines(ctx context.Context, r io.Reader, maxLineBytes, maxTotalByte
 		}
 		rem := maxTotalBytes - offset
 		if rem <= 0 {
-			if _, pErr := br.Peek(1); errors.Is(pErr, io.EOF) {
+			_, pErr := br.Peek(1)
+			if cErr := ctx.Err(); cErr != nil {
+				return brSrc.readBytes, cErr
+			}
+			if errors.Is(pErr, io.EOF) {
 				return brSrc.readBytes, nil
 			}
 			return brSrc.readBytes, fail("source_lineage_incomplete", "Source session exceeds 64 MiB read budget")
 		}
 		line, complete, err := readBoundedLine(br, maxLineBytes, rem)
+		if cErr := ctx.Err(); cErr != nil {
+			return brSrc.readBytes, cErr
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return brSrc.readBytes, err
 		}
@@ -157,11 +176,18 @@ func readJSONLLines(ctx context.Context, r io.Reader, maxLineBytes, maxTotalByte
 		}
 		trimmed := trimLineEnding(line)
 		if len(trimmed) > 0 {
-			if cbErr := fn(trimmed, start, offset); cbErr != nil {
+			cbErr := fn(trimmed, start, offset)
+			if hook, ok := ctx.Value(jsonlLineHookKey{}).(func()); ok && hook != nil {
+				hook()
+			}
+			if cbErr != nil {
 				return brSrc.readBytes, cbErr
 			}
 		}
 		if errors.Is(err, io.EOF) {
+			if cErr := ctx.Err(); cErr != nil {
+				return brSrc.readBytes, cErr
+			}
 			return brSrc.readBytes, nil
 		}
 	}

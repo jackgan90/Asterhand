@@ -50,8 +50,8 @@
 仅当本次运行使用**默认共享缓存目录**（未显式传入 `-CacheDir` 且未设置 `ASTERHAND_LOCAL_CACHE_DIR`）且目标缓存路径**尚不存在**时，才按以下候选顺序探测旧仓库缓存：当前仓库根目录，以及仅在可由 Git 元数据确认（`core.worktree` 或 `git worktree list --porcelain` 首条且 canonical common dir 与当前仓库一致）时的主工作树根目录；不纳入其他兄弟 worktree。当 Git 使用 `--separate-git-dir` 且未配置 `core.worktree` 导致无法定位主工作树时，仅探测当前工作树。
 
 - **Go 编译器**：仅当 `<CacheDir>\toolchains\go\<version>` 尚不存在时，在受信任的旧 `<root>\out\local-install\` 内查找 `go.zip`（`go.json` 仅作可选提示，损坏时不阻断 `go-*/go.zip` 枚举），单流复制至私有 staging 同时按依赖清单 `windows_amd64_sha256` 校验归档完整性（消除双开 TOCTOU），通过后再安全解压、写入覆盖 `bin/` 与 `pkg/tool/` 的 `toolchain-receipt.json` 并原子发布，**绝不执行未经摘要验信的外部 `go.exe`**。若目标版本目录已存在但收据或子工具损坏，跳过 Legacy 导入并直接走官方 URL 校验下载重建。版本探测统一设置 `GOTOOLCHAIN=local` 并捕获启动异常。
-- **Go 模块与编译缓存**：当用户未显式设置 `GOMODCACHE` / `GOCACHE` 且新缓存对应目录尚不存在（已有空目录不覆盖）时，在检查旧 `out/local-install` 与 `.run.lock` 无重解析点后以独占模式打开旧 `.run.lock`（阻止旧入口并发写入），再通过临时目录复制并原子重命名导入；全部探测与复制纳入失败容错，不阻断安装。
-- **不移动、不删除旧 `out/`**：`out/` 可能包含测试数据、发布记录（`out/latest-build.json`）或节点数据目录，因此绝不整体搬移或删除；导入后明确输出提示，告知旧 `out/local-install` 与 `out/cache` 可按需手动清理。
+- **Go 模块与编译缓存**：当用户未显式设置 `GOMODCACHE` / `GOCACHE` 且新缓存对应目录尚不存在（已有空目录不覆盖）时，先预检确认旧 `out/local-install` 与非空待导入缓存目录均存在且无重解析点（预检发现源目录缺失或为空时不创建锁文件），再以 `OpenOrCreate` 独占打开旧 `.run.lock` 阻止旧入口并发写入；持锁后复核源目录（复核失败时跳过导入，已创建的锁文件可能保留），随后复制到临时目录并经重试原子重命名导入；`scripts/release.ps1` 默认使用独立 `out/release-cache/` 目录避免与旧 `out/cache/` 竞争；全部探测与复制纳入失败容错，不阻断安装。
+- **不移动、不删除、不改写旧 `out/` 缓存内容**：`out/` 可能包含测试数据、发布记录（`out/latest-build.json`）或节点数据目录，因此绝不搬移、删除或改写原有缓存与归档内容（仅在通过上述非空预检后按 `OpenOrCreate` 持有旧 `out/local-install/.run.lock`）；导入后明确输出提示，告知旧 `out/local-install` 与 `out/cache` 可按需手动清理。
 - **运行时无需迁移**：`local-runtimes/` 原本即位于安装目录内并跨 worktree 共享。
 
 ### 4. 运行时键输入文件 LF 行尾强守卫（方案 A）
@@ -74,4 +74,4 @@
 
 ## 规模与同步清单
 
-本次修改集中在 `scripts/local-build-cache.ps1`、`scripts/local-runtime-cache.ps1`、`scripts/install-local.ps1` 及相关回归测试，各脚本文件总行数均在 1000 行软约束内（`local-build-cache.ps1` 约 915 行，其余脚本均低于 500 行）；`Initialize-LocalCacheNative` 因集中内嵌 Windows P/Invoke 定义（结构与 `install.ps1` 中 `Initialize-InstallNative` 一致，内部由多个短小 C# 方法组成）约占 163 物理行，单拆文件反而破坏 `test-local-install-entry.ps1` 单文件 helper 复用与可读性，因此保持集中内嵌并记录理由，其余 PowerShell 函数均不超过 60 行。同步更新 `docs/installation/requirements.md`、`docs/installation/design.md`、`docs/installation/quickstart.md`、`scripts/README.md`、`tests/README.md`、`docs/development/roadmap.md` 与 `docs/README.md`。
+本次功能分布在 `scripts/local-build-cache.ps1`（兼容入口与应用 LRU 缓存）、`scripts/local-cache-fs.ps1`（Win32 无跟随删除、规范路径、带重试目录改名与缓存目录解析）、`scripts/local-go-toolchain-cache.ps1`（Go 工具链校验与旧 `out/` 导入）、`scripts/local-runtime-cache.ps1`、`scripts/install-local.ps1` 及相关回归测试，各脚本文件总行数均远低于 800 行阈值；`Initialize-LocalCacheNative` 集中内嵌 Windows P/Invoke 定义（保持单一内嵌类型以便编译与复用），其余 PowerShell 函数均保持精简。同步更新 `docs/installation/requirements.md`、`docs/installation/design.md`、`docs/installation/quickstart.md`、`scripts/README.md`、`tests/README.md`、`docs/development/roadmap.md` 与 `docs/README.md`。

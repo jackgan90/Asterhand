@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,9 +35,12 @@ type codexChainStep struct {
 	isLeaf        bool
 }
 
-var errStopScan = context.Canceled
+var errStopScan = errors.New("stop scan")
 
 func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string) (map[string]codexSegmentMeta, []codexSegmentMeta, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	byPhys := map[string]codexSegmentMeta{}
 	var matching []codexSegmentMeta
 	years, err := safeReadDirNames(sessionsRoot)
@@ -47,6 +51,9 @@ func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string
 		return nil, nil, err
 	}
 	for _, y := range years {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if !y.IsDir() || len(y.Name()) != 4 {
 			continue
 		}
@@ -55,6 +62,9 @@ func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string
 			continue
 		}
 		for _, m := range months {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
 			if !m.IsDir() || len(m.Name()) != 2 {
 				continue
 			}
@@ -63,6 +73,9 @@ func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string
 				continue
 			}
 			for _, d := range days {
+				if err := ctx.Err(); err != nil {
+					return nil, nil, err
+				}
 				if !d.IsDir() || len(d.Name()) != 2 {
 					continue
 				}
@@ -79,8 +92,14 @@ func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string
 						continue
 					}
 					rel := filepath.Join(dayRel, f.Name())
-					meta, ok, err := readCodexSegmentHeader(sessionsRoot, rel, f.Name())
-					if err != nil || !ok {
+					meta, ok, err := readCodexSegmentHeader(ctx, sessionsRoot, rel, f.Name())
+					if err != nil {
+						if cErr := ctx.Err(); cErr != nil {
+							return nil, nil, cErr
+						}
+						continue
+					}
+					if !ok {
 						continue
 					}
 					registerCodexSegmentKeys(byPhys, meta)
@@ -90,6 +109,9 @@ func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string
 				}
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	return byPhys, matching, nil
 }
@@ -103,7 +125,10 @@ func registerCodexSegmentKeys(byPhys map[string]codexSegmentMeta, meta codexSegm
 	}
 }
 
-func readCodexSegmentHeader(sessionsRoot, rel, fileName string) (codexSegmentMeta, bool, error) {
+func readCodexSegmentHeader(ctx context.Context, sessionsRoot, rel, fileName string) (codexSegmentMeta, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return codexSegmentMeta{}, false, err
+	}
 	pf, err := openPinnedReadOnly(sessionsRoot, rel)
 	if err != nil {
 		return codexSegmentMeta{}, false, err
@@ -111,7 +136,7 @@ func readCodexSegmentHeader(sessionsRoot, rel, fileName string) (codexSegmentMet
 	defer pf.Close()
 	var meta codexSegmentMeta
 	found := false
-	_, err = readJSONLLines(context.Background(), io.LimitReader(pf.Reader(), 1<<20), 1<<20, 1<<20, true, func(line []byte, _, _ int64) error {
+	_, err = readJSONLLines(ctx, io.LimitReader(pf.Reader(), 1<<20), 1<<20, 1<<20, true, func(line []byte, _, _ int64) error {
 		var env struct {
 			Type    string          `json:"type"`
 			Payload json.RawMessage `json:"payload"`
@@ -141,8 +166,11 @@ func readCodexSegmentHeader(sessionsRoot, rel, fileName string) (codexSegmentMet
 		found = true
 		return errStopScan
 	})
-	if err != nil && err != errStopScan {
+	if err != nil && !errors.Is(err, errStopScan) {
 		return codexSegmentMeta{}, false, err
+	}
+	if cErr := ctx.Err(); cErr != nil {
+		return codexSegmentMeta{}, false, cErr
 	}
 	return meta, found, nil
 }
@@ -162,6 +190,9 @@ func parseCodexPhysicalID(fileName, logicalID string) string {
 }
 
 func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []codexSegmentMeta, hintTurnID, hintCallID string, totalBytes *int64) (codexSegmentMeta, error) {
+	if err := ctx.Err(); err != nil {
+		return codexSegmentMeta{}, err
+	}
 	hasChild := map[string]bool{}
 	for _, seg := range matching {
 		if seg.base != nil && seg.base.ThreadID != "" {
@@ -178,6 +209,9 @@ func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []co
 			leaves = append(leaves, seg)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return codexSegmentMeta{}, err
+	}
 	if len(leaves) == 1 {
 		return leaves[0], nil
 	}
@@ -189,6 +223,9 @@ func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []co
 	}
 	var matched []codexSegmentMeta
 	for _, leaf := range leaves {
+		if err := ctx.Err(); err != nil {
+			return codexSegmentMeta{}, err
+		}
 		ok, err := codexSegmentContainsHint(ctx, sessionsRoot, leaf.relPath, hintTurnID, hintCallID, totalBytes)
 		if err != nil {
 			return codexSegmentMeta{}, err
@@ -197,6 +234,9 @@ func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []co
 			matched = append(matched, leaf)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return codexSegmentMeta{}, err
+	}
 	if len(matched) != 1 {
 		return codexSegmentMeta{}, fail("source_branch_ambiguous", "Could not uniquely disambiguate active Codex branch")
 	}
@@ -204,6 +244,9 @@ func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []co
 }
 
 func codexSegmentContainsHint(ctx context.Context, sessionsRoot, relPath, hintTurnID, hintCallID string, totalBytes *int64) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	pf, err := openPinnedReadOnly(sessionsRoot, relPath)
 	if err != nil {
 		return false, err
@@ -238,8 +281,11 @@ func codexSegmentContainsHint(ctx context.Context, sessionsRoot, relPath, hintTu
 		return nil
 	})
 	*totalBytes += readN
-	if err != nil && err != errStopScan {
+	if err != nil && !errors.Is(err, errStopScan) {
 		return false, err
+	}
+	if cErr := ctx.Err(); cErr != nil {
+		return false, cErr
 	}
 	return found, nil
 }

@@ -64,22 +64,35 @@ func resolveRealishDepth(p string, depth int) string {
 }
 
 func normalizeForCompare(p string) string {
+	if p == "" {
+		return ""
+	}
 	slash := filepath.ToSlash(stripExtendedPrefix(filepath.Clean(p)))
-	slash = strings.TrimRight(slash, "/")
+	trimmed := strings.TrimRight(slash, "/")
+	if trimmed == "" && strings.HasPrefix(slash, "/") {
+		slash = "/"
+	} else {
+		slash = trimmed
+	}
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(slash)
 	}
 	return slash
 }
 
-// PathWithin reports whether child equals or lies strictly underneath parent.
-func PathWithin(child, parent string) bool {
-	c := normalizeForCompare(child)
-	p := normalizeForCompare(parent)
-	if c == "" || p == "" {
+func withinNormalized(candidate, base string) bool {
+	if candidate == "" || base == "" {
 		return false
 	}
-	return c == p || strings.HasPrefix(c, p+"/")
+	if base == "/" {
+		return candidate == "/" || (strings.HasPrefix(candidate, "/") && !strings.HasPrefix(candidate, "//"))
+	}
+	return candidate == base || strings.HasPrefix(candidate, base+"/")
+}
+
+// PathWithin reports whether child equals or lies strictly underneath parent.
+func PathWithin(child, parent string) bool {
+	return withinNormalized(normalizeForCompare(child), normalizeForCompare(parent))
 }
 
 func resolveExistingWorkdirCandidate(workspaceRoot, rawWorkdir string) (wsReal, realTarget, candidate string, isDefault, isRelative bool, err error) {

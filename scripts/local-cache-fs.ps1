@@ -348,6 +348,22 @@ function Assert-LocalBuildCacheSeparate([string]$CacheDir, [string]$Repository, 
     }
 }
 
+function Move-LocalDirectoryWithRetry([string]$Source, [string]$Destination, [string]$Label = 'directory') {
+    # Match Publish-InstallDirectory in the standalone installer. An open child (e.g. AV scan) can cause access denied.
+    $delays = @(100, 200, 400, 800)
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult
+            if ($attempt -ge $delays.Count -or $code -notin @(0x80070005, 0x80070020, 0x80070021)) { throw }
+            Write-Host ("Retrying {0} rename in {1} ms (0x{2:X8}): {3}" -f $Label, $delays[$attempt], $code, $Source)
+            Start-Sleep -Milliseconds $delays[$attempt]
+        }
+    }
+}
+
 function Copy-LocalCacheTree([string]$Source, [string]$Destination, [string]$Label = '') {
     if ($IsWindows) { Assert-NoReparseSegments ([IO.Path]::GetFullPath($Source)) }
     $sourceInfo = Get-Item -LiteralPath $Source -Force

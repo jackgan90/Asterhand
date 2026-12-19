@@ -421,6 +421,15 @@ try {
         $emptyTarget = Join-Path $importWorkspace 'go-build'
         [IO.Directory]::CreateDirectory($emptyTarget) | Out-Null
         Assert ((Import-LegacyGoCache $importWorkspace 'go-build' 'out/cache/go-build' @($legacyRepo) 'Go build cache') -eq $false) 'Existing empty destination must not be replaced by legacy import.'
+        # Absent or empty legacy cache source must not create out/local-install/.run.lock.
+        $noCacheRepo = Join-Path $OutputDirectory 'legacy-repo-no-cache'
+        [IO.Directory]::CreateDirectory((Join-Path $noCacheRepo 'out/local-install')) | Out-Null
+        [IO.Directory]::CreateDirectory((Join-Path $noCacheRepo 'out/cache/go-modules')) | Out-Null
+        $noCacheLock = Join-Path $noCacheRepo 'out/local-install/.run.lock'
+        Assert ((Import-LegacyGoCache $importWorkspace 'go-modules' 'out/cache/go-modules' @($noCacheRepo) 'Go module cache') -eq $false) 'Empty legacy Go cache source must skip import.'
+        Assert (-not (Test-Path -LiteralPath $noCacheLock)) 'Empty legacy Go cache source must not create legacy .run.lock.'
+        Assert ((Import-LegacyGoCache $importWorkspace 'go-modules' 'out/cache/missing-cache' @($noCacheRepo) 'Go module cache') -eq $false) 'Missing legacy Go cache source must skip import.'
+        Assert (-not (Test-Path -LiteralPath $noCacheLock)) 'Missing legacy Go cache source must not create legacy .run.lock.'
         $legacyRunLockPath = Join-Path $legacyRepo 'out/local-install/.run.lock'
         $legacyLockHandle = [IO.File]::Open($legacyRunLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {
@@ -428,8 +437,14 @@ try {
         } finally { $legacyLockHandle.Dispose() }
         $importedMods = Import-LegacyGoCache $importWorkspace 'go-modules' 'out/cache/go-modules' @($legacyRepo) 'Go module cache'
         Assert ($importedMods -and (Test-Path -LiteralPath $legacyModFile -PathType Leaf)) 'Legacy Go module cache import failed or deleted source.'
+        $importedModFile = Join-Path $importWorkspace 'go-modules/example.org/mod.txt'
+        Assert ((Test-Path -LiteralPath $importedModFile -PathType Leaf) -and [IO.File]::ReadAllText($importedModFile) -eq 'module-bytes') 'Imported Go module file content mismatch.'
+        Assert (([IO.File]::GetAttributes($importedModFile) -band [IO.FileAttributes]::ReadOnly) -ne 0) 'Imported Go module file lost ReadOnly attribute.'
         Remove-LocalCacheTree (Join-Path $importWorkspace 'go-modules') $importWorkspace
         Assert (-not (Test-Path -LiteralPath (Join-Path $importWorkspace 'go-modules'))) 'Remove-LocalCacheTree failed to clean read-only module files.'
+        # release.ps1 must not default GOCACHE/GOMODCACHE into legacy out/cache directories imported by local-go-toolchain-cache.ps1.
+        $releaseScript = Get-Content -LiteralPath (Join-Path $repo 'scripts/release.ps1') -Raw
+        Assert ($releaseScript -notmatch "out/cache/go-(build|modules)") 'release.ps1 must keep its default Go caches separate from legacy out/cache.'
     } finally {
         Set-Item -Path Function:\Test-LocalGoVersion -Value $origTestGoVersion
         [IO.File]::SetAttributes($legacyModFile, [IO.FileAttributes]::Normal)

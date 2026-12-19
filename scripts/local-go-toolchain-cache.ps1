@@ -226,7 +226,7 @@ function Import-LegacyLocalGo($Catalog, [string]$Workspace, [string[]]$LegacyRoo
             if (-not (Test-LocalGoVersion $stagedExe $Catalog.go.version)) { throw 'Imported Go archive failed version check.' }
             Write-LocalGoToolchainReceipt $staging $Catalog
             if (Test-Path -LiteralPath $target) { return $null }
-            [IO.Directory]::Move($staging, $target)
+            Move-LocalDirectoryWithRetry $staging $target 'legacy Go toolchain'
             $staging = $null
             Write-Host "Imported verified Go $($Catalog.go.version) archive into shared local build cache from '$zipPath'; old out/local-install was preserved and can be removed manually."
             return (Join-Path $target 'toolchain/go/bin/go.exe')
@@ -252,12 +252,19 @@ function Import-LegacyGoCache([string]$Workspace, [string]$RelativeTarget, [stri
         try {
             $legacyLocal = Join-Path $root 'out/local-install'
             if (-not (Test-Path -LiteralPath $legacyLocal -PathType Container)) { continue }
-            if ($IsWindows) { Assert-NoReparseSegments ([IO.Path]::GetFullPath($legacyLocal)) }
+            $source = Join-Path $root $RelativeLegacyPath
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+            if ($IsWindows) {
+                Assert-NoReparseSegments ([IO.Path]::GetFullPath($legacyLocal))
+                Assert-NoReparseSegments ([IO.Path]::GetFullPath($source))
+            }
+            $preCheckEntry = [IO.Directory]::EnumerateFileSystemEntries($source) | Select-Object -First 1
+            if (-not $preCheckEntry) { continue }
             $lockPath = Join-Path $legacyLocal '.run.lock'
             if ($IsWindows) { Assert-NoReparseSegments ([IO.Path]::GetFullPath($lockPath)) }
-            # Always acquire the checked legacy .run.lock (OpenOrCreate) so an older install-local cannot start writing mid-copy.
+            # Acquire legacy .run.lock (OpenOrCreate) only after confirming a non-empty legacy cache exists,
+            # so absent/empty caches never create a lock file while concurrent legacy install-local runs stay blocked.
             $legacyLock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-            $source = Join-Path $root $RelativeLegacyPath
             if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
             if ($IsWindows) { Assert-NoReparseSegments ([IO.Path]::GetFullPath($source)) }
             $nonEmpty = [IO.Directory]::EnumerateFileSystemEntries($source) | Select-Object -First 1
@@ -267,7 +274,7 @@ function Import-LegacyGoCache([string]$Workspace, [string]$RelativeTarget, [stri
             $staging = $destination + '.importing-' + [guid]::NewGuid().ToString('N')
             Copy-LocalCacheTree $source $staging ("legacy $Label")
             if (Test-Path -LiteralPath $destination) { continue }
-            [IO.Directory]::Move($staging, $destination)
+            Move-LocalDirectoryWithRetry $staging $destination ("legacy $Label")
             $staging = $null
             Write-Host "Imported legacy $Label into shared local build cache from '$source'; old out/cache was preserved and can be removed manually."
             return $true

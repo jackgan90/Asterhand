@@ -1,11 +1,82 @@
 import {awaitingReply, unsettled, newerTurn} from './chat-model.mjs';
+import {canReuseHistory} from './chat-history-cache.mjs';
 
 export function createChatReconcile({
   state, client, windowState, outbox, queue, results, people, navigation, unread,
-  titles, attention, render, viewport, scroll, syncMeta, updateButtons,
-  sayKey, sayError, sayTurn, safely,
+  titles, attention, render, viewport, scroll, syncMeta, syncOutbox, updateButtons,
+  sayKey, sayError, sayTurn, safely, cache, retryRead, isBusy,
 }) {
   let polling = false, timer = null, lateMedia, startupRetry;
+  let stamp, checkingVersion = false;
+
+  function saveTopic() {
+    const id = state.selected;
+    const received = results.snapshot(id, state.selection);
+    if (!id || state.denied || (!stamp && !windowState.messages.length && !received?.items.length)) return;
+    const stable = stamp?.stable && state.historyLoaded && !state.readingOlder && !state.refreshHistory &&
+      !unsettled(state.turn) && !windowState.pendingTools() && !outbox.pending(id) && !queue.awaitingReply(id);
+    cache.save(people.current(), id, {
+      stamp:stamp && {...stamp, stable}, page:windowState.snapshot(), results:received,
+      readingOlder:state.readingOlder,
+    });
+  }
+
+  function resetTopic() {
+    stamp = undefined;
+    checkingVersion = false;
+    state.preview = false;
+    state.offline = false;
+    windowState.clear();
+  }
+
+  function restoreTopic(entry) {
+    resetTopic();
+    const address = people.current(), id = state.selected;
+    const saved = cache.take(address, id);
+    if (!saved || (client.remote && entry?.access_closed)) return;
+    stamp = saved.stamp;
+    if (stamp && (state.jumpLatest || entry?.unread || entry?.active || entry?.activity_seq > stamp.seq)) stamp.stable = false;
+    state.preview = true;
+    state.readingOlder = saved.readingOlder && !state.jumpLatest;
+    windowState.restore(saved.page);
+    results.restore(id, state.selection, saved.results);
+    render.restoreGroups(navigation.groups(address, id));
+  }
+
+  function restoreReading() {
+    if (!state.restoring || !state.visible || !state.expanded || state.focusApproval) return;
+    navigation.restorePosition(people.current(), state.selected, scroll, state.jumpLatest);
+    state.restoring = state.jumpLatest = false;
+  }
+
+  function canVerify(selection) {
+    return state.preview && !state.focusApproval && !state.pending && !isBusy() &&
+      (!state.turn || state.turn.operation_id === stamp?.operation) &&
+      canReuseHistory(stamp, selection?.conversation, selection?.turn);
+  }
+
+  function openHistory(selection) {
+    if (state.denied || checkingVersion) return;
+    // The reader can scroll while the network is slow. Decide at response
+    // time whether replacing the current page would lose the reading anchor.
+    if (!viewport.followsLatest() || !canVerify(selection)) return history(false, state.preview && !state.focusApproval);
+    const version = state.selection;
+    checkingVersion = true;
+    results.verifyNext(revision => {
+      if (!checkingVersion || state.selection !== version) return;
+      checkingVersion = false;
+      // A send may have started since select returned. Never replace the
+      // new turn with the previously selected one.
+      if (revision !== stamp.revision || !canVerify(selection)) {
+        return changed(state.selected);
+      }
+      state.preview = false;
+      state.historyLoaded = true;
+      state.turn = selection.turn ?? null;
+      sayTurn();
+      updateButtons();
+    });
+  }
 
   function clearTopicTimers() {
     clearTimeout(startupRetry);
@@ -23,7 +94,8 @@ export function createChatReconcile({
   }
 
   function changed(id) {
-    if (!id || state.selected !== id) return;
+    if (!id || state.selected !== id || state.denied) return;
+    if (stamp) stamp.stable = false;
     state.historyLoaded = false;
     if (!state.visible || !state.expanded || !state.ready) return;
     if (state.historyLoading === state.selection) {
@@ -32,7 +104,7 @@ export function createChatReconcile({
     }
     // Refresh permissions even when the operator is reading older pages.
     // A newly active turn also needs to start reconciliation immediately.
-    void safely(() => history(false, !viewport.followsLatest() && !state.focusApproval)).finally(schedule);
+    void safely(() => history(false, !state.focusApproval)).finally(schedule);
   }
 
   function applyActivitiesPage(page) {
@@ -67,6 +139,9 @@ export function createChatReconcile({
       (m.turn_id === completed.id || m.id === completed.assistant_message_id) &&
       m.blocks.some(b => b.type === 'image');
     if (windowState.messages.some(belongs)) return;
+    // Leaving now cancels the delayed read. The next visit must check for
+    // attachments even when the conversation version has not advanced.
+    if (stamp) stamp.stable = false;
     const current = () => state.visible && state.expanded && version === state.selection &&
       state.turn?.id === completed.id && state.historyLoading === -1 && viewport.followsLatest();
     clearTimeout(lateMedia);
@@ -82,7 +157,8 @@ export function createChatReconcile({
   }
 
   async function history(older = false, preserve = false) {
-    if (!state.selected) return;
+    if (!state.selected || state.denied) return;
+    checkingVersion = false;
     const version = state.selection, id = state.selected;
     if (state.historyLoading === version) return;
     state.historyLoading = version;
@@ -90,13 +166,18 @@ export function createChatReconcile({
       const response = await client.call('history', {conversation_id: id,
         ...(older ? {offset: windowState.next, cursor: windowState.cursor} : {})});
       if (version !== state.selection || id !== state.selected) return;
+      retryRead.reset();
+      state.offline = false;
       if (!older) results.seed(id, response.conversation_version);
       syncMeta(response.conversation);
       const incoming = response.turn ?? null;
       const latest = newerTurn(state.turn, incoming);
       const stale = latest !== incoming;
       state.turn = latest;
-      if (preserve && !viewport.followsLatest() && !state.focusApproval) {
+      if (preserve && !response.page?.reset && !viewport.followsLatest() && !state.focusApproval) {
+        state.preview = false;
+        if (stamp) stamp.stable = false;
+        state.historyLoaded = false;
         sayTurn('quickinput.ui.jump_latest_hint');
         updateButtons();
         return;
@@ -109,9 +190,20 @@ export function createChatReconcile({
         return;
       }
       state.historyLoaded = response.conversation?.state !== 'creating';
+      if (!state.historyLoaded && state.preview) return;
       state.refreshHistory = false;
       state.readingOlder = older && !response.page?.reset;
+      state.preview = false;
       windowState.apply(response.page ?? {messages: []}, older, state.turn);
+      if (!older) {
+        const conversation = response.conversation;
+        stamp = {at:Date.now(), revision:response.conversation_version, seq:conversation?.activity_seq ?? 0,
+          operation:state.turn?.operation_id,
+          stable:state.historyLoaded && !conversation?.unread && !conversation?.role_archived &&
+            !response.page?.reset && !windowState.pendingTools() && !windowState.messages.some(m => m.transient) &&
+            (!state.turn || state.turn.run === 'completed' && state.turn.persistence === 'saved')};
+      } else if (stamp) stamp.stable = false;
+      syncOutbox();
       if (!older && state.turn?.run === 'completed' && state.mediaOperation && state.mediaOperation === state.turn.operation_id) {
         state.mediaOperation = '';
         if (response.capabilities?.image_output) checkLateImages(state.turn, version);
@@ -120,11 +212,8 @@ export function createChatReconcile({
       else sayTurn();
       if (state.restoring && !older) render.restoreGroups(navigation.groups(people.current(), id));
       viewport.paint(state.readingOlder);
-      if (state.restoring && state.expanded && !older && !state.focusApproval) {
-        navigation.restorePosition(people.current(), id, scroll, state.jumpLatest);
-        state.restoring = state.jumpLatest = false;
-      }
       if (!older) {
+        restoreReading();
         const seq = unread.viewed(response.conversation);
         results.confirm(id, version, seq);
       }
@@ -138,13 +227,19 @@ export function createChatReconcile({
         if (state.visible && state.expanded && !state.historyLoaded) state.changedDuringRead = version;
         return;
       }
-      if (error.messageKey !== 'err.conv.runtime.starting_draft_kept' || error.response?.connection !== 'connecting') throw error;
+      if (error.messageKey !== 'err.conv.runtime.starting_draft_kept' || error.response?.connection !== 'connecting') {
+        if (!older) {
+          state.offline = retryRead.schedule(error);
+          updateButtons();
+        }
+        throw error;
+      }
       // Startup is distinct from going offline. Retry this read only, never
       // create a new conversation or replay the preceding submission.
       state.historyLoaded = false;
       clearTimeout(startupRetry);
       startupRetry = setTimeout(() => {
-        if (state.visible && state.expanded && version === state.selection && id === state.selected) void safely(() => history(older));
+        if (state.visible && state.expanded && version === state.selection && id === state.selected) void safely(() => history(older, preserve));
       }, 1500);
     } finally {
       if (state.historyLoading === version) state.historyLoading = -1;
@@ -157,7 +252,11 @@ export function createChatReconcile({
 
   function schedule() {
     clearPollTimer();
-    if (state.visible && state.selected && (queue.waiting || state.expanded && (state.refreshHistory || state.nodeBusy) || unsettled(state.turn) || outbox.pending(state.selected) || state.pending?.conversation_id === state.selected || windowState.pendingTools())) {
+    results.activityChanged();
+    if (!state.visible || !state.ready || !state.selected) return;
+    const pending = outbox.pending(state.selected) || state.pending?.conversation_id === state.selected;
+    const refresh = state.expanded && (state.refreshHistory || state.nodeBusy);
+    if (queue.waiting || refresh || unsettled(state.turn) || pending || !state.preview && windowState.pendingTools()) {
       timer = setTimeout(poll, 500);
     }
   }
@@ -229,6 +328,7 @@ export function createChatReconcile({
   }
 
   return {
+    saveTopic, restoreTopic, resetTopic, restoreReading, openHistory,
     changed,
     applyActivitiesPage,
     approveTool,

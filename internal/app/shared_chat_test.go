@@ -107,12 +107,29 @@ func TestSharedChatRequiresExplicitJoinAndRetainsAuthors(t *testing.T) {
 
 func checkReplacedPairing(t *testing.T, a, b *App, read, join conversation.Request) {
 	t.Helper()
+	historyScope := func() string {
+		hello, err := (chatRouter{a}).Call(t.Context(), conversation.Request{Action: "hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range hello.Nodes {
+			if node.Node == b.Chat.Target().Node && node.HistoryScope != "" {
+				return node.HistoryScope
+			}
+		}
+		t.Fatal("missing remote history scope")
+		return ""
+	}
+	before := historyScope()
 	old := waitRelation(t, b, a, true)
 	leaveGroup(t, a)
 	waitRelation(t, b, a, false)
 	peer := pairNodes(t, &testNode{app: b, cfg: b.Config}, &testNode{app: a, cfg: a.Config})
 	if peer.PairID == old.PairID {
 		t.Fatal("relationship reused")
+	}
+	if before == historyScope() {
+		t.Fatal("history scope survived a new membership")
 	}
 	r, err := b.Chat.Call(t.Context(), read)
 	if err != nil || r.Conversation == nil || !r.Conversation.AccessClosed || !r.Conversation.Shared {

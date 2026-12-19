@@ -3,7 +3,7 @@ import {t} from './i18n.mjs';
 
 export function createChatViewport({
   query, scroll, state, windowState, outbox, results, client, editor,
-  titles, render, attention, updateButtons, sayKey, sayError, sayTurn,
+  titles, render, updateButtons, sayKey, sayError, sayTurn,
 }) {
   const atBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
   const followsLatest = () => !state.readingOlder && atBottom();
@@ -63,13 +63,9 @@ export function createChatViewport({
   }
 
   function paint(older = false) {
-    if (!state.visible) return;
-    if (client.local) attention.show(state.expanded ? state.selected : '', client.generation);
-    if (!state.expanded) return;
-    results.show(state.ready ? state.selected : '', state.selection);
+    if (!state.visible || !state.expanded) return;
+    if (state.denied) return;
     preserveReading(() => {
-      outbox.reconcile(windowState.messages, state.selected);
-      windowState.reserve(outbox.reservedBytes);
       render(results.merge(outbox.merge(windowState.messages, state.selected), state.readingOlder));
     }, older);
     focusPendingApproval();
@@ -77,6 +73,7 @@ export function createChatViewport({
   }
 
   async function expandMessage(messageID, restart = false) {
+    if (!state.ready || state.denied) return;
     const id = state.selected, version = state.selection;
     const budget = windowState.makeRoom(messageID, 1024 * 1024);
     const encoder = new TextEncoder();

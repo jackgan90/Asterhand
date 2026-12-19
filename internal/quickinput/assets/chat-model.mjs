@@ -14,9 +14,42 @@ const keepLiveTool = (tool, turnID) => tool &&
 
 export class ChatWindow {
   constructor() { this.clear(); }
-  clear() { this.messages = []; this.cursor = ''; this.next = 0; this.hasMore = false; this.reservedBytes = 0; }
+  clear() {
+    this.messages = [];
+    this.cursor = '';
+    this.next = 0;
+    this.hasMore = false;
+    this.reservedBytes = 0;
+    this.restored = false;
+  }
 
-  reserve(bytes) { this.reservedBytes = bytes; this.trim(false); }
+  reserve(bytes) {
+    const grew = bytes > this.reservedBytes;
+    this.reservedBytes = bytes;
+    if (grew) this.trim(false);
+  }
+
+  snapshot() {
+    // Never restore an actionable approval or a live tool from a previous visit.
+    const messages = this.messages.filter(m => m.transient !== 'tool').map(message => {
+      if (!message.blocks.some(block => block.tool?.approval)) return message;
+      const blocks = message.blocks.map(block => {
+        if (!block.tool?.approval) return block;
+        const {approval, ...tool} = block.tool;
+        return {...block, tool};
+      });
+      return {...message, blocks};
+    });
+    return {messages, cursor:this.cursor, next:this.next, hasMore:this.hasMore};
+  }
+
+  restore(snapshot) {
+    this.restored = true;
+    this.messages = snapshot.messages;
+    this.cursor = snapshot.cursor;
+    this.next = snapshot.next;
+    this.hasMore = snapshot.hasMore;
+  }
 
   apply(page, older = false, currentTurn = null) {
     if (page.reset) older = false;
@@ -32,8 +65,9 @@ export class ChatWindow {
       }
     }
     const live = !older && this.messages.find(m => m.transient === true && m.turn_id && m.turn_id === currentTurn?.id);
-    const retainLive = live && !base.some(m => m.role === 'assistant' &&
+    const retainLive = live && (!this.restored || unsettled(currentTurn)) && !base.some(m => m.role === 'assistant' &&
       (m.turn_id === live.turn_id || m.id === currentTurn.assistant_message_id) && messageText(m).trim());
+    this.restored = false;
     this.messages = [
       ...base,
       ...transientTools.filter(item => {

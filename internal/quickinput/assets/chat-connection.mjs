@@ -1,6 +1,29 @@
 import {t} from './i18n.mjs';
 import {capacityError} from './chat-client.mjs';
 
+// A failed peer handshake precedes normal connection polling. Recover only
+// the selected, visible read, never a submission or an approval.
+export function remoteReadRetry(active, retry) {
+  let timer, delay = 0;
+  function reset() {
+    clearTimeout(timer);
+    timer = undefined;
+    delay = 0;
+  }
+  function schedule(error) {
+    if (!active() || !['unavailable', 'unknown'].includes(error.code)) return false;
+    if (!timer) {
+      delay = Math.min(30_000, delay * 2 || 2000);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (active()) retry();
+      }, delay);
+    }
+    return true;
+  }
+  return {reset, schedule};
+}
+
 const labelKeys = {
   connecting: 'quickinput.conn.connecting',
   connected: 'quickinput.conn.connected',

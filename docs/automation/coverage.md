@@ -1,5 +1,7 @@
 # 日常操作覆盖清单
 
+[聊天历史缓存](../development/features/chat-history-cache/plan.md)仅优化桌面展示。会话、历史及结果读取继续使用下述本机和远端 CLI/MCP 操作，直接查询所属节点，不读取或影响窗口缓存。
+
 会话列表和历史可经本机及节点聊天读取。桌面已读位置和待审批提示属于个人呈现，托盘和聊天仅在有待处理项时显示审批入口，自动化读取不移动读者位置。成员关系授权、审批详情与决定仅面向用户，无 CLI、MCP 或模型代批入口。
 
 快捷聊天的后台结果按会话读取。CLI 和 MCP 的 `conversation_results` 共用 `read` 权限与 `conversations` 范围，传入 `conversation_id` 与可选 `after` 序号，返回按序排列的 `items`、`next`、`has_more`。读取不触发生成、重跑或改变桌面选择。节点只为已关联的执行追加消息，客户端没有伪造结果的写入口。见[后台结果计划](../development/features/chat-background-results/plan.md)。

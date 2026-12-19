@@ -68,7 +68,7 @@ test('idle history consumes background pages without sending or clearing the dra
   } finally { h.close(); }
 });
 
-test('hiding resumes the cursor, while switching to the launcher reopens the original result stream cleanly', async () => {
+test('hiding and returning from the launcher both resume the continuous result stream', async () => {
   const h=harness(true);
   try {
     h.setRunning(false);
@@ -79,8 +79,8 @@ test('hiding resumes the cursor, while switching to the launcher reopens the ori
     await flush(); await h.resultTick(0);
     await h.elements.get('chat-expand').fire('click');
     await h.elements.get('chat-expand').fire('click');
-    await h.resultTick(250);
-    assert.deepEqual(h.requests.filter(r=>r.action==='results').map(r=>r.offset),[0,1,0]);
+    await h.resultTick(0);
+    assert.deepEqual(h.requests.filter(r=>r.action==='results').map(r=>r.offset),[0,1,2]);
     assert.equal(h.elements.get('chat-messages').children.filter(el=>el.dataset.messageId==='result_event-1').length,1);
   } finally {h.close();}
 });

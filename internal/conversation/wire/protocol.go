@@ -190,6 +190,8 @@ type NodeChoice struct {
 	Roles []RoleChoice `json:"roles"`
 	Node  string       `json:"node_id"`
 	Name  string       `json:"name"`
+	// Local directory only. Rejoining the same node starts a new history scope.
+	HistoryScope string `json:"history_scope,omitempty"`
 }
 
 // PendingApproval is a navigation hint. Only the desktop's explicit detail

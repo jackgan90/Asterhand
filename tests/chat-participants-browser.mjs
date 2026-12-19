@@ -115,9 +115,54 @@ function mockBridge(locale) {
       return confirm();
     }
     if (action === 'list' && window.pendingLists) return window.pendingLists.push(reply);
+    if (action === 'peer_hello' && target.node_id === peer.node_id && window.slowPeer) {
+      window.peerWaiting = true;
+      return setTimeout(() => { window.peerWaiting = false; reply(); }, 10_000);
+    }
     if (action === 'history' && window.historyGate) return window.historyGate(chat, response, reply);
     reply();
   };
+}
+
+async function checkCachedTopic(browser) {
+  const context = await browser.newContext({locale:'zh-CN', viewport:{width:700,height:760}});
+  await context.route('**/*', assets);
+  await context.addInitScript(mockBridge, 'zh-CN');
+  const page = await context.newPage();
+  await page.goto(origin + '/internal/quickinput/assets/index.html');
+  await page.locator('#chat-unread').waitFor();
+  await page.evaluate(() => {
+    window.historyGate = (chat, response, reply) => {
+      const text = chat.conversation_id === 'outgoing' ? (window.slowPeer ? 'New reply' : 'Earlier reply') : 'Local notes';
+      response.page = {messages:[{id:chat.conversation_id,role:'assistant',blocks:[{type:'text',text}]}]};
+      reply();
+    };
+  });
+  await page.locator('#chat-history').click();
+  const peer = page.locator('.chat-conv-item').filter({hasText:'Translations'});
+  await peer.click();
+  const messages = page.locator('#chat-messages');
+  await messages.getByText('Earlier reply').waitFor();
+  await page.locator('.chat-conv-item').filter({hasText:'Notes'}).click();
+  await messages.getByText('Local notes').waitFor();
+  const firstFrame = await peer.evaluate(async button => {
+    window.slowPeer = true;
+    const start = performance.now();
+    button.click();
+    await new Promise(requestAnimationFrame);
+    const row = document.querySelector('#chat-messages article');
+    return {ms:performance.now() - start, waiting:window.peerWaiting, text:row?.innerText, height:row?.offsetHeight};
+  });
+  assert.ok(firstFrame.waiting && firstFrame.height > 0);
+  assert.match(firstFrame.text,/Earlier reply/);
+  assert.ok(firstFrame.ms < 100, 'cached first frame: ' + firstFrame.ms);
+  assert.equal(await page.locator('#chat-connection').getAttribute('data-state'), 'connecting');
+  assert.equal(await page.locator('#chat-status').textContent(), '');
+  assert.equal(await page.locator('#chat-send').isEnabled(),false);
+  await messages.getByText('New reply').waitFor({timeout:15_000});
+  assert.equal(await messages.getByText('Earlier reply').count(),0);
+  console.log('PASS cached topic, first animation frame (ms)',firstFrame.ms);
+  await context.close();
 }
 
 // The header count is a separate entry point from the sidebar toggle.
@@ -692,8 +737,7 @@ async function checkRapidSwitch(page, width) {
   await page.waitForFunction(() => window.switchProbe.busy > 0);
   await page.locator('#chat-connection[data-state="connected"]').waitFor();
   await page.locator('#chat-send:enabled').waitFor();
-  const connecting = await page.evaluate(async () => (await import('./i18n.mjs')).t('quickinput.ui.connecting'));
-  assert.notEqual(await page.locator('#chat-status').textContent(), connecting);
+  assert.equal(await page.locator('#chat-status').textContent(), '');
   await page.locator('#input').fill('Keep this draft');
   await page.evaluate(() => window.switchProbe.release('incoming'));
   const notes = page.locator('#chat-messages').getByText('Personal note loaded',{exact:true});
@@ -731,6 +775,7 @@ async function checkRemoteDecision(page, name) {
 await mkdir(output, {recursive:true});
 const browser = await chromium.launch({executablePath, headless:true, chromiumSandbox:true});
 try {
+  await checkCachedTopic(browser);
   await checkUnreadButton(browser);
   await checkUnreadLayout(browser);
   await checkCompactPicker(browser);

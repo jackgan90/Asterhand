@@ -290,7 +290,9 @@ test('a delayed second history page cannot replace the first page after reopenin
     assert.equal(offsets().at(-1), 0);
     h.reply('list', {conversations: [{id: B, title: 'old page'}]});
     await older;
-    assert.equal(list.hidden, true);
+    assert.equal(list.hidden, false);
+    assert.match(list.textContent, /row 49/);
+    assert.doesNotMatch(list.textContent, /old page/);
     h.reply('list', {conversations: [{id: A, title: 'fresh page'}]});
     await flush();
     assert.equal(list.hidden, false);

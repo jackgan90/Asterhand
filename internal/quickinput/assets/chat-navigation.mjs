@@ -294,6 +294,12 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
   listen(query('chat-expand'), 'click', () => view().expanded ? quick(true) : resume());
   return {
     remember, update, close, savePosition, restorePosition,
+    forget(address, id) {
+      const matches = (target, topic) => target.node_id === address.node_id &&
+        (!address.role_id || targetKey(address) === targetKey(target)) && (!id || topic === id);
+      for (const [key, entry] of recent) if (matches(entry.address, entry.id)) recent.delete(key);
+      if (last && matches(last.address, last.entry.id)) last = undefined;
+    },
     setPreferredLocalRole(roleId) {
       if (roleId) preferredLocalRole = roleId;
     },

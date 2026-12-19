@@ -41,7 +41,7 @@ async function readWithRetry(send, signal) {
 
 // The client speaks semantic conversation operations through the sealed bridge.
 // No runtime address, credential, cookie, or browser storage is involved.
-export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
+export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDenied) {
   const pending = new Map();
   const reads = new Map();
   let target = null, local = '', generation = 0, rememberNext = false;
@@ -108,7 +108,7 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
       } else entry.resolve({last_local_role_id: response.last_local_role_id || ''});
       return;
     }
-    if (entry.action === 'nodes') {
+    if (entry.action === 'nodes' && !response.error) {
       pending.delete(message.id);
       clearTimeout(entry.timer);
       entry.resolve({
@@ -130,6 +130,10 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
     clearTimeout(entry.timer);
     if (response.error) {
       const err = response.error;
+      if (['forbidden','not_found'].includes(err.code) && entry.target?.node_id !== local &&
+          ['peer_hello','list','directory','inbox','select','history','results'].includes(entry.action)) {
+        onDenied?.(entry.target, entry.conversation, err);
+      }
       const text = localizeMessage(err.message_key, err.message_args, err.message);
       entry.reject(Object.assign(new Error(text), {
         code: err.code,
@@ -157,7 +161,7 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
         reject(Object.assign(new Error(t('quickinput.client.timeout_unknown')), {code: 'unknown', messageKey: 'quickinput.client.timeout_unknown'}));
       // wire.ChatTimeout plus five seconds for the host to return the receipt.
       }, action === 'enqueue' && fields.image_ids?.length ? 65000 + Math.min(4, fields.image_ids.length) * 90000 : 100000);
-      pending.set(id, {resolve, reject, timer, action});
+      pending.set(id, {resolve, reject, timer, action, target:request.target, conversation:request.conversation_id});
       editor.post('chat', {id, revision: fields.draft_revision ?? 0, chat: request});
     });
   }

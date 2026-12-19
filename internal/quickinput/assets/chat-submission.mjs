@@ -5,7 +5,7 @@ import {t} from './i18n.mjs';
 export function createChatSubmission({
   state, client, editor, outbox, queue, people, access, images, drafts, titles,
   historyList, connection, viewport, reconcile, scroll, select, setExpanded,
-  updateButtons, canSubmit, otherSender, sayKey, sayError, sayTurn,
+  syncOutbox, updateButtons, canSubmit, otherSender, sayKey, sayError, sayTurn,
 }) {
   const editorConflict = () => Object.assign(new Error('Conversation changed'), {code: 'conflict'});
 
@@ -48,6 +48,7 @@ export function createChatSubmission({
       }
     }
     if (response.execution_mode) viewport.updateExecutionMode(response.execution_mode);
+    syncOutbox();
     connection.visible(state.visible && state.expanded && state.ready);
     updateButtons();
     viewport.paint();
@@ -143,6 +144,7 @@ export function createChatSubmission({
         return;
       }
       titles.preview(id, draftPreview, operation);
+      syncOutbox();
       state.pendingPreview = '';
       viewport.updateConversationName();
       viewport.paint();

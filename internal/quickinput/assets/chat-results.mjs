@@ -49,6 +49,18 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
     clearTimeout(timer);
     timer = setTimeout(() => read(view), delay);
   }
+  function activityChanged() {
+    if (!current?.paused && current?.idle && isBusy()) {
+      current.idle = 0;
+      schedule(current, 2000);
+    }
+  }
+  function invalidPage(view) {
+    const verify = view.verify;
+    view.verify = undefined;
+    verify?.();
+    schedule(view, 5000);
+  }
   async function read(view) {
     if (view !== current || view.paused || view.reading) return;
     view.reading = true;
@@ -57,12 +69,11 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
       const response = await client.call('results', {conversation_id: view.id, offset: view.after});
       const page = response.results;
       if (current !== view) return;
-      if (!page) return schedule(view, 5000);
+      if (!page) return invalidPage(view);
       const batch = page.items ?? [];
       if (batch.some((item, i) => item.conversation_id !== view.id || item.sequence !== view.after + i + 1) ||
           page.next !== view.after + batch.length) {
-        schedule(view, 5000);
-        return;
+        return invalidPage(view);
       }
       if (batch.length) {
         view.items = view.items.concat(batch).slice(-MAX_MESSAGES);
@@ -72,11 +83,16 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
       // Only follow a changed conversation. Idle polling never asks the model
       // for history, and the result cursor stays independent of foreground turns.
       const revision = page.conversation_version;
+      const verify = view.verify;
+      view.verify = undefined;
       if (revision) {
         const previous = view.revision;
         view.revision = revision;
-        if (previous && previous !== revision) conversationChanged(view.id);
+        if (!verify && previous && previous !== revision) conversationChanged(view.id);
       }
+      // Result-only activity may advance the unread sequence without changing
+      // the foreground turn version. Request a new history baseline in that case.
+      verify?.(batch.length ? undefined : revision);
       if (!page.has_more && captured && captured === expected) {
         expected = undefined;
         caughtUp(view.id, view.version, captured.seq);
@@ -86,6 +102,9 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
       schedule(view, page.has_more && batch.length ? 50 : [2000,2000,5000,10000,30000][view.idle]);
     } catch (error) {
       if (current !== view) return;
+      const verify = view.verify;
+      view.verify = undefined;
+      verify?.();
       if (error.code === 'forbidden') {
         view.items = []; view.after = 0;
         changed();
@@ -98,6 +117,19 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
     }
   }
   return {
+    activityChanged,
+    snapshot(id, version) {
+      if (current?.id === id && current.version === version) return {items:current.items, after:current.after};
+    },
+    restore(id, version, snapshot) {
+      clear();
+      current = {id, version, items:snapshot?.items ?? [], after:snapshot?.after ?? 0,
+        failures:0, idle:0, paused:true};
+    },
+    verifyNext(callback) {
+      current.verify = callback;
+      if (!current.reading) schedule(current, 0);
+    },
     confirm(id, version, seq) {
       if (!seq || current?.id !== id || current.version !== version || current.paused) return;
       // A newer assistant message may follow an unseen result. Confirm only
@@ -106,23 +138,22 @@ export function backgroundResults(client, changed, isBusy = () => false, convers
       if (!current.reading) schedule(current,0);
     },
     seed(id, revision) {
+      if (current?.id === id) current.verify = undefined;
       if (!revision) return;
       if (current?.id === id) current.revision = revision;
       else initial = {id, revision};
     },
-    show(id, version) {
+    show(id, version, ready = true) {
       // A restored conversation can finish its first history read before
       // connect() publishes the selection. Retain that baseline until show.
       if (!id) { if (current) clear(); return; }
+      if (!ready) return;
       if (current?.id === id && current.version === version) {
         if (current.paused) {
           current.paused = false;
           current.idle = current.failures = 0;
           schedule(current, 0);
-        } else if (current.idle && isBusy()) {
-          current.idle = 0;
-          schedule(current, 2000);
-        }
+        } else activityChanged();
         return;
       }
       const revision = initial?.id === id ? initial.revision : undefined;

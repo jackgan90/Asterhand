@@ -127,7 +127,7 @@ for (const peer of [false, true]) {
   });
 }
 
-test('stopping a reply then switching nodes preserves the new connection hint', async t => {
+test('a late stop receipt leaves the new node connection in the header and its draft hint intact', async t => {
   setLocale('zh-CN');
   const h = harness(true);
   t.after(() => h.close());
@@ -144,16 +144,20 @@ test('stopping a reply then switching nodes preserves the new connection hint', 
   await stopped;
   await flush();
   const status = h.elements.get('chat-status');
-  assert.match(status.textContent, /正在连接/);
+  const connection = h.elements.get('chat-connection');
+  assert.equal(connection.dataset.state, 'connecting');
+  assert.equal(status.textContent, '输入内容，开始新对话');
   assert.equal(stop.disabled, false);
   h.reply('cancel');
   await flush();
-  assert.match(status.textContent, /正在连接/);
+  assert.equal(connection.dataset.state, 'connecting');
+  assert.equal(status.textContent, '输入内容，开始新对话');
   h.reply('peer_hello', {target:remote});
   await flush();
   assert.equal(h.panel.liveTarget().remote, true);
   assert.equal(h.elements.get('chat-send').disabled, false);
-  assert.doesNotMatch(status.textContent, /正在连接/);
+  assert.equal(connection.dataset.state, 'connected');
+  assert.equal(status.textContent, '输入内容，开始新对话');
 });
 
 test('changing to a peer ignores late history and pins future reads to the new node', async () => {

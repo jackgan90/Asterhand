@@ -88,6 +88,24 @@ function imageHarness(t) {
   return h;
 }
 
+test('a peer thumbnail reappears before the next handshake without another image transfer',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  const messages=[{role:'assistant',id:'photo',blocks:[{type:'image',image:image('photo')}]}];
+  h.override('history',r=>({target:r.target,page:{messages}}));
+  await h.openPeerHistory();
+  assert.equal(h.calls('image_read').length,1);
+  await h.switchNode(target);
+  h.hold('peer_hello');
+  await h.openPeerHistory();
+  const tile=byClass(h.elements.get('chat-messages'),'image-tile')[0];
+  assert.match(tile.querySelector('img').src,/^blob:/);
+  assert.equal(h.calls('image_read').length,1);
+  h.reply('peer_hello');
+  await flush();
+  assert.equal(h.calls('image_read').length,1);
+});
+
 test('a transient thumbnail failure gets one retry while the same target is visible',async t=>{
   const h=imageHarness(t);
   await h.open();

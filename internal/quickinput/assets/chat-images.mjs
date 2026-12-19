@@ -63,7 +63,7 @@ function transferClient(client) {
   };
 }
 
-export function chatImages(client,{conversation,show,changed,report,connect,sending,locked = () => false}) {
+export function chatImages(client,{cache,conversation,show,changed,report,connect,sending,locked = () => false}) {
   const bar = document.getElementById('image-draft');
   const picker = document.getElementById('image-picker');
   if (!bar || !picker || typeof IntersectionObserver === 'undefined') return null;
@@ -94,12 +94,16 @@ export function chatImages(client,{conversation,show,changed,report,connect,send
     }
     el.dataset.started = '1';
     try {
-      const blob = await imageBlob(call,el.dataset.conv,el.dataset.image,'thumbnail',active);
+      const {conv, image} = el.dataset;
+      const address = {node_id:client.node, role_id:client.role};
+      const cached = conv && cache.thumbnail(address, conv, image);
+      const blob = cached || await imageBlob(call,conv,image,'thumbnail',active);
       if (!blob || !active()) return;
       const url = URL.createObjectURL(blob);
       try {
         el.src = url;
         await el.decode();
+        if (conv && !cached && active()) cache.rememberThumbnail(address, conv, image, blob);
         el.alt = '';
       } finally { URL.revokeObjectURL(url); }
     } catch {

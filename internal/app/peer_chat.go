@@ -145,7 +145,10 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 			if c.PeerListen != "" && a.Store.List("peer", &peers) == nil {
 				for _, p := range peers {
 					if !p.Revoked && p.PairID != "" {
-						result.Nodes = append(result.Nodes, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120)})
+						result.Nodes = append(result.Nodes, wire.NodeChoice{
+							Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120),
+							HistoryScope: model.Digest([]byte(p.PairID))[:16],
+						})
 						if hr := a.cachedPeerHistoryRoles(p); len(hr) > 0 {
 							result.HistoryTargets = append(result.HistoryTargets, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: hr})
 						}

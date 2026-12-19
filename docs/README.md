@@ -1,5 +1,7 @@
 # 文档导航
 
+[聊天历史内存缓存与切换体验](development/features/chat-history-cache/plan.md)说明本机和跨节点话题的即时恢复、后台更新与慢网验收。
+
 [Tailnet 节点组](development/features/tailnet-node-groups/plan.md)使用 Peer v4 双向证书认证，覆盖建组、成员审批与离线同步。见[协议信任边界](node/adr/006-tailnet-node-groups.md)和[三节点回归](../scripts/README.md#单机多节点开发与验收)。
 
 [单节点多角色系统](development/features/multi-role-system/plan.md)将节点模型演进为「单机单节点管理多个独立角色（每角色独立记忆、工作区、人设、可选模型覆盖与粗粒度工具/审批权限）」，提供同节点/跨节点单跳角色委派、Peer 角色目录、宿主↔运行时适配器层元数据防漂移同步（人工确认）、Web「设置 → 角色」六页结构及全界面 `角色名(节点名)` 展示；架构决策见 [ADR-AST-022](assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](assistant/adr/023-host-runtime-role-metadata-sync.md)，原生多角色预检见[预检记录](development/features/multi-role-system/preflight.md)。

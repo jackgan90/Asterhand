@@ -7,7 +7,7 @@ const pageSize = 50;
 // Each recipient owns its history. A relationship includes both incoming
 // chats hosted here and chats hosted by the other node; never change the
 // editor's target or wait for a disconnected peer to show the local rows.
-export function createHistoryList({list, button, client, people, getView, onSelect, setExpanded, isVisible, safely, listen, onReveal, preserveReading, drafts}) {
+export function createHistoryList({list, button, client, people, getView, onSelect, setExpanded, isVisible, safely, listen, onReveal, preserveReading, drafts, cache}) {
   const query = id => document.getElementById(id);
   const filter = query('chat-filter'), options = query('chat-options');
   const sidebar = query('chat-sidebar'), search = query('chat-search'), unread = query('chat-unread-only');
@@ -21,6 +21,8 @@ export function createHistoryList({list, button, client, people, getView, onSele
   const shown = () => mounted && !(wide?.matches && collapsed);
   const active = version => mounted && version === generation && isVisible();
   const related = address => !relation || address.node_id === client.local || address.node_id === relation;
+  const scope = address => address.node_id === client.local ? relation : '';
+  const remember = source => cache.rememberList(source.address, scope(source.address), source.entries.slice(0, pageSize));
   const renderList = createConversationListView(list, {
     people, onSelect, onClose:() => close(), onMore:() => read(sources.filter(s => s.more && !s.failed)),
   });
@@ -122,7 +124,15 @@ export function createHistoryList({list, button, client, people, getView, onSele
   }
 
   function markRead({address, id, seq}) {
-    if (!mounted) return;
+    if (!mounted) {
+      const known = cache.list(address, scope(address));
+      const entry = known.find(item => item.id === id);
+      if (entry && !(entry.activity_seq > seq)) {
+        entry.unread = false;
+        cache.rememberList(address, scope(address), known);
+      }
+      return;
+    }
     const source = sources.find(s => targetKey(s.address) === targetKey(address));
     if (!source) return;
     const entry = source.entries.find(e => e.id === id);
@@ -131,6 +141,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     if (entry || source.loading) source.readThrough.set(id, Math.max(seq, source.readThrough.get(id) ?? 0));
     if (!entry?.unread) return;
     entry.unread = false;
+    remember(source);
     render();
   }
 
@@ -159,6 +170,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
       source.more = rows.length === pageSize;
     }
     source.failed = false;
+    remember(source);
   }
 
   function read(batch, refresh = false) {
@@ -175,7 +187,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
         const source = pending.shift();
         const {address} = source;
         try {
-          const response = await client.listFor(address, refresh ? 0 : source.offset, address.node_id === client.local ? relation : '');
+          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address));
           if (!active(version)) return;
           applyPage(source, response, refresh);
         } catch (error) {
@@ -221,7 +233,10 @@ export function createHistoryList({list, button, client, people, getView, onSele
     sources = targets.filter(a => (!role || targetKey(a) === role) && related(a))
       .map(address => {
         const old = known.get(targetKey(address));
-        return {address, entries:old?.entries ?? [], offset:0, readThrough:old?.readThrough ?? new Map()};
+        // Widening the unread filter preserves only matches from the live
+        // directory. Do not resurrect stale unread badges from another query.
+        const entries = old?.entries ?? (previous.length ? [] : cache.list(address, scope(address)));
+        return {address, entries, offset:0, readThrough:old?.readThrough ?? new Map()};
       });
     sources.sort((a,b) => Number(b.address.node_id === client.local) - Number(a.address.node_id === client.local));
     list.scrollTop = 0;
@@ -254,6 +269,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     if (!entry || entry.title === conversation.title) return;
     entry.title = conversation.title;
     entry.title_source = conversation.title_source || entry.title_source;
+    remember(source);
     render();
   }
 
@@ -291,6 +307,15 @@ export function createHistoryList({list, button, client, people, getView, onSele
     listen(retry, 'click', () => read(sources.filter(s => s.failed)));
   }
   return {close, toggle, updateTitle, markRead,
+    forget(address, id) {
+      for (const source of sources) {
+        if (address.node_id !== source.address.node_id || address.role_id && targetKey(address) !== targetKey(source.address)) continue;
+        source.entries = id ? source.entries.filter(row => row.id !== id) : [];
+        if (id) source.readThrough.delete(id);
+        else source.readThrough.clear();
+      }
+      render();
+    },
     get covering() {return mounted && !wide?.matches;},
     get open() {return shown();},
     workspace(value) {
@@ -328,8 +353,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
         : sources.filter(s => targetKey(s.address) === targetKey(address));
       read(matched, true);
     },
-    directoryChanged() {
+    directoryChanged(membershipChanged = false) {
       if (!mounted) return;
+      if (membershipChanged) return show();
       const all = people.historyTargets ? people.historyTargets() : people.targets();
       const recipients = all.filter(a => (!role || targetKey(a) === role) && related(a));
       if (!recipients.length || recipients.length !== sources.length ||

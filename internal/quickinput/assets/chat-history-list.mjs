@@ -14,15 +14,20 @@ export function createHistoryList({list, button, client, people, getView, onSele
   const wide = window.matchMedia?.('(min-width: 620px)');
   let suspended = false, workspace = false, approvals = [], unreadOnly = false, searchText = '';
   const filters = query('chat-filters'), byNode = query('chat-relation'), byRole = query('chat-role');
+  const membershipOptions = ['', 'current', 'former'].map(value => [value, query('chat-membership-' + (value || 'all'))]);
+  let membership = '', directoryRevision = 0, participantNames = new Map();
   const status = query('chat-list-status'), retry = query('chat-list-retry');
   // A folded sidebar keeps its pages and pending reads. Leaving the workspace
   // ends that list's lifetime without changing the user's wide-window choice.
   let generation = 0, mounted = false, collapsed = false, sources = [], relation = '', role = '';
   const shown = () => mounted && !(wide?.matches && collapsed);
   const active = version => mounted && version === generation && isVisible();
-  const related = address => !relation || address.node_id === client.local || address.node_id === relation;
+  const related = address => address.node_id === client.local ||
+    (membership !== 'former' && (!relation || address.node_id === relation));
   const scope = address => address.node_id === client.local ? relation : '';
-  const remember = source => cache.rememberList(source.address, scope(source.address), source.entries.slice(0, pageSize));
+  const membershipFor = address => address.node_id === client.local ? membership : '';
+  const cacheScope = address => membershipFor(address) ? [relation, membership] : scope(address);
+  const remember = source => cache.rememberList(source.address, cacheScope(source.address), source.entries.slice(0, pageSize));
   const renderList = createConversationListView(list, {
     people, onSelect, onClose:() => close(), onMore:() => read(sources.filter(s => s.more && !s.failed)),
   });
@@ -52,24 +57,42 @@ export function createHistoryList({list, button, client, people, getView, onSele
     if (reveal) onReveal?.();
   }
 
+  function syncFilter() {
+    for (const [value, radio] of membershipOptions) if (radio) radio.checked = membership === value;
+    if (!filter) return;
+    filter.setAttribute('aria-pressed',String(!!relation || !!role || !!membership));
+    filter.textContent = !options.hidden || !membership ? t('quickinput.nav.filter') :
+      membership === 'former' ? t('quickinput.membership.former') : t('quickinput.membership.current');
+  }
+
+  function participantChoices(rows) {
+    const names = new Map();
+    const add = (id, name) => {
+      if (id && id !== client.local && !names.has(id)) names.set(id, people.nodeName(id, name));
+    };
+    if (membership !== 'former') for (const row of rows) add(row.node_id);
+    for (const source of sources) {
+      // The local first page also knows about participants on older pages.
+      for (const [id, name] of Object.entries(source.formerSources ?? {})) add(id, name);
+      for (const entry of source.entries) add(entry.source_node_id, entry.source_node_name);
+    }
+    add(relation, participantNames.get(relation));
+    participantNames = names;
+    return Array.from(names, ([id, node]) => option(id, t('quickinput.people.with', {node})));
+  }
+
   function choices() {
     if (!filters || !shown()) return;
     const rows = people.historyTargets ? people.historyTargets() : people.targets();
-    const names = new Map(rows.map(a => [a.node_id, people.nodeName(a.node_id)]));
-    for (const source of sources) for (const entry of source.entries) {
-      const id = entry.source_node_id;
-      if (id && !names.has(id)) names.set(id, people.nodeName(id, entry.source_node_name));
-    }
-    if (relation && !names.has(relation)) names.set(relation, people.nodeName(relation));
-    const peers = Array.from(names).filter(([id]) => id !== client.local);
-    byNode.replaceChildren(option('', t('quickinput.people.all')), option(client.local, t('quickinput.people.private')),
-      ...peers.map(([id, node]) => option(id, t('quickinput.people.with', {node}))));
+    byNode.replaceChildren(option('', t('quickinput.people.all')),
+      ...(membership === 'former' ? [] : [option(client.local, t('quickinput.people.private'))]),
+      ...participantChoices(rows));
     byNode.value = relation;
     const recipients = rows.filter(related);
     byRole.replaceChildren(option('', t('quickinput.people.roles')), ...recipients.map(a => option(targetKey(a), people.assistant(a))));
     byRole.value = role;
     byRole.hidden = recipients.length < 2;
-    filter?.setAttribute('aria-pressed',String(!!relation || !!role));
+    syncFilter();
     filters.hidden = false;
   }
 
@@ -79,7 +102,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     const rows = sources.flatMap(source => {
       const {address} = source;
       const draft = pending.filter(d => matches(d.address, address));
-      const newChats = draft.filter(d => !d.id && (!relation || relation === address.node_id))
+      const newChats = draft.filter(d => membership !== 'former' && !d.id && (!relation || relation === address.node_id))
         .map(d => ({...d, title:d.quick ? people.assistant(d.address) : t('quickinput.new_chat'),
           preview:d.text || '', shared:address.node_id !== client.local, draft:true}));
       const entries = source.entries.map(entry => {
@@ -108,7 +131,8 @@ export function createHistoryList({list, button, client, people, getView, onSele
     const hasMore = !loading.length && sources.some(s => s.more && !s.failed);
     const incomplete = Boolean(loading.length || failed.length);
     const focused = document.activeElement?.closest?.('.chat-conv-item');
-    const empty = incomplete ? '' : t(searchText || unreadOnly ? 'quickinput.nav.no_match' : 'quickinput.ui.no_conversations');
+    const empty = incomplete ? '' : membership === 'former' ? t('quickinput.membership.empty') :
+      t(searchText || unreadOnly ? 'quickinput.nav.no_match' : 'quickinput.ui.no_conversations');
     renderList({entries, hasMore, busy:sources.some(s => s.more && s.loading), empty}, getView());
     if (focused?.parentElement === list && document.activeElement !== focused) focused.focus({preventScroll:true});
     if (status) {
@@ -125,11 +149,11 @@ export function createHistoryList({list, button, client, people, getView, onSele
 
   function markRead({address, id, seq}) {
     if (!mounted) {
-      const known = cache.list(address, scope(address));
+      const known = cache.list(address, cacheScope(address));
       const entry = known.find(item => item.id === id);
       if (entry && !(entry.activity_seq > seq)) {
         entry.unread = false;
-        cache.rememberList(address, scope(address), known);
+        cache.rememberList(address, cacheScope(address), known);
       }
       return;
     }
@@ -146,6 +170,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
   }
 
   function applyPage(source, response, refresh) {
+    if (source.address.node_id === client.local && (refresh || !source.offset)) {
+      source.formerSources = response.former_sources;
+    }
     const rows = response.conversations ?? [];
     const next = rows.map(entry => {
       const confirmed = source.readThrough.get(entry.id);
@@ -187,7 +214,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
         const source = pending.shift();
         const {address} = source;
         try {
-          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address));
+          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address), membershipFor(address), directoryRevision);
           if (!active(version)) return;
           applyPage(source, response, refresh);
         } catch (error) {
@@ -226,7 +253,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     if (!client.local) return;
     generation++;
     const targets = people.historyTargets ? people.historyTargets() : people.targets();
-    if (!targets.some(a => targetKey(a) === role)) role = '';
+    if (!targets.some(a => targetKey(a) === role && related(a))) role = '';
     // A wider directory can display the known subset while its own first
     // page loads. Never reuse the narrower query's offset or pending reads.
     const known = new Map(previous.map(s => [targetKey(s.address), s]));
@@ -235,7 +262,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
         const old = known.get(targetKey(address));
         // Widening the unread filter preserves only matches from the live
         // directory. Do not resurrect stale unread badges from another query.
-        const entries = old?.entries ?? (previous.length ? [] : cache.list(address, scope(address)));
+        const entries = old?.entries ?? (previous.length ? [] : cache.list(address, cacheScope(address)));
         return {address, entries, offset:0, readThrough:old?.readThrough ?? new Map()};
       });
     sources.sort((a,b) => Number(b.address.node_id === client.local) - Number(a.address.node_id === client.local));
@@ -296,6 +323,13 @@ export function createHistoryList({list, button, client, people, getView, onSele
   if (filter) listen(filter,'click', () => {
     options.hidden = !options.hidden;
     filter.setAttribute('aria-expanded',String(!options.hidden));
+    syncFilter();
+  });
+  for (const [value, radio] of membershipOptions) if (radio) listen(radio, 'change', () => {
+    if (!radio.checked || membership === value) return;
+    membership = value;
+    if (membership === 'former' && relation === client.local) relation = '';
+    show();
   });
   if (filters) {
     listen(byNode, 'change', () => {relation = byNode.value; role = ''; show();});
@@ -334,10 +368,10 @@ export function createHistoryList({list, button, client, people, getView, onSele
     },
     approvals(items) {approvals = items; render();},
     inbox({showList}) {
-      const widen = mounted && (relation || role);
+      const widen = mounted && (relation || role || membership);
       const resetScroll = searchText || unreadOnly !== showList;
       if (search) search.value = '';
-      searchText = relation = role = '';
+      searchText = relation = role = membership = '';
       unreadOnly = showList;
       if (!showList && !mounted) return;
       const cold = !mounted || !sources.length;
@@ -363,6 +397,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
       read(matched, true);
     },
     directoryChanged(membershipChanged = false) {
+      if (membershipChanged) directoryRevision++;
       if (!mounted) return;
       if (membershipChanged) return show();
       const all = people.historyTargets ? people.historyTargets() : people.targets();

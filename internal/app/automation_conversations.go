@@ -164,6 +164,12 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 		}
 		binding = append(binding, v.RelationNode)
 	}
+	if !wire.ValidMembershipFilter(v.Membership) {
+		return automation.Outcome{}, automation.Fail("invalid_parameters", "Invalid membership filter")
+	}
+	if v.Membership != "" {
+		binding = append(binding, "membership", v.Membership)
+	}
 	cursor, err := automation.ParseCursor(v.Cursor, binding)
 	if err != nil {
 		return automation.Outcome{}, err
@@ -175,7 +181,9 @@ func (a *App) automationConversationList(ctx context.Context, call automation.Ca
 			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid row cursor")
 		}
 	}
-	items, next, err := a.Chat.ListRelatedForRole(before, limit, v.IncludeEmpty, v.RelationNode, v.Role, func(id string) bool { return call.Principal.Allows("conversations", id) })
+	filter := conversation.ListFilter{IncludeEmpty: v.IncludeEmpty, RelationNode: v.RelationNode, Role: v.Role, Membership: v.Membership}
+	items, next, err := a.Chat.ListFiltered(before, limit, filter,
+		func(id string) bool { return call.Principal.Allows("conversations", id) })
 	nextCursor := ""
 	if next != 0 {
 		nextCursor = automation.EncodeCursor(binding, "", strconv.FormatInt(next, 10))

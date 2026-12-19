@@ -26,6 +26,11 @@
       <button type="button" id="chat-filter" aria-expanded="false" aria-controls="chat-options" data-i18n="quickinput.nav.filter"></button>
       <button type="button" id="chat-unread-only" aria-pressed="false" data-i18n="quickinput.nav.unread_only"></button>
       <div id="chat-options" hidden>
+      <div id="chat-membership" role="radiogroup" data-i18n-aria-label="quickinput.membership.filter">
+        <label><input id="chat-membership-all" name="membership" type="radio" value="" checked><span data-i18n="quickinput.membership.all"></span></label>
+        <label data-i18n-title="quickinput.membership.current_hint"><input id="chat-membership-current" name="membership" type="radio" value="current"><span data-i18n="quickinput.membership.current"></span></label>
+        <label data-i18n-title="quickinput.membership.former_hint"><input id="chat-membership-former" name="membership" type="radio" value="former"><span data-i18n="quickinput.membership.former"></span></label>
+      </div>
       <select id="chat-relation" data-i18n-aria-label="quickinput.people.filter"></select>
       <select id="chat-role" data-i18n-aria-label="quickinput.people.roleFilter"></select>
       </div>

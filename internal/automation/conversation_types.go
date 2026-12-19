@@ -11,6 +11,7 @@ type ConversationID struct {
 }
 type ConversationList struct {
 	RelationNode string `json:"relation_node_id,omitempty" description:"Filter by originating node. Use this node for local-only chats."`
+	Membership   string `json:"membership,omitempty" enum:"current,former" description:"former for conversations from past group memberships, current to exclude them. Omit for all."`
 	Role         string `json:"role_id,omitempty"`
 	Cursor       string `json:"cursor,omitempty"`
 	Limit        int    `json:"limit,omitempty"`

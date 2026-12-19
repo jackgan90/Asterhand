@@ -81,10 +81,13 @@ function mockBridge(locale) {
     if (action === 'results') response.results = {next:0,items:[],has_more:false};
     if (action === 'prepare') response.conversation = {id:'ask-' + target.node_id,state:'ready'};
     if (action === 'list') response.conversations = target.node_id === local.node_id
-      ? entries.slice(0, 2).filter(row => !relation_node_id || (row.source_node_id || local.node_id) === relation_node_id)
+      ? [...entries.slice(0, 2), ...(window.formerChats ?? [])].filter(row =>
+        (!relation_node_id || (row.source_node_id || local.node_id) === relation_node_id) &&
+        (!chat.membership || Boolean(row.past_membership) === (chat.membership === 'former')))
       : entries.slice(2);
     if (action === 'connect' || action === 'connection') response.connection = 'connected';
-    if (action === 'select' || action === 'history') response.conversation = entries.find(row => row.id === conversation_id);
+    if (action === 'select' || action === 'history') response.conversation =
+      [...entries, ...(window.formerChats ?? [])].find(row => row.id === conversation_id);
     if (action === 'history') response.page = {messages:conversation_id === 'ask-remote-a' ?
       [{id:'hello-question',role:'user',author_kind:'user',author_node_id:local.node_id,blocks:[{type:'text',text:'hello'}]}] : messages};
     if (action === 'pending_approvals') response.pending_approvals = [
@@ -122,6 +125,53 @@ function mockBridge(locale) {
     if (action === 'history' && window.historyGate) return window.historyGate(chat, response, reply);
     reply();
   };
+}
+
+async function checkMembership(browser, locale, width) {
+  const context = await browser.newContext({locale, viewport:{width,height:760}});
+  await context.route('**/*', assets);
+  await context.addInitScript(mockBridge, locale);
+  const page = await context.newPage();
+  page.setDefaultTimeout(4500);
+  await page.goto(origin + '/internal/quickinput/assets/index.html');
+  const get = id => page.locator('#chat-' + id);
+  await get('unread').waitFor();
+  const oldTitle = locale === 'zh-CN' ? '上次构建结果' : 'Previous build';
+  await page.evaluate(title => {
+    window.formerChats = [{...window.topics[0], id:'former', title, unread:false,
+      access_closed:true, past_membership:true, updated_at:'2026-11-10T09:15:00Z'}];
+  }, oldTitle);
+  await get('history').click();
+  await get('filter').click();
+  await get('relation').selectOption('remote-a');
+  const rows = page.locator('.chat-conv-item');
+  await rows.filter({hasText:oldTitle}).waitFor();
+  assert.equal(await rows.count(),3);
+  assert.equal(await page.locator('.chat-conv-former').count(),1);
+  const name = locale + '-' + width + '-membership';
+  await checkLayout(page, name + '-all');
+  await get('membership-current').check();
+  await page.locator('.chat-conv-former').waitFor({state:'detached'});
+  await rows.filter({hasText:'Engine CI'}).waitFor();
+  assert.equal(await rows.count(),2);
+  await page.mouse.move(width - 15, 250);
+  await get('membership-current').press('ArrowRight');
+  await page.locator('.chat-conv-former').waitFor();
+  assert.equal(await rows.count(),1);
+  assert.equal(await get('relation').inputValue(), 'remote-a');
+  await checkLayout(page, name);
+  const overflow = await page.locator('#chat-membership span, .chat-conv-meta')
+    .evaluateAll(els => els.some(el => el.scrollWidth > el.clientWidth + 1));
+  assert.equal(overflow, false, name);
+  await get('filter').click();
+  assert.equal(await get('filter').textContent(), locale === 'zh-CN' ? '只看退组' : 'Former');
+  await rows.first().click();
+  await page.waitForFunction(title => document.getElementById('chat-conversation-name').textContent === title, oldTitle);
+  assert.equal(await get('join').isVisible(),false);
+  assert.equal(await get('send').isEnabled(),false);
+  assert.deepEqual(await page.evaluate(() => window.sent), []);
+  await checkLayout(page, name + '-closed');
+  await context.close();
 }
 
 async function checkCachedTopic(browser) {
@@ -793,7 +843,9 @@ try {
   await checkUnreadButton(browser);
   await checkUnreadLayout(browser);
   await checkCompactPicker(browser);
+  await checkMembership(browser, 'zh-CN', 1120);
   for (const locale of ['zh-CN','en-US']) for (const width of [680, 480]) {
+    await checkMembership(browser, locale, width);
     await checkInputSyntax(browser, locale, width);
     await exercise(browser, locale, width);
     console.log('PASS', locale, width);

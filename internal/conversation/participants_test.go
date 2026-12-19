@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -32,11 +33,54 @@ func TestRoleRoutingAndAuthorIdentity(t *testing.T) {
 		{Action: "list", Target: old, JoinShared: true},
 		{Action: "connection", Target: old, RelationNode: node},
 		{Action: "list", Target: old, RelationNode: "bad"},
+		{Action: "list", Target: old, Membership: "unknown"},
+		{Action: "history", Target: old, Conversation: op, Membership: "former"},
 		{Action: "history", Target: old, Automation: true, Conversation: op},
 	} {
 		if r.Validate() == nil {
 			t.Fatal("accepted extra fields", r.Action)
 		}
+	}
+}
+
+func TestMembershipFilterPrecedesPagination(t *testing.T) {
+	s, db := newFixtureService(t, &fixtureRuntime{})
+	peer := model.Peer{ID: model.ID(), Name: "Studio", PairID: model.ID(), Chat: true}
+	if err := db.Put("peer", peer.ID, peer); err != nil {
+		t.Fatal(err)
+	}
+	var oldest string
+	for i := 0; i <= 50; i++ {
+		record := createRecord(s.Target(), "", model.ID(), Descriptor{})
+		record.HasActivity = true
+		record.Conversation.UpdatedAt = time.Unix(int64(i+1), 0).UTC()
+		if err := s.catalog.saveConversation(record); err != nil {
+			t.Fatal(err)
+		}
+		pair := peer.PairID
+		if i == 0 {
+			oldest, pair = record.Conversation.ID, model.ID()
+		}
+		if err := db.Put("chat-peer-owner", record.Conversation.ID, peer.ID+"."+pair); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(mode string) []Conversation {
+		t.Helper()
+		r, err := s.Call(t.Context(), Request{Action: "list", Target: s.Target(), RelationNode: peer.ID, Membership: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.FormerSources[peer.ID] != peer.Name {
+			t.Fatal("missing participant from an older page", r.FormerSources)
+		}
+		return r.Conversations
+	}
+	if rows := list(""); len(rows) != 50 || rows[49].ID == oldest {
+		t.Fatal("expected a full first page of newer conversations")
+	}
+	if rows := list("former"); len(rows) != 1 || rows[0].ID != oldest || !rows[0].PastMembership || !rows[0].AccessClosed {
+		t.Fatal("old membership not found", rows)
 	}
 }
 

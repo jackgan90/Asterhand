@@ -63,6 +63,7 @@ type Conversation struct {
 	SourceRole     string    `json:"source_role_id,omitempty"`
 	Delegated      bool      `json:"delegated,omitempty"`
 	AccessClosed   bool      `json:"access_closed"`
+	PastMembership bool      `json:"past_membership,omitempty"`
 	RoleArchived   bool      `json:"role_archived"`
 	ID             string    `json:"id"`
 	Target         Target    `json:"target"`
@@ -136,6 +137,7 @@ type Fragment struct {
 type Request struct {
 	ActivitySeq      int64             `json:"activity_seq,omitempty"`
 	RelationNode     string            `json:"relation_node_id,omitempty"`
+	Membership       string            `json:"membership,omitempty"`
 	JoinShared       bool              `json:"join_shared,omitempty"`
 	Automation       bool              `json:"automation,omitempty"`
 	RememberRole     bool              `json:"remember_role,omitempty"`
@@ -229,6 +231,7 @@ type Response struct {
 	ConversationVersion string             `json:"conversation_version,omitempty"`
 	Nodes               []NodeChoice       `json:"nodes,omitempty"`
 	HistoryTargets      []NodeChoice       `json:"history_targets,omitempty"`
+	FormerSources       map[string]string  `json:"former_sources,omitempty"`
 	LastLocalRole       string             `json:"last_local_role_id,omitempty"`
 	RoleSyncAlerts      []RoleSyncAlert    `json:"role_sync_alerts,omitempty"`
 	Results             *ResultPage        `json:"results,omitempty"`
@@ -336,12 +339,17 @@ func ValidID(id string) bool {
 	return true
 }
 
+func ValidMembershipFilter(value string) bool {
+	return value == "" || value == "current" || value == "former"
+}
+
 func (r Request) Validate() error {
 	if r.Action == "mark_read" && (r.ActivitySeq <= 0 || r.ActivitySeq > 1<<53-1) ||
 		r.Action != "mark_read" && r.ActivitySeq != 0 {
 		return FailKey("invalid_request", "err.conv.wire.invalid_page")
 	}
 	if r.RelationNode != "" && (r.Action != "list" || !ValidID(r.RelationNode)) ||
+		r.Membership != "" && (r.Action != "list" || !ValidMembershipFilter(r.Membership)) ||
 		(r.JoinShared || r.Automation) && r.Action != "enqueue" && r.Action != "submit" ||
 		r.RememberRole && r.Action != "peer_hello" {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")

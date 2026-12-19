@@ -136,9 +136,13 @@ func (c catalog) project(conv *Conversation, source string, peer model.Peer, rel
 	}
 	if source != "" {
 		node, pair, ok := strings.Cut(source, ".")
-		conv.Shared, conv.SourceNode, conv.AccessClosed = true, node, true
-		if ok && pair != "" && node == peer.ID && peer.PairID == pair {
-			conv.SourceName, conv.AccessClosed = peer.Name, peer.Revoked || !peer.Chat
+		conv.Shared, conv.SourceNode = true, node
+		// Disabling chat is reversible within a membership. Leaving or
+		// rejoining permanently retires the original relationship.
+		conv.PastMembership = !ok || pair == "" || node != peer.ID || peer.PairID != pair || peer.Revoked
+		conv.AccessClosed = conv.PastMembership || !peer.Chat
+		if node == peer.ID {
+			conv.SourceName = peer.Name
 		}
 		if conv.SourceKind == "agent" {
 			conv.Delegated = true
@@ -189,7 +193,10 @@ func (c catalog) projectOne(conv *Conversation) error {
 	return nil
 }
 
-func matchesRelation(conv Conversation, node string) bool {
+func matchesRelation(conv Conversation, node, membership string) bool {
+	if membership != "" && conv.PastMembership != (membership == "former") {
+		return false
+	}
 	return node == "" || !conv.Shared && conv.Target.Node == node || conv.Shared && conv.SourceNode == node
 }
 

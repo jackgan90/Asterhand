@@ -24,7 +24,7 @@ func localImageOwner(roleID string) string {
 	return "local-role:" + roleID
 }
 
-// fitLocalDirectoryFrame keeps aggregated multi-node local hello responses safely
+// fitLocalDirectoryFrame keeps aggregated multi-node local directory responses safely
 // inside Quick-Input's 128 KiB IPC frame limit by progressively shedding optional
 // descriptions and shortening display names BEFORE ever trimming target entries,
 // preserving all active and archived history target IDs across large directories.
@@ -41,6 +41,12 @@ func fitLocalDirectoryFrame(resp *conversation.Response) {
 		return len(raw)
 	}
 	if sizeOf() <= maxLocalDirectoryBytes {
+		return
+	}
+	if resp.FormerSources != nil {
+		// Preserve every conversation. The UI can still discover senders
+		// from each page when the optional directory would overflow IPC.
+		resp.FormerSources = nil
 		return
 	}
 	// Stage 1: drop optional descriptions and redundant node names already carried in Nodes.
@@ -155,6 +161,8 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 					}
 				}
 			}
+		}
+		if r.Action == "hello" || len(result.FormerSources) != 0 {
 			fitLocalDirectoryFrame(&result)
 		}
 		return result, err
@@ -194,6 +202,7 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 	// Only the local service can provide a choice of destinations.
 	resp.Nodes = nil
 	resp.HistoryTargets = nil
+	resp.FormerSources = nil
 	resp.LastLocalRole = ""
 	resp.RoleSyncAlerts = nil
 	resp.PendingApprovals = nil
@@ -232,7 +241,7 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 }
 
 func peerAction(r conversation.Request) bool {
-	if r.JoinShared || r.RelationNode != "" || r.RememberRole {
+	if r.JoinShared || r.RelationNode != "" || r.Membership != "" || r.RememberRole {
 		return false
 	}
 	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" || r.Transfer != nil && r.Action != "image_read" {
@@ -338,6 +347,7 @@ func filterPeerChat(resp *conversation.Response, owns func(string) bool) {
 	resp.PendingApprovals = nil
 	resp.Nodes = nil
 	resp.HistoryTargets = nil
+	resp.FormerSources = nil
 	resp.LastLocalRole = ""
 	resp.RoleSyncAlerts = nil
 	resp.Prompt = prompt.Application{}

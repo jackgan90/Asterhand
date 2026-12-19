@@ -37,11 +37,12 @@ class Node {
 export function harness(queued = false, setupDOM) {
   const elements = new Map();
   const ids=['chat-sidebar','chat-role-search','chat-roles','chat-role-list','chat-role-cancel','chat-destination','chat-search','chat-unread-only','chat-panel','chat-scroll','chat-status','chat-conversations','chat-send','chat-stop','chat-older','chat-messages',
-    'chat-filters','chat-relation','chat-role','chat-list-status','chat-list-retry',
+    'chat-filters','chat-filter','chat-options','chat-relation','chat-role','chat-list-status','chat-list-retry',
+    'chat-membership-all','chat-membership-current','chat-membership-former',
     'chat-participants','chat-route','chat-audience','chat-join','chat-role-sync',
     'chat-expand','chat-conversation-name','chat-history','chat-new','chat-refresh','chat-latest','chat-pin','chat-connection'];
   for(const id of ids) elements.set(id,new Node());
-  for(const id of ['chat-conversations','chat-filters','chat-roles','chat-sidebar','chat-role-sync']) elements.get(id).hidden=true;
+  for(const id of ['chat-conversations','chat-filters','chat-options','chat-roles','chat-sidebar','chat-role-sync']) elements.get(id).hidden=true;
   Object.defineProperty(elements.get('chat-scroll'),'scrollHeight',{get:()=>elements.get('chat-messages').children.length*10});
   globalThis.document={getElementById:id=>elements.get(id),createElement:tag=>new Node(tag),
     createDocumentFragment(){const node=new Node();node.fragment=true;return node;},createTextNode(text){const node=new Node('#text');node.textContent=text;return node;}};

@@ -6,6 +6,13 @@ import (
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
+type ListFilter struct {
+	IncludeEmpty bool
+	RelationNode string
+	Role         string
+	Membership   string
+}
+
 // ListPage bounds both row reads and serialized payload size, even when titles
 // are long or an actor's allowed conversations are sparse. A nonempty next
 // cursor can accompany an empty or shortened page; callers must continue until
@@ -15,10 +22,10 @@ func (s *Service) ListPage(before int64, limit int, includeEmpty bool, allowed f
 }
 
 func (s *Service) ListRelated(before int64, limit int, includeEmpty bool, relation string, allowed func(string) bool) ([]Conversation, int64, error) {
-	return s.ListRelatedForRole(before, limit, includeEmpty, relation, "", allowed)
+	return s.ListFiltered(before, limit, ListFilter{IncludeEmpty: includeEmpty, RelationNode: relation}, allowed)
 }
 
-func (s *Service) ListRelatedForRole(before int64, limit int, includeEmpty bool, relation, roleID string, allowed func(string) bool) ([]Conversation, int64, error) {
+func (s *Service) ListFiltered(before int64, limit int, filter ListFilter, allowed func(string) bool) ([]Conversation, int64, error) {
 	const conversationPageByteBudget = 44 * 1024
 	if rowPager, ok := s.catalog.store.(interface {
 		PageRows(string, int64, int) ([]store.PagedRow, int64, error)
@@ -30,7 +37,7 @@ func (s *Service) ListRelatedForRole(before int64, limit int, includeEmpty bool,
 		if err != nil {
 			return nil, 0, err
 		}
-		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, includeEmpty, relation, roleID, allowed)
+		return s.filterListPageRows(snap, rows, next, conversationPageByteBudget, filter, allowed)
 	}
 	if pager, ok := s.catalog.store.(interface {
 		Page(string, int64, int) ([]json.RawMessage, int64, error)
@@ -46,12 +53,12 @@ func (s *Service) ListRelatedForRole(before int64, limit int, includeEmpty bool,
 		for i, raw := range rawRows {
 			rows[i] = store.PagedRow{Body: raw}
 		}
-		return s.filterListPageRows(snap, rows, next, 0, includeEmpty, relation, roleID, allowed)
+		return s.filterListPageRows(snap, rows, next, 0, filter, allowed)
 	}
 	return nil, 0, FailKey("unsupported", "err.conv.capability_unsupported")
 }
 
-func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, includeEmpty bool, relation, roleID string, allowed func(string) bool) ([]Conversation, int64, error) {
+func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRow, next int64, byteBudget int, filter ListFilter, allowed func(string) bool) ([]Conversation, int64, error) {
 	records := make([]conversationRecord, len(rows))
 	ids := make([]string, len(rows))
 	for i, row := range rows {
@@ -79,8 +86,9 @@ func (s *Service) filterListPageRows(snap listViewSnapshot, rows []store.PagedRo
 		s.catalog.projectList(&item.Conversation, view)
 		showActivity(&item.Conversation, activity[item.Conversation.ID])
 		if item.Version == catalogVersion && item.Conversation.Target.Node == s.catalog.nodeID &&
-			(roleID == "" || item.Conversation.Target.Role == roleID) &&
-			(includeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) && matchesRelation(item.Conversation, relation) {
+			(filter.Role == "" || item.Conversation.Target.Role == filter.Role) &&
+			(filter.IncludeEmpty || snap.visible(item)) && allowed(item.Conversation.ID) &&
+			matchesRelation(item.Conversation, filter.RelationNode, filter.Membership) {
 			conv := snap.decorate(item.Conversation)
 			encoded, err := json.Marshal(conv)
 			if err != nil {

@@ -14,6 +14,8 @@
 
 按关系查看历史由 `conversations_list(relation_node_id)` 与 `node_chat_read(action=list)` 组合完成，角色目录随节点读取返回。加入共享聊天属于当前视图的发送确认，自动化在本机 `conversations_send` 明确传 `join_shared`。`pending_approvals`、桌面提醒及 `approve_tool` 属本机人工授权流程，无远程和自动化决定入口。
 
+CLI 和 MCP 的 `conversations_list` 接受可选 `membership`，`former` 只列出本机保存的退组前会话，`current` 隐藏这些会话，省略时保留全部。可与 `relation_node_id`、`role_id` 组合。结果中的 `past_membership` 标识旧关系。切换条件后从首页重新查询，按 `next` 继续读取，空页也可能有后续记录。远端只提供当前授权范围内的话题。
+
 `node_chat_send` 和本机发送共用 `mode=quoted_command`。发送、上传和停止的收据在准备及失败阶段仍按节点与会话双重授权读取。MCP 文本过长时保留消息引用和分页位置，结果仅推进到已返回的序号。
 
 AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本地业务层提供 CLI/MCP 等价操作。`node_chat_image_upload` 暂存图片，`node_chat_send` 支持图文或纯图，`node_chat_read` 支持附件读取、历史和只读工具展示。节点组管理、网络开关和授权管理保留人工。开发实例启动属于测试基础设施。旧一次性派单操作移除。

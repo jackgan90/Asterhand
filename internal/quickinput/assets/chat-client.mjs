@@ -166,7 +166,7 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
     });
   }
 
-  function call(action, fields = {}) {
+  function call(action, fields = {}, directoryRevision = 0) {
     // After a choice, handshakes always name the destination. This also
     // distinguishes switching back to this node from a directory refresh.
     if (action === 'hello' && generation) {
@@ -180,7 +180,8 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
     const signal = (topicReads.has(action) ? topic : session).signal;
     const run = () => retryableReads.has(action) ? readWithRetry(send, signal) : send();
     if (!['hello','nodes','peer_hello','probe_target','list','history','message','queue','queue_item','directory','pending_approvals','approval_details','inbox'].includes(action)) return run();
-    const key = JSON.stringify([generation, action, fields]);
+    // A new membership can change the local list even with identical fields.
+    const key = JSON.stringify([generation, action, fields, directoryRevision]);
     const previous = reads.get(key);
     if (previous?.signal === signal) return previous.promise;
     const promise = run().finally(() => {
@@ -241,8 +242,9 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
       if (!local || !target) return Promise.resolve(null);
       return call('probe_target', {target}).catch(() => null);
     },
-    listFor(address, offset, relation) {
-      return call('directory', {target:address, offset, ...(relation ? {relation_node_id:relation} : {})});
+    listFor(address, offset, relation, membership, directoryRevision) {
+      return call('directory', {target:address, offset, ...(relation ? {relation_node_id:relation} : {}),
+        ...(membership ? {membership} : {})}, directoryRevision);
     },
     pendingApprovals: () => call('pending_approvals', {target:{node_id:local, role_id:''}}),
     inbox: async address => (await call('inbox', {target:address})).inbox ?? {unread_count:0},

@@ -338,8 +338,20 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 		s.mu.Lock()
 		snap := s.listSnapshotLocked()
 		s.mu.Unlock()
+		// Collect local filter choices during the existing scan, before
+		// narrowing by node or page. Never enumerate other senders for peers.
+		if request.Offset == 0 && request.Source == "" && request.Include == nil && request.Membership != "current" {
+			response.FormerSources = make(map[string]string)
+		}
 		convs, err := s.catalog.list(target.Role, request.Offset, request.Source, func(row conversationRecord) bool {
-			return snap.visible(row) && matchesRelation(row.Conversation, request.RelationNode) && (request.Include == nil || request.Include(row.Conversation.ID))
+			conv := row.Conversation
+			if !snap.visible(row) || request.Include != nil && !request.Include(conv.ID) {
+				return false
+			}
+			if conv.PastMembership && response.FormerSources != nil {
+				response.FormerSources[conv.SourceNode] = conv.SourceName
+			}
+			return matchesRelation(conv, request.RelationNode, request.Membership)
 		})
 		for i := range convs {
 			convs[i] = snap.decorate(convs[i])

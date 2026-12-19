@@ -140,7 +140,7 @@ function updateRow(row, entry, {selected, localTitles, activeDelivery}, people) 
   const display = {
     locale:getLocale(), title:conversationTitle(entry, same && localTitles?.get(entry.id) || ''),
     time:entry.last_activity_at || entry.updated_at,
-    unread:entry.unread, preview:entry.preview,
+    unread:entry.unread, preview:entry.preview, former:entry.past_membership,
     badge:entry.approval ? 'quickinput.nav.pending' : entry.draft ? 'quickinput.nav.draft' : '',
     activity:entry.active ? (same && activeDelivery === 'unknown' ? 'quickinput.ui.list_badge_unknown' : 'quickinput.ui.list_badge_replying') : '',
     summary:people.summary(entry, entry.address), route:people.route(entry, entry.address),
@@ -151,12 +151,13 @@ function updateRow(row, entry, {selected, localTitles, activeDelivery}, people) 
   paintRow(row.button, entry.id, display);
 }
 
-function paintRow(button, id, {title, time, unread, preview, badge, activity, summary, route, audience}) {
+function paintRow(button, id, {title, time, unread, preview, badge, activity, summary, route, audience, former}) {
   const formattedTime = time ? formatDateTime(time) : '';
   button.setAttribute('title', t('quickinput.ui.list_item_tooltip', {title,time:formattedTime,id:id.slice(0,8)}));
   if (unread) {
     button.dataset.unread = 'true';
-    button.setAttribute('aria-label', t('quickinput.nav.unread', {count:1}) + ' · ' + title + ' · ' + route);
+    button.setAttribute('aria-label', t('quickinput.nav.unread', {count:1}) + ' · ' + title + ' · ' + route +
+      (former ? ' · ' + t('quickinput.membership.badge') : ''));
   } else {
     delete button.dataset.unread;
     button.removeAttribute('aria-label');
@@ -196,6 +197,13 @@ function paintRow(button, id, {title, time, unread, preview, badge, activity, su
   if (time) timeEl.dateTime = time;
   timeEl.textContent = timeEl.title = formattedTime;
   meta.append(timeEl);
+  if (former) {
+    const label = document.createElement('span');
+    label.className = 'chat-conv-former';
+    label.textContent = t('quickinput.membership.badge');
+    label.title = t('quickinput.membership.former_hint');
+    meta.append(label);
+  }
   button.replaceChildren(titleEl, meta);
 }
 

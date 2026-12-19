@@ -94,6 +94,9 @@ export function createHistoryCache(now = Date.now) {
       for (const [node, scope] of scopes) {
         if (!next.has(node) || next.get(node) !== scope) changed.push(node);
       }
+      // Local pages also contain incoming chats whose membership changed.
+      // A previously empty former-membership page can now have matches.
+      if (changed.length) summaries.removeWhere(() => true);
       scopes = next;
       return changed;
     },

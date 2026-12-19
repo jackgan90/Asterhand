@@ -1,6 +1,8 @@
 import {Gateway, failure, submissionError} from './gateway.mjs';
+import {requestGatewayStop} from './shutdown.mjs';
 import {ConnectionState} from './connection.mjs';
-import {agentForRole, sessionKey} from './role.mjs';
+import {agentForRole, allRoleEntries, sessionKey} from './role.mjs';
+import {admissionFailure, checkAdmission, roleState} from './admission.mjs';
 import {PromptMonitor} from './prompt-state.mjs';
 import {StreamState, byteSize, fragmentBytes, inputReceipt, observation, visibleHistory, visibleBodyState, HISTORY_MAX_CHARS, FULL_MESSAGE_MAX_CHARS} from './projection.mjs';
 import {readHistoryPage} from './history.mjs';
@@ -8,8 +10,10 @@ import {messageSelection, selectedMessageText} from './timeline.mjs';
 
 const streams = new StreamState();
 const connection = new ConnectionState();
-const gateway = new Gateway(event => { streams.event(event); connection.event(event); }, () => process.exit(2));
+let closing = false;
+const gateway = new Gateway(event => { streams.event(event); connection.event(event); }, () => process.exit(closing ? 0 : 2));
 let bootstrapped = false;
+let admission;
 let promptMonitor;
 let inflight = 0;
 let input = '';
@@ -75,21 +79,29 @@ async function handle(command) {
       const result = await gateway.rpc('asterhand.chat.promptStatus', identity, 1000);
       return result.record;
     }, command.role_prompts);
+    const deadline = Date.now() + (command.startup_timeout_ms ?? 55000);
     await gateway.start(command);
-    return {};
+    const roles = allRoleEntries();
+    admission = await checkAdmission(gateway, roles, deadline);
+    return {ready: roles.length - admission.blocked.size, conflict: admission.conflict};
   }
-  if (bootstrapped && ['connect', 'connection'].includes(command.action)) {
+  if (admission && ['connect', 'connection'].includes(command.action)) {
     if (command.action === 'connect') void gateway.ensureConnected().catch(() => {});
     const agent = command.binding?.role_id ? agentForRole(command.binding.role_id) : undefined;
+    const state = await roleState(gateway, admission, agent ?? agentForRole(), command.action);
+    if (state !== 'ready') return {state};
     return connection.snapshot(gateway, agent);
   }
   const binding = command.binding;
-  if (!bootstrapped || !binding || !validID(binding.key) || binding.runtime !== 'openclaw' ||
+  if (!admission || !binding || !validID(binding.key) || binding.runtime !== 'openclaw' ||
       !validID(binding.generation) || !agentForRole(binding.role_id)) {
     throw failure('invalid_request', 'err.chatbridge.invalid_binding', 'Invalid conversation binding.');
   }
   await gateway.ensureConnected().catch(error => { throw command.action === 'submit' ? submissionError(error) : error; });
+  const state = await roleState(gateway, admission, agentForRole(binding.role_id), command.action);
+  if (state !== 'ready') throw admissionFailure(command.action, state);
   switch (command.action) {
+    case 'prepare': return {};
     case 'create': return create(binding);
     case 'submit': return submit(command);
     case 'history': {
@@ -184,4 +196,10 @@ process.stdin.on('data', chunk => {
     void dispatch(line);
   }
 });
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => {
+  closing = true;
+  // Only the child's exit completes a scheduled stop. Go holds a bounded
+  // watchdog and owns the Job even if the control connection is interrupted.
+  if (!gateway.child || gateway.childFailed) process.exit(0);
+  void requestGatewayStop(gateway).catch(() => {});
+});

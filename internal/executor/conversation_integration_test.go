@@ -223,8 +223,21 @@ func TestNativeConversationReadOnlyAdapter(t *testing.T) {
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatalf("read-only history: %v", err)
 	}
+	root := filepath.Join(home, "conversations", "runtime-"+binding.Generation)
+	lock := filepath.Join(root, "state", "tmp", "openclaw", "gateway.state.lock")
+	if _, err = os.Stat(lock); err != nil {
+		t.Fatal("expected a live Gateway lock", err)
+	}
 	if err = runtime.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatal("Gateway did not release its state lock", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "startup-diagnostic.json"))
+	var report chatStartupReport
+	if err != nil || json.Unmarshal(data, &report) != nil || report.ExitCode == nil || *report.ExitCode != 0 {
+		t.Fatal("bridge did not exit normally", err)
 	}
 	options.NodePath = filepath.Join(t.TempDir(), "new-version", "node.exe")
 	options.EntryPath = filepath.Join(t.TempDir(), "new-version", "openclaw.mjs")

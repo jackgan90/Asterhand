@@ -220,7 +220,7 @@ export function chatPanel(bridge, editor) {
   reconcile = createChatReconcile({
     state, client, windowState, outbox, queue, results, people, navigation, unread,
     titles, attention, render, viewport, scroll, syncMeta, syncOutbox, updateButtons,
-    sayKey, sayError, sayTurn, safely, cache, retryRead, isBusy,
+    sayKey, sayError, sayTurn, safely, cache, retryRead, isBusy, connection,
   });
   submission = createChatSubmission({
     state, client, editor, outbox, queue, people, access, images, drafts, titles,

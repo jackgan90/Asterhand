@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,11 @@ import (
 )
 
 const conversationStartupBudget = 180 * time.Second
+
+// Returned only after the unpublished bridge and its Gateway have exited.
+var errAdmissionConflict = errors.New("chat model preparation superseded during startup")
+
+type admissionRetryKey struct{}
 
 type chatStartup struct {
 	done     chan struct{}
@@ -24,7 +30,7 @@ type startupIntent uint8
 
 const (
 	startOnDemand startupIntent = iota
-	startForHistory
+	startForRecovery
 	refreshRunning
 )
 
@@ -35,6 +41,9 @@ func startConversationProcess(ctx context.Context, c config.Config, options open
 		return nil, err
 	}
 	diagnostic := newChatDiagnostics(root)
+	if retried, _ := ctx.Value(admissionRetryKey{}).(bool); retried {
+		diagnostic.record("admission_retry")
+	}
 	if err := checkConversationBundle(ctx, options, provider, c.LLM.Provider); err != nil {
 		diagnostic.finish("bundle_invalid")
 		return nil, err
@@ -114,17 +123,21 @@ func (r *ConversationRuntime) BeginStaticConfig(ctx context.Context) (func(), er
 }
 
 // PrepareRead starts or joins the same runtime as ensure but does not block a
-// peer HTTP request during cold startup. The caller may only retry the read.
+// desktop or peer request during cold startup. The caller may only retry the read.
 func (r *ConversationRuntime) PrepareRead(ctx context.Context, binding conversation.Binding) (bool, error) {
-	process, _, err := r.beginStartupFor(ctx, binding, startForHistory)
+	process, _, err := r.beginStartupFor(ctx, binding, startForRecovery)
 	return process != nil, err
+}
+
+func (r *ConversationRuntime) ensure(ctx context.Context, binding conversation.Binding) (*chatProcess, error) {
+	return r.ensureFor(ctx, binding, startOnDemand)
 }
 
 // Startup belongs to the runtime, not the history request that happened to
 // arrive first. Waiting callers can leave without killing recovery in progress.
-func (r *ConversationRuntime) ensure(ctx context.Context, binding conversation.Binding) (*chatProcess, error) {
+func (r *ConversationRuntime) ensureFor(ctx context.Context, binding conversation.Binding, intent startupIntent) (*chatProcess, error) {
 	for {
-		process, startup, err := r.beginStartup(ctx, binding)
+		process, startup, err := r.beginStartupFor(ctx, binding, intent)
 		if err != nil || process != nil {
 			return process, err
 		}
@@ -188,9 +201,12 @@ func (r *ConversationRuntime) beginStartupFor(ctx context.Context, binding conve
 	if intent == refreshRunning && (!live || key == "") {
 		return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.binding_unavailable")
 	}
-	// A retrying history view must surface a failed startup instead of
-	// starting the same broken runtime every time it polls for readiness.
+	// History and background reconciliation (including timeout cancellation)
+	// can initiate the first startup, but must not retry a failed one on every tick.
 	if intent != startOnDemand && r.failedStartup == fingerprint {
+		if r.failedRecovery {
+			return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.recovery_failed")
+		}
 		return nil, nil, conversation.FailKey("unavailable", "err.conv.runtime.startup_failed")
 	}
 	// Retiring a process can take seconds. Report connecting immediately and
@@ -215,6 +231,23 @@ func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, 
 	if err == nil {
 		startCtx := context.WithValue(ctx, gatewayEpochKey{}, attempt.epoch)
 		process, err = r.start(startCtx, c, options, provider, key, root)
+	}
+	// Before publication no session create, submission or tool can have
+	// reached this instance. Keep every waiter on the original deadline and
+	// never restart an admitted process in response to a business RPC.
+	if process == nil && errors.Is(err, errAdmissionConflict) {
+		err = conversation.FailKey("unavailable", "err.conv.runtime.recovery_failed")
+		r.gate <- struct{}{}
+		retry := ctx.Err() == nil && !r.configuring && r.startup == attempt && r.gatewayEpoch == attempt.epoch
+		if retry {
+			r.gatewayEpoch++
+			attempt.epoch = r.gatewayEpoch
+		}
+		<-r.gate
+		if retry {
+			retryCtx := context.WithValue(ctx, gatewayEpochKey{}, attempt.epoch)
+			process, err = r.start(context.WithValue(retryCtx, admissionRetryKey{}, true), c, options, provider, key, root)
+		}
 	}
 
 	// Verify runtime lifecycle and epoch before publishing. If stale or closed,
@@ -249,8 +282,10 @@ func (r *ConversationRuntime) runStartup(attempt *chatStartup, c config.Config, 
 	}
 	attempt.err = err
 	r.failedStartup = ""
+	r.failedRecovery = false
 	if err != nil {
 		r.failedStartup = fingerprint
+		r.failedRecovery = conversation.PublicError(err).MessageKey == "err.conv.runtime.recovery_failed"
 	}
 	r.startup = nil
 	close(attempt.done)

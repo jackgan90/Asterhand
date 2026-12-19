@@ -20,6 +20,9 @@ func (router desktopChatRouter) Call(ctx context.Context, r conversation.Request
 	switch r.Action {
 	case "pending_approvals", "approve_tool", "approval_details":
 	default:
+		// The desktop has a retry timer for the current selection. Keep
+		// blocking reads for local CLI/MCP clients and other callers.
+		r.PollStartup = r.Action == "history"
 		return (chatRouter{a}).Call(ctx, r)
 	}
 	if err := r.Validate(); err != nil {

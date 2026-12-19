@@ -80,6 +80,8 @@ func newChatDiagnostics(root string) *chatDiagnostics {
 
 func validChatStartupStage(stage string) bool {
 	switch stage {
+	case "admission_conflict", "admission_failed", "admission_retry":
+		return true
 	case "launch", "starting", "ready", "bundle_invalid", "preparation_failed", "launch_failed", "bootstrap_failed", "startup_timeout", "startup_cancelled", "gateway_timeout", "gateway_exited", "database_stale_lease", "database_integrity_check", "database_recovered", "gateway_authenticated", "port_in_use", "module_missing":
 		return true
 	}

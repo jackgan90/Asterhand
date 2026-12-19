@@ -4,7 +4,7 @@ import {canReuseHistory} from './chat-history-cache.mjs';
 export function createChatReconcile({
   state, client, windowState, outbox, queue, results, people, navigation, unread,
   titles, attention, render, viewport, scroll, syncMeta, syncOutbox, updateButtons,
-  sayKey, sayError, sayTurn, safely, cache, retryRead, isBusy,
+  sayKey, sayError, sayTurn, safely, cache, retryRead, isBusy, connection,
 }) {
   let polling = false, timer = null, lateMedia, startupRetry;
   let stamp, checkingVersion = false;
@@ -80,6 +80,7 @@ export function createChatReconcile({
 
   function clearTopicTimers() {
     clearTimeout(startupRetry);
+    connection.historyRecovery('');
     clearTimeout(lateMedia);
   }
 
@@ -156,16 +157,58 @@ export function createChatReconcile({
     }, 1400);
   }
 
+  function startupFailed(error) {
+    return ['err.conv.runtime.recovery_failed', 'err.conv.runtime.startup_failed'].includes(error?.messageKey);
+  }
+
+  function historyError(error, id, version, older, preserve) {
+    if (version !== state.selection || id !== state.selected) return;
+    if (error.code === 'switched') {
+      if (state.visible && state.expanded && !state.historyLoaded) state.changedDuringRead = version;
+      return;
+    }
+    const pending = error.messageKey === 'err.conv.runtime.starting_draft_kept' && error.response?.connection === 'connecting';
+    const failed = startupFailed(error);
+    connection.historyRecovery(pending ? 'pending' : failed ? 'failed' : '');
+    if (!pending && !failed) {
+      if (!older) {
+        state.offline = retryRead.schedule(error);
+        updateButtons();
+      }
+      throw error;
+    }
+    // A reachable target recovering its database is not an offline peer.
+    retryRead.reset();
+    state.offline = state.historyLoaded = false;
+    updateButtons();
+    if (failed) {
+      state.refreshHistory = false;
+      state.changedDuringRead = -1;
+      throw error;
+    }
+    // Retry this read only, never a creation or the preceding submission.
+    startupRetry = setTimeout(() => {
+      if (state.visible && state.expanded && version === state.selection && id === state.selected) void safely(() => history(older, preserve));
+    }, 1500);
+  }
+
   async function history(older = false, preserve = false) {
     if (!state.selected || state.denied) return;
     checkingVersion = false;
     const version = state.selection, id = state.selected;
     if (state.historyLoading === version) return;
+    clearTimeout(startupRetry);
     state.historyLoading = version;
     try {
+      if (connection.retryConnect) {
+        if (startupFailed(state.lastStatus.err)) sayTurn();
+        await connection.retryConnect;
+        if (version !== state.selection || !state.visible || !state.expanded) return;
+      }
       const response = await client.call('history', {conversation_id: id,
         ...(older ? {offset: windowState.next, cursor: windowState.cursor} : {})});
       if (version !== state.selection || id !== state.selected) return;
+      connection.historyRecovery('');
       retryRead.reset();
       state.offline = false;
       if (!older) results.seed(id, response.conversation_version);
@@ -220,27 +263,8 @@ export function createChatReconcile({
       updateButtons();
       titles.observeTurnTitleState(id, version, state.turn);
       if (!older && response.page?.has_more) titles.requestBackfill(id, version);
-      clearTimeout(startupRetry);
     } catch (error) {
-      if (version !== state.selection || id !== state.selected) return;
-      if (error.code === 'switched') {
-        if (state.visible && state.expanded && !state.historyLoaded) state.changedDuringRead = version;
-        return;
-      }
-      if (error.messageKey !== 'err.conv.runtime.starting_draft_kept' || error.response?.connection !== 'connecting') {
-        if (!older) {
-          state.offline = retryRead.schedule(error);
-          updateButtons();
-        }
-        throw error;
-      }
-      // Startup is distinct from going offline. Retry this read only, never
-      // create a new conversation or replay the preceding submission.
-      state.historyLoaded = false;
-      clearTimeout(startupRetry);
-      startupRetry = setTimeout(() => {
-        if (state.visible && state.expanded && version === state.selection && id === state.selected) void safely(() => history(older, preserve));
-      }, 1500);
+      historyError(error, id, version, older, preserve);
     } finally {
       if (state.historyLoading === version) state.historyLoading = -1;
       if (version === state.selection && state.changedDuringRead === state.selection) {
@@ -276,7 +300,7 @@ export function createChatReconcile({
         if (queueChanged) state.historyLoaded = false;
         if (creating && !queue.creating(id) || !state.historyLoaded && !queue.creating(id) || before && before !== queue.state.active?.operation_id) {
           state.historyLoaded = false;
-          if (state.expanded && viewport.followsLatest()) void safely(() => history());
+          if (!connection.recoveryFailed && state.expanded && viewport.followsLatest()) void safely(() => history());
         }
         titles.observeQueue(id, version, outbox.entries.values());
         if (!queue.state.active || queue.state.active.conversation_id !== id) {
@@ -291,7 +315,11 @@ export function createChatReconcile({
             titles.observeTurnTitleState(id, version, finished, unsettled(finished));
           }
           if (!queue.waiting) state.pending = null;
-          sayTurn(); viewport.paint(); return;
+          // Queue activity on a different topic must not erase the current
+          // topic's recovery failure and its instruction to refresh.
+          if (!connection.recoveryFailed || queue.awaitingReply(id)) sayTurn();
+          viewport.paint();
+          return;
         }
         state.turn = queue.state.active;
       }

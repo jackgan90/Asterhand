@@ -427,9 +427,9 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 			return response, err
 		}
 	}
-	// A cold remote history read must not wait out the transport deadline.
+	// Desktop and peer reads must not wait out their transport deadline.
 	// Inspect the binding before reconciliation, which may also need startup.
-	if request.Source != "" && (request.Action == "history" || request.Action == "message") {
+	if (request.PollStartup || request.Source != "") && (request.Action == "history" || request.Action == "message") {
 		if rt, ok := s.runtime.(interface {
 			PrepareRead(context.Context, Binding) (bool, error)
 		}); ok {
@@ -465,6 +465,12 @@ func (s *Service) readOrCancel(ctx context.Context, request Request, response Re
 			return response, err
 		}
 		page, err := s.runtime.History(ctx, item.Binding, request.Offset, request.Cursor)
+		if err != nil && PublicError(err).MessageKey == "err.conv.runtime.starting_draft_kept" {
+			// Other roles may already use the shared process while this
+			// role's database is still being checked.
+			response.Connection = "connecting"
+			return response, err
+		}
 		if err == nil {
 			s.decorateImages(request.Conversation, &page)
 			updated := s.backfillHistoryConversation(item, page, request.Offset)

@@ -77,7 +77,7 @@ func (r *ConversationRuntime) ReadImage(ctx context.Context, b conversation.Bind
 	if match == nil || !conversation.ValidID(b.Key) {
 		return nil, conversation.FailKey("invalid_image", "err.chatimage.invalid")
 	}
-	p, err := r.ensure(ctx, b)
+	p, err := r.ensureFor(ctx, b, startForRecovery)
 	if err != nil {
 		return nil, err
 	}

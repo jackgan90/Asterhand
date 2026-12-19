@@ -39,10 +39,15 @@ func TestNativeConversationStartupSurvivesReadTimeout(t *testing.T) {
 	}
 	r := NewConversationRuntime(manager)
 	defer r.Close()
-	var starts atomic.Int32
+	var starts, retries atomic.Int32
+	start := r.start
 	r.start = func(ctx context.Context, c config.Config, o openClawOptions, p providerBridge, key, root string) (*chatProcess, error) {
-		starts.Add(1)
-		return startConversationProcess(ctx, c, o, p, key, root)
+		if ctx.Value(admissionRetryKey{}) == true {
+			retries.Add(1)
+		} else {
+			starts.Add(1)
+		}
+		return start(ctx, c, o, p, key, root)
 	}
 	binding := conversation.Binding{Runtime: "openclaw", Generation: chatBindingID(), Key: model.ID()}
 	short, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -57,8 +62,8 @@ func TestNativeConversationStartupSurvivesReadTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if starts.Load() != 1 {
-		t.Fatalf("cold startup restarted %d times", starts.Load())
+	if starts.Load() != 1 || retries.Load() > 1 {
+		t.Fatalf("expected one shared startup, got %d starts and %d retries", starts.Load(), retries.Load())
 	}
 	page, err := r.History(ctx, binding, 0, "")
 	if err != nil || len(page.Messages) != 0 {
@@ -70,14 +75,17 @@ func TestNativeConversationStartupSurvivesReadTimeout(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &report) != nil || report.Outcome != "ready" || len(report.Events) < 3 {
 		t.Fatal("native startup diagnostic missing", err, string(data))
 	}
-	// Managed close kills the native tree. Reopening must inspect and recover its
-	// existing database without changing the stable session binding or calling LLM.
+	// Exercise abrupt Job termination in this isolated directory. A normal
+	// close now lets the Gateway write a clean shutdown receipt.
+	r.process.stop()
 	if err = r.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := NewConversationRuntime(manager)
 	defer restarted.Close()
-	page, err = restarted.History(ctx, binding, 0, "")
+	recovery, stop := context.WithTimeout(context.Background(), conversationStartupBudget+30*time.Second)
+	defer stop()
+	page, err = restarted.History(recovery, binding, 0, "")
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatal("restart history", err)
 	}

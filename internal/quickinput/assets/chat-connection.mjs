@@ -35,6 +35,7 @@ const labelKeys = {
 export function connectionView(node, client, isBusy = () => false) {
   let active = false, disposed = false, generation = 0, timer = null, running = false, reconnect = false;
   let currentState = 'connecting';
+  let recovery = '', retryConnect;
   let failures = 0, idle = 0, retryDelay = 0;
   function delay() {
     if (currentState === 'unavailable') {
@@ -52,8 +53,22 @@ export function connectionView(node, client, isBusy = () => false) {
   }
   function show(state) {
     currentState = labelKeys[state] ? state : 'unavailable';
-    node.textContent = t(labelKeys[currentState]);
-    node.dataset.state = currentState;
+    // A transport poll cannot resolve an outstanding history recovery.
+    const restoring = recovery === 'pending' || Boolean(retryConnect);
+    const shown = restoring ? 'connecting' : recovery === 'failed' ? 'unavailable' : currentState;
+    const text = t(restoring ? 'quickinput.conn.restoring' : labelKeys[shown]);
+    if (node.textContent !== text) node.textContent = text;
+    node.dataset.state = shown;
+  }
+  function settleConnect() {
+    retryConnect?.resolve();
+    retryConnect = undefined;
+  }
+  function beginConnect() {
+    // Only an explicit connect can reopen a failed runtime. Serialize history
+    // behind that first response, including capacity retries and a stale poll.
+    if (recovery === 'failed') retryConnect ??= Promise.withResolvers();
+    retryDelay = 0; reconnect = true; show('connecting'); void read();
   }
   async function read() {
     if (!active || disposed || running) return;
@@ -82,27 +97,39 @@ export function connectionView(node, client, isBusy = () => false) {
       running = false;
       if (active && !disposed) {
         if (version !== generation) void read();
-        else timer = setTimeout(read, retryDelay || delay());
+        else {
+          if (connect && !reconnect) settleConnect();
+          timer = setTimeout(read, retryDelay || delay());
+        }
       }
     }
   }
   show('connecting');
   return {
+    get recoveryFailed() { return recovery === 'failed'; },
+    get retryConnect() { return retryConnect?.promise; },
+    historyRecovery(value) {
+      if (disposed) return;
+      settleConnect();
+      recovery = value;
+      show(currentState);
+    },
     switching() {
       if (!disposed) show('connecting');
     },
     visible(value) {
       if (active === value || disposed) return;
       active = value; generation++;
+      settleConnect();
       clearTimeout(timer);
-      if (active) { retryDelay = 0; reconnect = true; show('connecting'); void read(); }
+      if (active) beginConnect();
     },
     refresh() {
       if (!active || disposed) return;
-      generation++; retryDelay = 0; reconnect = true; clearTimeout(timer); show('connecting'); void read();
+      generation++; clearTimeout(timer); beginConnect();
     },
     unavailable() { if (!disposed) show('unavailable'); },
     relocalize() { if (!disposed) show(currentState); },
-    dispose() { disposed = true; active = false; generation++; clearTimeout(timer); },
+    dispose() { disposed = true; active = false; generation++; settleConnect(); clearTimeout(timer); },
   };
 }

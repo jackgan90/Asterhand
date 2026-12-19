@@ -140,6 +140,7 @@ type Request struct {
 	Automation       bool              `json:"automation,omitempty"`
 	RememberRole     bool              `json:"remember_role,omitempty"`
 	Source           string            `json:"-"`
+	PollStartup      bool              `json:"-"`
 	Include          func(string) bool `json:"-"`
 	Grant            string            `json:"-"`
 	AuthSource       string            `json:"-"`

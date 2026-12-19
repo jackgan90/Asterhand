@@ -87,7 +87,7 @@ export class Gateway {
     this.pending.clear();
   }
 
-  async connect() {
+  async connect({shutdown = false} = {}) {
     this.authenticated = false;
     const socket = new WebSocket(`ws://127.0.0.1:${this.port}`);
     this.socket = socket;
@@ -124,7 +124,7 @@ export class Gateway {
     await this.rpc('connect', {
       minProtocol: 4, maxProtocol: 4,
       client: {id: 'cli', version: 'asterhand-chat-v1', platform: process.platform, mode: 'cli'},
-      role: 'operator', scopes: ['operator.read', 'operator.write'], caps: [], auth: {token: this.token},
+      role: 'operator', scopes: shutdown ? ['operator.admin'] : ['operator.read', 'operator.write'], caps: [], auth: {token: this.token},
     });
     if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
       throw failure('unavailable', 'err.chatbridge.auth_interrupted', 'Chat connection interrupted during authentication.');

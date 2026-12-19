@@ -15,7 +15,8 @@ const binding = {runtime: 'openclaw', generation: 'generation-0123456789', key: 
 test('submit preserves durable receipts and stop targets the reply without withdrawing input', async () => {
   const root = mkdtempSync(join(tmpdir(), 'aster-receipt-'));
   try {
-    for (const name of ['main.mjs', 'projection.mjs', 'history.mjs', 'timeline.mjs', 'tool-display.mjs', 'prompt-state.mjs', 'connection.mjs', 'role.mjs', 'role.json']) copyFileSync(new URL(name, source), join(root, name));
+    for (const name of ['main.mjs', 'admission.mjs', 'shutdown.mjs', 'projection.mjs', 'history.mjs', 'timeline.mjs',
+      'tool-display.mjs', 'prompt-state.mjs', 'connection.mjs', 'role.mjs', 'role.json']) copyFileSync(new URL(name, source), join(root, name));
     writeFileSync(join(root, 'gateway.mjs'), `
       import {writeFileSync} from 'node:fs';
       export {failure, submissionError} from ${JSON.stringify(new URL('gateway.mjs', source).href)};
@@ -27,6 +28,7 @@ test('submit preserves durable receipts and stop targets the reply without withd
         async start() {} async ensureConnected() {}
         async rpc(method, params) {
           record(method, params);
+          if (method === 'chat.history' && params.sessionKey.endsWith(':probe')) return {messages:[]};
           if (method === 'chat.abort') return {ok: true, aborted: true, runIds: [params.runId]};
           if (method !== 'chat.send') throw Error('unexpected RPC');
           return {runId: params.idempotencyKey, status: 'started',
@@ -68,13 +70,14 @@ test('submit preserves durable receipts and stop targets the reply without withd
           } finally { clearTimeout(timeout); }
         };
         assert.deepEqual(await call({id: '1', action: 'bootstrap', entry: 'fixture', port: 1234, token: 'fixture',
-          prompt: {mode: 'unsupported', state: 'degraded'}}), {id: '1', result: {}});
+          prompt: {mode: 'unsupported', state: 'degraded'}}), {id: '1', result: {ready: 1, conflict: false}});
         const reply = await call({id: '2', action: 'submit', binding, run, text: 'fixture input'});
         assert.equal(reply.error, undefined, scenario);
         assert.equal(reply.result.accepted, ['sequence', 'receipt'].includes(scenario), scenario);
         const calls = JSON.parse(readFileSync(join(root, 'calls.json'), 'utf8'));
         assert.equal(calls.filter(item => item.method === 'chat.send').length, 1, scenario);
-        const reads = calls.filter(item => item.method === 'chat.history');
+        assert.deepEqual(calls[0], {method:'chat.history', params:{sessionKey:'agent:main:asterhand:probe', limit:1}});
+        const reads = calls.slice(1).filter(item => item.method === 'chat.history');
         assert.equal(reads.length, scenario === 'sequence' ? 1 : 2, scenario);
         if (scenario !== 'sequence') assert.deepEqual(reads[1].params.inputRunIds, [run]);
         assert.deepEqual(await call({id: '3', action: 'cancel', binding, run}), {id: '3', result: {}});

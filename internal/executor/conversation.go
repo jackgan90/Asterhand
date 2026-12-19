@@ -33,6 +33,7 @@ type ConversationRuntime struct {
 	fingerprint          string
 	startup              *chatStartup
 	failedStartup        string
+	failedRecovery       bool
 	configuring          bool
 	gatewayEpoch         uint64
 	multiRoleBridgeReady bool
@@ -247,7 +248,11 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 	if deadline, ok := ctx.Deadline(); ok {
 		bootstrap.StartupTimeoutMS = max(1, min(conversationStartupBudget.Milliseconds(), time.Until(deadline).Milliseconds()-1000))
 	}
-	if err := process.call(ctx, bootstrap, nil); err != nil {
+	var admission struct {
+		Ready    int  `json:"ready"`
+		Conflict bool `json:"conflict"`
+	}
+	if err := process.call(ctx, bootstrap, &admission); err != nil {
 		outcome := "bootstrap_failed"
 		if errors.Is(err, context.DeadlineExceeded) {
 			outcome = "startup_timeout"
@@ -261,6 +266,24 @@ func startChatProcess(ctx context.Context, c config.Config, options openClawOpti
 		}
 		return nil, conversation.FailKey("unavailable", "err.conv.runtime.startup_failed")
 	}
+	retried, _ := ctx.Value(admissionRetryKey{}).(bool)
+	if admission.Conflict && !retried || admission.Ready == 0 {
+		failure := conversation.FailKey("unavailable", "err.conv.runtime.recovery_failed")
+		if admission.Conflict && !retried {
+			diagnostic.finish("admission_conflict")
+			failure = errAdmissionConflict
+		} else {
+			diagnostic.finish("admission_failed")
+		}
+		if err := process.close(); err != nil {
+			return process, err
+		}
+		return nil, failure
+	}
+	if admission.Conflict {
+		diagnostic.record("admission_conflict")
+	}
+	process.partial = admission.Ready < len(effectiveRoles(c))
 	diagnostic.finish("ready")
 	return process, nil
 }
@@ -293,7 +316,7 @@ func (r *ConversationRuntime) Close() error {
 }
 
 func (r *ConversationRuntime) invoke(ctx context.Context, binding conversation.Binding, command chatCommand, result any) error {
-	process, err := r.ensure(ctx, binding)
+	process, err := r.ensureFor(ctx, binding, startForRecovery)
 	if err != nil {
 		return err
 	}
@@ -301,22 +324,31 @@ func (r *ConversationRuntime) invoke(ctx context.Context, binding conversation.B
 	return process.call(ctx, command, result)
 }
 
-func (r *ConversationRuntime) Create(ctx context.Context, binding conversation.Binding) (conversation.Binding, error) {
+func (r *ConversationRuntime) prepareRole(ctx context.Context, binding conversation.Binding) (*chatProcess, error) {
 	if binding.Role != "" && binding.Role != config.DefaultRoleID && !r.multiRoleBridgeReady {
-		return binding, conversation.FailKey("unsupported", "err.conv.capability_unsupported")
+		return nil, conversation.FailKey("unsupported", "err.conv.capability_unsupported")
+	}
+	process, err := r.ensure(ctx, binding)
+	if err == nil && process.partial {
+		err = process.call(ctx, chatCommand{Action: "prepare", Binding: binding}, nil)
+	}
+	return process, err
+}
+
+func (r *ConversationRuntime) Create(ctx context.Context, binding conversation.Binding) (conversation.Binding, error) {
+	process, err := r.prepareRole(ctx, binding)
+	if err != nil {
+		return binding, err
 	}
 	result := binding
-	err := r.invoke(ctx, binding, chatCommand{Action: "create"}, &result)
+	err = process.call(ctx, chatCommand{Action: "create", Binding: binding}, &result)
 	return result, err
 }
 
 // Queue preparation waits for startup before starting the submission deadline.
 // It never sends a model message.
 func (r *ConversationRuntime) Prepare(ctx context.Context, binding conversation.Binding) error {
-	if binding.Role != "" && binding.Role != config.DefaultRoleID && !r.multiRoleBridgeReady {
-		return conversation.FailKey("unsupported", "err.conv.capability_unsupported")
-	}
-	_, err := r.ensure(ctx, binding)
+	_, err := r.prepareRole(ctx, binding)
 	return err
 }
 
@@ -401,7 +433,7 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 
 func (r *ConversationRuntime) Observe(ctx context.Context, binding conversation.Binding, request string, started time.Time) (conversation.Observation, error) {
 	var observation conversation.Observation
-	process, err := r.ensure(ctx, binding)
+	process, err := r.ensureFor(ctx, binding, startForRecovery)
 	if err != nil {
 		return observation, err
 	}

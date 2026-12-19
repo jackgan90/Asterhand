@@ -47,6 +47,7 @@ type chatProcess struct {
 	mediaToken string
 	transport  *workspace.Transport
 	epoch      uint64
+	partial    bool
 	input      io.WriteCloser
 	output     io.ReadCloser
 	cleanup    func()
@@ -57,6 +58,7 @@ type chatProcess struct {
 	write      sync.Mutex
 	sequence   uint64
 	pending    map[string]chan chatResult
+	drain      sync.Once
 	finish     sync.Once
 }
 
@@ -105,19 +107,40 @@ func (p *chatProcess) alive() bool {
 	}
 }
 
-func (p *chatProcess) stop() {
-	p.finish.Do(func() {
+// Closing the private pipe stops admissions and asks the bridge to shut down
+// its own Gateway. A blocked pipe writer must not hold up the kill deadline.
+func (p *chatProcess) beginClose() {
+	p.drain.Do(func() {
 		close(p.done)
-		p.input.Close()
-		p.output.Close()
+		go p.input.Close()
+	})
+}
+
+func (p *chatProcess) stop() {
+	p.beginClose()
+	p.finish.Do(func() {
 		p.cleanup()
+		p.output.Close()
 	})
 }
 
 func (p *chatProcess) close() error {
-	p.stop()
+	return p.closeWithGrace(4 * time.Second)
+}
+
+func (p *chatProcess) closeWithGrace(grace time.Duration) error {
+	p.beginClose()
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
+	// Keep the Job until the bridge observes child exit. Always collect the
+	// entire tree, even after a graceful stop or an unresponsive bridge.
+	deadline := time.NewTimer(grace)
+	defer deadline.Stop()
+	select {
+	case <-p.exited:
+	case <-deadline.C:
+	}
+	p.stop()
 	select {
 	case <-p.exited:
 	case <-timer.C:
@@ -135,7 +158,13 @@ func (p *chatProcess) close() error {
 }
 
 func (p *chatProcess) read() {
-	defer p.stop()
+	defer func() {
+		// During orderly close, EOF can precede cmd.Wait. The close owner
+		// already holds the watchdog, so let the bridge finish exiting.
+		if p.alive() {
+			p.stop()
+		}
+	}()
 	scanner := bufio.NewScanner(p.output)
 	scanner.Buffer(make([]byte, 8192), 128*1024)
 	for scanner.Scan() {
@@ -216,7 +245,7 @@ func (p *chatProcess) call(ctx context.Context, command chatCommand, result any)
 func (p *chatProcess) writeCommand(ctx context.Context, command chatCommand, data []byte) error {
 	// History may also reconcile an unfinished turn (observe) or enforce its
 	// existing timeout (cancel). Losing the reader must not truncate a frame.
-	detachable := command.Action == "history" || command.Action == "message" ||
+	detachable := command.Action == "prepare" || command.Action == "history" || command.Action == "message" ||
 		command.Action == "observe" || command.Action == "cancel"
 	done := make(chan error, 1)
 	go func() {

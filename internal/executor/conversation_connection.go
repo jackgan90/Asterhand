@@ -58,7 +58,17 @@ func (r *ConversationRuntime) ConnectionForRole(ctx context.Context, roleID stri
 		roleID = config.DefaultRoleID
 	}
 	descriptor, err := r.DescribeRole(roleID)
-	if err != nil || !descriptor.CanSend || r.ctx.Err() != nil {
+	if err != nil || r.ctx.Err() != nil {
+		return "unavailable"
+	}
+	if !descriptor.CanSend {
+		// Explicit refresh may retry a read-only history even without a
+		// provider credential. A connection check alone never starts it.
+		if connect && descriptor.Capabilities.History {
+			r.gate <- struct{}{}
+			r.failedStartup, r.failedRecovery = "", false
+			<-r.gate
+		}
 		return "unavailable"
 	}
 	intent := refreshRunning

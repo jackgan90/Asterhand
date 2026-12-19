@@ -36,7 +36,7 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 | 单机多节点 | Windows 独立 A/B/C 进程 | HTTP、SQLite、SSE、断线、重试、崩溃 | 日常回归 |
 | 跨 OS | Windows + WSL2 / Linux | 路径、权限、网络、进程、部署 | 平台代码变化 |
 | Adapter 契约 | 协议 fixture + 真实 OpenClaw | 消息、工具、问答、审批、取消、恢复限制 | adapter / 依赖变化 |
-| Web | Playwright | 设备列表、配对确认、设置、重连 | 相关 UI 变化 |
+| Web | Playwright | 设备列表、节点组审批、设置、重连 | 相关 UI 变化 |
 | 真实产品 | 两 Windows + DeepSeek | [安装、聊天、离线与权限验收](acceptance.md) | 功能验收 / 发布前 |
 | 安装 | 干净 VM 或独立测试环境 | 新安装、已有依赖、中断重试、升级边界 | 发布前 |
 
@@ -50,7 +50,7 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 
 ## FakeExecutor 与 fixture
 
-[节点集成测试](../../internal/app/integration_test.go)使用独立的运行时夹具和本机模型检查替身，真实走 HTTP/TLS、待确认配对和撤销。开发脚本提供独立进程，按[单机多节点计划](../development/features/local-node-instances/plan.md)检查进程和数据隔离。
+[节点集成测试](../../internal/app/integration_test.go)使用独立的运行时夹具和本机模型检查替身，真实走 HTTP/TLS、申请、审批与移出。开发脚本提供独立进程，按[单机多节点计划](../development/features/local-node-instances/plan.md)检查进程和数据隔离。
 
 单元测试可使用内存 fake，故障测试使用真实进程和 SQLite。OpenClaw 协议 fixture 应来自已验证版本的脱敏交互，并与真实 adapter 契约测试交叉验证，防止实现与模拟器共同漂移。
 
@@ -102,7 +102,7 @@ Web 维护性回归分为可注入客户端与生命周期、模拟 DOM 操作�
 
 安装入口专项回归见 [路径解析说明](../development/features/installer-path-resolution/plan.md)：PS5.1 内先 Set-Location，再人为设置不同的进程 CurrentDirectory，使用真实 ZIP 验证相对包/清单/程序/数据路径。绝对路径测试不能覆盖此交互式安装行为。test-install-paths.ps1 负责该场景，已接入 test-install.ps1，随完整安装/升级门槛运行。
 
-- 在临时 SQLite 中构造旧任务、未发队列、配对、混合自动化回执及其他业务数据，验证[迁移](../../internal/store/store_test.go)只清理目标数据。触发器制造失败时应回滚，成功升级后重开保留新配对。
+- 在临时 SQLite 中构造旧任务、未发队列、配对、混合自动化回执及其他业务数据，验证[迁移](../../internal/store/store_test.go)只清理目标数据。触发器制造失败时应回滚，成功升级后重开保留新成员关系。另用[组存储测试](../../internal/store/group_test.go)检查 v8 清理范围及事务回滚，用[三节点测试](../../internal/app/group_test.go)检查离线重加与旧附件隔离。
 - [节点测试](../../internal/app/integration_test.go)确认本机与对端旧接口无法再派单，[平台工具测试](../../internal/app/chat_platform_nodes_test.go)确认节点分页仍可用、已撤销节点不可见，旧工具请求直接拒绝。
 - 配置通过保存、重新打开、发现、验证失效检查，覆盖显式自定义路径、显式完整其他包、旧自定义路径、旧完整包与新自动包迁移。执行选项/模型变化、缺少旧验证摘要必须重新 probe，不相关 runtime 选项不影响当前验证。
 - Windows PS5.1 新装、重复与上一兼容版本升级分别执行。付费模型、两机/NAT 与平台实测按实际执行状态记录。

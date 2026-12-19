@@ -10,7 +10,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-func TestV4UpgradePreservesCurrentPairingAndMixedBatches(t *testing.T) {
+func TestV4UpgradeRetiresPairingPreservingMixedBatches(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	s, err := Open(path)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestV4UpgradePreservesCurrentPairingAndMixedBatches(t *testing.T) {
 	}
 	defer s.Close()
 	var peer string
-	if e := s.Get("peer", "paired", &peer); e != nil || peer != "current" {
+	if e := s.Get("peer", "paired", &peer); !errors.Is(e, ErrNotFound) {
 		t.Fatal(peer, e)
 	}
 	for i, id := range ids {

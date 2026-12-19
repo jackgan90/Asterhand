@@ -7,7 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
-	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +17,15 @@ import (
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
-type pendingApprovalRuntime struct{ alternateWorkspaceRuntime }
+type pendingApprovalRuntime struct {
+	alternateWorkspaceRuntime
+	cancelled atomic.Value
+}
+
+func (rt *pendingApprovalRuntime) Cancel(_ context.Context, _ conversation.Binding, run string) error {
+	rt.cancelled.Store(run)
+	return nil
+}
 
 func (*pendingApprovalRuntime) Observe(context.Context, conversation.Binding, string, time.Time) (conversation.Observation, error) {
 	return conversation.Observation{Accepted: true, Run: "running"}, nil
@@ -45,10 +53,15 @@ func changeRemoteApproval(t *testing.T, a, b *App, allow bool) model.Peer {
 
 func setupPeerApproval(t *testing.T, author string) (*App, *App, wire.Request) {
 	t.Helper()
+	return setupPeerApprovalWithRuntime(t, author, &pendingApprovalRuntime{})
+}
+
+func setupPeerApprovalWithRuntime(t *testing.T, author string, rt *pendingApprovalRuntime) (*App, *App, wire.Request) {
+	t.Helper()
 	left, right := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
 	a, b := left.app, right.app
-	root := t.TempDir()
-	files, err := workspace.Open(filepath.Join(root, "files"), filepath.Join(root, "versions"), "approval-workspace")
+	_ = b.Chat.Close()
+	files, err := b.chatRuntime.Workspace()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +69,6 @@ func setupPeerApproval(t *testing.T, author string) (*App, *App, wire.Request) {
 	if err := files.Configure(true, "policy"); err != nil {
 		t.Fatal(err)
 	}
-	files.SetTurnPolicy(b.checkChatTurn)
-	_ = b.Chat.Close()
-	rt := &pendingApprovalRuntime{}
 	rt.files = files
 	b.Chat = conversation.New(b.Config.Get().NodeID, b.Store, rt)
 	b.Chat.Start()
@@ -229,5 +239,44 @@ func TestPeerApprovalDifferentPairedDesktopCannotSeeOrDecide(t *testing.T) {
 	r.Decision = "allow_once"
 	if _, err := desktop.Call(t.Context(), r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGroupRejoinInvalidatesRealPendingApproval(t *testing.T) {
+	rt := &pendingApprovalRuntime{}
+	a, b, r := setupPeerApprovalWithRuntime(t, "user", rt)
+	files := b.chatRuntime.CurrentWorkspace()
+	left := &testNode{app: a, cfg: a.Config}
+	third := newNode(t, &fakeExecutor{})
+	pairNodes(t, left, third)
+	waitRelation(t, b, third.app, true)
+	old := waitRelation(t, b, a, true)
+	connectB := offline(t, b)
+	removeMember(t, third.app, a)
+	waitUngrouped(t, a)
+	pairNodes(t, third, left)
+	offline(t, third.app)
+	pending := files.PendingApprovals(r.Conversation, "")
+	if len(pending) != 1 || pending[0].Approval.ID != r.ApprovalID || rt.cancelled.Load() != nil {
+		t.Fatal("expected the original pending ticket and active turn before reconnect")
+	}
+	connectB()
+	next := waitRelation(t, b, a, true)
+	if next.PairID == old.PairID || next.ExecutionGrant() == old.ExecutionGrant() || next.Execute || next.Approve {
+		t.Fatal("grant carried over")
+	}
+	if len(files.PendingApprovals(r.Conversation, "")) != 0 {
+		t.Fatal("old approval still pending after replacement")
+	}
+	op, err := files.Operation(pending[0].ID)
+	if err != nil || op.Approval == nil || op.Approval.Status != "cancelled" || op.Detail != "not_authorized" {
+		t.Fatal("approval was not actively revoked", err, op.Detail)
+	}
+	await(t, "old generation cancelled", func() bool { return rt.cancelled.Load() == pending[0].Scope.Turn })
+	changeRemoteApproval(t, a, b, true)
+	for _, node := range []*App{a, b} {
+		if _, err := (desktopChatRouter{node}).Call(t.Context(), r); err == nil {
+			t.Fatal("old approval accepted")
+		}
 	}
 }

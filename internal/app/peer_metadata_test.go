@@ -4,10 +4,8 @@ import (
 	"context"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/peer"
 )
 
 func TestPeerRenamePropagatesWithoutChangingTrust(t *testing.T) {
@@ -43,7 +41,7 @@ func TestPeerAddressNotificationRepairsOneWayConnection(t *testing.T) {
 	}
 	p.Endpoint = "https://127.0.0.1:1"
 	p.Name = "old name"
-	if err = b.app.Peers.Save(p); err != nil {
+	if err = b.app.Store.Put("peer", p.ID, p); err != nil {
 		t.Fatal(err)
 	}
 	// Restart A on another port, with the same node identity and credentials.
@@ -60,44 +58,12 @@ func TestPeerAddressNotificationRepairsOneWayConnection(t *testing.T) {
 		return err == nil && p.Endpoint == c.Endpoint && p.Name == c.Name
 	})
 	var info map[string]any
-	if err = peer.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err != nil || info["node_id"] != id {
+	if err = b.app.Peers.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err != nil || info["node_id"] != id {
 		t.Fatal("B still cannot read A", err)
 	}
 }
 
-func TestMetadataRejectsIdentityCertificateAndUnreachableChanges(t *testing.T) {
-	a, b, c := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
-	p := pairNodes(t, a, b)
-	before, err := b.app.Peers.Get(a.cfg.Get().NodeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, input := range []peerMetadata{
-		{NodeID: c.cfg.Get().NodeID, Endpoint: a.cfg.Get().Endpoint},
-		{NodeID: a.cfg.Get().NodeID, Endpoint: c.cfg.Get().Endpoint},
-		{NodeID: a.cfg.Get().NodeID, Endpoint: "https://127.0.0.1:1"},
-	} {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := peer.Call(ctx, p, "POST", "/v1/metadata", input, nil)
-		cancel()
-		if err == nil {
-			t.Fatal("invalid metadata accepted", input)
-		}
-		after, err := b.app.Peers.Get(before.ID)
-		if err != nil || !reflect.DeepEqual(before, after) {
-			t.Fatal("rejected update changed peer", err)
-		}
-	}
-	before.Revoked = true
-	if err = b.app.Peers.Save(before); err != nil {
-		t.Fatal(err)
-	}
-	if err = peer.Call(context.Background(), p, "POST", "/v1/metadata", peerMetadata{NodeID: a.cfg.Get().NodeID, Endpoint: a.cfg.Get().Endpoint}, nil); err == nil {
-		t.Fatal("revoked peer updated metadata")
-	}
-}
-
-func TestPeerInfoRefreshUpdatesNameAndRejectsWrongNodeID(t *testing.T) {
+func TestPeerInfoRefreshOnlyCachesNameAndRejectsWrongNodeID(t *testing.T) {
 	a, b := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
 	p := pairNodes(t, a, b)
 	c := b.cfg.Get()
@@ -105,20 +71,27 @@ func TestPeerInfoRefreshUpdatesNameAndRejectsWrongNodeID(t *testing.T) {
 	if err := b.cfg.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	observed, err := a.app.Peers.Refresh(context.Background(), p.ID, "")
+	observed, err := a.app.Peers.Refresh(context.Background(), p.ID)
 	if err != nil || observed.Info.Name != c.Name {
 		t.Fatal(observed, err)
 	}
 	stored, err := a.app.Peers.Get(p.ID)
-	if err != nil || stored.Name != c.Name {
-		t.Fatal("name not persisted", err)
+	if err != nil || stored.Name != p.Name {
+		t.Fatal("info overwrote membership", err)
+	}
+	if cached, ok := a.app.Peers.CachedInfo(p); !ok || cached.Info.Name != c.Name {
+		t.Fatal("missing info observation")
+	}
+	b.app.Peers.Sync(t.Context())
+	if updated, e := a.app.Peers.Get(p.ID); e != nil || updated.Name != c.Name {
+		t.Fatal("sync did not propagate name", e)
 	}
 	// The response ID must match even when the TLS certificate remains trusted.
 	c.NodeID = model.ID()
 	if err = b.cfg.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.app.Peers.Refresh(context.Background(), p.ID, ""); err == nil {
+	if _, err = a.app.Peers.Refresh(context.Background(), p.ID); err == nil {
 		t.Fatal("wrong response node ID accepted")
 	}
 }

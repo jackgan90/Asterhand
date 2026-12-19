@@ -98,7 +98,7 @@ func (a *App) loadChatNode(ctx context.Context, row *chatNodeRow, refresh bool) 
 	observed, cached := a.Peers.CachedInfo(p)
 	var online any = "unknown"
 	if refresh {
-		fresh, err := a.Peers.Refresh(ctx, p.ID, "")
+		fresh, err := a.Peers.Refresh(ctx, p.ID)
 		if err == nil {
 			observed, cached, online = fresh, false, true
 		} else {

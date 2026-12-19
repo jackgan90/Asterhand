@@ -95,6 +95,13 @@ func (a *App) observePeerImageReceipts(p model.Peer, resp *conversation.Response
 }
 
 func (a *App) clearPeerMedia(p model.Peer) {
+	a.peerMedia.mu.Lock()
+	for key := range a.peerMedia.receipts {
+		if key.node == p.ID && key.pair == p.PairID {
+			delete(a.peerMedia.receipts, key)
+		}
+	}
+	a.peerMedia.mu.Unlock()
 	a.peerMedia.resetReads()
 	if a.Chat != nil {
 		a.Chat.DiscardIncomingImages(incomingImageOwner(p.ID+"."+p.PairID, ""))

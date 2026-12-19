@@ -6,7 +6,7 @@ import {shortcutQuery} from './input-model.mjs';
 // The launcher has its own draft. Opening it never borrows the destination
 // from an earlier conversation. Only a deliberate Resume reopens a thread.
 export function chatNavigation({query, listen, editor, client, people, historyList, view, openAddress,
-  setExpanded, connect, updateButtons, preserveReading, submit, isArchived = () => people.targetArchived?.()}) {
+  setExpanded, connect, updateButtons, preserveReading, submit, refreshDirectory, isArchived = () => people.targetArchived?.()}) {
   const menu = query('chat-roles'), choices = query('chat-role-list'), search = query('chat-role-search');
   const input = query('input'), destination = query('chat-destination');
   const asText = query('chat-role-as-text');
@@ -242,6 +242,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     }
     changePicker(() => {menu.hidden = false; paint();});
     if (!mention) search.focus();
+    refreshDirectory?.();
     void loadRecent(generation);
   }
   function keydown(event) {
@@ -298,7 +299,10 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     },
     reconcileLocalTarget(preferredRole, isFullLocalDir) {
       if (preferredRole) preferredLocalRole = preferredRole;
-      if (!isFullLocalDir || !client.local || client.remote) return;
+      if (!isFullLocalDir || !client.local) return;
+      const active = new Set(people.targets().map(targetKey));
+      for (const k of [...recent.keys()]) if (!active.has(k)) recent.delete(k);
+      if (last && last.address?.node_id !== client.local && !active.has(targetKey(last.address))) last = undefined;
       const state = view();
       if (!state.quick || state.expanded || state.id || state.hasPendingOrImages) return;
       if ((input?.value || '').trim()) return;

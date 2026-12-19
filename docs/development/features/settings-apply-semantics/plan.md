@@ -59,7 +59,7 @@
 
 - `web/i18n-catalog.mjs` 与 `internal/quickinput/assets/i18n-catalog.mjs` 均由 `scripts/sync-i18n.mjs` 确定性生成，不计入人工源文件 1000 行软约束。
 - 全部生产源码与静态资源文件（HTML、CSS、MJS、Go）均控制在 1000 物理行以内。
-- [节点名称与模型](../../../../tests/web-node-settings.test.mjs)、[凭据](../../../../tests/web-credentials.test.mjs)、[节点配对与权限](../../../../tests/web-node-pairing.test.mjs)和[弹窗并发](../../../../tests/web-settings-concurrency.test.mjs)分别使用[共享页面夹具](../../../../tests/web-page-fixture.mjs)创建独立页面。另见[设置并发专项](../../../../tests/settings-concurrency.test.mjs)。
+- [节点名称与模型](../../../../tests/web-node-settings.test.mjs)、[凭据](../../../../tests/web-credentials.test.mjs)、[节点组与权限](../../../../tests/web-node-group.test.mjs)和[弹窗并发](../../../../tests/web-settings-concurrency.test.mjs)分别使用[共享页面夹具](../../../../tests/web-page-fixture.mjs)创建独立页面。另见[设置并发专项](../../../../tests/settings-concurrency.test.mjs)。
 
 ## 验收与验证
 

@@ -126,6 +126,13 @@ func Open(home string) (*Manager, error) {
 				return nil, err
 			}
 			m.cfg = normalize(m.cfg)
+			if m.cfg.PeerProtocol < CurrentPeerProtocol {
+				m.cfg.PeerProtocol = CurrentPeerProtocol
+				if err = validateV2Config(m.cfg); err != nil {
+					return nil, err
+				}
+				return m, m.Save(m.cfg)
+			}
 			return m, validateV2Config(m.cfg)
 		}
 		m.cfg = migrateV1ToV2(m.cfg)

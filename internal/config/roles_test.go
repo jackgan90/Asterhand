@@ -48,7 +48,7 @@ func TestConfigV1ToV2LosslessMigrationPreservesPeerListenAndTools(t *testing.T) 
 	if got.PeerProtocol != CurrentPeerProtocol {
 		t.Fatalf("PeerProtocol = %d, want %d", got.PeerProtocol, CurrentPeerProtocol)
 	}
-	// CRITICAL: PeerListen and Endpoint MUST survive v1->v2 / PeerProtocol 2->3 upgrade!
+	// CRITICAL: PeerListen and Endpoint MUST survive v1->v2 / PeerProtocol 2->4 upgrade!
 	if got.PeerListen != "100.64.0.10:17433" || got.Endpoint != "https://100.64.0.10:17433" {
 		t.Fatalf("PeerListen/Endpoint wiped during upgrade: %q / %q", got.PeerListen, got.Endpoint)
 	}
@@ -257,5 +257,31 @@ func TestRoleDeepCopyAndAgentIDMapping(t *testing.T) {
 	}
 	if rev2 := mgr.Get().RolesRevision; rev2 == rev1 {
 		t.Fatalf("R5-P3-2: archiving a role must advance RolesRevision (stuck at %q)", rev1)
+	}
+}
+
+func TestConfigV2PersistsV4AndKeepsListener(t *testing.T) {
+	home := t.TempDir()
+	m, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := m.Get()
+	cfg.PeerProtocol = 3
+	cfg.PeerListen = "100.64.0.10:17433"
+	cfg.Endpoint = "https://" + cfg.PeerListen
+	if err = m.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Open(home); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted Config
+	if err = json.Unmarshal(data, &persisted); err != nil || persisted.PeerProtocol != 4 || persisted.Endpoint != cfg.Endpoint || persisted.PeerListen != cfg.PeerListen {
+		t.Fatal("v2 upgrade", err)
 	}
 }

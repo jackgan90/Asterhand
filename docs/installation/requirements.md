@@ -26,7 +26,7 @@ INSTALL-NTF-01：Windows 安装使用同版本、同来源校验的 `AsterhandIn
 | INST-01 | Windows 新节点通过版本化 install.ps1 引导，无需手动逐个下载依赖或编译 |
 | INST-02 | 检测 OS、架构、环境和已有组件；复用兼容依赖，补齐缺失项 |
 | INST-03 | 完整节点默认含 OpenClaw + DeepSeek 配置，不含 coding harness |
-| INST-04 | 首次 Web 配置支持节点名、模型凭据、可选设备互联与配对 |
+| INST-04 | 首次 Web 配置支持节点名、模型凭据、可选设备互联与节点组管理 |
 | INST-05 | 重复执行保留节点身份、配置与数据；中断可重试 |
 | INST-06 | 发布锁定组件版本、来源和校验信息，安装不追随不受控 latest |
 | INST-07 | 诊断区分已安装、待配置、检查失败和真正就绪 |
@@ -37,7 +37,7 @@ INSTALL-NTF-01：Windows 安装使用同版本、同来源校验的 `AsterhandIn
 | INST-12 | 升级验证包含锁文件、契约、真实模型与安装/数据保留回归；缺少任一项不得把升级标为通过 |
 | INST-13 | 包描述明确组件、默认选择和全部运行时验证目标；公共准备/安装检查不写死模型或 agent 提供者，未知目标和未声明直接依赖拒绝 |
 | INST-14 | Windows 安装参数中的相对路径以 PowerShell 当前 FileSystem 位置为基准；不受 .NET 进程工作目录影响，自动清单位于指定本地包旁 |
-| INST-15 | 复制一行 PowerShell 命令即可下载并执行 install.ps1，支持默认稳定版及显式版本/标签，下载失败时停止；安装所需 Microsoft VC++ x64 运行库，激活前加载声明的原生模块检查系统依赖；Tailscale 为可选跨设备组件，默认跳过，仅在显式传入 `-InstallTailscale` 时校验并安装（`-SkipTailscale` 保留兼容并与 `-InstallTailscale` 互斥）；默认安装结束后退出，登录、凭据与配对独立进行 |
+| INST-15 | 复制一行 PowerShell 命令即可下载并执行 install.ps1，支持默认稳定版及显式版本/标签，下载失败时停止；安装所需 Microsoft VC++ x64 运行库，激活前加载声明的原生模块检查系统依赖；Tailscale 为可选跨设备组件，默认跳过，仅在显式传入 `-InstallTailscale` 时校验并安装（`-SkipTailscale` 保留兼容并与 `-InstallTailscale` 互斥）；默认安装结束后退出，登录、凭据与入组独立进行 |
 | INST-16 | 统一发布命令自动准备锁定工具链、运行依赖、平台包、安装器、清单、许可证及校验文件，并上传至明确指定的 GitHub 仓库 |
 | INST-17 | 先上传草稿并校验附件，再显式发布；失败保持草稿，重试拒绝覆盖不同内容和已公开版本 |
 | INST-18 | 平台扩展通过声明式目标与独立 builder/installer 接口接入；未实现和未经原生验证的平台不得列为可安装发布目标 |

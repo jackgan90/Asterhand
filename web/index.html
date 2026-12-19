@@ -34,6 +34,7 @@
         </button>
       </nav>
     </header>
+    <section id="group-requests" class="glass" aria-live="polite" hidden></section>
     <div id="notice" class="notice" role="status" hidden></div>
 
     <section id="login" class="login-card glass" hidden>
@@ -50,7 +51,7 @@
       <aside class="sidebar">
         <p class="eyebrow" data-i18n="web.sidebar.my_devices">我的设备</p>
         <div id="nodes"></div>
-        <button id="pair-open" class="secondary full" type="button" data-i18n="web.sidebar.pair_open">＋ 配对新设备</button>
+        <button id="group-open" class="secondary full" type="button" hidden data-i18n="web.group.open">创建或加入节点组</button>
       </aside>
       <section class="work-area">
         <div class="hero">
@@ -66,6 +67,18 @@
               <p id="network-status"></p>
             </div>
             <input id="network-switch" class="switch" type="checkbox" role="switch" aria-label="通过 Tailscale 联网" data-i18n-aria-label="web.device.switch" hidden />
+          </div>
+          <div class="device-row">
+            <div>
+              <h3 data-i18n="web.group.title">节点组</h3>
+              <p id="group-status"></p>
+              <div id="group-edit" class="group-actions" hidden>
+                <input id="group-name" maxlength="80" data-i18n-aria-label="web.group.name" aria-label="组名" />
+                <button id="group-rename" type="button" class="secondary" data-i18n="web.group.rename">保存组名</button>
+                <button id="group-leave" type="button" class="danger" data-i18n="web.group.leave">退出节点组</button>
+              </div>
+            </div>
+            <button id="group-cancel" type="button" class="secondary" hidden data-i18n="web.group.cancel">取消申请</button>
           </div>
           <div class="device-row">
             <div>
@@ -96,10 +109,10 @@
           </div>
           <div class="device-row">
             <div>
-              <h3 data-i18n="web.device.trust">设备配对</h3>
-              <p data-i18n="web.device.revoke_hint">解除后，需要再次配对才能恢复连接。</p>
+              <h3 data-i18n="web.device.trust">节点组成员</h3>
+              <p data-i18n="web.device.revoke_hint">移出后，设备需要重新申请加入。</p>
             </div>
-            <button id="peer-revoke" type="button" class="danger" data-i18n="web.node.revoke">解除配对</button>
+            <button id="peer-revoke" type="button" class="danger" data-i18n="web.node.revoke">移出节点组</button>
           </div>
         </section>
       </section>
@@ -438,33 +451,27 @@
       </div>
     </dialog>
 
-    <dialog id="pair" class="pair-dialog">
+    <dialog id="group-dialog" class="group-dialog">
       <div class="dialog-head">
-        <div>
-          <p class="eyebrow" data-i18n="web.pair.eyebrow">设备协作</p>
-          <h2 data-i18n="web.pair.title">配对新设备</h2>
-        </div>
-        <button type="button" data-close="pair" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
+        <h2 data-i18n="web.group.open">创建或加入节点组</h2>
+        <button type="button" data-close="group-dialog" class="icon-btn" aria-label="关闭" data-i18n-aria-label="web.common.close">×</button>
       </div>
-      <section id="pair-find">
-        <p id="pair-guide" class="dialog-lead"></p>
-        <button type="button" id="pair-enable" hidden data-i18n="web.device.switch">通过 Tailscale 联网</button>
-        <div id="pair-candidates"></div>
-        <div class="pair-footer">
-          <span id="pair-window" role="status"></span>
-          <button type="button" id="pair-refresh" class="secondary" data-i18n="web.pair.refresh">刷新</button>
+      <section id="group-find">
+        <div class="group-actions">
+          <input id="group-new-name" maxlength="80" placeholder="组名" data-i18n-placeholder="web.group.name" aria-label="组名" data-i18n-aria-label="web.group.name" />
+          <button id="group-create" type="button" data-i18n="web.group.create">创建节点组</button>
         </div>
-      </section>
-      <section id="pair-check" hidden>
-        <p id="pair-peer"></p>
-        <strong id="pair-number" dir="ltr" aria-live="polite"></strong>
-        <p id="pair-instruction"></p>
-        <div class="pair-actions">
-          <button type="button" id="pair-reject" class="secondary" data-i18n="web.pair.reject">拒绝</button>
-          <button type="button" id="pair-confirm" data-i18n="web.pair.confirm">数字一致，确认配对</button>
+        <div class="group-footer">
+          <h3 data-i18n="web.group.available">在线节点组</h3>
+          <button type="button" id="group-refresh" class="secondary" data-i18n="web.group.refresh">刷新</button>
         </div>
+        <p id="group-hint" role="status"></p>
+        <div id="group-candidates"></div>
       </section>
-      <p class="error-text" id="pair-error" role="alert" hidden></p>
+      <section id="group-wait" hidden>
+        <p id="group-wait-text"></p>
+        <button type="button" id="group-withdraw" class="secondary" data-i18n="web.group.cancel">取消申请</button>
+      </section>
     </dialog>
 
 

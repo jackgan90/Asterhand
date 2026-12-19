@@ -95,10 +95,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.probe(w, r)
 	case "/api/peers":
 		a.peersAPI(w, r)
-	case "/api/pair/window", "/api/pair/candidates", "/api/pair/decision", "/api/pair/status", "/api/network/switch":
-		a.pairAPI(w, r)
-	case "/api/pair":
-		a.pairAPI(w, r)
+	case "/api/network/switch":
+		if r.Method != "POST" {
+			w.WriteHeader(405)
+			return
+		}
+		a.networkSwitch(w, r)
+	case "/api/group", "/api/group/discover", "/api/group/create", "/api/group/rename", "/api/group/join",
+		"/api/group/join/cancel", "/api/group/join/decision", "/api/group/leave", "/api/group/remove":
+		a.groupAPI(w, r)
 	case "/api/stream":
 		a.stream(w, r)
 	default:

@@ -1,4 +1,4 @@
-// Invoked only by scripts/test-dev-nodes.ps1 -Browser. Both tabs use the same
+// Invoked only by scripts/test-dev-nodes.ps1 -Browser. All three tabs use the same
 // empty browser profile; no credentials or private login links go into argv.
 import assert from "node:assert/strict";
 import {mkdir, readFile} from "node:fs/promises";
@@ -33,6 +33,41 @@ async function login(name) {
   assert.equal(await page.locator("#node-title").innerText(), "Asterhand Dev " + name);
   assert.equal(await page.locator("#network-switch").isVisible(), false);
   return page;
+}
+
+async function requestGroup(page) {
+  await page.locator("#group-open").click();
+  await page.locator("#group-candidates button").click();
+  await page.locator("#group-wait").waitFor();
+  await page.locator('[data-close="group-dialog"]').click();
+  await page.locator("#group-cancel").waitFor();
+}
+
+async function leave(page) {
+  await page.locator("#nodes button").first().click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("#group-leave").click();
+  await page.locator("#group-open").waitFor();
+}
+
+async function checkThemes(page) {
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.locator("#settings-open").click();
+    await page.locator('[data-tab-target="general"]').click();
+    await page.locator("#settings-locale").selectOption(locale);
+    await page.locator('html[lang="' + locale + '"]').waitFor();
+    await page.locator("#settings-close").click();
+    await page.locator('html[lang="' + locale + '"]').waitFor();
+    for (const theme of ["star", "frost"]) {
+      await page.locator("#settings-open").click();
+      await page.locator(".theme-card." + theme).click();
+      await page.locator('html[data-theme="' + theme + '"]').waitFor();
+      await page.locator("#settings-close").click();
+      await page.locator("#group-edit").waitFor();
+      assert.ok(await page.locator("body").evaluate(body => body.scrollWidth <= innerWidth));
+      await page.screenshot({path:path.join(output, locale + "-" + theme + ".png"), fullPage:true});
+    }
+  }
 }
 
 async function revoke(page) {
@@ -99,9 +134,10 @@ try {
   await mkdir(output, {recursive:true});
   const a = await login("A");
   const b = await login("B");
+  const c = await login("C");
   await a.reload();
   await a.locator("#workspace").waitFor();
-  assert.equal((await context.cookies()).filter(item => item.name.startsWith("asterhand_session_")).length, 2);
+  assert.equal((await context.cookies()).filter(item => item.name.startsWith("asterhand_session_")).length, 3);
   await a.screenshot({path:path.join(output, "home.png")});
   await a.locator("#settings-open").click();
   await a.locator("#settings-name").waitFor();
@@ -116,23 +152,31 @@ try {
   assert.equal(await a.locator("html").getAttribute("data-theme"), "frost");
   assert.equal(await b.locator("html").getAttribute("data-theme"), "star");
   await testWorkers(a, b);
-  await b.locator("#pair-open").click();
-  await b.locator("#pair-candidates button").waitFor();
-  await a.locator("#pair-open").click();
-  await a.locator("#pair-candidates button").click();
-  await Promise.all([a, b].map(page => page.locator("#pair-number").waitFor()));
-  const number = await a.locator("#pair-number").innerText();
-  assert.match(number, /^\d{6}$/);
-  assert.equal(await b.locator("#pair-number").innerText(), number);
-  await a.locator("#pair-confirm").click();
-  await a.locator("#pair-confirm").waitFor({state:"hidden"});
-  assert.equal(await a.locator("#pair").isVisible(), true);
-  await b.locator("#pair-confirm").click();
+  await a.locator("#group-open").click();
+  await a.locator("#group-new-name").fill("Studio");
+  await a.locator("#group-create").click();
+  await a.locator("#group-edit").waitFor();
+  await checkThemes(a);
+  await requestGroup(b);
+  await a.locator("#group-requests button").first().click();
+  await b.locator("#group-edit").waitFor();
+  await requestGroup(c);
+  await b.locator("#group-requests").waitFor();
+  await c.locator("#group-cancel").click();
+  await b.locator("#group-requests").waitFor({state:"hidden"});
+  await requestGroup(c);
+  await b.locator("#group-requests button").first().click();
+  await c.locator("#group-edit").waitFor();
+  for (const page of [a, b, c]) await page.locator("#nodes button").nth(2).waitFor();
+  await leave(c);
   for (const page of [a, b]) {
+    await page.locator("#nodes button").nth(2).waitFor({state:"detached"});
+    await page.locator("#nodes button").nth(1).click();
     await page.locator("#peer-access").waitFor();
     assert.equal(await page.locator("#peer-access").inputValue(), "chat");
     assert.equal(await page.locator("#peer-approval-row").isVisible(), false);
   }
+  await a.locator("#peer-remote-access").waitFor();
   const beforeGrant = await a.locator("#peer-remote-access").innerText();
   assert.ok(beforeGrant.length > 0);
   await b.setViewportSize({width:390, height:820});
@@ -162,9 +206,10 @@ try {
   await a.locator("#peer-remote-access").waitFor();
   assert.notEqual(await a.locator("#peer-remote-access").innerText(), beforeGrant);
   await revoke(b);
-  await revoke(a);
+  await a.locator("#group-open").waitFor();
+  await leave(b);
   assert.deepEqual(pageErrors, []);
-  console.log("PASS: same browser profile, worker conflicts, independent writes, pairing, directional approval defaults, opt-out and revoke");
+  console.log("PASS: same browser profile, worker conflicts, independent writes, three-node groups, directional approval defaults, opt-out and revoke");
 } finally {
   await browser.close();
 }

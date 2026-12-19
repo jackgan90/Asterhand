@@ -36,7 +36,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PackagePa
 
 在线入口直接执行从官方 HTTPS 地址取得的脚本，不修改用户或整机执行策略。本地文件命令只为本次 PowerShell 进程设置 Bypass。运行前确认地址来自官方仓库；也可手动下载审阅后执行，Release 附带的脚本副本可核对该 Release 的 SHA256SUMS。受管理设备仍按组织要求执行。策略说明见 [Microsoft 文档](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies)。
 
-首次交互安装会询问是否创建桌面图标，直接回车选择创建。也可显式传入 `-DesktopShortcut Create` 或 `-DesktopShortcut Skip`；非交互首次安装默认跳过。安装完成后脚本退出，输出固定 `AsterhandLauncher.exe` 与 `start.ps1` 入口。此时组件已安装，节点尚未启动，身份、模型凭据与配对尚未配置。
+首次交互安装会询问是否创建桌面图标，直接回车选择创建。也可显式传入 `-DesktopShortcut Create` 或 `-DesktopShortcut Skip`；非交互首次安装默认跳过。安装完成后脚本退出，输出固定 `AsterhandLauncher.exe` 与 `start.ps1` 入口。此时组件已安装，节点尚未启动，身份、模型凭据与节点组尚未配置。
 
 默认程序目录 `%LOCALAPPDATA%\Programs\Asterhand`，首次数据目录 `%APPDATA%\Asterhand`。覆盖安装未显式传 DataDir 时沿用 installation.json 的数据目录，保留节点身份、key 和本机聊天。旧版文件任务和旧配对按下文升级说明清理。可用 `-InstallDir`、`-DataDir` 指定独立目录，二者不得互相包含。桌面快捷方式创建在当前用户桌面，支持中文、空格和重定向桌面。
 
@@ -48,7 +48,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PackagePa
 
 仅使用本机聊天、本地快捷命令或本地 Coding Harness 协作时，无需安装或登录 Tailscale；新节点默认处于纯本地模式，不打开外部端口。如需跨设备聊天或协作，可在安装时显式传入 `-InstallTailscale`（或自行安装 Tailscale）：缺失时展示系统网络服务安装范围，请求 Windows 管理员许可并安装锁定的官方 MSI；已有 Tailscale 会复用，不静默升级。安装过程不执行登录或修改防火墙。若 Windows 要求重启，先重启再开始配置。
 
-后续配置：从 Tailscale 自身入口登录，让 A、B 加入同一 Tailnet；双击 Asterhand 桌面图标或安装目录的 `AsterhandLauncher.exe` 打开本地主页面，再按需打开节点设置。也可运行 `start.ps1`。无模型凭据仍可启动、配对和查看记录。节点启动后在 Windows 系统托盘显示图标，可能位于隐藏图标区域。
+后续配置：从 Tailscale 自身入口登录，让 A、B 加入同一 Tailnet；双击 Asterhand 桌面图标或安装目录的 `AsterhandLauncher.exe` 打开本地主页面，再按需打开节点设置。也可运行 `start.ps1`。无模型凭据仍可启动、入组和查看记录。节点启动后在 Windows 系统托盘显示图标，可能位于隐藏图标区域。
 
 1. 在“通用”设置中填写节点名称，例如 Windows B。
 2. 要在这台设备上运行助手，在“助手”设置中填写 DeepSeek 模型和 API key。每台设备独立配置，Windows 使用当前用户 DPAPI 加密。
@@ -62,26 +62,26 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PackagePa
 
 在需要保留的工作完成后，打开本机设置，记下页面显示的数据目录，并点击“停止本机节点”，或从托盘菜单退出。等待托盘消失后运行固定入口 install.ps1 安装最新稳定版，或用 Version / ReleaseTag 指定目标；也可使用当前脚本及同一构建的清单与 ZIP 本地安装。默认安装会拒绝激活在线节点；显式 StopRunning 可正常停止节点，本地双击入口已启用该选项。建议从固定入口更新脚本，以取得最新安装兼容性修复。覆盖安装默认沿用安装记录中的原数据目录，包括自定义 DataDir；仅更换数据目录时才显式传入新值。
 
-**旧版本首次升级到新设备协议时，会删除旧文件任务记录、待发送队列、旧配对和未用邀请。** 升级前先保存需要的记录，完成仍在运行的工作。用户已有文件、节点身份、模型凭据、本机聊天、本地命令与编程协作者保留。
+**升级到 Peer v4 前，请等所有节点的工作完成，再一起停机更新。** 首次启动会自动升级数据库至 schema 8，清除旧配对、旧探测缓存、未完成的配对和跨设备回信书签。请重新建组。节点身份、监听设置、模型凭据、本机聊天与本机角色委派书签、本地命令和编程协作者保留。旧共享会话仍归原关系所有。更早的文件任务版本还会清理任务、待发送队列和未用邀请。
 
-从 schema 4 或 5 升级会保留当前聊天配对。schema 4 还会清理纯旧任务批次。schema 6 开始记录新消息和工作结果的未读状态，历史消息不会集中弹出提醒。旧程序会拒绝打开升级后的数据库，勿用旧二进制原地回退。详见[升级范围](../tasks/design.md)。
+schema 4 还会清理纯旧任务批次。schema 6 开始记录新消息和工作结果的未读状态，历史消息不会集中弹出提醒。旧程序会拒绝打开升级后的数据库，勿用旧二进制原地回退。详见[升级范围](../tasks/design.md)。
 
-双击原桌面图标或运行安装目录 start.ps1，确认节点名称、聊天记录与模型配置。从旧文件任务版本升级时，请等两端更新后重新配对。已有聊天配对在升级和重启后保留，程序变化可能使诊断过期，模型配置齐全即可使用。
+双击原桌面图标或运行安装目录 start.ps1，确认节点名称、聊天记录与模型配置。完成建组后，后续重启会保留节点组和授权，程序变化可能使诊断过期，模型配置齐全即可使用。
 
-## 3. 让 A 与 B 配对
+## 3. 创建和加入节点组
 
 1. 两台机器登录同一个 Tailscale 网络，分别在 Asterhand 主页选中本机，开启 Tailscale 设备互联。
-2. 两端都点“配对新设备”。任选一端发起，在候选列表选择另一台设备。
-3. 对照两个窗口的设备和六位数字。数字一致时分别确认。数字不符、设备不对或并非本人发起时拒绝配对。
+2. A 点“创建或加入节点组”，输入组名创建。B 点击相同入口，在在线组中选择 A 的组并申请。关闭弹窗后申请继续有效，可以主动取消。五分钟未处理或申请方重启后需要重新申请。
+3. A 确认是自己的设备后，在主页顶部点“批准加入”。若有第三台 C，也可由 B 批准。每台最多加入一个组，换组前先在本机退出。任何成员都能改组名或移出其他设备。离线变更会在恢复通信后同步。
 4. 两边都能在左侧看到对方后，在 B 选中 A，右侧设置 A 使用 B 助手的权限。默认只允许聊天和记忆，放开其他工具后仍受 B 的本机设置限制。反方向由 A 独立配置。
 
-B 新开执行时默认勾选“允许从这台设备审批”。开启后，对你从 A 发起的操作，可以在 A 或 B 的待审批入口查看命令、执行位置和原因。在 A 只能本次允许或拒绝。若希望只在 B 处理，单独关闭该选项。已有执行权限升级后需主动开启远程审批。
+B 新开执行时默认勾选“允许从这台设备审批”。开启后，对你从 A 发起的操作，可以在 A 或 B 的待审批入口查看命令、执行位置和原因。在 A 只能本次允许或拒绝。若希望只在 B 处理，单独关闭该选项。重新加入会恢复默认聊天权限。
 
 ## 4. 从 A 联系 B 的助手
 
 在 A 的聊天窗口选择 B，新对话先发一条简短的文字消息，确认能收到 B 的回复。B 使用自己的模型和凭据。需要 B 运行本地命令时，先在 B 注册可用命令并启用相应权限，再通过聊天描述目标。可在 B 核对实际结果。
 
-开发机可通过[单机多节点脚本](../development/features/local-node-instances/plan.md)运行隔离的 A、B，使用相同的配对与聊天流程，无需在正式节点测试。
+开发机可通过[单机多节点脚本](../development/features/local-node-instances/plan.md)运行隔离的 A、B、C，使用相同的入组与聊天流程，无需在正式节点测试。
 
 ## 启停与诊断
 
@@ -97,7 +97,7 @@ B 新开执行时默认勾选“允许从这台设备审批”。开启后，对
 - 修复：`repair` 重新发现并检查同包运行时；缺少组件时重新运行安装器，不删除数据。
 - 可选 Tailscale 安装：`install.ps1` 与 `install-local.ps1` 默认跳过 Tailscale；需要跨设备联网时显式传入 `-InstallTailscale`（`-SkipTailscale` 保留向后兼容，不可与 `-InstallTailscale` 同时使用）；默认安装即不启动，`-NoStart` 保留兼容。跳过 Tailscale 不影响本机所有核心功能。
 
-多节点配对与聊天见[人工验收](../testing/acceptance.md)。桌面、托盘、升级和 Windows 会话行为按 [桌面验证说明](../development/features/windows-desktop-lifecycle/validation.md)。当前 Release 只包含 Windows x64；Linux/macOS 尚未接入发布。
+多节点入组与聊天见[人工验收](../testing/acceptance.md)。桌面、托盘、升级和 Windows 会话行为按 [桌面验证说明](../development/features/windows-desktop-lifecycle/validation.md)。当前 Release 只包含 Windows x64；Linux/macOS 尚未接入发布。
 
 ## 全局快捷输入
 

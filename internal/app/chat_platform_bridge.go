@@ -120,7 +120,7 @@ func chatDomainErrorCode(err error) string {
 	}
 	key, _, _ := i18n.ErrorDetails(err)
 	switch key {
-	case "err.peer.token_invalid_or_revoked":
+	case "err.peer.identity_changed", "err.app.peer_revoked":
 		return "authorization_revoked"
 	case "err.app.node_stopping":
 		return "busy"

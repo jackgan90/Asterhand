@@ -118,21 +118,12 @@ func TestV6ToV7LosslessUpgradeAndMediaLedger(t *testing.T) {
 		t.Fatalf("chat-watch migration corrupted Target or role_id: %+v", watchDoc)
 	}
 
-	// Verify chat-reply migrated to two-endpoint format preserving DestinationNodeName
-	var replyDoc map[string]any
-	if err := s.Get("chat-reply", "rep1", &replyDoc); err != nil {
-		t.Fatal(err)
-	}
-	if replyDoc["transport_kind"] != "peer" || replyDoc["destination_node_id"] != "N2" ||
-		replyDoc["destination_role_id"] != "default" || replyDoc["destination_node_name"] != "OfficePC" ||
-		replyDoc["pair_binding"] != "P1" || replyDoc["source_role_id"] != "default" {
-		t.Fatalf("chat-reply migration incomplete: %+v", replyDoc)
-	}
-
-	// Verify peer preserved and old v2 peer-info removed
-	var peerDoc map[string]any
-	if err := s.Get("peer", "N2", &peerDoc); err != nil || peerDoc["pair_id"] != "P1" {
-		t.Fatalf("peer pairing lost on v7 upgrade: %+v (%v)", peerDoc, err)
+	// The subsequent v8 migration retires remote bookmarks and pairs.
+	for kind, id := range map[string]string{"peer": "N2", "chat-reply": "rep1"} {
+		var doc map[string]any
+		if err := s.Get(kind, id, &doc); !errors.Is(err, ErrNotFound) {
+			t.Fatal(kind, err)
+		}
 	}
 	var pi map[string]any
 	if err := s.Get("peer-info", "N2", &pi); !errors.Is(err, ErrNotFound) {

@@ -128,7 +128,7 @@
         "tests/desktop-autostart.test.mjs",
         "tests/web-node-settings.test.mjs",
         "tests/web-credentials.test.mjs",
-        "tests/web-node-pairing.test.mjs",
+        "tests/web-node-group.test.mjs",
         "tests/web-settings-concurrency.test.mjs"
       ],
       "operations": [
@@ -321,11 +321,15 @@
     "/api/local-commands/state": "runs",
     "/api/login": "human",
     "/api/network/switch": "human",
-    "/api/pair": "human",
-    "/api/pair/candidates": "human",
-    "/api/pair/decision": "human",
-    "/api/pair/status": "human",
-    "/api/pair/window": "human",
+    "/api/group": "human",
+    "/api/group/discover": "human",
+    "/api/group/create": "human",
+    "/api/group/rename": "human",
+    "/api/group/join": "human",
+    "/api/group/join/cancel": "human",
+    "/api/group/join/decision": "human",
+    "/api/group/leave": "human",
+    "/api/group/remove": "human",
     "/api/peers": "node",
     "/api/probe": "node",
     "/api/session": "human",
@@ -411,7 +415,7 @@
     }
   },
   "exceptions": {
-    "human": "认证、秘密、配对及授权须人类操作；混合入口逐字段按 coverage.md 分类。",
+    "human": "认证、秘密、节点组及授权须人类操作；混合入口逐字段按 coverage.md 分类。",
     "display": "纯展示操作以结构化读取或显式设置等价替代；实体按键录制不需要模拟。完成卡片的动画、排队和关闭以 runs_get/wait、logs_read 等价读取，展示可用性由 settings.get.notifications 提供。",
     "known-path": "脚本选择器以设置已知本地绝对路径等价替代，不增加任意目录浏览。"
   }

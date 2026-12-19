@@ -1,0 +1,198 @@
+import {localizeError, t} from "./i18n.mjs";
+import {$, dialog, node} from "./ui.mjs";
+
+function groupWizard({modal, post, submit, listen, guarded}) {
+  let candidates = [], epoch = 0, loading = false, error;
+  function candidate(item) {
+    const row = node("div", null, "group-candidate");
+    const label = node("div"), detail = node("small"), join = node("button", null, "secondary");
+    label.append(node("strong", item.name), detail);
+    row.append(label, join);
+    join.addEventListener("click", () => {
+      if (!join.disabled && candidates.some(entry => entry.row === row)) {
+        void guarded(() => submit("/api/group/join", {group_id:item.group_id}));
+      }
+    });
+    return {row, paint(disabled) {
+      detail.textContent = t("web.group.summary", {name:item.node_name, count:item.online, id:item.group_id.slice(-6)});
+      join.textContent = t("web.group.join");
+      join.disabled = disabled || loading;
+    }};
+  }
+
+  async function discover() {
+    if ($("#group-refresh").disabled || loading) return;
+    const run = ++epoch;
+    error = null;
+    loading = true;
+    candidates = [];
+    $("#group-candidates").replaceChildren();
+    paint();
+    try {
+      const rows = await post("/api/group/discover", {});
+      if (run !== epoch || !modal.open) return;
+      candidates = rows.map(candidate);
+      $("#group-candidates").replaceChildren(...candidates.map(entry => entry.row));
+    } catch (e) {
+      if (run === epoch) error = e;
+    } finally {
+      if (run === epoch) {
+        loading = false;
+        paint();
+      }
+    }
+  }
+
+
+  let disabled = true;
+  function paint(blocked = disabled) {
+    disabled = blocked;
+    $("#group-create").disabled = disabled;
+    $("#group-refresh").disabled = disabled || loading;
+    $("#group-hint").textContent = error ? localizeError(error) : loading ? t("web.group.searching") :
+      candidates.length ? "" : t("web.group.empty");
+    for (const entry of candidates) entry.paint(disabled);
+  }
+
+  function reset() {
+    epoch++;
+    loading = false;
+    error = null;
+    candidates = [];
+    $("#group-candidates").replaceChildren();
+  }
+  listen(modal, "close", reset);
+  return {discover, paint, reset, showError(e) { error = e; paint(); }};
+}
+
+function pending(item, decide) {
+  const row = node("div", null, "group-request");
+  const label = node("span"), approve = node("button"), reject = node("button", null, "secondary");
+  row.append(label, approve, reject);
+  for (const button of [approve, reject]) {
+    button.addEventListener("click", () => {
+      if (!button.disabled) decide(item.request_id, button === reject);
+    });
+  }
+  return {id:item.request_id, row, paint(disabled) {
+    label.textContent = t("web.group.request", {name:item.name, endpoint:item.endpoint, id:item.node_id.slice(-6)});
+    approve.textContent = t("web.group.approve");
+    reject.textContent = t("web.group.reject");
+    approve.disabled = reject.disabled = disabled;
+  }};
+}
+
+function paintCard(view, online, busy) {
+  const grouped = view.state === "grouped", waiting = view.state === "joining";
+  $("#group-open").hidden = grouped;
+  $("#group-open").disabled = Boolean(busy) || !online;
+  $("#group-open").textContent = t(waiting ? "web.group.progress" : "web.group.open");
+  $("#group-edit").hidden = !grouped;
+  $("#group-cancel").hidden = !waiting;
+  $("#group-cancel").disabled = Boolean(busy) && busy !== "/api/group/join";
+  $("#group-leave").disabled = $("#group-rename").disabled = Boolean(busy);
+  $("#group-find").hidden = waiting;
+  $("#group-wait").hidden = !waiting;
+  $("#group-withdraw").disabled = $("#group-cancel").disabled;
+  const text = grouped ? view.name + " · " + view.group_id.slice(-6) :
+    waiting ? t("web.group.waiting", {name:view.name}) :
+    t(view.rejected ? "web.group.rejected" : "web.group.none");
+  $("#group-status").textContent = $("#group-wait-text").textContent = text;
+}
+
+export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
+  const modal = $("#group-dialog"), name = $("#group-name");
+  let view = {}, online = false, busy = false;
+  let requests = [], dirty = false, operation = 0;
+  const wizard = groupWizard({modal, post, submit, listen, guarded});
+  const decide = (request_id, reject) => guarded(() => submit("/api/group/join/decision", {request_id, reject}));
+
+  function bind(selector, run) {
+    listen($(selector), "click", () => guarded(run));
+  }
+
+  async function submit(path, payload = {}) {
+    const scope = session();
+    const cancelling = path === "/api/group/join/cancel" && busy === "/api/group/join";
+    if (!scope?.active || (busy && !cancelling)) return;
+    const run = ++operation;
+    busy = path;
+    wizard.showError(null);
+    paint();
+    try {
+      await post(path, payload);
+      if (!scope.active || run !== operation) return;
+      if (path === "/api/group/rename") dirty = false;
+      if (path === "/api/group/create") $("#group-new-name").value = "";
+    } catch (e) {
+      if (!scope.active || run !== operation) return;
+      if (modal.open) wizard.showError(e);
+      else throw e;
+    } finally {
+      if (scope.active && run === operation) {
+        busy = false;
+        await refresh();
+        paint();
+      }
+    }
+  }
+
+  function paint() {
+    paintCard(view, online, busy);
+    wizard.paint(Boolean(busy) || !online || view.state !== "ungrouped");
+    for (const entry of requests) entry.paint(Boolean(busy) || !online);
+  }
+
+  function update(next, listening) {
+    if (!next?.state) return;
+    if (next.group_id !== view.group_id) dirty = false;
+    const rejected = next.rejected && (!view.rejected || busy === "/api/group/join");
+    view = next;
+    online = listening;
+    if (busy === "/api/group/join" && (view.state === "grouped" || rejected)) {
+      busy = false;
+      operation++;
+    }
+    if (modal.open && (view.state === "grouped" || rejected)) modal.close();
+    if (view.state === "grouped") {
+      if (!dirty && document.activeElement !== name) name.value = view.name;
+    }
+    const items = view.pending_requests || [];
+    if (items.length !== requests.length || items.some((item, i) => requests[i]?.id !== item.request_id)) {
+      requests = items.map(item => pending(item, decide));
+      $("#group-requests").replaceChildren(...requests.map(entry => entry.row));
+    }
+    $("#group-requests").hidden = !requests.length;
+    paint();
+  }
+
+  bind("#group-open", () => {
+    dialog("#group-dialog");
+    if (view.state === "ungrouped") return wizard.discover();
+  });
+  listen(name, "input", () => { dirty = true; });
+  bind("#group-refresh", wizard.discover);
+  bind("#group-create", () => submit("/api/group/create", {name:$("#group-new-name").value.trim()}));
+  bind("#group-rename", () => submit("/api/group/rename", {name:name.value.trim(), group_id:view.group_id}));
+  bind("#group-leave", () => {
+    if (actions.confirm(t("web.group.leave_confirm", {name:view.name}))) {
+      return submit("/api/group/leave", {group_id:view.group_id});
+    }
+  });
+  for (const id of ["#group-cancel", "#group-withdraw"]) {
+    bind(id, () => submit("/api/group/join/cancel"));
+  }
+  return {
+    update, id:() => view.group_id,
+    resume:paint, relocalize:paint,
+    stop() {
+      wizard.reset();
+      if (modal.open) modal.close();
+      busy = dirty = online = false;
+      requests = [];
+      view = {};
+      $("#group-requests").hidden = true;
+      $("#group-requests").replaceChildren();
+    },
+  };
+}

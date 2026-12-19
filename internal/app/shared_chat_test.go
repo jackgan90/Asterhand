@@ -102,18 +102,17 @@ func TestSharedChatRequiresExplicitJoinAndRetainsAuthors(t *testing.T) {
 	}
 	changeIncoming(t, b, a, true, false)
 	verify(b.Chat.Call(t.Context(), read))
-	checkReplacedPairing(t, b, origin, read, join)
+	checkReplacedPairing(t, a, b, read, join)
 }
 
-func checkReplacedPairing(t *testing.T, b *App, origin string, read, join conversation.Request) {
+func checkReplacedPairing(t *testing.T, a, b *App, read, join conversation.Request) {
 	t.Helper()
-	peer, err := b.Peers.Get(origin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	peer.PairID = model.ID()
-	if err := b.Store.Put("peer", peer.ID, peer); err != nil {
-		t.Fatal(err)
+	old := waitRelation(t, b, a, true)
+	leaveGroup(t, a)
+	waitRelation(t, b, a, false)
+	peer := pairNodes(t, &testNode{app: b, cfg: b.Config}, &testNode{app: a, cfg: a.Config})
+	if peer.PairID == old.PairID {
+		t.Fatal("relationship reused")
 	}
 	r, err := b.Chat.Call(t.Context(), read)
 	if err != nil || r.Conversation == nil || !r.Conversation.AccessClosed || !r.Conversation.Shared {

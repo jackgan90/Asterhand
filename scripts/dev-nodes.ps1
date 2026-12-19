@@ -189,7 +189,7 @@ function Get-DevRuntimeOptions {
         $directory = Find-LocalRuntime $ProgramDirectory (Get-LocalRuntimeKey $repo) $catalog
     }
     if (-not $directory) {
-        Write-Warning 'No cached runtime. Pairing is available. Use -RuntimeDirectory for model chat.'
+        Write-Warning 'No cached runtime. Node groups are available. Use -RuntimeDirectory for model chat.'
         return
     }
     $directory = (Get-Item -LiteralPath $directory).FullName

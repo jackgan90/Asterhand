@@ -1,8 +1,10 @@
 # 文档导航
 
-[单节点多角色系统](development/features/multi-role-system/plan.md)将节点模型演进为「单机单节点管理多个独立角色（每角色独立记忆、工作区、人设、可选模型覆盖与粗粒度工具/审批权限）」，提供同节点/跨节点单跳角色委派、Peer 协议 v3 角色目录、宿主↔运行时适配器层元数据防漂移同步（人工确认）、Web「设置 → 角色」六页结构及全界面 `角色名(节点名)` 展示；架构决策见 [ADR-AST-022](assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](assistant/adr/023-host-runtime-role-metadata-sync.md)，原生多角色预检见[预检记录](development/features/multi-role-system/preflight.md)。
+[Tailnet 节点组](development/features/tailnet-node-groups/plan.md)使用 Peer v4 双向证书认证，覆盖建组、成员审批与离线同步。见[协议信任边界](node/adr/006-tailnet-node-groups.md)和[三节点回归](../scripts/README.md#单机多节点开发与验收)。
 
-[多节点助手网络](development/features/agent-node-network/plan.md)涵盖单机多实例、旧任务退役、Tailscale 配对、跨节点聊天、记忆与后台结果。开发时按[脚本指南](../scripts/README.md)启动测试组。
+[单节点多角色系统](development/features/multi-role-system/plan.md)将节点模型演进为「单机单节点管理多个独立角色（每角色独立记忆、工作区、人设、可选模型覆盖与粗粒度工具/审批权限）」，提供同节点/跨节点单跳角色委派、Peer 角色目录、宿主↔运行时适配器层元数据防漂移同步（人工确认）、Web「设置 → 角色」六页结构及全界面 `角色名(节点名)` 展示；架构决策见 [ADR-AST-022](assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](assistant/adr/023-host-runtime-role-metadata-sync.md)，原生多角色预检见[预检记录](development/features/multi-role-system/preflight.md)。
+
+[多节点助手网络](development/features/agent-node-network/plan.md)涵盖单机多实例、旧任务退役、跨设备互联、跨节点聊天、记忆与后台结果。开发时按[脚本指南](../scripts/README.md)启动测试组。
 
 [角色寻址与共享会话](development/features/role-aware-conversations/plan.md)说明如何从双方查找同一段聊天、辨认发言来源和在接收端审批或加入；其角色地址现已由[单节点多角色系统](development/features/multi-role-system/plan.md)扩展为完整的多角色运行时与生命周期管理。
 

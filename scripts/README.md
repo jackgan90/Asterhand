@@ -4,7 +4,7 @@
 
 Windows x64 开发机安装 PowerShell 7、Go、Node.js 和 WebView2，用[依赖清单](../packaging/dependencies.json)中的版本构建。双击 [dev-nodes.cmd](../dev-nodes.cmd) 从当前工作树启动两个独立节点并打开各自的 Web 页面。脚本不运行安装器，不改个人桌面和用户级 MCP 配置。可选参数和实现见 [dev-nodes.ps1](dev-nodes.ps1)。
 
-在两个页面分别点击“配对新设备”，任选一端发起，核对两边显示的六位数字后各点一次确认。左侧选中已配对设备，右侧设置对方可以使用的本机能力。右键单击对应测试节点的托盘图标，选择“打开聊天”。开发节点不注册全局快捷键。
+在 A 点“创建或加入节点组”，填组名创建。在 B 选择发现的组申请，A 在页面顶部批准。用 `-Count 3` 新建三实例开发环境时，还可以由 B 批准 C。左侧选中同组设备，右侧设置对方可以使用的本机能力。右键单击对应测试节点的托盘图标，选择“打开聊天”。开发节点不注册全局快捷键。
 
 在每个节点的“设置 → 编程智能体”选择本机助手可调用的客户端，按需单独开启工作区写入或设置程序路径。各节点默认关闭，沿用本机编程客户端的登录环境。同组其他节点已启用该客户端时会显示名称和确认框，包括已停止但保留设置的节点。取消不会保存变更，选择“仍然启用”也不会自动开启写入。开发节点不接管用户级 MCP 注册。
 
@@ -24,8 +24,8 @@ pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Stop
 - 启动器按运行记录、进程路径和节点身份核对实例。已退出或 PID 已复用的旧记录按停止处理，无法核验的进程保持不动。若异常退出留下损坏的 `runtime.json`，启动器确认服务锁空闲后允许重新启动，等待新进程写入有效记录。单个实例失败时继续处理同组其余节点，最后汇总错误。启动 30 秒仍未就绪时，只收尾脚本本次启动且仍持有进程句柄的实例。根据该实例目录下的 `error.log` 排查端口和运行时问题后可用 `-Node` 单独重试。
 - 整组停止后，可执行 `pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Group default -Action Clean` 清理该组 `builds/` 中的旧构建。保留当前源码对应的构建及最近两份校验通过的构建。含额外文件、链接、校验失败或仍被占用的目录会跳过。清理需显式执行，不影响节点数据、运行时和日志。
 - 需要第三个实例时，首次启动加 `-Group trio -Count 3 -BasePort 28432`，后续命令带 `-Group trio`。新组使用新的空闲连续端口。单独重启 B 可加 `-UseRunningBuild` 复用组内在线进程的构建。普通 Start 复用已运行节点，修改源码后使用 Restart。加 `-NoOpen` 可不弹出浏览器，`-Headless` 另关闭托盘和桌面聊天。
-- 配对无需密钥。真实模型使用已安装快速构建中的校验通过的只读运行时。安装目录不在默认位置时指定 `-ProgramDirectory <安装根目录>`，也可用 `-RuntimeDirectory <含 node 和 node_modules 的运行时目录>` 指定同版本构建。模型凭据需要在对应开发节点单独配置。开发进程与正式进程共享 Windows 账户，不能代替独立主机的系统权限验证。
-- 执行 `pwsh -NoProfile -File ./scripts/test-dev-nodes.ps1` 在新的临时组中运行双进程测试。加 `-Browser` 时先设置 `ASTERHAND_PLAYWRIGHT_MODULE` 为 Playwright 的 `index.mjs` 绝对路径，`ASTERHAND_BROWSER_EXECUTABLE` 为 Edge 或 Chromium 可执行文件路径。[浏览器检查](../tests/dev-nodes-browser.mjs)在独立临时配置中用同一浏览器的两个标签页实际配对、调整权限、解除配对，截图保存在 `output/playwright/`。结束后停止测试组，保留其日志和配置。验证范围见[功能计划](../docs/development/features/local-node-instances/plan.md)。
+- 建组和入组无需模型凭据。真实模型使用已安装快速构建中的校验通过的只读运行时。安装目录不在默认位置时指定 `-ProgramDirectory <安装根目录>`，也可用 `-RuntimeDirectory <含 node 和 node_modules 的运行时目录>` 指定同版本构建。模型凭据需要在对应开发节点单独配置。开发进程与正式进程共享 Windows 账户，不能代替独立主机的系统权限验证。
+- 执行 `pwsh -NoProfile -File ./scripts/test-dev-nodes.ps1` 在新的临时组中使用六个连续回环端口运行三进程测试。验证申请与取消、B 批准 C、A 与 C 互通、B 停机期间改名与退出、重启收敛、单方移出和权限修订冲突。加 `-Browser` 时先设置 `ASTERHAND_PLAYWRIGHT_MODULE` 为 Playwright 的 `index.mjs` 绝对路径，`ASTERHAND_BROWSER_EXECUTABLE` 为 Edge 或 Chromium 可执行文件路径。[浏览器检查](../tests/dev-nodes-browser.mjs)在独立临时配置中用同一浏览器的三个标签页建组、审批、退组、调整权限、移出成员，并检查两种语言和主题，截图保存在 `output/playwright/`。结束后停止测试组，保留其日志和配置。验证范围见[功能计划](../docs/development/features/local-node-instances/plan.md)。
 
 聊天数学资源由 `verify-frontend-assets.mjs` 验证固定版本及逐文件 SHA-256，正式构建与开发宿主构建都会执行。运行期国际化词表由 `sync-i18n.mjs` 从 `internal/i18n/locales/*.json` 确定性生成前端只读模块，`build-application.ps1` 与 `build-input-host.ps1` 在编译前自动执行 `sync-i18n.mjs --check` 与 `go test -count=1 ./internal/i18n`，提交前可运行 `check-i18n.ps1 -Go <go-executable>` 一键完成全栈守卫检查，详见[国际化验证说明](../docs/development/features/internationalization-framework/validation.md)。开发宿主构建需要 Node.js；完整包使用已验证的 NodeDistribution。聊天宿主同样嵌入应用图标，KaTeX 许可证与来源清单随完整包放入 `licenses/katex`，验证方法见[聊天桌面体验验证](../docs/development/features/chat-desktop-experience/validation.md)。
 

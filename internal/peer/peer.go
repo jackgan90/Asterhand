@@ -27,12 +27,18 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 type Manager struct {
 	chat        chatTransport
-	pair        pairingState
+	groupMu     sync.Mutex
+	joins       joinState
+	OnAccess    func(model.Peer, Access)
+	OnChange    func()
+	Ready       func() bool
+	Candidates  func(context.Context, string) ([]network.Device, error)
 	refresh     refreshGroup
 	Config      *config.Manager
 	Store       *store.Store
@@ -54,12 +60,13 @@ func Open(c *config.Manager, s *store.Store) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(certPath)
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{Config: c, Store: s, Certificate: string(b), TLS: pair}
-	return m, m.restoreFinalization()
+	m := &Manager{Config: c, Store: s, Certificate: certificateText(cert), TLS: pair}
+	m.Candidates = network.Candidates
+	return m, nil
 }
 func createCertificate(id, certPath, keyPath string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -70,7 +77,7 @@ func createCertificate(id, certPath, keyPath string) error {
 	if err != nil {
 		return err
 	}
-	t := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: id}, DNSNames: []string{id}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(5, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true}
+	t := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: id}, DNSNames: []string{id}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(5, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true, IsCA: true}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
 	if err != nil {
 		return err
@@ -91,20 +98,10 @@ func endpoint(raw string) error {
 	}
 	return nil
 }
-func (m *Manager) Save(p model.Peer) error {
-	var err error
-	p.OutboundToken, err = config.Seal(p.OutboundToken)
-	if err != nil {
-		return err
-	}
-	return m.Store.Put("peer", p.ID, p)
-}
+
 func (m *Manager) Get(id string) (model.Peer, error) {
 	var p model.Peer
 	err := m.Store.Get("peer", id, &p)
-	if err == nil {
-		p.OutboundToken, err = config.Unseal(p.OutboundToken)
-	}
 	return p, err
 }
 func (m *Manager) List() ([]model.Peer, error) {
@@ -112,12 +109,6 @@ func (m *Manager) List() ([]model.Peer, error) {
 	err := m.Store.List("peer", &peers)
 	if err != nil {
 		return nil, err
-	}
-	for i := range peers {
-		peers[i].OutboundToken, err = config.Unseal(peers[i].OutboundToken)
-		if err != nil {
-			return nil, err
-		}
 	}
 	return peers, nil
 }
@@ -131,7 +122,7 @@ func PeerCurvePreferences() []tls.CurveID {
 	return []tls.CurveID{tls.X25519, tls.CurveP256}
 }
 
-func client(p model.Peer) (*http.Client, error) {
+func (m *Manager) client(p model.Peer) (*http.Client, error) {
 	if err := endpoint(p.Endpoint); err != nil {
 		return nil, err
 	}
@@ -144,7 +135,7 @@ func client(p model.Peer) (*http.Client, error) {
 		return nil, i18n.Err("err.peer.invalid_cert")
 	}
 	tlsConfig := &tls.Config{
-		MinVersion:       tls.VersionTLS13,
+		Certificates: []tls.Certificate{m.TLS}, MinVersion: tls.VersionTLS13,
 		CurvePreferences: PeerCurvePreferences(),
 		RootCAs:          roots,
 		ServerName:       p.ID,
@@ -165,25 +156,6 @@ func client(p model.Peer) (*http.Client, error) {
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
 	return &http.Client{Transport: transport, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return i18n.Err("err.peer.redirect_forbidden") }}, nil
-}
-
-// pairClient aligns the single-request deadline with pairExchangeTimeout so
-// cold relay handshakes are not cut short by the shorter steady-state budget.
-func pairClient(p model.Peer) (*http.Client, error) {
-	c, err := client(p)
-	if err != nil {
-		return nil, err
-	}
-	c.Timeout = pairExchangeTimeout
-	return c, nil
-}
-func Call(ctx context.Context, p model.Peer, method, path string, input, output any) error {
-	c, err := client(p)
-	if err != nil {
-		return err
-	}
-	defer c.CloseIdleConnections()
-	return callJSON(ctx, c, p, method, path, input, output)
 }
 
 // Share connections between chat, previews and reply polling. Uploads need
@@ -262,7 +234,7 @@ func (m *Manager) clientsFor(p model.Peer) (*peerClients, error) {
 		c.last = time.Now()
 		return c, nil
 	}
-	c, err := client(p)
+	c, err := m.client(p)
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +269,11 @@ func (m *Manager) CallApproval(ctx context.Context, p model.Peer, input, output 
 }
 
 // WithApprovalAccess serializes the final authorization and local ticket
-// decision against permission changes, revocation, and pairing replacement.
+// decision against permission changes, revocation, and relationship replacement.
 // The callback must never make a network call or wait for a human response.
 func (m *Manager) WithApprovalAccess(authenticated model.Peer, fn func(model.Peer) error) error {
-	m.pair.mu.Lock()
-	defer m.pair.mu.Unlock()
+	m.groupMu.Lock()
+	defer m.groupMu.Unlock()
 	var p model.Peer
 	if err := m.Store.Get("peer", authenticated.ID, &p); err != nil {
 		return err
@@ -318,6 +290,9 @@ func (m *Manager) CallReplies(ctx context.Context, p model.Peer, input, output a
 }
 
 func (m *Manager) pairedJSON(ctx context.Context, p model.Peer, method, path string, input, output any) error {
+	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, p.Endpoint) {
+		return i18n.Err("err.peer.invalid_node_identity")
+	}
 	c, err := m.clientsFor(p)
 	if err != nil {
 		return err
@@ -351,6 +326,9 @@ func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path st
 // SendChatImage streams one immutable file on the existing authenticated
 // transport. The JSON metadata line is bounded separately from the raw bytes.
 func (m *Manager) SendChatImage(ctx context.Context, p model.Peer, metadata any, src io.Reader, size int, output any) error {
+	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, p.Endpoint) {
+		return i18n.Err("err.peer.invalid_node_identity")
+	}
 	c, err := m.clientsFor(p)
 	if err != nil {
 		return err
@@ -385,9 +363,8 @@ func call(ctx context.Context, c *http.Client, p model.Peer, method, path string
 	} else {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if p.OutboundToken != "" {
-		req.Header.Set("Authorization", "Bearer "+p.OutboundToken)
-	}
+	req.Header.Set("X-Asterhand-Group", p.GroupID)
+	req.Header.Set("X-Asterhand-Relation", p.PairID)
 	res, err := c.Do(req)
 	if err != nil {
 		return i18n.Wrap("err.peer.connect_failed", map[string]string{"endpoint": p.Endpoint}, err)
@@ -421,16 +398,7 @@ func call(ctx context.Context, c *http.Client, p model.Peer, method, path string
 	}
 	return nil
 }
-func (m *Manager) Authenticate(token string) (model.Peer, error) {
-	var peers []model.Peer
-	if err := m.Store.List("peer", &peers); err != nil {
-		return model.Peer{}, err
-	}
-	hash := model.Digest([]byte(token))
-	for _, p := range peers {
-		if !p.Revoked && p.InboundHash == hash {
-			return p, nil
-		}
-	}
-	return model.Peer{}, i18n.Err("err.peer.token_invalid_or_revoked")
+
+func (m *Manager) Call(ctx context.Context, p model.Peer, method, path string, input, output any) error {
+	return m.pairedJSON(ctx, p, method, path, input, output)
 }

@@ -80,7 +80,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Go regression tests failed.' }
         & $builderGo -C $repo vet ./... 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'go-vet.log')
         if ($LASTEXITCODE -ne 0) { throw 'Go vet failed.' }
-        $nodeTests = foreach ($file in @('plugin-contract', 'web-node-settings', 'web-node-pairing', 'web-settings-concurrency', 'web-interactions', 'web-credentials', 'web-dev-harnesses')) {
+        $nodeTests = foreach ($file in @('plugin-contract', 'web-node-settings', 'web-node-group', 'web-settings-concurrency', 'web-interactions', 'web-credentials', 'web-dev-harnesses')) {
             $testPath = Join-Path $repo "tests/$file.test.mjs"
             if (-not (Test-Path -LiteralPath $testPath -PathType Leaf)) { throw "Missing release test: $testPath" }
             $testPath

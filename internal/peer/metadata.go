@@ -3,7 +3,6 @@ package peer
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,12 +12,10 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/network"
-	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 const (
-	ProtocolVersion          = 3
+	ProtocolVersion          = 4
 	MaxInfoRoles             = 32
 	MaxInfoHistoryRoles      = 64
 	MaxInfoRolesBytes        = 16 * 1024
@@ -57,10 +54,10 @@ type refreshCall struct {
 
 type refreshGroup struct {
 	mu      sync.Mutex
-	ongoing map[[4]string]*refreshCall
+	ongoing map[[3]string]*refreshCall
 }
 
-func (g *refreshGroup) join(ctx context.Context, key [4]string, run func() (Observation, error)) (Observation, error) {
+func (g *refreshGroup) join(ctx context.Context, key [3]string, run func() (Observation, error)) (Observation, error) {
 	g.mu.Lock()
 	if other := g.ongoing[key]; other != nil {
 		g.mu.Unlock()
@@ -72,7 +69,7 @@ func (g *refreshGroup) join(ctx context.Context, key [4]string, run func() (Obse
 		}
 	}
 	if g.ongoing == nil {
-		g.ongoing = make(map[[4]string]*refreshCall)
+		g.ongoing = make(map[[3]string]*refreshCall)
 	}
 	call := &refreshCall{done: make(chan struct{})}
 	g.ongoing[key] = call
@@ -98,9 +95,8 @@ func (m *Manager) CachedInfo(p model.Peer) (Observation, bool) {
 	return cached.Observation, true
 }
 
-// Refresh verifies both identity and the advertised destination before replacing
-// metadata. Remote observations cannot alter local credentials, trust or grants.
-func (m *Manager) Refresh(ctx context.Context, id, address string) (Observation, error) {
+// Refresh caches remote observations without changing membership.
+func (m *Manager) Refresh(ctx context.Context, id string) (Observation, error) {
 	if m.Config.Get().PeerListen == "" {
 		return Observation{}, i18n.Err("err.app.peer_listen_disabled")
 	}
@@ -111,64 +107,22 @@ func (m *Manager) Refresh(ctx context.Context, id, address string) (Observation,
 	if p.Revoked {
 		return Observation{}, i18n.Err("err.app.peer_revoked")
 	}
-	candidate := p
-	if address != "" {
-		candidate.Endpoint = strings.TrimRight(address, "/")
-	}
-	key := [4]string{p.ID, p.PairID, p.Endpoint, candidate.Endpoint}
+	key := [3]string{p.ID, p.PairID, p.Endpoint}
 	return m.refresh.join(ctx, key, func() (Observation, error) {
-		return m.verifyUpdate(ctx, p, candidate)
+		return m.verifyUpdate(ctx, p)
 	})
 }
-func (m *Manager) verifyUpdate(ctx context.Context, p, candidate model.Peer) (Observation, error) {
+func (m *Manager) verifyUpdate(ctx context.Context, p model.Peer) (Observation, error) {
 	listener := m.Config.Get().PeerListen
-	if !network.AllowsCandidate(ctx, listener, candidate.Endpoint) {
-		return Observation{}, i18n.Err("err.peer.invalid_node_identity")
-	}
-	info, err := m.observe(ctx, candidate, p.Endpoint)
+	info, err := m.observe(ctx, p)
 	if err != nil {
 		return Observation{}, err
 	}
-	advertised := strings.TrimRight(info.Endpoint, "/")
-	if advertised != strings.TrimRight(candidate.Endpoint, "/") {
-		if !network.AllowsCandidate(ctx, listener, advertised) {
-			return Observation{}, i18n.Err("err.peer.invalid_node_identity")
-		}
-		candidate.Endpoint = advertised
-		info, err = m.observe(ctx, candidate, p.Endpoint)
-		if err != nil {
-			return Observation{}, err
-		}
-		if strings.TrimRight(info.Endpoint, "/") != advertised {
-			return Observation{}, i18n.Err("err.peer.address_changed_during_verify")
-		}
-	}
-	name := info.Name
-	if m.Config.Get().PeerListen != listener {
+	m.groupMu.Lock()
+	defer m.groupMu.Unlock()
+	current, err := m.Get(p.ID)
+	if err != nil || current.Revoked || current.PairID != p.PairID || current.Endpoint != p.Endpoint || m.Config.Get().PeerListen != listener {
 		return Observation{}, i18n.Err("err.peer.identity_changed")
-	}
-	err = m.Store.Modify("peer", p.ID, func(raw []byte) (any, error) {
-		var current model.Peer
-		if err := json.Unmarshal(raw, &current); err != nil {
-			return nil, err
-		}
-		if current.Revoked || current.PairID != p.PairID || current.Certificate != p.Certificate || current.InboundHash != p.InboundHash {
-			return nil, i18n.Err("err.peer.identity_changed")
-		}
-		if current.Endpoint != p.Endpoint && current.Endpoint != advertised {
-			return nil, i18n.Err("err.peer.address_changed_during_verify")
-		}
-		if current.Name == name && current.Endpoint == advertised {
-			return nil, store.ErrUnchanged
-		}
-		current.Name, current.Endpoint = name, advertised
-		return current, nil
-	})
-	if errors.Is(err, store.ErrUnchanged) {
-		err = nil
-	}
-	if err != nil {
-		return Observation{}, err
 	}
 	observed := Observation{Info: info, Checked: model.Now()}
 	// Cached grants are display-only. A cache write failure does not undo a verified refresh.
@@ -176,18 +130,9 @@ func (m *Manager) verifyUpdate(ctx context.Context, p, candidate model.Peer) (Ob
 	return observed, nil
 }
 
-func (m *Manager) NotifyMetadata(ctx context.Context, p model.Peer, input any) error {
-	return m.pairedJSON(ctx, p, http.MethodPost, "/v1/metadata", input, nil)
-}
-
-func (m *Manager) observe(ctx context.Context, p model.Peer, currentEndpoint string) (Info, error) {
+func (m *Manager) observe(ctx context.Context, p model.Peer) (Info, error) {
 	var info Info
-	request := m.pairedJSON
-	if p.Endpoint != currentEndpoint {
-		// Probe a changed address without replacing the trusted connection pool.
-		request = Call
-	}
-	if err := request(ctx, p, http.MethodGet, "/v1/info", nil, &info); err != nil {
+	if err := m.pairedJSON(ctx, p, http.MethodGet, "/v1/info", nil, &info); err != nil {
 		return Info{}, err
 	}
 	if info.NodeID != p.ID || info.Protocol != ProtocolVersion || strings.TrimSpace(info.Name) == "" || len(info.Name) > 80 || len(info.Endpoint) > 2048 || len(info.RolesRevision) > 128 || info.Execute && !info.Chat {

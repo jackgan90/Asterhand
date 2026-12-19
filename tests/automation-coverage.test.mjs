@@ -37,6 +37,13 @@ test('every UI endpoint and closed native action has an explicit coverage classi
   }
 });
 
+test('group management is human-only and peer reads retain node automation', () => {
+  const groups = Object.entries(manifest.web_endpoints).filter(([path]) => path.startsWith('/api/group'));
+  assert.equal(groups.length, 9);
+  for (const [path, classification] of groups) assert.equal(classification, 'human', path);
+  assert.equal(manifest.web_endpoints['/api/peers'], 'node');
+});
+
 test('private platform bridge reuses existing public operations and preserves human approval', async () => {
   const plugin = JSON.parse(await text('internal/executor/workspaceplugin/openclaw.plugin.json'));
   const operationNames = new Set(manifest.groups.flatMap(group => group.operations));
@@ -46,6 +53,6 @@ test('private platform bridge reuses existing public operations and preserves hu
     assert.ok(plugin.contracts.tools.includes(op));
     assert.ok(!operationNames.has(op), op);
   }
-  assert.ok(!plugin.contracts.tools.some(op => /node_task_|approve|resolve|settings|pair$/.test(op)));
+  assert.ok(!plugin.contracts.tools.some(op => /node_task_|approve|resolve|settings|pair$|group/.test(op)));
   assert.match(await text('docs/automation/coverage.md'), /持续会话.*平台桥/);
 });

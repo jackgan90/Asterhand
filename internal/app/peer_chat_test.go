@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/jackgan90/Asterhand/internal/peer"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func changeIncoming(t *testing.T, b, a *App, chat, exec bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = b.Peers.Permissions(p.ID, p.Revision, chat, exec, false); err != nil {
+	if err = b.Peers.SetPermissions(p.ID, p.Revision, peer.Access{Chat: chat, Execute: exec}); err != nil {
 		t.Fatal(err)
 	}
 }

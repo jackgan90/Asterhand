@@ -121,6 +121,17 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		x = &executor.Selected{Config: c}
 	}
 	a := &App{Config: c, Store: s, Peers: p, sessions: map[string]session{}, probeTokens: map[string]bool{}, probeStatus: "not_run", peerSync: make(chan struct{}, 1), refreshCh: make(chan struct{}), workersCh: make(chan struct{})}
+	p.Ready = func() bool {
+		_, _, state, _ := a.peerListenSnapshot()
+		return state == peerListenStateListening
+	}
+	p.OnChange = func() {
+		a.notifyRefresh()
+		if a.Input != nil {
+			a.Input.ChatChanged("")
+		}
+	}
+	p.OnAccess = a.peerAccessChanged
 	a.diagnosticExecutor = x
 	tokenPath := filepath.Join(c.Home, "web-login.token")
 	b, err := os.ReadFile(tokenPath)

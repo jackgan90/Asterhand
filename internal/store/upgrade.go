@@ -91,6 +91,11 @@ func upgrade(db *sql.DB, dbPath string) error {
 			return err
 		}
 	}
+	if v < 8 {
+		if err = upgradeToV8(ctx, conn); err != nil {
+			return err
+		}
+	}
 	_, err = conn.ExecContext(ctx, "COMMIT")
 	committed = err == nil
 	return err
@@ -391,4 +396,12 @@ func retireTaskBatches(ctx context.Context, conn *sql.Conn) error {
 		}
 	}
 	return nil
+}
+
+func upgradeToV8(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(ctx, `
+ DELETE FROM records WHERE kind IN ('peer','peer-info','pair-finalizing','group');
+ DELETE FROM records WHERE kind='chat-reply' AND json_extract(CAST(body AS TEXT),'$.transport_kind') IS NOT 'local';
+ PRAGMA user_version=8;`)
+	return err
 }

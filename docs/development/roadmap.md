@@ -1,12 +1,14 @@
 # 开发路线图
 
-[单节点多角色系统](features/multi-role-system/plan.md)（**已完成 M0 原生预检、M1–M4 实现、领域文档同步、工程验证、独立审查收敛与本机用户验收，待双机实机跨节点验收**）：每个节点支持 `default` 与最多 32 个活跃（64 个总计）独立角色，按角色隔离 OpenClaw agent、工作区、记忆、会话槽、文件版本与工具/审批策略，支持无损离线 v1→v2 配置与 SQLite v6→v7 迁移、同节点与跨节点单跳角色委派、Peer 协议 v3 角色目录、五类工作区桥隔离、宿主↔运行时 `RoleMetadataAdapter` 元数据漂移人工确认同步、Web 设置六页（含独立「角色」页与「模型与服务」页）、CLI/MCP `roles_*` 防提权自动化操作，以及快捷输入全界面 `角色名(节点名)` 展示与 `last_local_role_id` 记忆；决策见 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](../assistant/adr/023-host-runtime-role-metadata-sync.md)。
+[单节点多角色系统](features/multi-role-system/plan.md)（**已完成 M0 原生预检、M1–M4 实现、领域文档同步、工程验证、独立审查收敛与本机用户验收，待双机实机跨节点验收**）：每个节点支持 `default` 与最多 32 个活跃（64 个总计）独立角色，按角色隔离 OpenClaw agent、工作区、记忆、会话槽、文件版本与工具/审批策略，支持无损离线 v1→v2 配置与 SQLite v6→v7 迁移、同节点与跨节点单跳角色委派、Peer 角色目录（当前协议为 v4）、五类工作区桥隔离、宿主↔运行时 `RoleMetadataAdapter` 元数据漂移人工确认同步、Web 设置六页（含独立「角色」页与「模型与服务」页）、CLI/MCP `roles_*` 防提权自动化操作，以及快捷输入全界面 `角色名(节点名)` 展示与 `last_local_role_id` 记忆；决策见 [ADR-AST-022](../assistant/adr/022-single-node-multi-role-architecture.md) 与 [ADR-AST-023](../assistant/adr/023-host-runtime-role-metadata-sync.md)。
 
 当前推进[快捷输入、会话和跨节点人工审批](features/conversation-workspace/plan.md)。按话题导航，执行设备统一处理本机和发起设备上的人工决定。快捷输入和聊天共用一套输入语法。桌面验收覆盖两种视图的命令与助手选择、托盘重开的首帧、托盘和聊天随待审批列表显示或隐藏入口、未读筛选与列表局部更新、快速切换话题、历史读取拥堵时自动恢复和独立的连接状态。
 
 [角色寻址与共享会话](features/role-aware-conversations/plan.md) 分离节点、助手和发言来源，支持接收端查看、审批和明确加入，并已由[单节点多角色系统](features/multi-role-system/plan.md)扩展为完整的多角色支持。
 
-[多节点助手网络](features/agent-node-network/plan.md)已接入，待真实模型和跨设备验收。[单机多实例](features/local-node-instances/plan.md)支持逐节点配置编程智能体、重复启用确认和跨进程工作树写入互斥。旧任务退役、设备配对、异步回信、跨节点聊天、助手委派及节点记忆分阶段验证。
+[Tailnet 节点组](features/tailnet-node-groups/plan.md)（**已完成实现、工程验证、三轮独立 Codex 审查收敛与本机三节点用户验收，待双机真实 Tailscale/DERP 实机验收**）：将设备准入升级到 Peer v4，任一成员可审批，按本机授权互通；三节点开发环境覆盖离线同步与快捷输入目录实时刷新，真实跨机和 DERP 由[人工验收](../testing/acceptance.md)覆盖。
+
+[多节点助手网络](features/agent-node-network/plan.md)已接入，待真实模型和跨设备验收。[单机多实例](features/local-node-instances/plan.md)支持逐节点配置编程智能体、重复启用确认和跨进程工作树写入互斥。旧任务退役、设备入组、异步回信、跨节点聊天、助手委派及节点记忆分阶段验证。
 
 [会话标题与编程协作者模块维护](features/conversation-worker-maintainability/plan.md)按会话与 Worker 核心、HTTP 与自动化入口、Web 与快捷输入前端分别整理职责。适配器依次整理进程与交互协议、Claude 会话、DeepSeek 与 Antigravity 共用的 ACP 会话。模型目录按[查询、缓存、并发探测与进程回收](../executors/design.md#模型目录查询与探测)分工。变更后的手写文件达到 800 行时，按[职责评估决策](adr/003-file-size-review.md)检查拆分边界。[P0 核心模块职责拆分与维护性重构](features/p0-module-structure-refactoring/plan.md)进一步按完整职责边界整理快捷输入聊天、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试及单文件 `install.ps1` 阶段结构，[P1 模块职责拆分与测试结构重构](features/p1-module-structure-refactoring/plan.md)继续整理本地构建缓存脚本、沙箱路径与提权守卫、Codex 上下文血缘与解析及对应分域测试，均保持行为完全等价。
 

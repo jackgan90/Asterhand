@@ -6,15 +6,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/peer"
-	"github.com/jackgan90/Asterhand/internal/store"
+	"github.com/jackgan90/Asterhand/internal/network"
 )
 
 func pairingProxy(t *testing.T, n *testNode, handler http.HandlerFunc) {
@@ -30,119 +28,166 @@ func pairingProxy(t *testing.T, n *testNode, handler http.HandlerFunc) {
 	}
 }
 
-func TestConcurrentPairingConvergesOnOneRequest(t *testing.T) {
-	a, b := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
-	if a.cfg.Get().NodeID > b.cfg.Get().NodeID {
-		a, b = b, a
-	}
-	both := make(chan struct{})
-	var starts atomic.Int32
-	for _, n := range []*testNode{a, b} {
-		n.app.Peers.OpenWindow()
-		pairingProxy(t, n, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/v2/pair/start" {
-				if starts.Add(1) == 2 {
-					close(both)
-				}
-				select {
-				case <-both:
-				case <-r.Context().Done():
-					return
-				}
+func dropFirstJoinAcknowledgement(t *testing.T, b *testNode) *atomic.Int32 {
+	t.Helper()
+	var commits atomic.Int32
+	pairingProxy(t, b, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v4/group/join/commit" && commits.Add(1) == 1 {
+			rec := httptest.NewRecorder()
+			b.app.remote(rec, r)
+			if rec.Code != 200 {
+				t.Error(rec.Code)
 			}
-			n.app.remote(w, r)
-		})
-	}
-	var wg sync.WaitGroup
-	wg.Go(func() { _, _ = a.app.Peers.Begin(t.Context(), b.cfg.Get().Endpoint) })
-	wg.Go(func() { _, _ = b.app.Peers.Begin(t.Context(), a.cfg.Get().Endpoint) })
-	wg.Wait()
-	v, _ := a.app.Peers.Pending()
-	w, _ := b.app.Peers.Pending()
-	if v.ID == "" || !v.Outgoing || w.Outgoing || v.ID != w.ID || v.Number != w.Number || v.Approved || w.Approved {
-		t.Fatal("no common comparison")
-	}
-	if _, err := b.app.Peers.Approve(t.Context(), w.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if done, err := a.app.Peers.Approve(t.Context(), v.ID, false); err != nil || !done.Paired {
-		t.Fatal("did not pair after comparison", err)
-	}
+			panic(http.ErrAbortHandler)
+		}
+		b.app.remote(w, r)
+	})
+	return &commits
 }
 
-func TestPairConfirmationAfterReceiverResetAllowsFreshComparison(t *testing.T) {
+func TestJoinCommitRecoveryAfterAcknowledgementLoss(t *testing.T) {
 	a, b := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
-	a.app.Peers.OpenWindow()
-	b.app.Peers.OpenWindow()
-	v, err := a.app.Peers.Begin(t.Context(), b.cfg.Get().Endpoint)
+	commits := dropFirstJoinAcknowledgement(t, b)
+	id := requestJoin(t, a, b)
+	if err := a.app.Peers.Decide(t.Context(), id, false); err == nil {
+		t.Fatal("missing unknown result")
+	}
+	if _, err := a.app.Peers.Get(b.cfg.Get().NodeID); err == nil {
+		t.Fatal("published before confirmation")
+	}
+	first, err := b.app.Peers.Get(a.cfg.Get().NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.app.Peers.ResetPairing()
-	if _, err := a.app.Peers.Approve(t.Context(), v.ID, false); err == nil {
-		t.Fatal("expired request remained active")
+	if err = a.app.Peers.Decide(t.Context(), id, false); err != nil {
+		t.Fatal(err)
 	}
-	a.app.Peers.OpenWindow()
-	b.app.Peers.OpenWindow()
-	retry, err := a.app.Peers.Begin(t.Context(), b.cfg.Get().Endpoint)
-	if err != nil || retry.ID == v.ID || retry.Approved {
-		t.Fatal("fresh comparison unavailable", err)
+	other, err := a.app.Peers.Get(b.cfg.Get().NodeID)
+	if err != nil || first.PairID != other.PairID || commits.Load() != 2 {
+		t.Fatal("not idempotent", err)
 	}
 }
 
-func TestPairConfirmationRecoveryAfterAcknowledgementLoss(t *testing.T) {
-	a, b := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
-	var confirmations atomic.Int32
+func TestJoinLateRequestPreservesUnconfirmedApproval(t *testing.T) {
+	a, b, c := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
+	pairNodes(t, a, b)
+	cancelled := make(chan struct{}, 1)
+	pairingProxy(t, a, func(w http.ResponseWriter, r *http.Request) {
+		a.app.remote(w, r)
+		if r.URL.Path == "/v4/group/join/cancel" {
+			cancelled <- struct{}{}
+		}
+	})
+	slow, release := context.WithCancel(t.Context())
+	defer release()
 	pairingProxy(t, b, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v2/pair/confirm" && confirmations.Add(1) == 2 {
-			// Persist the commit but lose its acknowledgement.
-			b.app.remote(httptest.NewRecorder(), r)
-			w.WriteHeader(http.StatusServiceUnavailable)
+		if r.URL.Path == "/v4/group/join/request" {
+			rec := httptest.NewRecorder()
+			b.app.remote(rec, r)
+			<-slow.Done()
+			w.WriteHeader(rec.Code)
 			return
 		}
 		b.app.remote(w, r)
 	})
-	a.app.Peers.OpenWindow()
-	b.app.Peers.OpenWindow()
-	req, err := a.app.Peers.Begin(t.Context(), b.cfg.Get().Endpoint)
+	commits := dropFirstJoinAcknowledgement(t, c)
+	c.app.Peers.Candidates = func(context.Context, string) ([]network.Device, error) {
+		return []network.Device{{Endpoint: a.cfg.Get().Endpoint, Online: true}, {Endpoint: b.cfg.Get().Endpoint, Online: true}}, nil
+	}
+	rows, err := c.app.Peers.Discover(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Online != 2 {
+		t.Fatal("discovery", rows, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.app.Peers.Join(t.Context(), rows[0].GroupID) }()
+	var id string
+	await(t, "both members received request", func() bool {
+		x, _ := a.app.Peers.View()
+		y, _ := b.app.Peers.View()
+		if len(x.Pending) != 1 || len(y.Pending) != 1 {
+			return false
+		}
+		id = x.Pending[0].RequestID
+		return id == y.Pending[0].RequestID && x.Pending[0].Endpoint == c.cfg.Get().Endpoint
+	})
+	if err := a.app.Peers.Decide(t.Context(), id, false); err == nil {
+		t.Fatal("first acknowledgement should be lost")
+	}
+	first, err := c.app.Peers.Get(a.cfg.Get().NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = b.app.Peers.Approve(t.Context(), req.ID, false); err != nil {
+	release()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	waiting, err := a.app.Peers.Approve(t.Context(), req.ID, false)
-	if err != nil || !waiting.Finalizing || waiting.Paired {
-		t.Fatal("unknown acknowledgement reported completed", err)
+	select {
+	case <-cancelled:
+		t.Fatal("late request cancelled an already committed join")
+	case <-time.After(250 * time.Millisecond):
 	}
-	if _, err := a.app.Peers.Get(b.cfg.Get().NodeID); err != store.ErrNotFound {
-		t.Fatal("published pending peer", err)
+	view, err := a.app.Peers.View()
+	if err != nil || len(view.Pending) != 1 || view.Pending[0].RequestID != id {
+		t.Fatal("lost retryable approval", err)
 	}
-	before, err := b.app.Peers.Get(a.cfg.Get().NodeID)
-	if err != nil {
+	if err := a.app.Peers.Decide(t.Context(), id, false); err != nil {
 		t.Fatal(err)
 	}
-	b.app.Peers.ResetPairing()
-	a.app.Peers.CloseWindow()
-	recovered, err := peer.Open(a.cfg, a.app.Store)
-	if err != nil {
+	if p := waitRelation(t, a.app, c.app, true); p.PairID != first.PairID || commits.Load() != 2 {
+		t.Fatal("retry changed relationship")
+	}
+	waitRelation(t, b.app, c.app, true)
+}
+
+func TestJoinRequestArrivingAfterMembershipSync(t *testing.T) {
+	a, b, c := newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{}), newNode(t, &fakeExecutor{})
+	pairNodes(t, a, b)
+	slow, release := context.WithCancel(t.Context())
+	defer release()
+	var arrived atomic.Bool
+	pairingProxy(t, b, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v4/group/join/request" {
+			arrived.Store(true)
+			<-slow.Done()
+		}
+		b.app.remote(w, r)
+	})
+	c.app.Peers.Candidates = func(context.Context, string) ([]network.Device, error) {
+		return []network.Device{{Endpoint: a.cfg.Get().Endpoint, Online: true}, {Endpoint: b.cfg.Get().Endpoint, Online: true}}, nil
+	}
+	rows, err := c.app.Peers.Discover(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Online != 2 {
+		t.Fatal("discovery", rows, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.app.Peers.Join(t.Context(), rows[0].GroupID) }()
+	var id string
+	await(t, "A received request while B is delayed", func() bool {
+		view, _ := a.app.Peers.View()
+		if !arrived.Load() || len(view.Pending) != 1 {
+			return false
+		}
+		id = view.Pending[0].RequestID
+		return true
+	})
+	if err := a.app.Peers.Decide(t.Context(), id, false); err != nil {
 		t.Fatal(err)
 	}
-	v, _ := recovered.Pending()
-	if v.ID != req.ID || !v.Finalizing {
-		t.Fatal("missing recovery record")
+	waitRelation(t, b.app, c.app, true)
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
-	result, err := recovered.Approve(t.Context(), req.ID, false)
-	if err != nil || !result.Paired || result.Finalizing {
-		t.Fatal("failed to recover", err)
+	if view, err := b.app.Peers.View(); err != nil || len(view.Pending) != 0 {
+		t.Fatal("late request recreated a pending approval for a member", err)
 	}
-	after, err := b.app.Peers.Get(a.cfg.Get().NodeID)
-	if err != nil || after.PairID != before.PairID || after.Revision != before.Revision {
-		t.Fatal("repeated commit changed relationship", err)
-	}
-	var sealed string
-	if err := a.app.Store.Get("pair-finalizing", "outgoing", &sealed); err != store.ErrNotFound {
-		t.Fatal("stale recovery record")
+
+	// A new request at the same generation as B's tombstone must still reach B.
+	leaveGroup(t, c.app)
+	waitRelation(t, b.app, c.app, false)
+	rejoin := requestJoin(t, b, c)
+	if view, err := b.app.Peers.View(); err != nil || len(view.Pending) != 1 || view.Pending[0].RequestID != rejoin {
+		t.Fatal("same-generation rejoin was ignored", err)
 	}
 }
 

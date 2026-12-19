@@ -42,7 +42,7 @@ func TestChatNodesListAfterJobRetirement(t *testing.T) {
 	if len(cached) != 1 || cached[0]["online"] != "unknown" || cached[0]["cached"] != true || cached[0]["allow_chat"] != true || cached[0]["allow_execute"] != false {
 		t.Fatal(cached)
 	}
-	if err := a.app.Peers.Permissions(remote.ID, remote.Revision, false, false, true); err != nil {
+	if err := a.app.Peers.Remove(remote.GroupID, remote.ID, remote.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if revoked := platformAppCall(t, a.app, "nodes_list", "", args); len(revoked["items"].([]map[string]any)) != 0 {

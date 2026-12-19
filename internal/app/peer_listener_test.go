@@ -103,14 +103,14 @@ func TestFreshNodeDefaultsToLocalOnlyWithoutPeerListener(t *testing.T) {
 		t.Fatalf("obsolete endpoint returned %d", netRec.Code)
 	}
 
-	// /api/pair/window and /api/pair return 409 peer_listen_disabled cleanly.
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
+	// /api/group/discover and /api/group/join return 409 peer_listen_disabled cleanly.
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/group/discover", nil, cookie, csrf)
 	if invRec.Code != 409 || !bytes.Contains(invRec.Body.Bytes(), []byte("err.app.peer_listen_disabled")) {
-		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/pair/window, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/group/discover, got %d %s", invRec.Code, invRec.Body.String())
 	}
-	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair", []byte(`{"code":"abc"}`), cookie, csrf)
+	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/group/join", []byte(`{"code":"abc"}`), cookie, csrf)
 	if pairRec.Code != 409 || !bytes.Contains(pairRec.Body.Bytes(), []byte("err.app.peer_listen_disabled")) {
-		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/pair, got %d %s", pairRec.Code, pairRec.Body.String())
+		t.Fatalf("expected 409 err.app.peer_listen_disabled from /api/group/join, got %d %s", pairRec.Code, pairRec.Body.String())
 	}
 }
 
@@ -218,13 +218,13 @@ func TestDegradedPeerListenerReportsStatusAndClosesCleanlyDuringBackoff(t *testi
 		t.Fatalf("expected peer_listen_error preserved, got %v", info["peer_listen_error"])
 	}
 
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/group/discover", nil, cookie, csrf)
 	if invRec.Code != 503 || !bytes.Contains(invRec.Body.Bytes(), []byte("err.app.peer_listen_unavailable")) {
-		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/pair/window, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/group/discover, got %d %s", invRec.Code, invRec.Body.String())
 	}
-	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair", []byte(`{"code":"abc"}`), cookie, csrf)
+	pairRec := authedAPIRequest(t, a, http.MethodPost, "/api/group/join", []byte(`{"code":"abc"}`), cookie, csrf)
 	if pairRec.Code != 503 || !bytes.Contains(pairRec.Body.Bytes(), []byte("err.app.peer_listen_unavailable")) {
-		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/pair, got %d %s", pairRec.Code, pairRec.Body.String())
+		t.Fatalf("expected 503 err.app.peer_listen_unavailable from /api/group/join, got %d %s", pairRec.Code, pairRec.Body.String())
 	}
 
 	// Cancel and Close during backoff sleep must finish promptly.
@@ -256,7 +256,7 @@ func TestNetworkSwitchDisablesListeningImmediatelyAndAfterRestart(t *testing.T) 
 	if err := n.app.updateNetwork(network.Status{Listen: old.PeerListen, Endpoint: old.Endpoint}, old.PeerListen); err != nil || n.cfg.Get().PeerListen != "" {
 		t.Fatal("background refresh re-enabled disabled listener", err)
 	}
-	if _, err := n.app.Peers.Refresh(t.Context(), p.ID, ""); err == nil {
+	if _, err := n.app.Peers.Refresh(t.Context(), p.ID); err == nil {
 		t.Fatal("network disabled but probe contacted the peer")
 	}
 	rec := authedAPIRequest(t, n.app, http.MethodGet, "/api/peers", nil, cookie, csrf)
@@ -280,9 +280,9 @@ func TestNetworkSwitchDisablesListeningImmediatelyAndAfterRestart(t *testing.T) 
 	}
 }
 
-func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testing.T) {
+func TestLeadingZeroPortAllowsDiscoveryAndInFlightRetryCancelsOnClose(t *testing.T) {
 	// 1. Leading-zero port like 127.0.0.1:017433 must not false-trigger
-	// restart_required or block /api/pair/window.
+	// restart_required or block /api/group/discover.
 	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -312,11 +312,11 @@ func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testin
 		_ = a.Close()
 		t.Fatalf("expected restart_required=false for leading-zero port, got %+v", info)
 	}
-	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/pair/window", nil, cookie, csrf)
+	invRec := authedAPIRequest(t, a, http.MethodPost, "/api/group/discover", nil, cookie, csrf)
 	if invRec.Code != 200 {
 		cancel()
 		_ = a.Close()
-		t.Fatalf("expected 200 from /api/pair/window with leading-zero port, got %d %s", invRec.Code, invRec.Body.String())
+		t.Fatalf("expected 200 from /api/group/discover with leading-zero port, got %d %s", invRec.Code, invRec.Body.String())
 	}
 	cancel()
 	if err := a.Close(); err != nil {
@@ -368,7 +368,7 @@ func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testin
 	}
 
 	// 3. Hostname loopback listener (e.g. --peer localhost:<port>) with remote
-	// endpoint must not bypass restart/loopback guards on /api/pair.
+	// endpoint must not bypass restart/loopback guards on /api/group/join.
 	a3, c3 := newRawTestApp(t, "localhost:"+portStr)
 	cfg3 := c3.Get()
 	cfg3.Endpoint = "https://100.121.127.89:17433"
@@ -381,7 +381,7 @@ func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testin
 		t.Fatalf("Start failed with localhost listener: %v", err)
 	}
 	cookie3, csrf3 := loginTestSession(t, a3)
-	pairRec3 := authedAPIRequest(t, a3, http.MethodPost, "/api/pair", []byte(`{"code":"abc"}`), cookie3, csrf3)
+	pairRec3 := authedAPIRequest(t, a3, http.MethodPost, "/api/group/join", []byte(`{"code":"abc"}`), cookie3, csrf3)
 	if pairRec3.Code != 409 || !bytes.Contains(pairRec3.Body.Bytes(), []byte("err.app.listen_pending_restart")) {
 		cancel3()
 		_ = a3.Close()
@@ -392,7 +392,7 @@ func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testin
 		t.Fatal(err)
 	}
 
-	// 4. Wildcard empty-host listener (e.g. --peer :<port>) must match and allow /api/pair/window.
+	// 4. Wildcard empty-host listener (e.g. --peer :<port>) must match and allow /api/group/discover.
 	probeWild, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -411,11 +411,11 @@ func TestLeadingZeroPortAllowsPairWindowAndInFlightRetryCancelsOnClose(t *testin
 		t.Fatalf("Start failed with wildcard listener: %v", err)
 	}
 	cookie4, csrf4 := loginTestSession(t, a4)
-	invRec4 := authedAPIRequest(t, a4, http.MethodPost, "/api/pair/window", nil, cookie4, csrf4)
+	invRec4 := authedAPIRequest(t, a4, http.MethodPost, "/api/group/discover", nil, cookie4, csrf4)
 	if invRec4.Code != 200 {
 		cancel4()
 		_ = a4.Close()
-		t.Fatalf("expected 200 from /api/pair/window with wildcard :%s listener, got %d %s", wildPort, invRec4.Code, invRec4.Body.String())
+		t.Fatalf("expected 200 from /api/group/discover with wildcard :%s listener, got %d %s", wildPort, invRec4.Code, invRec4.Body.String())
 	}
 	cancel4()
 	if err := a4.Close(); err != nil {

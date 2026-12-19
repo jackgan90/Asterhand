@@ -43,7 +43,7 @@ func TestPeerImageRetryAfterPartialUpload(t *testing.T) {
 				}
 				b.remote(w, r)
 			}))
-			proxy.TLS = &tls.Config{Certificates: []tls.Certificate{b.Peers.TLS}}
+			proxy.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, Certificates: []tls.Certificate{b.Peers.TLS}}
 			proxy.StartTLS()
 			defer proxy.Close()
 			p.Endpoint = proxy.URL

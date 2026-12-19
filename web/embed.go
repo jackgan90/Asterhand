@@ -22,6 +22,6 @@ import "embed"
 //go:embed workers-interactions.mjs
 //go:embed workers.css
 //go:embed credential-settings.mjs
-//go:embed node-pairing.mjs node-network.css
+//go:embed node-group.mjs node-network.css
 //go:embed settings-feedback.mjs
 var Files embed.FS

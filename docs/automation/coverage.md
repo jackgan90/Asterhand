@@ -1,6 +1,6 @@
 # 日常操作覆盖清单
 
-会话列表和历史可经本机及节点聊天读取。桌面已读位置和待审批提示属于个人呈现，托盘和聊天仅在有待处理项时显示审批入口，自动化读取不移动读者位置。配对授权、审批详情与决定仅面向用户，无 CLI、MCP 或模型代批入口。
+会话列表和历史可经本机及节点聊天读取。桌面已读位置和待审批提示属于个人呈现，托盘和聊天仅在有待处理项时显示审批入口，自动化读取不移动读者位置。成员关系授权、审批详情与决定仅面向用户，无 CLI、MCP 或模型代批入口。
 
 快捷聊天的后台结果按会话读取。CLI 和 MCP 的 `conversation_results` 共用 `read` 权限与 `conversations` 范围，传入 `conversation_id` 与可选 `after` 序号，返回按序排列的 `items`、`next`、`has_more`。读取不触发生成、重跑或改变桌面选择。节点只为已关联的执行追加消息，客户端没有伪造结果的写入口。见[后台结果计划](../development/features/chat-background-results/plan.md)。
 
@@ -12,7 +12,7 @@
 
 `node_chat_send` 和本机发送共用 `mode=quoted_command`。发送、上传和停止的收据在准备及失败阶段仍按节点与会话双重授权读取。MCP 文本过长时保留消息引用和分页位置，结果仅推进到已返回的序号。
 
-AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本地业务层提供 CLI/MCP 等价操作。`node_chat_image_upload` 暂存图片，`node_chat_send` 支持图文或纯图，`node_chat_read` 支持附件读取、历史和只读工具展示。身份配对、网络开关和授权管理保留人工。开发实例启动属于测试基础设施。旧一次性派单操作移除。
+AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本地业务层提供 CLI/MCP 等价操作。`node_chat_image_upload` 暂存图片，`node_chat_send` 支持图文或纯图，`node_chat_read` 支持附件读取、历史和只读工具展示。节点组管理、网络开关和授权管理保留人工。开发实例启动属于测试基础设施。旧一次性派单操作移除。
 
 快捷聊天选择目标节点后，远端助手的列表、历史、结果与轮次核对对应 `node_chat_read`，发送和停止对应 `node_chat_send`、`node_chat_stop`。发送与停止可加入批次，逐项校验目标和会话，按每项操作身份保存回执。详见[使用说明](usage.md)。
 
@@ -55,8 +55,8 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 | 历史分页、完整正文、复制 Markdown/代码/公式 | `messages.list/get`，有界正文片段 | 按发生顺序返回文本/工具块（含工具定义声明的有界目标摘要 `summary`）；混合消息的文本段 ID 支持完整分片读取；注明截断/未保存，不泄露完整原始入参、输出或隐藏推理 |
 | 打开面板观察连接、主动连接/重试 | `conversations.connection/connect` | 普通查询不发模型请求；恢复不重发消息 |
 | 当前节点/目标节点选择、能力和在线状态 | `nodes.list/get/capabilities`，正式调用显式目标 | 返回更新时间，离线不替换目标，不把名称当身份 |
-| 向配对节点发消息、追加问题或停止回复 | `node_chat_send`、`node_chat_stop` | 显式目标和原发送操作，按接收方授权处理，停止回复不撤销独立执行 |
-| 查看目标助手的会话、历史、轮次和后台消息 | `node_chat_read` | 返回本次配对有权读取的会话，重连只读原目标，不重发 |
+| 向同组节点发消息、追加问题或停止回复 | `node_chat_send`、`node_chat_stop` | 显式目标和原发送操作，按接收方授权处理，停止回复不撤销独立执行 |
+| 查看目标助手的会话、历史、轮次和后台消息 | `node_chat_read` | 返回本次成员关系有权读取的会话，重连只读原目标，不重发 |
 | 本机查看后台工作回信 | `conversation_results` | 按原会话的单调序号补读，独立于桌面通知 |
 | 节点名称、语言、主题、快捷键启用/修改/恢复默认 | `settings.get/patch`，热键检查 | 普通字段白名单、修订保护、语言不触发模型或重建会话 |
 | 录制快捷键 / 检查热键占用 | 直接提供规范化按键组合并检查冲突（`settings_check_hotkey` / `settings_patch`） | UI 录制与高级应用均在提交前自动检查占用，无需独立“检查占用”按钮；产生相同持久设置 |
@@ -72,7 +72,7 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 |---|---|---|
 | 初次登录、凭据和节点信任管理 | 人工例外 | 原设置入口处理，不通过普通自动化工具导出秘密 |
 | 模型 key 新建/替换/删除、凭据导入导出、证书/加密设置 | 人工例外：秘密与信任管理（Web 专用端点 `/api/settings/credential`） | 配置是否齐全及脱敏诊断 |
-| 配对核对、批准或撤销、聊天与执行许可、监听和信任配置 | 人工例外，涉及身份或权限变更 | 已配对节点与可达性 |
+| 建组、改名、发现、申请、审批、退组或移出成员、聊天与执行许可、监听和信任配置 | 人工例外，涉及身份或权限变更 | 同组节点与可达性 |
 | 人工批准新增权限、声明用户已验收 | 人工例外：需真实人工身份 | 待处理原因及状态；普通业务问答不因此排除 |
 | 窗口隐藏/展开/拖动/最小化、画布缩放/全屏、菜单与任务栏切换 | 展示等价：不改变业务对象 | 独立读取目标对象和完整内容；持久图坐标仍在业务覆盖内 |
 | 文本输入、光标、IME、选择/复制 | 展示等价：结构化文本和快照 | 保留人工输入行为；正在组字时等待组合结束再操作。 |
@@ -87,7 +87,7 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 覆盖依据来自[Web 需求](../web/requirements.md)、[会话设计](../assistant/conversations.md)、[命令设计](../executors/local-commands.md)、[脚本图设计](../executors/script-graphs.md)、[节点设计](../node/design.md)和[安装设计](../installation/design.md)。[注册入口](../../internal/app/automation.go)按领域组织公共操作，[CLI](../../internal/automation/cli.go)与[MCP](../../internal/automation/mcp.go)消费同一组定义；行为测试按[覆盖登记](../../contracts/automation-coverage.json)关联。[Go 守卫](../../internal/app/automation_coverage_test.go)对比实际注册与登记、检查输出 schema，[UI 守卫](../../tests/automation-coverage.test.mjs)检查 Web 端点和原生闭合动作的新入口。这些静态检查不能证明动态 UI 的业务语义，reviewer 仍须逐行核对本表。
 
-覆盖范围包括本机日常操作和配对节点聊天。远端助手可以按目标节点授权执行工作。调用方没有远程编辑脚本图或直接管理对方命令和 Worker 的接口。
+覆盖范围包括本机日常操作和同组节点聊天。远端助手可以按目标节点授权执行工作。调用方没有远程编辑脚本图或直接管理对方命令和 Worker 的接口。
 
 ## 本机持续会话工具能力
 
@@ -152,7 +152,7 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 `antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)
 
-持续会话的私有平台桥复用本表中既有命令、协作者和配对聊天服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。助手工具 `node_chat_send` 和公共同名操作使用同一会话服务。助手委托的回应自动回到原对话，外部客户端按会话与轮次补读。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
+持续会话的私有平台桥复用本表中既有命令、协作者和跨节点聊天服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。助手工具 `node_chat_send` 和公共同名操作使用同一会话服务。助手委托的回应自动回到原对话，外部客户端按会话与轮次补读。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
 
 ## 聊天图片
 
@@ -172,3 +172,5 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 
 聊天图片的子资源、通道、曝光及像素读取沿用 `conversations_image_read`。附加视图等价于读出 preview 并重新上传。显式生成由 `conversations_image_generate` 提供，使用会话目标的 execute 权限。
+
+节点组的查看、发现、创建、改名、申请、取消、决定、退出和移出九个 /api/group 系列入口均属本机人工信任管理。/api/peers 的读操作由 nodes_list、nodes_get 覆盖，写权限仅人工管理。

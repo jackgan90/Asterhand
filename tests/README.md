@@ -53,12 +53,12 @@ Remove-Item Env:\ASTERHAND_AUTOMATION_BINARY
 
 独立宿主、主进程草稿、权限矩阵与退出清理的当前验证入口见[进程隔离验证](../docs/development/features/quick-input-process-isolation/validation.md)。
 
-Web 全部 Node 回归：`$uiTests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File; node --test $uiTests.FullName`。包含同源会话/错误、生命周期、旧接口退役、输入保护、设置与桥消息交错，统一依赖验证自动发现这些测试。Go 从真实内嵌入口追踪全部静态 import；真实浏览器 fixture 的独立构建、登录/任务/配对/设置/重连与原生 WebView2 方法见[维护性验证](../docs/development/features/web-ui-maintainability/validation.md)。
+Web 全部 Node 回归：`$uiTests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File; node --test $uiTests.FullName`。包含同源会话/错误、生命周期、旧接口退役、输入保护、设置与桥消息交错，统一依赖验证自动发现这些测试。Go 从真实内嵌入口追踪全部静态 import；真实浏览器 fixture 的独立构建、登录/任务/节点组/设置/重连与原生 WebView2 方法见[维护性验证](../docs/development/features/web-ui-maintainability/validation.md)。
 
 前端测试按交互场景分组，各用例单独创建环境。
 
 - [聊天夹具](chat-ui-fixture.mjs)供[面板与历史](chat-ui.test.mjs)、[草稿](chat-drafts.test.mjs)、[发送回执](chat-send.test.mjs)、[发送队列](chat-queue-ui.test.mjs)和[标题与会话列表](chat-title.test.mjs)使用。
-- [Web 页面夹具](web-page-fixture.mjs)供[设备主页交互](web-interactions.test.mjs)、[节点设置](web-node-settings.test.mjs)、[凭据](web-credentials.test.mjs)、[设备配对和权限](web-node-pairing.test.mjs)和[设置并发](web-settings-concurrency.test.mjs)使用。真实开发节点的双标签页回归见[浏览器检查](dev-nodes-browser.mjs)及[运行方法](../scripts/README.md#单机多节点开发与验收)。
+- [Web 页面夹具](web-page-fixture.mjs)供[设备主页交互](web-interactions.test.mjs)、[节点设置](web-node-settings.test.mjs)、[凭据](web-credentials.test.mjs)、[节点组和权限](web-node-group.test.mjs)和[设置并发](web-settings-concurrency.test.mjs)使用。真实开发节点的三标签页回归见[浏览器检查](dev-nodes-browser.mjs)及[运行方法](../scripts/README.md#单机多节点开发与验收)。
 - [协作者夹具](workers-fixture.mjs)供[面板轮询](workers-panel.test.mjs)、[审批](workers-approval.test.mjs)、[提问](workers-questions.test.mjs)、[面板与时间线联动](workers-panel-timeline.test.mjs)、[筛选分页](workers-timeline.test.mjs)、[轮次详情](workers-turn-detail.test.mjs)和[时间线渲染](workers-timeline-render.test.mjs)使用。
 
 在装有 WebView2 的 Windows 交互桌面上，为测试进程设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test -count=1 -run '^TestNativeChat(SendStability|SendIntent|PanelWorkflow)$' ./internal/quickinput`。这些用例用模拟的聊天响应检查真实窗口中的发送、按键和会话切换。测试进程使用中文界面，发送稳定性用例在连接时明确返回已选会话。
@@ -67,13 +67,13 @@ Web 全部 Node 回归：`$uiTests = Get-ChildItem -LiteralPath tests -Filter '*
 
 使用 Go 1.27.3 运行 `go test ./...` 和 `go vet ./...`。测试源在 internal、cmd、packaging 各包的 *_test.go；临时目录独立，普通测试无网络模型费用。
 
-覆盖 SQLite 升级事务和幂等、旧任务入口关闭、文件回读和链接边界、真实 HTTP/TLS 双实例、配对与撤销、Web 来源保护、Windows Job Object 子进程清理。
+覆盖 SQLite 升级事务和幂等、旧任务入口关闭、文件回读和链接边界、真实 HTTP/mTLS 多实例、节点组入组与成员移出、Web 来源保护、Windows Job Object 子进程清理。
 
 公共流程测试覆盖公共运行时选项迁移/快照隔离、目录别名保护、异名包目标分派、描述完整性和 CLI 拒绝时不写配置。Node 插件契约与 PowerShell 通用组件准备守卫由 verify-dependencies.ps1 编排。
 
 可靠性回归覆盖：事件边界与受限收尾、文件证据原子回滚、旧满日志节点重启、取消与问答交错、重复控制请求、持久化失败停止调度、显式路径重启保留、旧自动路径升级和执行配置验证摘要。隔离数据库/进程测试不调用真实模型。
 
-双节点交互测试覆盖配对恢复、改名、单向地址修复、监听和权限变更。运行 `node --test tests/plugin-contract.test.mjs tests/web-*.test.mjs` 检查插件和 Web 设备操作。`pwsh -NoProfile -File scripts/test-dev-nodes.ps1 -Browser` 使用独立临时组，浏览器路径要求见[脚本指南](../scripts/README.md)。
+多节点交互测试覆盖节点组入组提交回包丢失后的幂等核对、成员移出与重加、改名、单向地址修复、监听和权限变更。运行 `node --test tests/plugin-contract.test.mjs tests/web-*.test.mjs` 检查插件和 Web 设备操作。`pwsh -NoProfile -File scripts/test-dev-nodes.ps1 -Browser` 使用独立临时组，浏览器路径要求见[脚本指南](../scripts/README.md)。
 
 桌面生命周期测试覆盖启动记录和目录验证、loopback 身份检查、并发启动只创建一个节点、早期子进程超时保留、无控制台子进程与日志追加；应用测试覆盖忙时退出确认、停止后的接收屏障、模型验证取消、持久化和重启恢复。测试入口在 [启动器测试](../internal/launch/run_windows_test.go)、[托盘测试](../internal/desktop/tray_windows_test.go) 和 [应用生命周期测试](../internal/app/lifecycle_test.go)。
 

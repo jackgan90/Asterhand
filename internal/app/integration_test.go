@@ -15,7 +15,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/peer"
+	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/testutil/runtimefixture"
 )
 
@@ -132,27 +132,50 @@ func await(t *testing.T, description string, fn func() bool) {
 		}
 	}
 }
-func pairNodes(t *testing.T, a, b *testNode) model.Peer {
+func requestJoin(t *testing.T, a, b *testNode) string {
 	t.Helper()
-	a.app.Peers.OpenWindow()
-	b.app.Peers.OpenWindow()
-	ctx := context.Background()
-	request, err := a.app.Peers.Begin(ctx, b.cfg.Get().Endpoint)
+	v, err := a.app.Peers.View()
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote, _ := b.app.Peers.Pending()
-	if request.Number != remote.Number || len(request.Number) != 6 {
-		t.Fatal("comparison mismatch")
+	if v.State == "ungrouped" {
+		if err = a.app.Peers.Create("Test group"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if v, e := a.app.Peers.Approve(ctx, request.ID, false); e != nil || v.Paired {
-		t.Fatal("one-sided confirmation", e)
+	b.app.Peers.Candidates = func(context.Context, string) ([]network.Device, error) {
+		return []network.Device{{Endpoint: a.cfg.Get().Endpoint, Online: true}}, nil
 	}
-	if _, e := b.app.Peers.Approve(ctx, remote.ID, false); e != nil {
-		t.Fatal(e)
+	rows, err := b.app.Peers.Discover(t.Context())
+	if err != nil || len(rows) != 1 {
+		t.Fatal("discovery", rows, err)
 	}
-	if v, e := a.app.Peers.Approve(ctx, request.ID, false); e != nil || !v.Paired {
-		t.Fatal("confirmation missing", e)
+	if err = b.app.Peers.Join(t.Context(), rows[0].GroupID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.app.Peers.View()
+	if err != nil || view.State != "joining" {
+		t.Fatal(view, err)
+	}
+	return view.RequestID
+}
+func pairNodes(t *testing.T, a, b *testNode) model.Peer {
+	t.Helper()
+	v, err := b.app.Peers.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.State == "grouped" {
+		owner := b
+		request := requestJoin(t, owner, a)
+		if err = owner.app.Peers.Decide(t.Context(), request, false); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		request := requestJoin(t, a, b)
+		if err := a.app.Peers.Decide(t.Context(), request, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p, err := a.app.Peers.Get(b.cfg.Get().NodeID)
 	if err != nil || !p.Chat || p.Execute {
@@ -167,14 +190,14 @@ func TestTLSIdentityRevocationAndRetiredJobProtocol(t *testing.T) {
 	bad := p
 	bad.Certificate = a.app.Peers.Certificate
 	var info any
-	if err := peer.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err != nil {
+	if err := a.app.Peers.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.Call(context.Background(), bad, "GET", "/v1/info", nil, &info); err == nil {
+	if err := a.app.Peers.Call(context.Background(), bad, "GET", "/v1/info", nil, &info); err == nil {
 		t.Fatal("accepted substituted TLS certificate")
 	}
 	for _, path := range []string{"/v1/jobs", "/v1/jobs/old/answer", "/v1/cancel-request"} {
-		if err := peer.Call(context.Background(), p, "POST", path, map[string]string{"mode": "execute"}, nil); err == nil {
+		if err := a.app.Peers.Call(context.Background(), p, "POST", path, map[string]string{"mode": "execute"}, nil); err == nil {
 			t.Fatalf("retired endpoint still accepted %s", path)
 		}
 	}
@@ -182,7 +205,7 @@ func TestTLSIdentityRevocationAndRetiredJobProtocol(t *testing.T) {
 	b.app.Store.Get("peer", a.cfg.Get().NodeID, &inbound)
 	inbound.Revoked = true
 	b.app.Store.Put("peer", inbound.ID, inbound)
-	if err := peer.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err == nil {
+	if err := a.app.Peers.Call(context.Background(), p, "GET", "/v1/info", nil, &info); err == nil {
 		t.Fatal("revoked peer remains authorized")
 	}
 }
@@ -210,7 +233,7 @@ func TestWebAuthenticationAndOriginGuard(t *testing.T) {
 	if res.StatusCode != 200 || len(res.Cookies()) == 0 {
 		t.Fatal("login failed")
 	}
-	req, _ = http.NewRequest("POST", base+"/api/pair/window", bytes.NewReader([]byte(`{}`)))
+	req, _ = http.NewRequest("POST", base+"/api/group/create", bytes.NewReader([]byte(`{}`)))
 	req.AddCookie(res.Cookies()[0])
 	req.Header.Set("Origin", "https://attacker.invalid")
 	req.Header.Set("X-Asterhand-CSRF", login["csrf"])

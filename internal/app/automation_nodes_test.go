@@ -19,7 +19,7 @@ func TestAutomationNodeViewsUseOnlyRemoteGrantsForCurrentPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.app.Peers.Permissions(local, inbound.Revision, true, true, false); err != nil {
+	if err := b.app.Peers.SetPermissions(local, inbound.Revision, peer.Access{Chat: true, Execute: true}); err != nil {
 		t.Fatal(err)
 	}
 	// A only allows B to chat. B has granted A additional tool access.
@@ -69,14 +69,14 @@ func TestAutomationNodeViewsUseOnlyRemoteGrantsForCurrentPair(t *testing.T) {
 	check(next["items"].([]any)[0].(map[string]any))
 	b.close()
 	p.PairID = model.ID()
-	if err := a.app.Peers.Save(p); err != nil {
+	if err := a.app.Store.Put("peer", p.ID, p); err != nil {
 		t.Fatal(err)
 	}
 	unobserved := read("nodes_get", automation.NodeGet{ID: p.ID})
 	if unobserved["cached"] != false || unobserved["allow_execute"] != nil || unobserved["protocol"] != nil {
 		t.Fatal("previous pairing leaked its grants", unobserved)
 	}
-	if err := a.app.Peers.Permissions(p.ID, p.Revision, false, false, true); err != nil {
+	if err := a.app.Peers.Remove(p.GroupID, p.ID, p.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if out := testAutomationCall(a.app, token, "nodes_get", "", automation.NodeGet{ID: p.ID}); out.Error == nil || out.Error.Code != "not_found" {

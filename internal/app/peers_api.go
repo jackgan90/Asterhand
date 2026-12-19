@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "DELETE" || r.Method == "POST" {
+	if r.Method == "POST" {
 		var input struct {
 			ID       string `json:"id"`
 			Revision string `json:"revision"`
@@ -23,30 +23,12 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, r, 400, err)
 			return
 		}
-		var previous model.Peer
-		if err := a.Store.Get("peer", input.ID, &previous); err != nil {
-			a.fail(w, r, 409, err)
-			return
-		}
-		access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve, Revoke: r.Method == "DELETE"}
+		access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve}
 		if err := a.Peers.SetPermissions(input.ID, input.Revision, access); err != nil {
 			a.fail(w, r, 409, err)
 			return
 		}
-		source := previous.ID + "." + previous.PairID
-		if a.chatRuntime != nil && (!access.Chat || !access.Execute || access.Revoke) {
-			a.chatRuntime.InvalidatePeerApprovals(source, previous.ExecutionGrant())
-		}
-		if a.Input != nil {
-			a.Input.ChatChanged("")
-		}
-		if !input.Chat || r.Method == "DELETE" {
-			if a.Chat != nil {
-				a.Chat.RevokePeer(source)
-			}
-			a.clearPeerMedia(previous)
-		}
-		a.notifyRefresh()
+
 		var current model.Peer
 		if err := a.Store.Get("peer", input.ID, &current); err != nil {
 			a.fail(w, r, 500, err)
@@ -96,10 +78,9 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(r.Context(), peerReadTimeout)
-			observed, err := a.Peers.Refresh(ctx, p.ID, "")
+			observed, err := a.Peers.Refresh(ctx, p.ID)
 			cancel()
 			if err == nil {
-				row["name"], row["endpoint"] = observed.Info.Name, observed.Info.Endpoint
 				row["online"] = true
 				row["info"], row["checked"] = observed.Info, observed.Checked
 			} else {
@@ -116,4 +97,20 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 	send(w, 200, result)
+}
+
+func (a *App) peerAccessChanged(previous model.Peer, access peer.Access) {
+	source := previous.ID + "." + previous.PairID
+	if a.chatRuntime != nil && (!access.Chat || !access.Execute) {
+		a.chatRuntime.InvalidatePeerApprovals(source, previous.ExecutionGrant())
+	}
+	if !access.Chat {
+		if a.Chat != nil {
+			a.Chat.RevokePeer(source)
+		}
+		a.clearPeerMedia(previous)
+	}
+	if a.Input != nil {
+		a.Input.ChatChanged("")
+	}
 }

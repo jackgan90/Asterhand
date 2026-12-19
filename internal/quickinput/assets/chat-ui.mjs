@@ -94,8 +94,12 @@ export function chatPanel(bridge, editor) {
   let viewport, reconcile, submission;
   const client = conversationClient(bridge, editor, value => submission.envelope(value), value => submission.receipt(value));
   const draftsByNode = new Map();
+  let directoryTimer;
   const people = participants(client);
-  const access = conversationAccess(people, client, query, () => { if (client.node) void client.call('nodes').then(fillNodes).catch(() => {}); }, res => { if (res.can_send !== undefined) state.canSend = res.can_send !== false; fillNodes(res); });
+  function refreshDirectory() {
+    if (client.node) void client.call('nodes').then(fillNodes).catch(() => {});
+  }
+  const access = conversationAccess(people, client, query, refreshDirectory, res => { if (res.can_send !== undefined) state.canSend = res.can_send !== false; fillNodes(res); });
   const roleSync = chatRoleSync(query('chat-role-sync'), client);
   function fillNodes(data) {
     const isFullLocalDir = Boolean(data && (data.localDirectory || (!client.remote && Array.isArray(data.nodes))));
@@ -130,14 +134,14 @@ export function chatPanel(bridge, editor) {
     drafts, onSelect: entry => openAddress(entry.address, entry.id ? entry : null, '', {quick: entry.quick, expand: true, latest: entry.unread}),
     onReveal: confirmVisible, preserveReading: (...args) => viewport.preserveReading(...args),
   });
-  const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons, isArchived: () => access.archived,
+  const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons, refreshDirectory, isArchived: () => access.archived,
     preserveReading: (...args) => viewport.preserveReading(...args), submit: (...args) => submission.submit(...args),
     view: () => ({expanded: state.expanded, ready: state.ready, started: state.started, quick: state.quick, id: state.selected, hasPendingOrImages: Boolean(state.sending || state.creatingRequest || state.pending || outbox.pending('') || images?.items?.length || images?.busy)})});
   const unread = chatUnread({client, people, button: query('chat-unread'), listen, historyList, changed: id => reconcile.changed(id), openAddress,
     current: () => ({id: state.selected, selection: state.selection, visible: state.visible, reading: state.visible && state.expanded && !historyList.covering && viewport.followsLatest()})});
   cleanup.push(unread.pause);
   const attention = chatAttention({client, bridge, jump, changed: id => reconcile.changed(id), onItems: historyList.approvals, approve: (...args) => reconcile.approveTool(...args), nodeName: people.nodeName, assistant: people.assistant,
-    expand: () => setExpanded(true), refreshInbox: all => { historyList.refresh(people.current()); unread.visible(); if (all && client.node && !client.remote) void client.call('nodes').then(fillNodes).catch(() => {}); }});
+    expand: () => setExpanded(true), refreshInbox: all => { historyList.refresh(people.current()); unread.visible(); if (all) refreshDirectory(); }});
   cleanup.push(attention.dispose);
 
   const render = messageRenderer(query('chat-messages'), {
@@ -487,6 +491,10 @@ export function chatPanel(bridge, editor) {
   const unsubscribe = bridge.subscribe(message => {
     if (message.kind === 'quick_input' || message.kind === 'open_workspace') navigation.activate(message);
     if (message.kind === 'open_inbox') unread.open();
+    if (message.kind === 'chat_changed' && !message.conversation_id && state.visible && client.node) {
+      clearTimeout(directoryTimer);
+      directoryTimer = setTimeout(() => { if (state.visible) refreshDirectory(); }, 100);
+    }
     if (message.kind === 'focus' || message.kind === 'visibility' && message.visible) {
       state.visible = true;
       client.resume();
@@ -496,11 +504,13 @@ export function chatPanel(bridge, editor) {
       if (!state.ready) void connect(); else {
         historyList.workspace(state.expanded);
         unread.visible();
-        if (client.node) { void client.call('nodes').then(fillNodes).catch(() => {}); if (!state.selected && client.remote) access.probeRemote(); }
+        refreshDirectory();
+        if (!state.selected && client.remote) access.probeRemote();
         if (state.expanded && state.selected && !state.historyLoaded && !queue.creating(state.selected)) void safely(() => reconcile.history());
         viewport.paint(); reconcile.schedule(); titles.resumePendingTitleRefresh();
       }
     } else if (message.kind === 'visibility' && !message.visible) {
+      clearTimeout(directoryTimer);
       state.visible = false;
       client.pause();
       attention.pause();
@@ -518,7 +528,7 @@ export function chatPanel(bridge, editor) {
     }
   });
   updateButtons();
-  function dispose() { state.visible = false; state.destination++; reconcile.dispose(); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
+  function dispose() { clearTimeout(directoryTimer); state.visible = false; state.destination++; reconcile.dispose(); titles.clearTitleRefresh(); unsubscribeLocale(); connection.dispose(); statusView.dispose(); render.dispose(); images?.dispose(); unsubscribe(); client.dispose(); cleanup.forEach(remove => remove()); }
   listen(window, 'pagehide', dispose);
   return {
     relocalize, dispose,

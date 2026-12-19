@@ -19,7 +19,7 @@ import (
 
 const (
 	CurrentConfigVersion     = 2
-	CurrentPeerProtocol      = 3
+	CurrentPeerProtocol      = 4
 	DefaultRoleID            = "default"
 	DefaultRoleToolsRevision = "default-tools-v1"
 	DefaultRoleTrustRevision = "default-trust-v1"
@@ -51,12 +51,12 @@ var (
 
 // Exact normalized placeholder set matching locked OpenClaw 2026.10.7 identity-file.ts.
 var openClawIdentityPlaceholders = map[string]bool{
-	"not set yet":                                                true,
-	"pick something you like":                                    true,
+	"not set yet":             true,
+	"pick something you like": true,
 	"ai? robot? familiar? ghost in the machine? something weirder?": true,
-	"how do you come across? sharp? warm? chaotic? calm?":        true,
-	"your signature - pick one that feels right":                 true,
-	"workspace-relative path, http(s) url, or data uri":          true,
+	"how do you come across? sharp? warm? chaotic? calm?":           true,
+	"your signature - pick one that feels right":                    true,
+	"workspace-relative path, http(s) url, or data uri":             true,
 }
 
 // RoleToolPolicy holds per-role coarse-grained tool authorization and trust rules.

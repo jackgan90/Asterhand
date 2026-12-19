@@ -143,7 +143,7 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
   });
 
   function dispatch(action, fields) {
-    const priority = ['peer_hello','remember_role','probe_target','list','directory','select','prepare','enqueue','queue','queue_item','cancel','approve_tool'].includes(action);
+    const priority = ['nodes','peer_hello','remember_role','probe_target','list','directory','select','prepare','enqueue','queue','queue_item','cancel','approve_tool'].includes(action);
     if (pending.size >= (priority ? 8 : 4)) return Promise.reject(Object.assign(new Error(t('quickinput.client.busy')), {notDispatched: true, messageKey: 'quickinput.client.busy'}));
     if (action !== 'hello' && !target) return Promise.reject(Object.assign(new Error(t('quickinput.client.connect_first')), {notDispatched: true, messageKey: 'quickinput.client.connect_first'}));
     const id = crypto.randomUUID();
@@ -175,7 +175,7 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt) {
     const send = () => dispatch(action, fields);
     const signal = (topicReads.has(action) ? topic : session).signal;
     const run = () => retryableReads.has(action) ? readWithRetry(send, signal) : send();
-    if (!['hello','peer_hello','probe_target','list','history','message','queue','queue_item','directory','pending_approvals','approval_details','inbox'].includes(action)) return run();
+    if (!['hello','nodes','peer_hello','probe_target','list','history','message','queue','queue_item','directory','pending_approvals','approval_details','inbox'].includes(action)) return run();
     const key = JSON.stringify([generation, action, fields]);
     const previous = reads.get(key);
     if (previous?.signal === signal) return previous.promise;

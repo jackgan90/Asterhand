@@ -16,7 +16,7 @@ var ErrConflict = i18n.Err("err.store.conflict")
 var ErrNotFound = i18n.Err("err.store.not_found")
 var ErrInvalidRoleID = errors.New("role_id is required")
 
-const SchemaVersion = 7 // v7 adds role_id activity/notice indexing, two-endpoint replies, and media ref ledger.
+const SchemaVersion = 8
 
 type Store struct {
 	mu sync.Mutex

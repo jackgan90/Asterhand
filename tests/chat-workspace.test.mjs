@@ -403,3 +403,46 @@ test('clicking a saved remote quick-input draft from the sidebar keeps the works
   assert.equal(h.get('chat-panel').hidden,true);
   assert.equal(h.panel.liveTarget().remote,false);
 });
+
+test('leaving a group refreshes collapsed quick input targets, drops stale recent entries, and returns blank remote drafts locally',async t=>{
+  const h=workspace(t,true);
+  let activeNodes=[{...target,name:'Studio'},{...remote,name:'Workstation'}];
+  h.override('hello',()=>({nodes:activeNodes}));
+  h.get('chat-panel').hidden=true;
+  h.restore('');
+  h.bridge.emit({kind:'focus'});await flush();
+  await h.click('chat-destination');
+  assert.equal(h.get('chat-role-list').children.length,2);
+  const pick=h.get('chat-role-list').children.find(row=>row.children[0].dataset.address===remote.node_id)?.children[0];
+  assert.ok(pick);
+  await pick.fire('click');await flush();
+  assert.equal(h.panel.liveTarget().remote,true);
+  // Leave the group while collapsed on a blank remote draft.
+  activeNodes=[{...target,name:'Studio'}];
+  h.bridge.emit({kind:'chat_changed',conversation_id:''});
+  await h.resultTick(100);
+  await flush();
+  assert.equal(h.panel.liveTarget().remote,false);
+  await h.click('chat-destination');
+  const rows=h.get('chat-role-list').children;
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].children[0].dataset.address,target.node_id);
+  assert.equal(rows[0].textContent.includes('Workstation'),false);
+});
+
+test('opening the @ target picker refreshes the node directory even without a prior visibility or chat_changed event',async t=>{
+  const h=workspace(t,true);
+  let activeNodes=[{...target,name:'Studio'},{...remote,name:'Workstation'}];
+  h.override('hello',()=>({nodes:activeNodes}));
+  h.get('chat-panel').hidden=true;
+  h.restore('');
+  h.bridge.emit({kind:'focus'});await flush();
+  await h.click('chat-destination');
+  assert.equal(h.get('chat-role-list').children.length,2);
+  await h.click('chat-role-cancel');
+  activeNodes=[{...target,name:'Studio'}];
+  await h.click('chat-destination');
+  const rows=h.get('chat-role-list').children;
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].children[0].dataset.address,target.node_id);
+});

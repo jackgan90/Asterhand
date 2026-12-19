@@ -1,5 +1,5 @@
 import {localizeMessage, t} from "./i18n.mjs";
-import {nodePairing} from "./node-pairing.mjs";
+import {nodeGroup} from "./node-group.mjs";
 import {$, node} from "./ui.mjs";
 
 export function displayNodeName(info, fallback = "") {
@@ -21,17 +21,11 @@ function remotePermission(peer) {
 }
 
 export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged}) {
-  let info, peers = [], selected = "", afterPair = "", snapshotGeneration = 0, mutationVersion = 0;
+  let info, peers = [], selected = "", snapshotGeneration = 0, mutationVersion = 0;
   let switching = false, saving = false, lastList, liveProbe = null, hasPeerSnapshot = false;
-  const pairing = nodePairing({
-    post, session, listen, notice,
-    networkInfo:() => info,
-    enable:() => switchNetwork(true),
-    paired:result => {
-      afterPair = result.endpoint;
-      mutationVersion++;
-      void guarded(() => refreshPeers());
-    },
+  const group = nodeGroup({
+    post, session, listen, guarded, actions,
+    refresh:() => refreshPeers({waitPeers:false}),
   });
 
   function paintList(devices) {
@@ -58,7 +52,6 @@ export function nodeController({api, post, session, guarded, notice, actions, li
       if (p.local) card.append(node("span", p.tag, "node-tag"));
       card.addEventListener("click", () => {
         selected = p.id;
-        afterPair = "";
         paint();
       });
       root.append(card);
@@ -87,7 +80,6 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const detail = chat?.available === false ? localizeMessage(chat.message_key, chat.message_args, chat.detail || "") : "";
     $("#node-summary").textContent = [t(choice.online ? "web.node.online" : "web.node.offline"),
       choice.endpoint, choice.online ? detail : ""].filter(Boolean).join(" · ");
-    $("#pair-open").disabled = switching;
     $('[data-tab-target="hotkey"]').hidden = Boolean(info.development);
     $("#local-network").hidden = !choice.local;
     $("#peer-permissions").hidden = Boolean(choice.local);
@@ -116,18 +108,9 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     }
   }
 
-  function selectAfterPair(list) {
-    if (!afterPair) return;
-    const match = list.find(p => !p.revoked && p.endpoint === afterPair);
-    if (match) {
-      selected = match.id;
-      afterPair = "";
-    }
-  }
-
   function peerStateSignature(list) {
     return JSON.stringify(list.map(p => [
-      p.id, p.revision || "", Boolean(p.revoked), Boolean(p.allow_chat), Boolean(p.allow_execute), Boolean(p.allow_approve),
+      p.id, p.name, p.endpoint, p.revision || "", Boolean(p.revoked), Boolean(p.allow_chat), Boolean(p.allow_execute), Boolean(p.allow_approve),
     ]));
   }
 
@@ -151,37 +134,18 @@ export function nodeController({api, post, session, guarded, notice, actions, li
         error_args: prev.error_args,
       };
     });
-    selectAfterPair(peers);
     paint();
   }
 
-  function applyLivePeers(nextPeers, startedVersion) {
-    hasPeerSnapshot = true;
-    if (mutationVersion === startedVersion) {
-      peers = nextPeers;
-    } else {
-      // A local permission change, revoke, incoming pair, or network switch
-      // happened while this probe was in flight (in this tab or another tab).
-      // Merge only remote-observed status fields for matching revisions so
-      // newer local writes are never overwritten or resurrected.
-      const observed = new Map(nextPeers.map(p => [p.id, p]));
-      peers = peers.map(p => {
-        const fresh = observed.get(p.id);
-        if (!fresh || p.revoked || fresh.revoked || fresh.revision !== p.revision) return p;
-        return {
-          ...p,
-          name: fresh.name,
-          endpoint: fresh.endpoint,
-          online: fresh.online,
-          info: fresh.info,
-          checked: fresh.checked,
-          error: fresh.error,
-          error_key: fresh.error_key,
-          error_args: fresh.error_args,
-        };
-      });
-    }
-    selectAfterPair(peers);
+  function applyLivePeers(nextPeers) {
+    const observed = new Map(nextPeers.map(p => [p.id, p]));
+    peers = peers.map(p => {
+      const fresh = observed.get(p.id);
+      if (!fresh || p.revoked || fresh.revoked || fresh.revision !== p.revision ||
+          p.endpoint !== fresh.endpoint || info?.peer_listen_state === "disabled") return p;
+      const {online, info:remote, checked, error, error_key, error_args} = fresh;
+      return {...p, online, info:remote, checked, error, error_key, error_args};
+    });
     paint();
   }
 
@@ -193,7 +157,7 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const probe = {scope, version: mutationVersion, rerun: false};
     probe.promise = api("/api/peers").then(nextPeers => {
       if (!scope?.active || liveProbe !== probe || !Array.isArray(nextPeers)) return;
-      applyLivePeers(nextPeers, probe.version);
+      applyLivePeers(nextPeers);
     }).finally(() => {
       const shouldRerun = probe.rerun && scope?.active;
       if (liveProbe === probe) liveProbe = null;
@@ -205,13 +169,14 @@ export function nodeController({api, post, session, guarded, notice, actions, li
 
   async function refreshPeers({waitPeers = true} = {}) {
     const scope = session(), generation = ++snapshotGeneration;
-    const nextInfo = await api("/api/info");
+    const [nextInfo, view, cached] = await Promise.all([
+      api("/api/info"), api("/api/group"), api("/api/peers?cached=1").catch(() => null),
+    ]);
     if (!scope?.active || generation !== snapshotGeneration) return;
     info = nextInfo;
     infoChanged?.();
     paint();
-    const cached = await api("/api/peers?cached=1").catch(() => null);
-    if (!scope?.active || generation !== snapshotGeneration) return;
+    group.update(view, !switching && info.peer_listen_state === "listening");
     if (Array.isArray(cached)) applyCachedPeers(cached);
     const live = startLiveProbe(scope);
     if (waitPeers) await live;
@@ -259,7 +224,7 @@ export function nodeController({api, post, session, guarded, notice, actions, li
       allow_approve:access === "execute" && (approval ?? true)};
     paint();
     try {
-      if (revoke) await api("/api/peers", {method:"DELETE", body:JSON.stringify(target)});
+      if (revoke) await post("/api/group/remove", {...target, group_id:group.id()});
       else {
         const updated = await post("/api/peers", saving);
         if (!scope.active) return;
@@ -289,16 +254,16 @@ export function nodeController({api, post, session, guarded, notice, actions, li
   listen($("#peer-revoke"), "click", () => guarded(() => updatePeer("revoke")));
   return {
     refresh:refreshPeers,
-    relocalize:() => { paint(); pairing.relocalize(); },
+    relocalize:() => { paint(); group.relocalize(); },
     selection:() => ({info, peers}),
-    resume:pairing.resume,
+    resume:group.resume,
     stop() {
       snapshotGeneration++;
       mutationVersion++;
       liveProbe = null;
       hasPeerSnapshot = false;
       switching = saving = false;
-      pairing.stop();
+      group.stop();
     },
   };
 }

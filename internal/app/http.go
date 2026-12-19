@@ -217,11 +217,11 @@ func (a *App) tool(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w)
-	if strings.HasPrefix(r.URL.Path, "/v2/pair/") {
-		a.receivePair(w, r)
+	if strings.HasPrefix(r.URL.Path, "/v4/group/") {
+		a.receiveGroup(w, r)
 		return
 	}
-	p, err := a.Peers.Authenticate(bearer(r))
+	p, err := a.Peers.AuthenticateTLS(r)
 	if err != nil {
 		a.fail(w, r, 401, err)
 		return
@@ -253,9 +253,6 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if r.URL.Path == "/v1/metadata" {
-		a.receiveMetadata(w, r, p)
-		return
-	}
+
 	http.NotFound(w, r)
 }

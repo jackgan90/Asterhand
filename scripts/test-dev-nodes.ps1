@@ -16,7 +16,7 @@ function Get-TestPortRange {
         $first = Get-Random -Minimum 21000 -Maximum 47000
         $ports = @()
         try {
-            foreach ($offset in 0..3) {
+            foreach ($offset in 0..5) {
                 $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $first+$offset)
                 $ports += $socket
                 $socket.Start()
@@ -28,7 +28,7 @@ function Get-TestPortRange {
             foreach ($socket in $ports) { $socket.Stop() }
         }
     }
-    throw 'Could not allocate four consecutive loopback ports.'
+    throw 'Could not allocate six consecutive loopback ports.'
 }
 
 function Assert-DevTest($Condition, [string]$Description) {
@@ -88,26 +88,47 @@ function Test-DevWorkerAccess($A, $B) {
     Assert-DevTest (($enabled.harnesses | Where-Object id -eq 'claude-code').collab_worker_enabled) 'A enabled the Worker after confirming'
 }
 
-function Test-DevPair($A, $B) {
-    $null = Invoke-DevTest $A 'pair/window' @{}
-    $null = Invoke-DevTest $B 'pair/window' @{}
-    $candidates = Invoke-DevTest $A 'pair/candidates' @{}
-    Assert-DevTest ($candidates.Count -eq 1 -and $candidates[0].endpoint -eq $B.Endpoint) 'only the other group member appears'
-    $sent = Invoke-DevTest $A 'pair' @{endpoint=$B.Endpoint}
-    $received = Invoke-DevTest $B 'pair/status' @{}
-    Assert-DevTest ($sent.id -eq $received.id -and $sent.outgoing -and -not $received.outgoing) 'matching pair requests'
-    Assert-DevTest ($sent.number -cmatch '^\d{6}$' -and $sent.number -ceq $received.number) 'matching six digits'
-    $first = Invoke-DevTest $A 'pair/decision' @{id=$sent.id; reject=$false}
-    Assert-DevTest ($first.approved -and -not $first.paired) 'one confirmation alone does not pair'
-    $null = Invoke-DevTest $B 'pair/decision' @{id=$received.id; reject=$false}
-    Assert-DevTest ((Invoke-DevTest $A 'pair/status' @{}).paired) 'initiator paired'
-    Assert-DevTest ((Invoke-DevTest $B 'pair/status' @{}).paired) 'receiver paired'
+function Wait-DevCondition([scriptblock]$Check, [string]$Description) {
+    $end = (Get-Date).AddSeconds(30)
+    do {
+        if (& $Check) { return }
+        Start-Sleep -Milliseconds 200
+    } while ((Get-Date) -lt $end)
+    throw "Timeout: $Description"
+}
+
+function Join-DevGroup($Applicant, $Member, $ExpectedOnline) {
+    $groups = @(Invoke-DevTest $Applicant 'group/discover' @{})
+    Assert-DevTest ($groups.Count -eq 1 -and $groups[0].online -eq $ExpectedOnline) 'discovery counts responding members'
+    $null = Invoke-DevTest $Applicant 'group/join' @{group_id=$groups[0].group_id}
+    $view = Invoke-DevTest $Applicant 'group'
+    Assert-DevTest ($view.state -eq 'joining') 'waiting for approval'
+    $pending = (Invoke-DevTest $Member 'group').pending_requests
+    Assert-DevTest ($pending.Count -eq 1 -and $pending[0].request_id -eq $view.request_id) 'member sees the same request'
+    $null = Invoke-DevTest $Member 'group/join/decision' @{request_id=$view.request_id; reject=$false}
+    Assert-DevTest ((Invoke-DevTest $Applicant 'group').state -eq 'grouped') 'applicant committed'
+}
+
+function Test-DevGroup($A, $B, $C) {
+    $null = Invoke-DevTest $A 'group/create' @{name='Studio'}
+    $id = (Invoke-DevTest $A 'group').group_id
+    Join-DevGroup $B $A 1
+    $null = Invoke-DevTest $C 'group/discover' @{}
+    $null = Invoke-DevTest $C 'group/join' @{group_id=$id}
+    $null = Invoke-DevTest $C 'group/join/cancel' @{}
+    Assert-DevTest ((Invoke-DevTest $C 'group').state -eq 'ungrouped') 'cancel is local and immediate'
+    Wait-DevCondition { (Invoke-DevTest $A 'group').pending_requests.Count -eq 0 -and (Invoke-DevTest $B 'group').pending_requests.Count -eq 0 } 'cancel on all members'
+    Join-DevGroup $C $B 2
+    Wait-DevCondition { (Invoke-DevTest $A 'group').pending_requests.Count -eq 0 } 'non-founder approval propagated'
+    Test-DevChatAccess $A $C $true
+    Test-DevChatAccess $C $A $true
+    return $id
 }
 
 function Get-TestPeer($Instance, $Other) {
     $rows = Invoke-DevTest $Instance 'peers'
     $peer = $rows | Where-Object id -eq $Other.ID
-    Assert-DevTest ($null -ne $peer) 'paired peer found'
+    Assert-DevTest ($null -ne $peer) 'member projection found'
     return $peer
 }
 
@@ -150,14 +171,17 @@ function Test-DevPermissions($A, $B) {
 
 $basePort = Get-TestPortRange
 try {
-    & $launcher @params -BasePort $basePort
+    & $launcher @params -Count 3 -BasePort $basePort
     $a = Connect-DevTestNode 'A' $basePort
     $b = Connect-DevTestNode 'B' ($basePort+2)
     Assert-DevTest ($a.PID -ne $b.PID -and $a.ID -ne $b.ID) 'independent processes and node IDs'
     $certA = Get-FileHash -LiteralPath (Join-Path $a.Data 'node.crt')
     $certB = Get-FileHash -LiteralPath (Join-Path $b.Data 'node.crt')
     Assert-DevTest ($certA.Hash -ne $certB.Hash) 'independent certificates'
-    foreach ($instance in @($a, $b)) {
+    $c = Connect-DevTestNode 'C' ($basePort+4)
+    $certC = Get-FileHash -LiteralPath (Join-Path $c.Data 'node.crt')
+    Assert-DevTest ($c.ID -notin @($a.ID,$b.ID) -and $c.PID -notin @($a.PID,$b.PID) -and $certC.Hash -notin @($certA.Hash,$certB.Hash)) 'C has independent identity'
+    foreach ($instance in @($a, $b, $c)) {
         $info = Invoke-DevTest $instance 'info'
         Assert-DevTest ($info.node_id -eq $instance.ID -and $info.development) 'shared browser session isolation'
         Assert-DevTest (-not (Invoke-DevTest $instance 'desktop/shortcut').supported) 'desktop shortcut disabled'
@@ -170,26 +194,32 @@ try {
     }
     if ($Browser) {
         & node (Join-Path $repo 'tests/dev-nodes-browser.mjs') $groupName
-        if ($LASTEXITCODE -ne 0) { throw 'Browser pairing check failed.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Browser group check failed.' }
     }
     Test-DevWorkerAccess $a $b
-    Test-DevPair $a $b
+    $id = Test-DevGroup $a $b $c
     Test-DevPermissions $a $b
     $previous = $b
     & $launcher @params -Action Stop -Node B
+    $null = Invoke-DevTest $C 'group/rename' @{group_id=$id; name='Renamed'}
+    Wait-DevCondition { (Invoke-DevTest $a 'group').name -eq 'Renamed' } 'member rename'
+    $null = Invoke-DevTest $C 'group/leave' @{group_id=$id}
+    Wait-DevCondition { (Get-TestPeer $a $c).revoked } 'C left while B offline'
     Assert-DevTest ((Invoke-DevTest $a 'info').node_id -eq $a.ID) 'A continues while B is stopped'
     & $launcher @params -Action Start -Node B -UseRunningBuild
     $b = Connect-DevTestNode 'B' ($basePort+2)
     Assert-DevTest ($b.PID -ne $previous.PID -and $b.ID -eq $previous.ID) 'B retained its identity across restart'
+    Wait-DevCondition { (Invoke-DevTest $b 'group').name -eq 'Renamed' -and (Get-TestPeer $b $c).revoked } 'B converges after restart'
     $worker = (Invoke-DevTest $b 'harnesses/status').harnesses | Where-Object id -eq 'claude-code'
     Assert-DevTest ($worker.collab_worker_enabled -and -not $worker.allow_workspace_write) 'B retained only its authorized Worker access'
     $peer = Get-TestPeer $b $a
-    Assert-DevTest ($peer.online -and $peer.allow_chat -and -not $peer.allow_execute) 'B retained pairing and policy across restart'
+    Assert-DevTest ($peer.online -and $peer.allow_chat -and -not $peer.allow_execute) 'B retained membership and policy across restart'
     Test-DevChatAccess $a $b $true
-    $null = Invoke-DevTest $b 'peers' @{id=$a.ID; revision=$peer.revision} 'DELETE'
+    $null = Invoke-DevTest $b 'group/remove' @{group_id=$id; id=$a.ID; revision=$peer.revision}
+    Wait-DevCondition { (Invoke-DevTest $a 'group').state -eq 'ungrouped' } 'online removal delivered'
     Assert-DevTest ((Get-TestPeer $b $a).revoked) 'revocation persisted'
     Test-DevChatAccess $b $a $false
-    Write-Host 'PASS: isolated profiles, Worker authorization and confirmation, shared browser, pairing, inbound permissions, remote chat CLI, restart and revocation.'
+    Write-Host 'PASS: isolated profiles, Worker authorization and confirmation, shared browser, membership, inbound permissions, remote chat CLI, restart and revocation.'
 } finally {
     if (Test-Path -LiteralPath (Join-Path $directory 'nodes.json')) {
         & $launcher @params -Action Stop

@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,5 +171,143 @@ func TestClaudeAdapterStreamEventHeartbeatAndResumeAfterInterrupt(t *testing.T) 
 	joined2 := strings.Join(spawnArgs[1], " ")
 	if !strings.Contains(joined2, "--resume "+h.NativeSessionID) || strings.Contains(joined2, "--session-id") {
 		t.Fatalf("respawn after interrupted turn must use --resume (not --session-id): %s", joined2)
+	}
+}
+
+// TestR3P14ClaudeStrictBlockValidationAndResultAckBeforeBlocked verifies that
+// Claude rejects empty thinking/tool_use/unknown blocks as turn_accepted AND
+// emits turn_accepted on explicit is_error=false result even when blocked/interrupted.
+func TestR3P14ClaudeStrictBlockValidationAndResultAckBeforeBlocked(t *testing.T) {
+	var accepted atomic.Int32
+	p := newPipeFakeProc()
+	cs := &claudeSession{
+		proc:      p,
+		sessionID: "cl_sid_strict",
+		active: &claudeActiveTurn{
+			attemptTurnID: "turn_cl_strict",
+			onEvent: func(ev AdapterEvent) {
+				if ev.Kind == "turn_accepted" {
+					accepted.Add(1)
+				}
+			},
+		},
+	}
+	// Empty thinking, empty tool_use, and unknown block with msg ID must NOT emit turn_accepted.
+	cs.handleAssistant(p, json.RawMessage(`{"id":"m1","content":[{"type":"thinking"}]}`), true)
+	cs.handleAssistant(p, json.RawMessage(`{"id":"m2","content":[{"type":"tool_use"}]}`), true)
+	cs.handleAssistant(p, json.RawMessage(`{"id":"m3","content":[{"type":"tool_use","name":"Read"}]}`), true)
+	cs.handleAssistant(p, json.RawMessage(`{"id":"m4","content":[{"type":"unknown_empty"}]}`), true)
+	if accepted.Load() != 0 {
+		t.Fatalf("empty/unknown Claude assistant blocks must NOT emit turn_accepted, got %d", accepted.Load())
+	}
+	// Valid thinking block with text DOES emit turn_accepted.
+	cs.handleAssistant(p, json.RawMessage(`{"id":"m5","content":[{"type":"thinking","thinking":"analyzing code"}]}`), true)
+	if accepted.Load() != 1 {
+		t.Fatalf("valid thinking block should emit turn_accepted once, got %d", accepted.Load())
+	}
+
+	// Explicit is_error=false matching result MUST emit turn_accepted even when active.blockedCode != "".
+	var resAccepted atomic.Int32
+	act := &claudeActiveTurn{
+		turnID:        "ct_blocked",
+		attemptTurnID: "turn_cl_blocked",
+		blockedCode:   TurnBlockedApproval,
+		blockedMsg:    "blocked",
+		done:          make(chan TurnOutcome, 1),
+		onEvent: func(ev AdapterEvent) {
+			if ev.Kind == "turn_accepted" {
+				resAccepted.Add(1)
+			}
+		},
+	}
+	cs.active = act
+	cs.handleResult(p, "success", false, true, "partial", nil, true)
+	out := <-act.done
+	if out.State != TurnBlockedApproval || resAccepted.Load() != 1 {
+		t.Fatalf("expected TurnBlockedApproval with turn_accepted=1 on matching is_error=false result, got state=%s accepted=%d", out.State, resAccepted.Load())
+	}
+}
+
+// TestFinal1ClaudeWrongSessionFramesDroppedBeforeMutatingActive verifies that
+// once a Claude turn has a target sessionID, explicit wrong-session assistant
+// and result frames are dropped completely without mutating or finishing s.active.
+func TestFinal1ClaudeWrongSessionFramesDroppedBeforeMutatingActive(t *testing.T) {
+	proc := &blockingStdinProc{}
+	var (
+		mu          sync.Mutex
+		acceptedCnt int
+		events      []AdapterEvent
+	)
+	active := &claudeActiveTurn{
+		turnID:        "clt_real",
+		attemptTurnID: "turn_real",
+		sessionID:     "cl_sid_real",
+		done:          make(chan TurnOutcome, 1),
+		onEvent: func(ev AdapterEvent) {
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, ev)
+			if ev.Kind == "turn_accepted" {
+				acceptedCnt++
+			}
+		},
+	}
+	sess := &claudeSession{
+		proc:      proc,
+		sessionID: "cl_sid_real",
+		active:    active,
+		pending:   map[string]chan claudeControlReply{},
+	}
+
+	// 1. Correct session message_start confirms turn_accepted.
+	sess.handleLine(proc, `{"type":"stream_event","session_id":"cl_sid_real","event":{"type":"message_start"}}`)
+	mu.Lock()
+	gotAcc := acceptedCnt
+	mu.Unlock()
+	if gotAcc != 1 {
+		t.Fatalf("expected turn_accepted=1 after matching message_start, got %d", gotAcc)
+	}
+
+	// 2. Explicit wrong-session assistant & result frames must be ignored completely.
+	sess.handleLine(proc, `{"type":"assistant","session_id":"cl_sid_other","message":{"id":"m_wrong","content":[{"type":"text","text":"WRONG_SESSION_TEXT"}]}}`)
+	sess.handleLine(proc, `{"type":"result","session_id":"cl_sid_other","subtype":"success","is_error":false,"result":"WRONG_SESSION_ANSWER"}`)
+
+	sess.mu.Lock()
+	stillActive := sess.active == active
+	itemCount := len(active.items)
+	sess.mu.Unlock()
+	if !stillActive {
+		t.Fatal("wrong-session result must not clear s.active")
+	}
+	if itemCount != 0 {
+		t.Fatalf("wrong-session assistant/result mutated active.items: %+v", active.items)
+	}
+	select {
+	case out := <-active.done:
+		t.Fatalf("wrong-session result must not finish active turn, got %+v", out)
+	default:
+	}
+	mu.Lock()
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, "WRONG_SESSION") || (ev.Item != nil && strings.Contains(ev.Item.Text, "WRONG_SESSION")) {
+			mu.Unlock()
+			t.Fatalf("wrong-session frame leaked event: %+v", ev)
+		}
+	}
+	mu.Unlock()
+
+	// 3. Matching session result completes the turn cleanly with its own answer.
+	sess.handleLine(proc, `{"type":"result","session_id":"cl_sid_real","subtype":"success","is_error":false,"result":"REAL_SESSION_ANSWER"}`)
+	select {
+	case out := <-active.done:
+		if out.State != TurnCompleted {
+			t.Fatalf("expected TurnCompleted, got %+v", out)
+		}
+		ans, _, avail, _ := SelectFinalAnswer(out.State, out.Items)
+		if !avail || ans != "REAL_SESSION_ANSWER" {
+			t.Fatalf("unexpected final answer: avail=%v ans=%q items=%+v", avail, ans, out.Items)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for matching session result to finish turn")
 	}
 }

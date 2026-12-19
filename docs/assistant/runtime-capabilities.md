@@ -122,7 +122,7 @@ Windows 上，工具总开关开启时，`read_file`、`list_dir`、`search_file
 ### 目标封存与 Windows 句柄复核
 
 1. Go 拒绝无效 UTF-8、超过 1024 字节的路径、控制字符、字面 UNC（`\\server\share` 或 `//server/share`）、Windows 设备路径、URL、盘符相对路径、保留设备名和 NTFS ADS。词法落在工作区内部的目标，包括指向该目录树的绝对路径，使用 `DefaultRoot` 和相对路径键。它们继续用工作区的父目录与文件句柄规则，并与工作区写入按路径互斥。
-2. 词法在工作区外的路径使用 `HostReadRoot`。Go 检查输入路径和解析后的路径，外部链接若指回工作区，返回 `unsafe_link`。`DefaultProtectedDirs` 覆盖 Asterhand 节点主目录（其中独立授权的工作区按 `DefaultRoot` 处理）、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.npmrc`、`~/.pypirc`、`~/.netrc`、`~/.git-credentials`、`~/.vault-token`、`~/.config/gh`、`~/.config/gcloud`、系统 Keychains/keyrings，以及适用的 GitHub CLI 和 gcloud 应用数据目录。读取受保护目标返回 `sensitive_path_denied`。具体清单由 [Go 路径保护](../../internal/platform/sandbox/pathguard.go)维护。
+2. 词法在工作区外的路径使用 `HostReadRoot`。Go 检查输入路径和解析后的路径，外部链接若指回工作区，返回 `unsafe_link`。`DefaultProtectedDirs` 覆盖 Asterhand 节点主目录（其中独立授权的工作区按 `DefaultRoot` 处理）、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.npmrc`、`~/.pypirc`、`~/.netrc`、`~/.git-credentials`、`~/.vault-token`、`~/.config/gh`、`~/.config/gcloud`、系统 Keychains/keyrings，以及适用的 GitHub CLI 和 gcloud 应用数据目录。读取受保护目标返回 `sensitive_path_denied`。具体清单与路径保护策略由 [Go 路径保护](../../internal/platform/sandbox/pathguard.go)维护，规范路径与工作目录解析见 [path_resolve.go](../../internal/platform/sandbox/path_resolve.go)，显式提权动词检测见 [elevation.go](../../internal/platform/sandbox/elevation.go)。
 3. Windows 以只读访问打开外部目标并允许读、写、删除共享，打开后调用 `GetFinalPathNameByHandle` 取得最终路径。禁止 UNC、非本地盘符形式及受保护目录，返回 `sensitive_path_denied`。最终路径落回工作区、偏离封存路径键或超出搜索子树时返回 `unsafe_link`。通过复核后从同一文件或目录句柄读取。外部普通 NTFS 硬链接（`NumberOfLinks > 1`）和 OneDrive 云目录可用。
 4. 外部路径用规范化的绝对路径键参与调度，并按 Windows 大小写规则折叠。Go 按 `(Root, Key)` 封存已声明目标；单文件与媒体使用精确共享声明，列表使用直接子项共享声明，搜索使用子树共享声明。外部只读可与工作区写入并行。前台 `exec_command` 在两个根均持有子树独占声明，转后台后的释放与工作区写屏障沿用脚本调度规则。
 

@@ -116,7 +116,7 @@ Go 用独立 HTTP/TLS 双实例覆盖节点改名、身份、固定证书、双�
 ## 国际化契约与守卫回归
 
 国际化回归分为静态守卫层、语言状态与故障隔离层、无损局部刷新层及升级兼容层：
-- **静态守卫层**：`scripts/sync-i18n.mjs --check`、`tests/i18n-guard.test.mjs` 与 `internal/i18n/guard_test.go` 基于 `internal/i18n/guard-rules.json` 校验注册表与词表对称性、`disallow_cjk` 语种脚本约束、全栈双向键引用、HTML 静态绑定及受检源码 UI 字面量，并模拟第三语言扩展（含汉字语种）免改代码通过验证。
+- **静态守卫层**：`scripts/sync-i18n.mjs --check`、`tests/i18n-guard.test.mjs` 与 `internal/i18n/guard*_test.go`（[guard_catalog_test.go](../../internal/i18n/guard_catalog_test.go)、[guard_go_ast_test.go](../../internal/i18n/guard_go_ast_test.go)、[guard_test.go](../../internal/i18n/guard_test.go)）基于 `internal/i18n/guard-rules.json` 校验注册表与词表对称性、`disallow_cjk` 语种脚本约束、全栈双向键引用、HTML 静态绑定及受检源码 UI 字面量，并模拟第三语言扩展（含汉字语种）免改代码通过验证。
 - **语言状态与故障隔离层**：覆盖系统优先/浏览器次选/`en-US` 回退、未登录 `sessionStorage` 隔离、`POST /api/desktop/locale` 在无交互桌面/宿主失败/热键冲突/录制租约下的独立提交、跨页面并发 `formBaseline` 保护、写盘后响应丢失对账，以及延迟旧请求在服务端被 `expected_revision` 以 `409` 拦截的确定性时序。
 - **无损局部刷新与升级兼容层**：验证设备管理、本地命令编辑、热键录制、IME 组合、多行草稿、历史分页、流式回复与默认设备名未编辑保存期间切换语言不丢失状态且不重跑数学公式排版；验证保留桌面配置与现有节点身份。首次升级清除旧文件任务、队列与配对，旧版提交和回答均被拒绝。
 

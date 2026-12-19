@@ -8,7 +8,7 @@
 
 [多节点助手网络](features/agent-node-network/plan.md)已接入，待真实模型和跨设备验收。[单机多实例](features/local-node-instances/plan.md)支持逐节点配置编程智能体、重复启用确认和跨进程工作树写入互斥。旧任务退役、设备配对、异步回信、跨节点聊天、助手委派及节点记忆分阶段验证。
 
-[会话标题与编程协作者模块维护](features/conversation-worker-maintainability/plan.md)按会话与 Worker 核心、HTTP 与自动化入口、Web 与快捷输入前端分别整理职责。适配器依次整理进程与交互协议、Claude 会话、DeepSeek 与 Antigravity 共用的 ACP 会话。模型目录按[查询、缓存、并发探测与进程回收](../executors/design.md#模型目录查询与探测)分工。变更后的手写文件达到 800 行时，按[职责评估决策](adr/003-file-size-review.md)检查拆分边界。[P0 核心模块职责拆分与维护性重构](features/p0-module-structure-refactoring/plan.md)进一步按完整职责边界整理快捷输入聊天、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试及单文件 `install.ps1` 阶段结构，保持行为完全等价。
+[会话标题与编程协作者模块维护](features/conversation-worker-maintainability/plan.md)按会话与 Worker 核心、HTTP 与自动化入口、Web 与快捷输入前端分别整理职责。适配器依次整理进程与交互协议、Claude 会话、DeepSeek 与 Antigravity 共用的 ACP 会话。模型目录按[查询、缓存、并发探测与进程回收](../executors/design.md#模型目录查询与探测)分工。变更后的手写文件达到 800 行时，按[职责评估决策](adr/003-file-size-review.md)检查拆分边界。[P0 核心模块职责拆分与维护性重构](features/p0-module-structure-refactoring/plan.md)进一步按完整职责边界整理快捷输入聊天、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试及单文件 `install.ps1` 阶段结构，[P1 模块职责拆分与测试结构重构](features/p1-module-structure-refactoring/plan.md)继续整理本地构建缓存脚本、沙箱路径与提权守卫、Codex 上下文血缘与解析及对应分域测试，均保持行为完全等价。
 
 [编程协作者 Markdown 表格与轻量富文本渲染](features/worker-markdown-tables/plan.md)（**已完成实现、工程验证与本机用户验收**）：将持续聊天的零依赖 GFM 管道表格与安全 Markdown 渲染能力抽离为 `web/` 共享内核（`markdown-markup.mjs`、`markdown-table.mjs`、`markdown-render.mjs`、`markdown.css`），统一接入 Web「编程协作者」的任务说明、结果正文与中断前部分输出，保持原有框高（`160px` / `340px`）与工作树快照纯文本不变，支持关闭 `$` 公式误解析、适配 32 KiB 分页续读与 64 KiB 顶栏表格/代码复制。
 

@@ -9,6 +9,8 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new local entry t
 $fixture = Join-Path $OutputDirectory 'source fixture'
 New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'),(Join-Path $fixture 'packaging') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\install-local.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-cache-fs.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-go-toolchain-cache.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-build-cache.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-detached-launch.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-firewall.ps1') -Destination (Join-Path $fixture 'scripts')

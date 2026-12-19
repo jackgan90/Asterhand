@@ -8,7 +8,7 @@
 
 - 需求与架构：[功能计划](plan.md)、[Web 需求](../../../web/requirements.md)、[Web 设计](../../../web/design.md)、[ADR 002](../../../web/adr/002-runtime-internationalization-framework.md)、[开发治理需求](../../requirements.md)、[开发治理设计](../../design.md)、[开发流程](../../workflow.md)、[国际化开发指南](../../i18n-guide.md)、[测试设计](../../../testing/design.md)。
 - 词表与守卫：[manifest.json](../../../../internal/i18n/locales/manifest.json)、[zh-CN.json](../../../../internal/i18n/locales/zh-CN.json)、[en-US.json](../../../../internal/i18n/locales/en-US.json)、[guard-rules.json](../../../../internal/i18n/guard-rules.json)、[sync-i18n.mjs](../../../../scripts/sync-i18n.mjs)、[check-i18n.ps1](../../../../scripts/check-i18n.ps1)。
-- 自动化回归：[catalog_test.go](../../../../internal/i18n/catalog_test.go)、[guard_test.go](../../../../internal/i18n/guard_test.go)、[locale_test.go](../../../../internal/quickinput/locale_test.go)、[locale_api_test.go](../../../../internal/app/locale_api_test.go)、[locale_test.go](../../../../internal/launch/locale_test.go)、[i18n-guard.test.mjs](../../../../tests/i18n-guard.test.mjs)、[i18n-runtime.test.mjs](../../../../tests/i18n-runtime.test.mjs)。
+- 自动化回归：[catalog_test.go](../../../../internal/i18n/catalog_test.go)、[guard_test.go](../../../../internal/i18n/guard_test.go)、[guard_catalog_test.go](../../../../internal/i18n/guard_catalog_test.go)、[guard_go_ast_test.go](../../../../internal/i18n/guard_go_ast_test.go)、[locale_test.go](../../../../internal/quickinput/locale_test.go)、[locale_api_test.go](../../../../internal/app/locale_api_test.go)、[locale_test.go](../../../../internal/launch/locale_test.go)、[i18n-guard.test.mjs](../../../../tests/i18n-guard.test.mjs)、[i18n-runtime.test.mjs](../../../../tests/i18n-runtime.test.mjs)。
 
 ## 前置条件
 

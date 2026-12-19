@@ -392,3 +392,71 @@ func TestP24CompleteBreakpoint3MatrixAndRealAdapterWireFrames(t *testing.T) {
 		t.Fatalf("DeepSeek actual wire frame (%d) exceeded estimate (%d) + 4KiB reserve", dshFrameLen, estDSH)
 	}
 }
+
+// TestR3P18WorkerReaderSingleSnapshotExcludesFallbackAndHonorsCommitCtx verifies:
+// (1) WorkerReader excludes fallback_last_candidate_assistant_message answers (exports only final_answer);
+// (2) WorkerReader reads via readDB without blocking on Store.mu;
+// (3) CreateWorkerWithSnapshot honors ctx timeout while waiting for Store.mu.
+func TestR3P18WorkerReaderSingleSnapshotExcludesFallbackAndHonorsCommitCtx(t *testing.T) {
+	svc, _, ws, _ := setupContextTestEnv(t, &fakeAdapter{})
+	now := time.Now().UTC()
+	src, err := svc.Create(context.Background(), CreateInput{HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath, AccessMode: harnesses.AccessReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 1: completed with fallback_last_candidate_assistant_message -> prompt kept, fallback answer MUST NOT export!
+	t1 := Turn{
+		ID: "turn_fb_only", WorkerID: src.ID, WorkspaceID: ws.ID, HarnessID: harnesses.HarnessCodex,
+		TurnSeq: 1, State: TurnCompleted, AnswerAvailable: true, AnswerSource: AnswerSourceFallback,
+		PromptBytes: 16, StartedAt: now, UpdatedAt: now,
+	}
+	if _, _, err := svc.store.SaveNewTurnWithSnapshotCheck(t1, nil, "KEEP_PROMPT_1", now); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := svc.store.SaveResultText(t1.ID, "FALLBACK_ANSWER_MUST_NOT_EXPORT", now); err == nil {
+		t1.ResultBytes = n
+		_ = svc.store.SaveTurn(t1)
+	}
+
+	// Turn 2: completed with final_answer -> both prompt and final_answer export!
+	t2 := Turn{
+		ID: "turn_final_ok", WorkerID: src.ID, WorkspaceID: ws.ID, HarnessID: harnesses.HarnessCodex,
+		TurnSeq: 2, State: TurnCompleted, AnswerAvailable: true, AnswerSource: AnswerSourceFinal,
+		PromptBytes: 16, StartedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
+	}
+	if _, _, err := svc.store.SaveNewTurnWithSnapshotCheck(t2, nil, "KEEP_PROMPT_2", now); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := svc.store.SaveResultText(t2.ID, "FINAL_ANSWER_OK", now); err == nil {
+		t2.ResultBytes = n
+		_ = svc.store.SaveTurn(t2)
+	}
+
+	// Hold Store.mu exclusively while testing BOTH:
+	// (a) ReadCompletedTurnsForContext still succeeds immediately via dedicated readDB!
+	// (b) CreateWorkerWithSnapshot honors short ctx timeout on LockContext!
+	svc.store.mu.Lock()
+	defer svc.store.mu.Unlock()
+
+	readRes, err := svc.store.ReadCompletedTurnsForContext(context.Background(), src.ID, 10)
+	if err != nil {
+		t.Fatalf("ReadCompletedTurnsForContext blocked or failed while Store.mu held: %v", err)
+	}
+	if len(readRes.Rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(readRes.Rows))
+	}
+	if readRes.Rows[0].PromptText != "KEEP_PROMPT_1" || readRes.Rows[0].AnswerText != "" {
+		t.Fatalf("fallback answer MUST NOT be exported by WorkerReader: got prompt=%q answer=%q", readRes.Rows[0].PromptText, readRes.Rows[0].AnswerText)
+	}
+	if readRes.Rows[1].AnswerText != "FINAL_ANSWER_OK" {
+		t.Fatalf("expected final_answer exported, got %q", readRes.Rows[1].AnswerText)
+	}
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	_, _, _, _, cErr := svc.store.CreateWorkerWithSnapshot(shortCtx, Worker{ID: "wkr_ctx_to", WorkspaceID: ws.ID}, nil, now, nil)
+	if !errors.Is(cErr, context.DeadlineExceeded) {
+		t.Fatalf("expected CreateWorkerWithSnapshot to fail context.DeadlineExceeded when Store.mu held past deadline, got %v", cErr)
+	}
+}

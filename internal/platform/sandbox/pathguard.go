@@ -23,7 +23,7 @@ func DefaultProtectedDirs(homeRoot string) []ProtectedDir {
 			return
 		}
 		out = append(out, ProtectedDir{Label: label, Path: abs})
-		if real := resolveRealish(abs); !strings.EqualFold(real, abs) {
+		if real := ResolveRealishPath(abs); !strings.EqualFold(real, abs) {
 			out = append(out, ProtectedDir{Label: label, Path: real})
 		}
 	}
@@ -36,50 +36,6 @@ func DefaultProtectedDirs(homeRoot string) []ProtectedDir {
 		}
 	}
 	return out
-}
-
-// ResolveWorkdir validates and resolves a requested script working directory, ensuring
-// it stays strictly inside workspaceRoot without traversing symlinks/junctions outside.
-func ResolveWorkdir(workspaceRoot, rawWorkdir string) (string, error) {
-	wsReal, err := canonicalExistingDir(workspaceRoot)
-	if err != nil {
-		return "", fail("invalid_path")
-	}
-	trimmed := strings.TrimSpace(rawWorkdir)
-	if trimmed == "" || trimmed == "." {
-		return wsReal, nil
-	}
-	if strings.ContainsAny(trimmed, "\x00\r\n\t") || strings.HasPrefix(trimmed, `\\?\`) || strings.HasPrefix(trimmed, `\\.\`) || strings.HasPrefix(trimmed, `\\`) {
-		return "", fail("sensitive_path_denied")
-	}
-	if strings.HasPrefix(trimmed, "~") {
-		return "", fail("sensitive_path_denied")
-	}
-	candidate := trimmed
-	if !filepath.IsAbs(candidate) {
-		if strings.HasPrefix(candidate, "/") || strings.HasPrefix(candidate, `\`) {
-			return "", fail("sensitive_path_denied")
-		}
-		candidate = filepath.Join(wsReal, candidate)
-	}
-	info, err := os.Lstat(candidate)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", fail("not_found")
-		}
-		return "", fail("invalid_path")
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", fail("sensitive_path_denied")
-	}
-	realTarget, err := canonicalExistingDir(candidate)
-	if err != nil {
-		return "", fail("sensitive_path_denied")
-	}
-	if !pathWithin(realTarget, wsReal) {
-		return "", fail("sensitive_path_denied")
-	}
-	return realTarget, nil
 }
 
 var (
@@ -129,13 +85,13 @@ func CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, workdir string, p
 	if len(norms) == 0 {
 		return "", false
 	}
-	wsNorm := normalizeForCompare(resolveRealish(workspaceRoot))
-	tmpNorm := normalizeForCompare(resolveRealish(tempRoot))
+	wsNorm := normalizeForCompare(ResolveRealishPath(workspaceRoot))
+	tmpNorm := normalizeForCompare(ResolveRealishPath(tempRoot))
 	workdir = strings.TrimSpace(workdir)
 	if !filepath.IsAbs(workdir) {
 		workdir = filepath.Join(workspaceRoot, workdir)
 	}
-	workdir = resolveRealish(workdir)
+	workdir = ResolveRealishPath(workdir)
 	if label, bad := protectedTarget(workdir, workdir, wsNorm, tmpNorm, norms); bad {
 		return label, true
 	}
@@ -169,7 +125,7 @@ func checkTokenCandidate(tok, wsNorm, tmpNorm, workdir string, protected []normP
 			return "", false
 		}
 		abs = filepath.Join(workdir, tok)
-		norm = resolveRealish(abs)
+		norm = ResolveRealishPath(abs)
 	}
 	return protectedTarget(abs, norm, wsNorm, tmpNorm, protected)
 }
@@ -198,20 +154,25 @@ func grantedChild(candidate, grant, private string) bool {
 	return grant != private && withinNormalized(grant, private) && withinNormalized(candidate, grant)
 }
 
-func normalizeTokenPath(tok string) (string, string, bool) {
-	if len(tok) > 4096 {
-		return "", "", false
-	}
+func stripTokenPathPrefixes(tok string) string {
 	tok = trimTokenEnclosure(tok)
-	if tok == "" {
-		return "", "", false
-	}
 	tok = strings.TrimPrefix(tok, "file:///")
 	tok = strings.TrimPrefix(tok, "file://")
 	if strings.HasPrefix(tok, "~/") || strings.HasPrefix(tok, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			tok = filepath.Join(home, tok[2:])
 		}
+	}
+	return tok
+}
+
+func normalizeTokenPath(tok string) (string, string, bool) {
+	if len(tok) > 4096 {
+		return "", "", false
+	}
+	tok = stripTokenPathPrefixes(tok)
+	if tok == "" {
+		return "", "", false
 	}
 	if !looksLikeHostPath(tok) {
 		return "", "", false
@@ -220,7 +181,7 @@ func normalizeTokenPath(tok string) (string, string, bool) {
 	if err != nil {
 		return "", "", false
 	}
-	return abs, normalizeForCompare(resolveRealish(abs)), true
+	return abs, normalizeForCompare(ResolveRealishPath(abs)), true
 }
 
 func tokenResolvesWithinAllowed(tok, wsNorm, tmpNorm string) bool {
@@ -228,7 +189,7 @@ func tokenResolvesWithinAllowed(tok, wsNorm, tmpNorm string) bool {
 	if !ok {
 		return false
 	}
-	return pathWithin(norm, wsNorm) || (tmpNorm != "" && pathWithin(norm, tmpNorm))
+	return PathWithin(norm, wsNorm) || (tmpNorm != "" && PathWithin(norm, tmpNorm))
 }
 
 func trimTokenEnclosure(tok string) string {
@@ -579,169 +540,11 @@ func isIdentChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.'
 }
 
-func canonicalExistingDir(p string) (string, error) {
-	abs, err := filepath.Abs(filepath.Clean(p))
-	if err != nil {
-		return "", err
-	}
-	realPath, err := evalRealPath(abs)
-	if err != nil {
-		return "", err
-	}
-	return stripExtendedPrefix(filepath.Clean(realPath)), nil
-}
-
-func resolveRealish(p string) string {
-	return resolveRealishDepth(p, 0)
-}
-
-func resolveRealishDepth(p string, depth int) string {
-	if p == "" {
-		return ""
-	}
-	clean := stripExtendedPrefix(filepath.Clean(p))
-	if depth > 16 {
-		return clean
-	}
-	if realPath, err := evalRealPath(clean); err == nil {
-		return stripExtendedPrefix(filepath.Clean(realPath))
-	}
-	// Walk upward to resolve existing ancestor (e.g. 8.3 short name, junction, or symlink + missing leaf).
-	var suffix []string
-	cur := clean
-	for {
-		if target, err := os.Readlink(cur); err == nil && target != "" {
-			target = stripExtendedPrefix(target)
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(cur), target)
-			}
-			base := resolveRealishDepth(target, depth+1)
-			parts := append([]string{base}, suffix...)
-			return filepath.Join(parts...)
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		suffix = append([]string{filepath.Base(cur)}, suffix...)
-		if realParent, err := evalRealPath(parent); err == nil {
-			parts := append([]string{stripExtendedPrefix(filepath.Clean(realParent))}, suffix...)
-			return filepath.Join(parts...)
-		}
-		cur = parent
-	}
-	return clean
-}
-
-func normalizeForCompare(p string) string {
-	slash := filepath.ToSlash(stripExtendedPrefix(filepath.Clean(p)))
-	slash = strings.TrimRight(slash, "/")
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(slash)
-	}
-	return slash
-}
-
-func pathWithin(child, parent string) bool {
-	c := normalizeForCompare(child)
-	p := normalizeForCompare(parent)
-	if c == "" || p == "" {
-		return false
-	}
-	return c == p || strings.HasPrefix(c, p+"/")
-}
-
-var (
-	reVerbRunAs      = regexp.MustCompile(`(?i)(?:^|[\s;|&({])-verb\s+['"]?runas\b`)
-	rePropVerbRunAs  = regexp.MustCompile(`(?i)\.verb\s*=\s*['"]runas['"]`)
-	reShellExecRunAs = regexp.MustCompile(`(?i)shellexecute\w*\s*\([^)]*['"]runas['"]`)
-)
-
-// CheckElevationVerbs rejects commands that attempt to request OS UAC elevation
-// via ShellExecute RunAs or runas/sudo launchers, which would either block on the
-// secure desktop or break away from the non-elevated Job Object.
-func CheckElevationVerbs(command string) bool {
-	if strings.TrimSpace(command) == "" {
-		return false
-	}
-	if reVerbRunAs.MatchString(command) || rePropVerbRunAs.MatchString(command) || reShellExecRunAs.MatchString(command) {
-		return true
-	}
-	return hasUnquotedElevationCommand(command)
-}
-
-func hasUnquotedElevationCommand(command string) bool {
-	var quote byte
-	atCmdStart := true
-	for i := 0; i < len(command); {
-		b := command[i]
-		if quote != 0 {
-			if b == quote && (quote != '"' || i == 0 || (command[i-1] != '\\' && command[i-1] != '`')) {
-				quote = 0
-			}
-			i++
-			continue
-		}
-		if b == '"' || b == '\'' {
-			quote = b
-			atCmdStart = false
-			i++
-			continue
-		}
-		if b == ' ' || b == '\t' || b == '@' || b == '&' && i+1 < len(command) && command[i+1] == ' ' {
-			i++
-			continue
-		}
-		if isStatementBreak(b) || b == '(' || b == '{' || b == '`' {
-			atCmdStart = true
-			i++
-			continue
-		}
-		if b == ')' || b == '}' || b == '=' {
-			atCmdStart = false
-			i++
-			continue
-		}
-		start := i
-		for i < len(command) && !isTokenDelim(command[i]) && command[i] != '(' && command[i] != '{' && command[i] != ')' && command[i] != '}' {
-			i++
-		}
-		if i == start {
-			i++
-			continue
-		}
-		if atCmdStart {
-			base := strings.ToLower(filepath.Base(strings.Trim(command[start:i], `"'`)))
-			switch base {
-			case "runas", "runas.exe", "sudo", "sudo.exe", "gsudo", "gsudo.exe":
-				return true
-			}
-		}
-		atCmdStart = false
-	}
-	return false
-}
-
-// CanonicalExistingPath resolves an existing path through symlinks, junctions, and short names.
-func CanonicalExistingPath(p string) (string, error) {
-	return canonicalExistingDir(p)
-}
-
-// ResolveRealishPath canonicalizes an existing or future path via its deepest existing ancestor.
-func ResolveRealishPath(p string) string {
-	return resolveRealish(p)
-}
-
-// PathWithin reports whether child equals or lies strictly underneath parent.
-func PathWithin(child, parent string) bool {
-	return pathWithin(child, parent)
-}
-
 // PathTargetsProtected checks the original and resolved target.
 func PathTargetsProtected(candidate, workspaceRoot, tempRoot string, protected []ProtectedDir) (string, bool) {
-	wsNorm := normalizeForCompare(resolveRealish(workspaceRoot))
-	tmpNorm := normalizeForCompare(resolveRealish(tempRoot))
-	return protectedTarget(candidate, resolveRealish(candidate), wsNorm, tmpNorm, prenormalizeProtected(protected))
+	wsNorm := normalizeForCompare(ResolveRealishPath(workspaceRoot))
+	tmpNorm := normalizeForCompare(ResolveRealishPath(tempRoot))
+	return protectedTarget(candidate, ResolveRealishPath(candidate), wsNorm, tmpNorm, prenormalizeProtected(protected))
 }
 
 // ExtractExternalPathCandidates extracts resolved host paths from text that fall outside workspaceRoot and tempRoot.
@@ -749,17 +552,17 @@ func ExtractExternalPathCandidates(text, workspaceRoot, tempRoot string) []strin
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	wsNorm := normalizeForCompare(resolveRealish(workspaceRoot))
-	tmpNorm := normalizeForCompare(resolveRealish(tempRoot))
+	wsNorm := normalizeForCompare(ResolveRealishPath(workspaceRoot))
+	tmpNorm := normalizeForCompare(ResolveRealishPath(tempRoot))
 	seen := map[string]bool{}
 	var out []string
 	for _, sample := range sampleVariants(text) {
 		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm) {
 			_, norm, ok := normalizeTokenPath(tok)
-			if !ok || pathWithin(norm, wsNorm) || (tmpNorm != "" && pathWithin(norm, tmpNorm)) {
+			if !ok || PathWithin(norm, wsNorm) || (tmpNorm != "" && PathWithin(norm, tmpNorm)) {
 				continue
 			}
-			resolved := resolveRealish(trimTokenPathTail(tok))
+			resolved := ResolveRealishPath(trimTokenPathTail(tok))
 			key := normalizeForCompare(resolved)
 			if key == "" || seen[key] {
 				continue
@@ -772,70 +575,5 @@ func ExtractExternalPathCandidates(text, workspaceRoot, tempRoot string) []strin
 }
 
 func trimTokenPathTail(tok string) string {
-	t := trimTokenEnclosure(tok)
-	t = strings.TrimPrefix(t, "file:///")
-	t = strings.TrimPrefix(t, "file://")
-	if strings.HasPrefix(t, "~/") || strings.HasPrefix(t, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			t = filepath.Join(home, t[2:])
-		}
-	}
-	return stripExtendedPrefix(filepath.Clean(t))
-}
-
-// ResolveEscalatedWorkdir resolves either a workspace-relative workdir or an existing
-// non-protected external directory permitted by allowedExternalDirs (or any non-protected
-// directory when allowAnyNonProtected is true).
-func ResolveEscalatedWorkdir(workspaceRoot, rawWorkdir string, allowedExternalDirs []string, allowAnyNonProtected bool, protected []ProtectedDir) (string, error) {
-	wsReal, err := canonicalExistingDir(workspaceRoot)
-	if err != nil {
-		return "", fail("invalid_path")
-	}
-	trimmed := strings.TrimSpace(rawWorkdir)
-	if trimmed == "" || trimmed == "." {
-		return wsReal, nil
-	}
-	if strings.ContainsAny(trimmed, "\x00\r\n\t") || strings.HasPrefix(trimmed, `\\?\`) || strings.HasPrefix(trimmed, `\\.\`) || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "~") {
-		return "", fail("sensitive_path_denied")
-	}
-	candidate := trimmed
-	isRelative := !filepath.IsAbs(candidate)
-	if isRelative {
-		if strings.HasPrefix(candidate, "/") || strings.HasPrefix(candidate, `\`) {
-			return "", fail("sensitive_path_denied")
-		}
-		candidate = filepath.Join(wsReal, candidate)
-	}
-	info, err := os.Lstat(candidate)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", fail("not_found")
-		}
-		return "", fail("invalid_path")
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", fail("sensitive_path_denied")
-	}
-	realTarget, err := canonicalExistingDir(candidate)
-	if err != nil {
-		return "", fail("sensitive_path_denied")
-	}
-	if _, bad := PathTargetsProtected(candidate, workspaceRoot, "", protected); bad {
-		return "", fail("sensitive_path_denied")
-	}
-	if pathWithin(realTarget, wsReal) {
-		return realTarget, nil
-	}
-	if isRelative {
-		return "", fail("sensitive_path_denied")
-	}
-	if allowAnyNonProtected {
-		return realTarget, nil
-	}
-	for _, allowed := range allowedExternalDirs {
-		if pathWithin(realTarget, allowed) {
-			return realTarget, nil
-		}
-	}
-	return "", fail("sensitive_path_denied")
+	return stripExtendedPrefix(filepath.Clean(stripTokenPathPrefixes(tok)))
 }

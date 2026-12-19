@@ -1,41 +1,15 @@
 package contexts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
-
-type codexHistoryBase struct {
-	ThreadID            string `json:"thread_id"`
-	EndOrdinalExclusive int64  `json:"end_ordinal_exclusive"`
-	EndByteOffset       int64  `json:"end_byte_offset"`
-}
-
-type codexSegmentMeta struct {
-	relPath     string
-	fileName    string
-	logicalID   string
-	physicalID  string
-	cwd         string
-	historyMode string
-	base        *codexHistoryBase
-	fileID      fileIdentity
-}
-
-type codexChainStep struct {
-	meta          codexSegmentMeta
-	maxByteOffset int64 // >0 for ancestor segments, 0 for active leaf
-	maxOrdinal    int64 // >0 for ancestor segments, 0 for active leaf
-	isLeaf        bool
-}
 
 type codexTurnCheckpoint struct {
 	turnLen          int
@@ -44,6 +18,15 @@ type codexTurnCheckpoint struct {
 	compactionMode   string
 	lastToolSummary  string
 	turnHasAssistant bool
+}
+
+type codexParseState struct {
+	raw               *RawConversation
+	totalBytes        int64
+	windowIdx         int
+	cumulativeOrdinal int64
+	legacyCheckpoints []codexTurnCheckpoint
+	turnHasAssistant  bool
 }
 
 func readCodexConversation(ctx context.Context, userHome, logicalID, hintTurnID, hintCallID, wsRoot string, nowFn func() time.Time) (RawConversation, error) {
@@ -79,284 +62,39 @@ func readCodexConversation(ctx context.Context, userHome, logicalID, hintTurnID,
 		SourceWindows:  1,
 		FrozenAt:       nowFn().UTC(),
 	}
-	windowIdx := 0
-	var cumulativeOrdinal int64
-	var legacyCheckpoints []codexTurnCheckpoint
-	turnHasAssistant := false
+	st := &codexParseState{
+		raw:        &raw,
+		totalBytes: totalBytes,
+	}
 	for _, step := range chain {
-		if err := parseCodexSegment(ctx, sessionsRoot, wsRoot, step, hintCallID, &raw, &totalBytes, &windowIdx, &cumulativeOrdinal, &legacyCheckpoints, &turnHasAssistant); err != nil {
+		if err := parseCodexSegment(ctx, sessionsRoot, wsRoot, step, hintCallID, st); err != nil {
 			return RawConversation{}, err
 		}
 	}
-	raw.SourceWindows = windowIdx + 1
+	raw.SourceWindows = st.windowIdx + 1
 	return raw, nil
 }
 
-func scanCodexSegments(ctx context.Context, sessionsRoot, targetLogicalID string) (map[string]codexSegmentMeta, []codexSegmentMeta, error) {
-	byPhys := map[string]codexSegmentMeta{}
-	var matching []codexSegmentMeta
-	years, err := safeReadDirNames(sessionsRoot)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, fail("source_session_unverified", "Codex sessions directory does not exist")
-		}
-		return nil, nil, err
+func verifyCodexSegmentSessionMeta(payload json.RawMessage, step codexChainStep, wsRoot string) (bool, error) {
+	var p struct {
+		ID          string            `json:"id"`
+		Cwd         string            `json:"cwd"`
+		HistoryMode string            `json:"history_mode"`
+		HistoryBase *codexHistoryBase `json:"history_base"`
 	}
-	for _, y := range years {
-		if !y.IsDir() || len(y.Name()) != 4 {
-			continue
-		}
-		months, err := safeReadDirNames(filepath.Join(sessionsRoot, y.Name()))
-		if err != nil {
-			continue
-		}
-		for _, m := range months {
-			if !m.IsDir() || len(m.Name()) != 2 {
-				continue
-			}
-			days, err := safeReadDirNames(filepath.Join(sessionsRoot, y.Name(), m.Name()))
-			if err != nil {
-				continue
-			}
-			for _, d := range days {
-				if !d.IsDir() || len(d.Name()) != 2 {
-					continue
-				}
-				dayRel := filepath.Join(y.Name(), m.Name(), d.Name())
-				files, err := safeReadDirNames(filepath.Join(sessionsRoot, dayRel))
-				if err != nil {
-					continue
-				}
-				for _, f := range files {
-					if err := ctx.Err(); err != nil {
-						return nil, nil, err
-					}
-					if f.IsDir() || !strings.HasPrefix(f.Name(), "rollout-") || !strings.HasSuffix(f.Name(), ".jsonl") {
-						continue
-					}
-					rel := filepath.Join(dayRel, f.Name())
-					meta, ok, err := readCodexSegmentHeader(sessionsRoot, rel, f.Name())
-					if err != nil || !ok {
-						continue
-					}
-					registerCodexSegmentKeys(byPhys, meta)
-					if meta.logicalID == targetLogicalID {
-						matching = append(matching, meta)
-					}
-				}
-			}
-		}
+	if json.Unmarshal(payload, &p) != nil || strings.TrimSpace(p.ID) != step.meta.logicalID {
+		return false, fail("source_lineage_incomplete", "Codex rollout session_meta changed during extraction")
 	}
-	return byPhys, matching, nil
+	if strings.TrimSpace(p.Cwd) == "" || !harnesses.SamePath(strings.TrimSpace(p.Cwd), wsRoot) {
+		return false, fail("context_workspace_mismatch", "Codex session workspace does not match target worker workspace")
+	}
+	if !codexHistoryBaseEqual(p.HistoryBase, step.meta.base) {
+		return false, fail("source_lineage_incomplete", "Codex rollout history_base changed during extraction")
+	}
+	return strings.EqualFold(strings.TrimSpace(p.HistoryMode), "paginated"), nil
 }
 
-func registerCodexSegmentKeys(byPhys map[string]codexSegmentMeta, meta codexSegmentMeta) {
-	if meta.physicalID != "" {
-		byPhys[meta.physicalID] = meta
-	}
-	if meta.logicalID != "" && meta.physicalID != "" && meta.physicalID != meta.logicalID {
-		byPhys[meta.logicalID+"_"+meta.physicalID] = meta
-	}
-}
-
-func readCodexSegmentHeader(sessionsRoot, rel, fileName string) (codexSegmentMeta, bool, error) {
-	pf, err := openPinnedReadOnly(sessionsRoot, rel)
-	if err != nil {
-		return codexSegmentMeta{}, false, err
-	}
-	defer pf.Close()
-	var meta codexSegmentMeta
-	found := false
-	_, err = readJSONLLines(context.Background(), io.LimitReader(pf.Reader(), 1<<20), 1<<20, 1<<20, true, func(line []byte, _, _ int64) error {
-		var env struct {
-			Type    string          `json:"type"`
-			Payload json.RawMessage `json:"payload"`
-		}
-		if json.Unmarshal(line, &env) != nil || env.Type != "session_meta" {
-			return nil
-		}
-		var p struct {
-			ID          string            `json:"id"`
-			Cwd         string            `json:"cwd"`
-			HistoryMode string            `json:"history_mode"`
-			HistoryBase *codexHistoryBase `json:"history_base"`
-		}
-		if json.Unmarshal(env.Payload, &p) != nil || strings.TrimSpace(p.ID) == "" {
-			return nil
-		}
-		meta = codexSegmentMeta{
-			relPath:     rel,
-			fileName:    fileName,
-			logicalID:   strings.TrimSpace(p.ID),
-			physicalID:  parseCodexPhysicalID(fileName, strings.TrimSpace(p.ID)),
-			cwd:         strings.TrimSpace(p.Cwd),
-			historyMode: strings.TrimSpace(p.HistoryMode),
-			base:        p.HistoryBase,
-			fileID:      pf.Identity(),
-		}
-		found = true
-		return errStopScan
-	})
-	if err != nil && err != errStopScan {
-		return codexSegmentMeta{}, false, err
-	}
-	return meta, found, nil
-}
-
-var errStopScan = context.Canceled
-
-func parseCodexPhysicalID(fileName, logicalID string) string {
-	stem := strings.TrimSuffix(fileName, ".jsonl")
-	if logicalID != "" {
-		marker := logicalID + "_"
-		if idx := strings.LastIndex(stem, marker); idx >= 0 {
-			phys := strings.TrimSpace(stem[idx+len(marker):])
-			if phys != "" {
-				return phys
-			}
-		}
-	}
-	return logicalID
-}
-
-func pickCodexActiveLeaf(ctx context.Context, sessionsRoot string, matching []codexSegmentMeta, hintTurnID, hintCallID string, totalBytes *int64) (codexSegmentMeta, error) {
-	hasChild := map[string]bool{}
-	for _, seg := range matching {
-		if seg.base != nil && seg.base.ThreadID != "" {
-			hasChild[seg.base.ThreadID] = true
-			if idx := strings.LastIndex(seg.base.ThreadID, "_"); idx >= 0 {
-				hasChild[seg.base.ThreadID[idx+1:]] = true
-			}
-		}
-	}
-	var leaves []codexSegmentMeta
-	for _, seg := range matching {
-		fullKey := seg.logicalID + "_" + seg.physicalID
-		if !hasChild[seg.physicalID] && !hasChild[fullKey] {
-			leaves = append(leaves, seg)
-		}
-	}
-	if len(leaves) == 1 {
-		return leaves[0], nil
-	}
-	if len(leaves) == 0 {
-		return codexSegmentMeta{}, fail("source_branch_ambiguous", "No active Codex rollout leaf segment found")
-	}
-	if hintTurnID == "" && hintCallID == "" {
-		return codexSegmentMeta{}, fail("source_branch_ambiguous", "Multiple Codex sibling revert branches exist without turn/call hint")
-	}
-	var matched []codexSegmentMeta
-	for _, leaf := range leaves {
-		ok, err := codexSegmentContainsHint(ctx, sessionsRoot, leaf.relPath, hintTurnID, hintCallID, totalBytes)
-		if err != nil {
-			return codexSegmentMeta{}, err
-		}
-		if ok {
-			matched = append(matched, leaf)
-		}
-	}
-	if len(matched) != 1 {
-		return codexSegmentMeta{}, fail("source_branch_ambiguous", "Could not uniquely disambiguate active Codex branch")
-	}
-	return matched[0], nil
-}
-
-func codexSegmentContainsHint(ctx context.Context, sessionsRoot, relPath, hintTurnID, hintCallID string, totalBytes *int64) (bool, error) {
-	pf, err := openPinnedReadOnly(sessionsRoot, relPath)
-	if err != nil {
-		return false, err
-	}
-	defer pf.Close()
-	found := false
-	readN, err := readJSONLLines(ctx, pf.Reader(), MaxReadLineBytes, MaxChainReadBytes-*totalBytes, true, func(line []byte, _, _ int64) error {
-		if hintTurnID != "" && bytes.Contains(line, []byte(hintTurnID)) {
-			var env struct {
-				Type    string `json:"type"`
-				Payload struct {
-					Type   string `json:"type"`
-					TurnID string `json:"turn_id"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(line, &env) == nil && env.Type == "event_msg" && env.Payload.TurnID == hintTurnID {
-				found = true
-				return errStopScan
-			}
-		}
-		if hintCallID != "" && bytes.Contains(line, []byte(hintCallID)) {
-			var env struct {
-				Payload struct {
-					CallID string `json:"call_id"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(line, &env) == nil && env.Payload.CallID == hintCallID {
-				found = true
-				return errStopScan
-			}
-		}
-		return nil
-	})
-	*totalBytes += readN
-	if err != nil && err != errStopScan {
-		return false, err
-	}
-	return found, nil
-}
-
-func buildCodexLineageChain(leaf codexSegmentMeta, byPhys map[string]codexSegmentMeta) ([]codexChainStep, error) {
-	chain := []codexChainStep{{meta: leaf, isLeaf: true}}
-	visited := map[string]bool{leaf.relPath: true}
-	cur := leaf
-	for cur.base != nil {
-		if len(chain) >= MaxLineageDepth {
-			return nil, fail("source_lineage_incomplete", "Codex rollout lineage depth exceeds limit")
-		}
-		parentKey := strings.TrimSpace(cur.base.ThreadID)
-		if parentKey == "" {
-			return nil, fail("source_lineage_incomplete", "Codex history_base is missing thread_id")
-		}
-		parent, ok := byPhys[parentKey]
-		if !ok {
-			if idx := strings.LastIndex(parentKey, "_"); idx >= 0 {
-				parent, ok = byPhys[parentKey[idx+1:]]
-			}
-		}
-		if !ok {
-			return nil, fail("source_lineage_incomplete", "Missing ancestor Codex rollout segment")
-		}
-		if visited[parent.relPath] {
-			return nil, fail("source_lineage_incomplete", "Cycle detected in Codex rollout lineage")
-		}
-		visited[parent.relPath] = true
-		if cur.base.EndByteOffset <= 0 || cur.base.EndOrdinalExclusive <= 0 {
-			return nil, fail("source_lineage_incomplete", "Invalid ancestor end_byte_offset or end_ordinal_exclusive in Codex history_base")
-		}
-		chain = append(chain, codexChainStep{
-			meta:          parent,
-			maxByteOffset: cur.base.EndByteOffset,
-			maxOrdinal:    cur.base.EndOrdinalExclusive,
-			isLeaf:        false,
-		})
-		cur = parent
-	}
-	for l, r := 0, len(chain)-1; l < r; l, r = l+1, r-1 {
-		chain[l], chain[r] = chain[r], chain[l]
-	}
-	return chain, nil
-}
-
-func codexHistoryBaseEqual(a, b *codexHistoryBase) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return strings.TrimSpace(a.ThreadID) == strings.TrimSpace(b.ThreadID) &&
-		a.EndByteOffset == b.EndByteOffset &&
-		a.EndOrdinalExclusive == b.EndOrdinalExclusive
-}
-
-func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step codexChainStep, hintCallID string, raw *RawConversation, totalBytes *int64, windowIdx *int, cumulativeOrdinal *int64, legacyCheckpoints *[]codexTurnCheckpoint, turnHasAssistant *bool) error {
+func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step codexChainStep, hintCallID string, st *codexParseState) error {
 	pf, err := openPinnedReadOnly(sessionsRoot, step.meta.relPath)
 	if err != nil {
 		return err
@@ -366,7 +104,7 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 		return fail("source_lineage_incomplete", "Codex rollout segment changed between discovery and extraction")
 	}
 	if step.isLeaf {
-		raw.FrozenAt = time.Now().UTC()
+		st.raw.FrozenAt = time.Now().UTC()
 	}
 	var reader io.Reader = pf.Reader()
 	if !step.isLeaf {
@@ -379,9 +117,9 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 	var lastEnd int64
 	stopAtCall := false
 	metaVerified := false
-	readN, err := readJSONLLines(ctx, reader, MaxReadLineBytes, MaxChainReadBytes-*totalBytes, step.isLeaf, func(line []byte, _, endOffset int64) error {
+	readN, err := readJSONLLines(ctx, reader, MaxReadLineBytes, MaxChainReadBytes-st.totalBytes, step.isLeaf, func(line []byte, _, endOffset int64) error {
 		lastEnd = endOffset
-		if !step.isLeaf && *cumulativeOrdinal >= step.maxOrdinal {
+		if !step.isLeaf && st.cumulativeOrdinal >= step.maxOrdinal {
 			return fail("source_lineage_incomplete", "Ancestor Codex segment ordinal exceeded history_base.end_ordinal_exclusive")
 		}
 		var env struct {
@@ -395,24 +133,13 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 			}
 			return nil
 		}
-		*cumulativeOrdinal++
+		st.cumulativeOrdinal++
 		if env.Type == "session_meta" && !metaVerified {
-			var p struct {
-				ID          string            `json:"id"`
-				Cwd         string            `json:"cwd"`
-				HistoryMode string            `json:"history_mode"`
-				HistoryBase *codexHistoryBase `json:"history_base"`
+			pMode, vErr := verifyCodexSegmentSessionMeta(env.Payload, step, wsRoot)
+			if vErr != nil {
+				return vErr
 			}
-			if json.Unmarshal(env.Payload, &p) != nil || strings.TrimSpace(p.ID) != step.meta.logicalID {
-				return fail("source_lineage_incomplete", "Codex rollout session_meta changed during extraction")
-			}
-			if strings.TrimSpace(p.Cwd) == "" || !harnesses.SamePath(strings.TrimSpace(p.Cwd), wsRoot) {
-				return fail("context_workspace_mismatch", "Codex session workspace does not match target worker workspace")
-			}
-			if !codexHistoryBaseEqual(p.HistoryBase, step.meta.base) {
-				return fail("source_lineage_incomplete", "Codex rollout history_base changed during extraction")
-			}
-			paginated = strings.EqualFold(strings.TrimSpace(p.HistoryMode), "paginated")
+			paginated = pMode
 			metaVerified = true
 			return nil
 		}
@@ -421,17 +148,17 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 		}
 		switch env.Type {
 		case "compacted":
-			handleCodexCompacted(env.Payload, raw, windowIdx)
+			handleCodexCompacted(env.Payload, st)
 		case "event_msg":
-			handleCodexEventMsg(env.Payload, env.Timestamp, paginated, raw, windowIdx, legacyCheckpoints, turnHasAssistant)
+			handleCodexEventMsg(env.Payload, env.Timestamp, paginated, st)
 		case "response_item":
-			if handleCodexResponseItem(env.Payload, env.Timestamp, paginated, hintCallID, raw, *windowIdx, legacyCheckpoints, turnHasAssistant) {
+			if handleCodexResponseItem(env.Payload, env.Timestamp, paginated, hintCallID, st) {
 				stopAtCall = true
 			}
 		}
 		return nil
 	})
-	*totalBytes += readN
+	st.totalBytes += readN
 	if err != nil {
 		return err
 	}
@@ -442,14 +169,14 @@ func parseCodexSegment(ctx context.Context, sessionsRoot, wsRoot string, step co
 		if lastEnd != step.maxByteOffset {
 			return fail("source_lineage_incomplete", "Ancestor Codex segment end_byte_offset did not align with record boundary")
 		}
-		if *cumulativeOrdinal != step.maxOrdinal {
+		if st.cumulativeOrdinal != step.maxOrdinal {
 			return fail("source_lineage_incomplete", "Ancestor Codex segment cumulative ordinal did not match history_base.end_ordinal_exclusive")
 		}
 	}
 	return pf.VerifyStable()
 }
 
-func handleCodexCompacted(payload json.RawMessage, raw *RawConversation, windowIdx *int) {
+func handleCodexCompacted(payload json.RawMessage, st *codexParseState) {
 	var p struct {
 		Message string `json:"message"`
 	}
@@ -457,21 +184,21 @@ func handleCodexCompacted(payload json.RawMessage, raw *RawConversation, windowI
 	msg := strings.TrimSpace(p.Message)
 	isReset := msg == "" || strings.Contains(string(payload), "<context_window>")
 	if isReset {
-		raw.CompactionMode = CompactionWindowReset
-	} else if raw.CompactionMode != CompactionWindowReset {
-		raw.CompactionMode = CompactionStandard
+		st.raw.CompactionMode = CompactionWindowReset
+	} else if st.raw.CompactionMode != CompactionWindowReset {
+		st.raw.CompactionMode = CompactionStandard
 	}
 	if msg != "" && !strings.Contains(msg, "gAAAAAB") {
-		raw.Summaries = append(raw.Summaries, WindowSummary{
-			WindowIndex:    *windowIdx,
-			CompactionMode: raw.CompactionMode,
+		st.raw.Summaries = append(st.raw.Summaries, WindowSummary{
+			WindowIndex:    st.windowIdx,
+			CompactionMode: st.raw.CompactionMode,
 			SummaryText:    msg,
 		})
 	}
-	*windowIdx++
+	st.windowIdx++
 }
 
-func handleCodexEventMsg(payload json.RawMessage, ts string, paginated bool, raw *RawConversation, windowIdx *int, legacyCheckpoints *[]codexTurnCheckpoint, turnHasAssistant *bool) {
+func handleCodexEventMsg(payload json.RawMessage, ts string, paginated bool, st *codexParseState) {
 	var head struct {
 		Type string `json:"type"`
 	}
@@ -499,9 +226,7 @@ func handleCodexEventMsg(payload json.RawMessage, ts string, paginated bool, raw
 		switch ev.Item.Type {
 		case "UserMessage":
 			role = "user"
-			if turnHasAssistant != nil {
-				*turnHasAssistant = false
-			}
+			st.turnHasAssistant = false
 		case "AgentMessage":
 			role = "assistant"
 		default:
@@ -514,14 +239,14 @@ func handleCodexEventMsg(payload json.RawMessage, ts string, paginated bool, raw
 			}
 		}
 		if len(parts) > 0 {
-			raw.Turns = append(raw.Turns, TurnEntry{
-				WindowIndex: *windowIdx,
+			st.raw.Turns = append(st.raw.Turns, TurnEntry{
+				WindowIndex: st.windowIdx,
 				Role:        role,
 				Text:        strings.Join(parts, "\n"),
 				Timestamp:   ts,
 			})
-			if role == "assistant" && turnHasAssistant != nil {
-				*turnHasAssistant = true
+			if role == "assistant" {
+				st.turnHasAssistant = true
 			}
 		}
 	case "thread_rolled_back":
@@ -532,52 +257,48 @@ func handleCodexEventMsg(payload json.RawMessage, ts string, paginated bool, raw
 			NumTurns int `json:"num_turns"`
 		}
 		if json.Unmarshal(payload, &rb) == nil && rb.NumTurns > 0 {
-			rollbackLegacyTurns(raw, windowIdx, legacyCheckpoints, turnHasAssistant, rb.NumTurns)
+			rollbackLegacyTurns(st, rb.NumTurns)
 		}
 	}
 }
 
-func rollbackLegacyTurns(raw *RawConversation, windowIdx *int, checkpoints *[]codexTurnCheckpoint, turnHasAssistant *bool, numTurns int) {
+func rollbackLegacyTurns(st *codexParseState, numTurns int) {
 	if numTurns <= 0 {
 		return
 	}
-	if checkpoints != nil && len(*checkpoints) > 0 {
+	if len(st.legacyCheckpoints) > 0 {
 		n := numTurns
-		if n > len(*checkpoints) {
-			n = len(*checkpoints)
+		if n > len(st.legacyCheckpoints) {
+			n = len(st.legacyCheckpoints)
 		}
-		cp := (*checkpoints)[len(*checkpoints)-n]
-		*checkpoints = (*checkpoints)[:len(*checkpoints)-n]
-		if cp.turnLen <= len(raw.Turns) {
-			raw.Turns = raw.Turns[:cp.turnLen]
+		cp := st.legacyCheckpoints[len(st.legacyCheckpoints)-n]
+		st.legacyCheckpoints = st.legacyCheckpoints[:len(st.legacyCheckpoints)-n]
+		if cp.turnLen <= len(st.raw.Turns) {
+			st.raw.Turns = st.raw.Turns[:cp.turnLen]
 		}
-		if len(raw.Turns) > 0 {
-			raw.Turns[len(raw.Turns)-1].ToolSummary = cp.lastToolSummary
+		if len(st.raw.Turns) > 0 {
+			st.raw.Turns[len(st.raw.Turns)-1].ToolSummary = cp.lastToolSummary
 		}
-		if cp.summaryLen <= len(raw.Summaries) {
-			raw.Summaries = raw.Summaries[:cp.summaryLen]
+		if cp.summaryLen <= len(st.raw.Summaries) {
+			st.raw.Summaries = st.raw.Summaries[:cp.summaryLen]
 		}
-		*windowIdx = cp.windowIdx
-		raw.CompactionMode = cp.compactionMode
-		if turnHasAssistant != nil {
-			*turnHasAssistant = cp.turnHasAssistant
-		}
+		st.windowIdx = cp.windowIdx
+		st.raw.CompactionMode = cp.compactionMode
+		st.turnHasAssistant = cp.turnHasAssistant
 		return
 	}
 	removed := 0
-	for len(raw.Turns) > 0 && removed < numTurns {
-		last := raw.Turns[len(raw.Turns)-1]
-		raw.Turns = raw.Turns[:len(raw.Turns)-1]
+	for len(st.raw.Turns) > 0 && removed < numTurns {
+		last := st.raw.Turns[len(st.raw.Turns)-1]
+		st.raw.Turns = st.raw.Turns[:len(st.raw.Turns)-1]
 		if last.Role == "user" {
 			removed++
 		}
 	}
-	if turnHasAssistant != nil {
-		*turnHasAssistant = len(raw.Turns) > 0 && raw.Turns[len(raw.Turns)-1].Role == "assistant"
-	}
+	st.turnHasAssistant = len(st.raw.Turns) > 0 && st.raw.Turns[len(st.raw.Turns)-1].Role == "assistant"
 }
 
-func handleCodexResponseItem(payload json.RawMessage, ts string, paginated bool, hintCallID string, raw *RawConversation, windowIdx int, legacyCheckpoints *[]codexTurnCheckpoint, turnHasAssistant *bool) bool {
+func handleCodexResponseItem(payload json.RawMessage, ts string, paginated bool, hintCallID string, st *codexParseState) bool {
 	var item struct {
 		Type      string `json:"type"`
 		Role      string `json:"role"`
@@ -605,21 +326,21 @@ func handleCodexResponseItem(payload json.RawMessage, ts string, paginated bool,
 			rawArg = item.Input
 		}
 		if strings.HasPrefix(item.Name, "notes.") || strings.HasPrefix(item.Name, "history.") || strings.Contains(rawArg, "gAAAAAB") {
-			raw.Warnings = appendWarning(raw.Warnings, WarnCodexEncryptedNotesOmitted)
+			st.raw.Warnings = appendWarning(st.raw.Warnings, WarnCodexEncryptedNotesOmitted)
 			return false
 		}
 		if item.Name == "update_plan" {
 			if summary := summarizeCodexTool(item.Name, rawArg); summary != "" {
-				raw.Summaries = append(raw.Summaries, WindowSummary{
-					WindowIndex:    windowIdx,
-					CompactionMode: raw.CompactionMode,
+				st.raw.Summaries = append(st.raw.Summaries, WindowSummary{
+					WindowIndex:    st.windowIdx,
+					CompactionMode: st.raw.CompactionMode,
 					PlanText:       summary,
 				})
 			}
 			return false
 		}
-		if summary := summarizeCodexTool(item.Name, rawArg); summary != "" && turnHasAssistant != nil && *turnHasAssistant && len(raw.Turns) > 0 {
-			last := &raw.Turns[len(raw.Turns)-1]
+		if summary := summarizeCodexTool(item.Name, rawArg); summary != "" && st.turnHasAssistant && len(st.raw.Turns) > 0 {
+			last := &st.raw.Turns[len(st.raw.Turns)-1]
 			if last.Role == "assistant" {
 				if last.ToolSummary != "" {
 					last.ToolSummary += "; "
@@ -635,24 +356,19 @@ func handleCodexResponseItem(payload json.RawMessage, ts string, paginated bool,
 			return false
 		}
 		if item.Role == "user" {
-			if legacyCheckpoints != nil {
-				lastToolSummary := ""
-				if len(raw.Turns) > 0 {
-					lastToolSummary = raw.Turns[len(raw.Turns)-1].ToolSummary
-				}
-				hadAssistant := turnHasAssistant != nil && *turnHasAssistant
-				*legacyCheckpoints = append(*legacyCheckpoints, codexTurnCheckpoint{
-					turnLen:          len(raw.Turns),
-					summaryLen:       len(raw.Summaries),
-					windowIdx:        windowIdx,
-					compactionMode:   raw.CompactionMode,
-					lastToolSummary:  lastToolSummary,
-					turnHasAssistant: hadAssistant,
-				})
+			lastToolSummary := ""
+			if len(st.raw.Turns) > 0 {
+				lastToolSummary = st.raw.Turns[len(st.raw.Turns)-1].ToolSummary
 			}
-			if turnHasAssistant != nil {
-				*turnHasAssistant = false
-			}
+			st.legacyCheckpoints = append(st.legacyCheckpoints, codexTurnCheckpoint{
+				turnLen:          len(st.raw.Turns),
+				summaryLen:       len(st.raw.Summaries),
+				windowIdx:        st.windowIdx,
+				compactionMode:   st.raw.CompactionMode,
+				lastToolSummary:  lastToolSummary,
+				turnHasAssistant: st.turnHasAssistant,
+			})
+			st.turnHasAssistant = false
 		}
 		var parts []string
 		for _, c := range item.Content {
@@ -661,14 +377,14 @@ func handleCodexResponseItem(payload json.RawMessage, ts string, paginated bool,
 			}
 		}
 		if len(parts) > 0 {
-			raw.Turns = append(raw.Turns, TurnEntry{
-				WindowIndex: windowIdx,
+			st.raw.Turns = append(st.raw.Turns, TurnEntry{
+				WindowIndex: st.windowIdx,
 				Role:        item.Role,
 				Text:        strings.Join(parts, "\n"),
 				Timestamp:   ts,
 			})
-			if item.Role == "assistant" && turnHasAssistant != nil {
-				*turnHasAssistant = true
+			if item.Role == "assistant" {
+				st.turnHasAssistant = true
 			}
 		}
 	}

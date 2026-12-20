@@ -1,7 +1,9 @@
 package quickinput
 
 import (
+	"cmp"
 	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -80,6 +82,8 @@ type captureRequest struct {
 	begin                     capturePacket
 	origin, recipient, hidden *remoteSurface
 	waitingHide               bool
+	screenSource              uintptr
+	activationSent            bool
 	lastOffset, total         int
 	deadline                  time.Time
 }
@@ -211,9 +215,32 @@ func (r *captureRouter) begin(s *remoteSurface, p capturePacket) {
 
 func (r *captureRouter) sendBegin() {
 	a := r.pending
+	if a.begin.Op == "screen" {
+		// Hiding the chat can legitimately change the foreground.
+		a.screenSource, _ = activationInputState()
+	}
 	a.waitingHide = false
 	a.deadline = time.Now().Add(10 * time.Second)
 	if r.host.sendCapture(a.begin) != nil {
+		r.abort("quickinput.capture.native.unavailable")
+	}
+}
+
+// Input (including hotkey releases) during frame capture can invalidate the
+// first grant. Refresh it once, while this editor is still hidden.
+func (r *captureRouter) activateScreen(a *captureRequest) {
+	if a.begin.Op != "screen" || a.activationSent || !time.Now().Before(a.deadline) || r.controller.isStopping() {
+		return
+	}
+	if foreground, _ := activationInputState(); a.screenSource != 0 && foreground != a.screenSource {
+		r.abort("")
+		return
+	}
+	// If renewal fails the original grant may still work. The host checks
+	// actual foreground and keyboard focus after showing the editor.
+	_ = r.host.process.GrantForeground()
+	a.activationSent = true
+	if r.host.sendCapture(capturePacket{Op: "activate_screen", ID: a.begin.ID}) != nil {
 		r.abort("quickinput.capture.native.unavailable")
 	}
 }
@@ -318,12 +345,16 @@ func (r *captureRouter) fromCapture(p capturePacket) {
 		return
 	}
 	switch p.Op {
+	case "prepared":
+		r.activateScreen(a)
 	case "editing":
 		a.deadline = time.Time{}
-	case "end":
-		r.complete("")
-	case "error":
-		if p.Code == "" {
+	case "end", "error":
+		if f := p.Focus; f != nil && a.begin.Op == "screen" {
+			log.Printf("capture_focus id=%s initial=%s verified=%s recovery=%s exit=%s",
+				p.ID, cmp.Or(f.Initial, "skipped"), cmp.Or(f.Verified, "skipped"), f.Recovery, cmp.Or(f.Exit, p.Op))
+		}
+		if p.Op == "error" && p.Code == "" {
 			p.Code = "quickinput.capture.native.unavailable"
 		}
 		r.complete(p.Code)

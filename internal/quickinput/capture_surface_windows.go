@@ -29,7 +29,9 @@ type captureSurface struct {
 	seq                  uint64
 	hidden, closed, busy bool
 	shared               bool
-	foreground           uintptr
+	source               captureSource
+	activationRequested  bool
+	startupFocus         captureStartupFocus
 }
 
 func (c *captureSurface) resource(method, uri, epoch string) ([]byte, string, int) {
@@ -75,15 +77,28 @@ func (c *captureSurface) place(s *nativeSurface) {
 	uiDLL.NewProc("SetWindowPos").Call(hwnd, ^uintptr(0), uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), 0x10)
 }
 
-func (c *captureSurface) show(s *nativeSurface) {
+func (c *captureSurface) show(s *nativeSurface, initial bool) {
 	if c.closed || s.closing {
 		return
 	}
 	c.hidden = false
 	hwnd := s.hwnd.Load()
 	uiDLL.NewProc("ShowWindow").Call(hwnd, 5)
+	if c.closed || c.hidden || c.startupFocus.pending {
+		return // ShowWindow can synchronously dispatch a deactivation.
+	}
 	uiDLL.NewProc("SetForegroundWindow").Call(hwnd)
-	_ = s.controller.call(12, 0)
+	if c.closed || c.hidden || c.startupFocus.pending {
+		return
+	}
+	check := initial && c.mode == "screen"
+	if !check || captureForeground() == hwnd {
+		_ = s.controller.call(12, 0) // MoveFocus
+	}
+	if check {
+		c.startupFocus.initial = c.focusTarget(hwnd)
+		c.scheduleFocusCheck(s)
+	}
 }
 
 func (c *captureSurface) finish(action string) {
@@ -96,7 +111,14 @@ func (c *captureSurface) finish(action string) {
 	c.events <- captureEvent{id: c.id, action: action}
 }
 
-func (c *captureSurface) cancel() { c.finish("cancel") }
+func (c *captureSurface) cancel() { c.cancelFor("cancel") }
+
+func (c *captureSurface) cancelFor(reason string) {
+	if !c.closed {
+		c.startupFocus.exit = reason
+		c.finish("cancel")
+	}
+}
 
 func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	switch msg {
@@ -112,19 +134,20 @@ func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32,
 		}
 	case 0x1c: // WM_ACTIVATEAPP. Focus changes within the editor don't count.
 		if w == 0 && s.pageInitialized && !c.hidden && !s.closing {
-			c.cancel()
+			c.deactivate(s, l)
 		}
 	case 0x7e: // WM_DISPLAYCHANGE
-		c.cancel()
+		c.cancelFor("display_change")
 	case 0x2e0: // WM_DPICHANGED during initial placement is expected.
 		if s.initialized && !s.placing {
-			c.cancel()
+			c.cancelFor("dpi_change")
 		}
 	case 0x2b1:
 		if w == 7 || w == 4 || w == 2 || w == 6 {
 			// Losing foreground can queue a cancel before the lock arrives.
 			// Lock applies to the window even when the edit is already over.
 			if !s.closing {
+				c.startupFocus.exit = "lock"
 				c.closed, c.hidden = true, true
 				c.frame.pixels, c.stream = nil, captureStream{}
 				uiDLL.NewProc("ShowWindow").Call(hwnd, 0)
@@ -177,22 +200,20 @@ func (c *captureSurface) message(s *nativeSurface, raw string) {
 	}
 	switch m.Kind {
 	case "initialized":
-		if s.pageInitialized {
+		if s.pageInitialized || c.activationRequested {
 			return
 		}
 		c.frame.pixels = nil
 		c.frame.windows = nil
-		foreground, _ := activationInputState()
-		if foreground != 0 && c.foreground != 0 && foreground != c.foreground {
-			c.cancel()
+		if c.mode != "screen" {
+			c.startEditor(s)
 			return
 		}
-		s.pageInitialized = true
-		c.show(s)
-		if c.ready != nil {
-			c.ready <- nil
-		} else {
-			s.ready <- nil
+		// Stay hidden until the node renews foreground permission. Keep
+		// pumping the window thread so cancellation and lock still work.
+		if c.checkSource() {
+			c.activationRequested = true
+			c.events <- captureEvent{id: c.id, action: "prepared"}
 		}
 	case "failed":
 		c.finish("error")
@@ -249,6 +270,8 @@ func (c *captureSurface) output(s *nativeSurface, m capturePageMessage) {
 	c.stream = captureStream{}
 	c.seq = m.Sequence
 	c.busy = true
+	c.stopFocusCheck(s)
+	c.startupFocus.armed, c.startupFocus.pending = false, false
 	if m.Action == "choose" || m.Action == "save" {
 		c.hidden = true
 		allowForegroundTransfer()
@@ -267,7 +290,7 @@ func (c *captureSurface) retry(s *nativeSurface, code string) {
 	}
 	c.busy = false
 	if c.hidden {
-		c.show(s)
+		c.show(s, false)
 	}
 	if s.postJSON(map[string]any{"kind": "result", "generation": s.epoch, "sequence": c.seq, "code": code}) != nil {
 		c.finish("error")

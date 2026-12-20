@@ -30,15 +30,17 @@ type captureHost struct {
 }
 
 type captureJob struct {
-	id, mode, label string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	screen          *nativeSurface
-	ready           <-chan error
-	incoming        captureStream
-	sending         captureStream
-	next            int
-	exporting       bool
+	id, mode, label    string
+	ctx                context.Context
+	cancel             context.CancelFunc
+	screen             *nativeSurface
+	ready              <-chan error
+	source             captureSource
+	awaitingActivation bool
+	incoming           captureStream
+	sending            captureStream
+	next               int
+	exporting          bool
 }
 
 func serveCaptureHost(input io.Reader, output io.Writer, initial hostipc.Message) error {
@@ -152,6 +154,9 @@ func (h *captureHost) send(p capturePacket) {
 func (h *captureHost) newJob(id, mode, label string) *captureJob {
 	ctx, cancel := context.WithCancel(h.peer.ctx)
 	h.active = &captureJob{id: id, mode: mode, label: label, ctx: ctx, cancel: cancel}
+	if mode == "screen" {
+		h.active.source = captureSource{window: captureForeground(), switching: captureSwitchInProgress(captureKeyDown)}
+	}
 	return h.active
 }
 
@@ -176,6 +181,19 @@ func (h *captureHost) command(p capturePacket) {
 		h.finish("")
 	case "screen", "start":
 		h.open(nil)
+	case "activate_screen":
+		if j.mode != "screen" || !j.awaitingActivation || j.screen == nil {
+			return
+		}
+		j.awaitingActivation = false
+		s := j.screen
+		if err := s.dispatch(j.ctx, func() {
+			if c := s.capture; c.id == j.id && c.activationRequested {
+				c.startEditor(s)
+			}
+		}); err != nil {
+			h.editorLost("quickinput.capture.native.unavailable")
+		}
 	case "pin", "view":
 		if j.mode != p.Op || j.screen != nil || !j.incoming.accept(p.Op, p.Offset, p.Total, p.Data, time.Now()) {
 			h.finish("quickinput.capture.native.invalid")
@@ -227,6 +245,11 @@ func (h *captureHost) event(e captureEvent) {
 	switch e.action {
 	case "cancel":
 		h.finish("")
+	case "prepared":
+		if j.mode == "screen" && j.ready != nil && !j.awaitingActivation {
+			j.awaitingActivation = true
+			h.send(capturePacket{Op: "prepared", ID: j.id})
+		}
 	case "error":
 		h.editorLost("quickinput.capture.native.unavailable")
 	case "done":
@@ -310,7 +333,7 @@ func (h *captureHost) endJob(code string, reuse bool) {
 	// Release the foreground before the input host attempts to restore it.
 	// Do not wait for browser-process cleanup to acknowledge the result.
 	if j.screen != nil {
-		reuse = h.park(j, reuse && !j.exporting)
+		reuse, p.Focus = h.park(j, reuse && !j.exporting)
 	}
 	j.cancel()
 	h.active = nil

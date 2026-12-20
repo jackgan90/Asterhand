@@ -59,6 +59,64 @@ func TestCaptureRetiresStalledStandbyDuringPinTransfer(t *testing.T) {
 	}
 }
 
+func expectCaptureReply(t *testing.T, h *captureHost, op, id string) {
+	t.Helper()
+	select {
+	case item := <-h.peer.out:
+		if p := item.message.Capture; p == nil || p.Op != op || p.ID != id {
+			t.Fatalf("expected %s for %s, got %+v", op, id, p)
+		}
+	default:
+		t.Fatal("missing capture reply", op, id)
+	}
+}
+
+// Synthetic frames use the same hidden-editor handshake as live captures.
+func grantTestCapture(t *testing.T, h *captureHost, e captureEvent) {
+	t.Helper()
+	if e.id != h.active.id || e.action != "prepared" {
+		t.Fatalf("expected prepared editor for %s, got %s for %s", h.active.id, e.action, e.id)
+	}
+	h.event(e)
+	expectCaptureReply(t, h, "prepared", e.id)
+	h.command(capturePacket{Op: "activate_screen", ID: e.id})
+}
+
+func waitTestCaptureEditor(t *testing.T, h *captureHost, j *captureJob) {
+	t.Helper()
+	if j.mode == "screen" {
+		select {
+		case e := <-h.events:
+			grantTestCapture(t, h, e)
+		case err := <-j.ready:
+			t.Fatalf("%s: editor returned before activation: %v", j.id, err)
+		case <-time.After(12 * time.Second):
+			t.Fatal("editor not prepared", j.id)
+		}
+	}
+	select {
+	case err := <-j.ready:
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.ready = nil
+	case e := <-h.events:
+		t.Fatalf("open %s: %s", j.id, e.action)
+	case <-j.screen.done:
+		t.Fatal("editor closed before ready", j.id)
+	case <-time.After(12 * time.Second):
+		t.Fatal("editor timeout", j.id)
+	}
+}
+
+func openTestCapture(t *testing.T, h *captureHost, frame captureFrame, id, mode string) *nativeSurface {
+	t.Helper()
+	j := h.newJob(id, mode, "")
+	h.openFrame(frame)
+	waitTestCaptureEditor(t, h, j)
+	return j.screen
+}
+
 func TestCaptureNativeReuse(t *testing.T) {
 	requireNativeDesktop(t)
 	h := &captureHost{
@@ -69,24 +127,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 	defer h.release()
 	frame := syntheticDesktop(t)
 	frame.windows = []captureWindow{{Width: 400, Height: 600}}
-	open := func(id, mode string) *nativeSurface {
-		t.Helper()
-		j := h.newJob(id, mode, "")
-		h.openFrame(frame)
-		select {
-		case err := <-j.ready:
-			if err != nil {
-				t.Fatal(err)
-			}
-			j.ready = nil
-		case e := <-h.events:
-			t.Fatalf("open %s: %s", id, e.action)
-		case <-time.After(12 * time.Second):
-			t.Fatal("timeout", id)
-		}
-		return j.screen
-	}
-	s := open("one", "screen")
+	s := openTestCapture(t, h, frame, "one", "screen")
 	hwnd := s.hwnd.Load()
 	var epoch string
 	surfaceSync(t, s, func() { epoch = s.epoch })
@@ -94,6 +135,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 		t.Fatal("first selection")
 	}
 	h.finish("")
+	expectCaptureReply(t, h, "end", "one")
 	if h.active != nil || h.editor != s || h.standby == nil || experienceState(t, s).visible {
 		t.Fatal("editor was not hidden and retained")
 	}
@@ -113,7 +155,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 	})
 	h.theme = "frost"
 	frame.windows = []captureWindow{{X: 10, Y: 30, Width: 300, Height: 200}}
-	if open("two", "start") != s || s.hwnd.Load() != hwnd {
+	if openTestCapture(t, h, frame, "two", "start") != s || s.hwnd.Load() != hwnd {
 		t.Fatal("window was recreated")
 	}
 	if evaluate(t, s, `(() => {
@@ -147,6 +189,13 @@ func TestCaptureNativeReuse(t *testing.T) {
 		}
 	})
 	h.finish("")
+	expectCaptureReply(t, h, "end", "two")
+	if openTestCapture(t, h, frame, "three", "screen") != s || s.hwnd.Load() != hwnd {
+		t.Fatal("screen activation replaced the editor")
+	}
+	waitCaptureKeyboardFocus(t, s)
+	h.finish("")
+	expectCaptureReply(t, h, "end", "three")
 	// Simulate the session lock message on this test window only.
 	uiDLL.NewProc("SendMessageW").Call(hwnd, 0x2b1, 7, 0)
 	select {

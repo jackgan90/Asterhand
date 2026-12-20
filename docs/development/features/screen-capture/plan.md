@@ -34,6 +34,7 @@
 | WEB-CAP-01、INST-CAP-01 | 独立热键、聊天剪刀按钮、隐藏偏好、冲突处理和恢复 | [Web 需求](../../../web/requirements.md)、[安装需求](../../../installation/requirements.md) | V01–02 |
 | WEB-CAP-02、INST-CAP-02 | 静态取景、跨屏矩形、放大镜、坐标、HEX、尺寸、移动与八向调节 | [宿主设计](../../../installation/design.md)、[Web 设计](../../../web/design.md) | V03–04 |
 | WEB-CAP-02、INST-CAP-02、04 | 按窗口层级预选，单击确认与直接拖动 | [窗口预选](../capture-window-selection/plan.md) | V17 |
+| INST-CAP-02 | 全局截图支持快速松键，编辑器准备好后在显示前再次请求前台权限。首次显示要验证前台及编辑器键盘焦点。首次激活失败和全屏应用自动最小化共用一次恢复机会，无法获得焦点时撤下遮罩。区分松键、鼠标移动和主动切换应用，仅在尝试恢复或首次焦点验证失败时记录诊断 | [Windows 焦点处理](../../../installation/screen-capture.md#全屏应用最小化) | V02、V19、V20 |
 | WEB-CAP-03 | 可拖动工具栏、形状、两种箭头、画笔、马赛克、文字、样式、撤销重做 | [编辑模型](../../../web/screen-capture.md) | V04–06 |
 | WEB-CAP-04、INST-CAP-03 | 完成、复制、另存、取消、置顶贴图、缩放、透明度和多图管理 | [Windows 实现设计](../../../installation/screen-capture.md) | V07–08 |
 | WEB-CAP-05、AST-CHAT-CAP | 查看器旋转、二次编辑、裁剪、转发及贴图添加到聊天 | [助手需求](../../../assistant/requirements.md)、[会话设计](../../../assistant/conversations.md) | V09–12 |

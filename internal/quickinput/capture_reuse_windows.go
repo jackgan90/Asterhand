@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"golang.org/x/sys/windows"
 )
 
@@ -16,8 +17,10 @@ import (
 func (h *captureHost) openFrame(frame captureFrame) {
 	j := h.active
 	mode := map[string]string{"start": "chat", "screen": "screen", "view": "edit"}[j.mode]
-	foreground, _ := activationInputState()
-	c := &captureSurface{id: j.id, mode: mode, label: j.label, frame: frame, events: h.events, foreground: foreground}
+	c := &captureSurface{id: j.id, mode: mode, label: j.label, frame: frame, events: h.events, source: j.source}
+	if c.source.window == 0 {
+		c.source.window = captureForeground()
+	}
 	h.standby, h.idleSince = nil, time.Time{}
 	if h.editor == nil {
 		s := newWindowSurface(h.home, nil, nil, nil, nil)
@@ -57,11 +60,20 @@ func (h *captureHost) openFrame(frame captureFrame) {
 
 // Hide first, then navigate away from all per-edit JavaScript state. Only
 // the new, empty document can become the next job's standby page.
-func (h *captureHost) park(j *captureJob, reuse bool) bool {
+func (h *captureHost) park(j *captureJob, reuse bool) (bool, *hostipc.CaptureFocusReport) {
+	type parkResult struct {
+		reuse bool
+		focus *hostipc.CaptureFocusReport
+	}
 	s := j.screen
-	standby, result := make(chan struct{}), make(chan bool, 1)
+	standby, result := make(chan struct{}), make(chan parkResult, 1)
 	if err := s.dispatch(j.ctx, func() {
 		c := s.capture
+		var outcome parkResult
+		c.stopFocusCheck(s)
+		if c.mode == "screen" && c.id == j.id {
+			outcome.focus = c.startupFocus.diagnostic()
+		}
 		if fg, _ := activationInputState(); fg == s.hwnd.Load() {
 			allowForegroundTransfer()
 		}
@@ -69,25 +81,26 @@ func (h *captureHost) park(j *captureJob, reuse bool) bool {
 		c.frame, c.stream = captureFrame{}, captureStream{}
 		uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 0)
 		if !reuse || s.closing || !s.pageInitialized || s.controller.call(4, 0) != nil {
-			result <- false
+			result <- outcome
 			return
 		}
 		s.capture = &captureSurface{events: c.events, hidden: true, standby: standby}
 		s.epoch, s.documentReady, s.pageInitialized = model.ID(), false, false
-		result <- s.core.putText(5, s.pageURL()) == nil
+		outcome.reuse = s.core.putText(5, s.pageURL()) == nil
+		result <- outcome
 	}); err != nil {
-		return false
+		return false, nil
 	}
 	select {
-	case ok := <-result:
-		if ok {
+	case outcome := <-result:
+		if outcome.reuse {
 			h.standby, h.idleSince = standby, time.Now()
 		}
-		return ok
+		return outcome.reuse, outcome.focus
 	case <-s.done:
 	case <-time.After(300 * time.Millisecond):
 	}
-	return false
+	return false, nil
 }
 
 func (h *captureHost) editorLost(code string) {

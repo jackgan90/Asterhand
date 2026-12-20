@@ -14,15 +14,48 @@ const (
 // CapturePacket is shared by two independent pipes. The parent additionally
 // checks the role of each peer and its active request before forwarding.
 type CapturePacket struct {
-	Op       string `json:"op"`
-	ID       string `json:"id"`
-	Label    string `json:"label,omitempty"`
-	Hide     bool   `json:"hide,omitempty"`
-	Revision string `json:"revision,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Offset   int    `json:"offset,omitempty"`
-	Total    int    `json:"total,omitempty"`
-	Data     []byte `json:"data,omitempty"`
+	Op       string              `json:"op"`
+	ID       string              `json:"id"`
+	Label    string              `json:"label,omitempty"`
+	Hide     bool                `json:"hide,omitempty"`
+	Revision string              `json:"revision,omitempty"`
+	Code     string              `json:"code,omitempty"`
+	Offset   int                 `json:"offset,omitempty"`
+	Total    int                 `json:"total,omitempty"`
+	Data     []byte              `json:"data,omitempty"`
+	Focus    *CaptureFocusReport `json:"focus,omitempty"`
+}
+
+// CaptureFocusReport travels only on the capture host's final response.
+// Keep diagnostics closed sets: no page text or window metadata.
+type CaptureFocusReport struct {
+	Initial  string `json:"initial,omitempty"`
+	Verified string `json:"verified,omitempty"`
+	Recovery string `json:"recovery"`
+	Exit     string `json:"exit,omitempty"`
+}
+
+func (f *CaptureFocusReport) valid() bool {
+	for _, target := range [...]string{f.Initial, f.Verified} {
+		switch target {
+		case "", "editor", "overlay", "source", "other", "none":
+		default:
+			return false
+		}
+	}
+	switch f.Recovery {
+	case "restored", "already_active", "retry_foreground", "retry_editor",
+		"not_fullscreen", "expired", "switch_key", "timer_failed",
+		"pointer_button", "source_visible", "target_changed", "lost_again",
+		"dispatch_failed", "denied", "not_foreground", "unavailable":
+	default:
+		return false
+	}
+	switch f.Exit {
+	case "", "cancel", "focus_lost", "initial_focus", "display_change", "dpi_change", "lock":
+		return true
+	}
+	return false
 }
 
 func (p *CapturePacket) Valid(fromHost bool) bool {
@@ -34,6 +67,9 @@ func (p *CapturePacket) Valid(fromHost bool) bool {
 		if r != '-' && r != '_' && !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') {
 			return false
 		}
+	}
+	if p.Focus != nil && (!fromHost || (p.Op != "end" && p.Op != "error") || !p.Focus.valid()) {
+		return false
 	}
 	if p.Op != "prefs" && p.Op != "set_hide" && (p.Hide || p.Revision != "") {
 		return false
@@ -60,9 +96,9 @@ func (p *CapturePacket) Valid(fromHost bool) bool {
 	switch p.Op {
 	case "start", "result", "end", "error", "prefs", "cancel":
 		return true
-	case "hidden", "set_hide", "idle", "editing":
+	case "hidden", "set_hide", "idle", "editing", "prepared":
 		return fromHost
-	case "screen", "hide", "restore", "reveal":
+	case "screen", "hide", "restore", "reveal", "activate_screen":
 		return !fromHost
 	}
 	return false

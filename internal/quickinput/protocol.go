@@ -43,7 +43,9 @@ func decodeBridgeMessage(raw string) (bridgeMessage, error) {
 	if d.Decode(new(any)) != io.EOF || message.Version != 1 {
 		return message, i18n.Err("err.quickinput.bridge_schema")
 	}
-	if (message.Capture != nil) != (message.Kind == "capture") || message.Capture != nil && (!message.Capture.Valid(true) || message.Chat != nil || message.Command != nil || message.EditorReply != nil) {
+	if (message.Capture != nil) != (message.Kind == "capture") || message.Capture != nil &&
+		(!message.Capture.Valid(true) || message.Capture.Focus != nil || message.Capture.Op == "prepared" ||
+			message.Chat != nil || message.Command != nil || message.EditorReply != nil) {
 		return message, hostipc.ErrProtocol
 	}
 	if message.Command != nil && message.Kind != "command" || message.Kind == "command" && message.Chat != nil {

@@ -152,6 +152,9 @@ func (s *remoteSurface) receive(m hostipc.Message) error {
 	captureOnly, route := s.captureOnly, s.onCapture
 	s.mu.Unlock()
 	if m.Kind == hostipc.Capture {
+		if !captureOnly && (m.Capture.Focus != nil || m.Capture.Op == "prepared") {
+			return hostipc.ErrProtocol
+		}
 		if route != nil {
 			route(s, *m.Capture)
 		}

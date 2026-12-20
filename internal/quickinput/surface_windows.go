@@ -521,6 +521,8 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 	case 0x0113:
 		if wParam == 70 {
 			s.finishClose()
+		} else if s.capture != nil {
+			s.capture.checkFocusTimer(s, wParam)
 		} else if s.notification != nil && wParam == 71 {
 			s.animateNotification()
 		} else if s.notification != nil && wParam == 72 {

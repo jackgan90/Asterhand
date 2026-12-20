@@ -54,7 +54,7 @@ func TestCaptureNativeReopen(t *testing.T) {
 				ready = time.Now()
 				j.ready = nil
 			case e := <-h.events:
-				t.Fatal("open", e.action)
+				grantTestCapture(t, h, e)
 			default:
 			}
 			if time.Since(start) > 4*time.Second {
@@ -96,6 +96,7 @@ func TestCaptureNativeReopen(t *testing.T) {
 				t.Fatal("unexpected action", e.action)
 			}
 			h.event(e)
+			expectCaptureReply(t, h, "end", j.id)
 		case <-time.After(2 * time.Second):
 			t.Fatal("escape not accepted")
 		}

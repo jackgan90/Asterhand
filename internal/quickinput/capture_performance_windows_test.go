@@ -144,19 +144,7 @@ func (d capturePerfDesktop) open(t *testing.T, h *captureHost, round int) captur
 	if s == nil || h.active != j || previous != nil && previous != s {
 		t.Fatalf("round %d: editor unavailable or rebuilt", round)
 	}
-	select {
-	case err := <-j.ready:
-		if err != nil {
-			t.Fatal(err)
-		}
-		j.ready = nil
-	case e := <-h.events:
-		t.Fatalf("round %d: unexpected %s", round, e.action)
-	case <-s.done:
-		t.Fatal("editor closed before ready")
-	case <-time.After(12 * time.Second):
-		t.Fatalf("round %d: editor timeout", round)
-	}
+	waitTestCaptureEditor(t, h, j)
 	ready := time.Now()
 	// Two visible animation frames and a compositor flush give a separate
 	// observation point. This includes script round trips, not physical scanout.
@@ -241,14 +229,7 @@ func capturePerfCancel(t *testing.T, h *captureHost) {
 		t.Fatal(err)
 	default:
 	}
-	select {
-	case item := <-h.peer.out:
-		if p := item.message.Capture; p == nil || p.Op != "end" || p.ID != j.id {
-			t.Fatal("unexpected host response")
-		}
-	default:
-		t.Fatal("missing cancellation acknowledgement")
-	}
+	expectCaptureReply(t, h, "end", j.id)
 }
 
 func capturePerfSuspended(t *testing.T, s *nativeSurface) {

@@ -123,6 +123,20 @@ B 新开执行时默认勾选“允许从这台设备审批”。开启后，对
 
 在本机设置保存模型和 API key 后即可聊天，无需先运行模型诊断。通过“会话”选择已有话题，“新对话”隔离上下文；向上分页读取旧消息，“回到最新”返回最新页。Markdown 和代码块只展示文本，复制按钮仅写入当前可见代码。需要调用工具时受目标节点的执行授权和本机工具配置约束。
 
+### 截图蒙版消失
+
+确认截图热键已注册。使用默认组合键时，先按住 Ctrl 和 Alt 再按 S，触发后可以立即松键。若截图蒙版短暂出现就消失，可从托盘打开日志目录，运行以下命令。
+
+~~~powershell
+Select-String -LiteralPath .\error.log -SimpleMatch 'capture_focus' | Select-Object -Last 20
+~~~
+
+全局截图在尝试恢复焦点或启动焦点异常时，结束后按请求 `id` 记录一条诊断。正常截图、按 Esc 取消或切换应用通常没有记录。
+
+- `initial` 和 `verified` 分别是首次显示和最后复查时的焦点。`editor` 表示编辑器已获得键盘焦点，`overlay` 表示遮罩在前台但编辑器没有键盘焦点，`source` 表示原窗口仍在前台。
+- `recovery` 记录恢复动作或放弃恢复的原因。看到 `retry_foreground` 或 `retry_editor` 时，结合 `verified` 判断重试结果。`restored` 表示全屏应用最小化后遮罩重新获得前台。
+- `exit=initial_focus` 表示启动时仍未确认键盘焦点，已撤下遮罩。若恢复后按 Esc 退出，会看到 `exit=cancel`。
+
 ### 快捷输入窗口出现在其他应用后面
 
 从 Asterhand 托盘打开日志目录，在 `error.log` 中搜索 `quick_input_activation`。也可以在该目录运行下列 PowerShell 命令。直接从终端启动节点时，诊断写到该进程的标准错误。

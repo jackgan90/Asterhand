@@ -1,6 +1,6 @@
 # 屏幕截图、标注与桌面贴图
 
-**已实现，待本地验收。** 从桌面或聊天开始截图，在本机选择范围并标注，最后复制、保存、钉图或加入指定草稿。只有用户发送消息后，图片才随会话交给目标。
+**已实现并通过本地验收。** 从桌面或聊天开始截图，在本机选择范围并标注，最后复制、保存、钉图或加入指定草稿。只有用户发送消息后，图片才随会话交给目标。
 
 用户可以在其他应用里截一块屏幕，画箭头、打码后复制或钉在桌面。也可以从 Asterhand 聊天中截图，确认后回到原话题继续输入。已有图片能用同一套工具再编辑，原消息和原文件始终保留。
 
@@ -10,7 +10,7 @@
 |---|---|
 | 点击每个按钮会发生什么，截图最后去了哪里 | [交互规格与编辑模型](../../../web/screen-capture.md) |
 | 哪些数据会进入聊天，切换角色或配对时如何处理 | [草稿与附件归属](../../../assistant/conversations.md#截图入稿与转发) |
-| 怎样处理多屏、热键、焦点、宿主和内存 | [Windows 实现设计](../../../installation/screen-capture.md)、[宿主决策](../../../installation/adr/012-interactive-screen-capture.md) |
+| 怎样处理多屏、热键、焦点、宿主和内存 | [Windows 实现设计](../../../installation/screen-capture.md)、[宿主隔离](../../../installation/adr/012-interactive-screen-capture.md)、[编辑器复用](../../../installation/adr/013-capture-editor-reuse.md) |
 | 哪些操作支持自动化 | [覆盖清单](../../../automation/coverage.md#截图与图片编辑)、[公共操作设计](../../../automation/design.md#截图设置与图片授权) |
 | 如何判断实现达标 | [逐项验收与回归](validation.md) |
 
@@ -38,6 +38,7 @@
 | WEB-CAP-05、AST-CHAT-CAP | 查看器旋转、二次编辑、裁剪、转发及贴图添加到聊天 | [助手需求](../../../assistant/requirements.md)、[会话设计](../../../assistant/conversations.md) | V09–12 |
 | AUTO-CAP-01 | 设置三入口等价、授权图片读写和无人值守边界 | [自动化需求](../../../automation/requirements.md)、[覆盖清单](../../../automation/coverage.md) | V13 |
 | TEST-CAP-01 | 中英文、双主题、可访问性、资源回收、故障和升级 | [测试需求](../../../testing/requirements.md)、[测试设计](../../../testing/design.md) | V14–16 |
+| INST-CAP-04、WEB-CAP-02、TEST-CAP-01 | 再次截图的响应、画面隔离、启动光标和空闲回收 | [安装需求](../../../installation/requirements.md)、[编辑器复用](../../../installation/screen-capture.md#编辑器复用) | V15–16 |
 
 **本期排除**录屏、文字提取（OCR）、图片翻译。手动输入文字标注完整保留。暂不提供滚动长截图、延时拍摄、窗口自动吸附、跨重启贴图库、无人值守抓屏或远程桌面控制。不为这些能力预建插件接口、配置或占位按钮。
 
@@ -58,10 +59,16 @@
 
 三个阶段均属本期范围。使用方法见[安装及使用指南](../../../installation/quickstart.md)，接口见[机器覆盖清单](../../../../contracts/automation-coverage.json)。[验证矩阵](validation.md)分别列出自动化检查和真实环境验收条件。
 
+## 连续截图响应优化
+
+首次使用后，即使没有贴图，也保留本节点的截图窗口和控制器。每轮结束后卸载编辑文档，隐藏时准备无图页面、尝试挂起并归还空闲堆内存。再次截图时取新帧，优先通过只读共享缓冲区传给页面。保持窗口隐藏，让页面先绘制新遮罩，避免上一轮选框闪现。编辑已有图片仍使用 PNG。沿用现有安装包、WebView2 和[人工取景边界](../../../automation/coverage.md#截图与图片编辑)，不新增设置或自动化操作。
+
+[桌面验收](validation.md#性能和结构复核)在取消、复制、钉图或切换本机与配对聊天后立即重截，检查第一帧和首次拖动，复核启动光标、空闲内存、异常回收和节点退出。单屏 4K 热态从按键到可框选的目标为中位数不超过 80 ms、P95 不超过 120 ms。
+
 ## 工程质量与规模
 
 - 按[项目代码风格](../../code-style.md)和[国际化指南](../../i18n-guide.md)评审。先核对需求编号与用户可见结果，再沿真实入口检查权限、并发、错误和周边回归。验收记录须能定位到实现及验证方法。
 - 屏幕几何、编辑文档、原生窗口、附件归属和配置事务分别由其所有者维护。明确哪些校验属于协议入口，哪些业务规则只有一份。新类型和接口要能解释其维护的约束，避免大而全的控制器、纯转发包装和按工具复制事件循环。
-- [节点协调器](../../../../internal/quickinput/capture_desk.go)管理入口、隐藏和回传。[截图宿主](../../../../internal/quickinput/capture_host_windows.go)管理单次取景与多个贴图。[编辑器](../../../../internal/quickinput/assets/capture.mjs)把几何、文档、绘图和工具栏分开。[聊天接入](../../../../internal/quickinput/assets/chat-capture.mjs)处理目标和图片分块，[附件服务](../../../../internal/conversation/desktop_images.go)负责最终校验。
+- [节点协调器](../../../../internal/quickinput/capture_desk.go)管理入口、隐藏和回传。[截图宿主](../../../../internal/quickinput/capture_host_windows.go)管理单次取景与多个贴图，[窗口复用](../../../../internal/quickinput/capture_reuse_windows.go)和[共享底图](../../../../internal/quickinput/capture_shared_windows.go)分别管理窗口寿命和像素交付。[编辑器](../../../../internal/quickinput/assets/capture.mjs)把几何、文档、绘图和工具栏分开。[聊天接入](../../../../internal/quickinput/assets/chat-capture.mjs)处理目标和图片分块，[附件服务](../../../../internal/conversation/desktop_images.go)负责最终校验。
 - 本次变更的手写代码、脚本和测试文件均低于 800 行。两个 `i18n-catalog.mjs` 由词表生成，按生成文件管理。聊天面板、图片控件、查看器和选择器的装配函数集中管理私有状态、事件和清理，保留超过 100 行的界面工厂。目标选择、传输、图形运算、注册和设置分别以独立模块测试，避免仅为缩短装配函数而扩散可变状态。
 - 截图功能不新增运行时依赖。沿用现有 Go、Windows 系统组件、WebView2、原生 ES 模块与 Canvas。新依赖如确有必要，需说明来源、固定版本、校验、许可、安装影响和可替代方案。

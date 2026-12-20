@@ -16,7 +16,8 @@ const fixture = `
 import {mountEditor} from './capture.mjs';
 import {setLocale} from './i18n.mjs';
 
-const mode = location.search.slice(1);
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode');
 const canvas = document.createElement('canvas');
 canvas.width = mode === 'edit' ? 300 : 960;
 canvas.height = mode === 'edit' ? 200 : 640;
@@ -32,9 +33,11 @@ ctx.fillRect(132, 100, 100, 40);
 ctx.fillStyle = '#ffffff';
 for (let i = 132; i < 232; i += 2) ctx.fillRect(i, 100, 1, 40);
 if (mode === 'edit') ctx.clearRect(0, 0, 8, 8);
-const image = new Image();
-image.src = URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)));
-await image.decode();
+const image = params.has('canvas') ? canvas : new Image();
+if (image !== canvas) {
+  image.src = URL.createObjectURL(await new Promise(resolve => canvas.toBlob(resolve)));
+  await image.decode();
+}
 setLocale('zh-CN');
 window.results = [];
 window.cancels = 0;
@@ -65,7 +68,7 @@ window.appearance = () => {
 window.loaded = true;
 `;
 
-async function setup(page, mode) {
+async function setup(page, mode, canvas = false) {
   await page.route('**/*', async route => {
     const file = new URL(route.request().url()).pathname.slice(1);
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?)\.(?:html|css|mjs)$/.test(file)) return route.abort();
@@ -73,7 +76,7 @@ async function setup(page, mode) {
     const body = file === 'capture-bridge.mjs' ? fixture : await readFile(new URL(file, assets));
     await route.fulfill({body, contentType: type + '; charset=utf-8', headers: {'Content-Security-Policy': csp}});
   });
-  await page.goto('http://capture.test/capture.html?' + mode);
+  await page.goto('http://capture.test/capture.html?mode=' + mode + (canvas ? '&canvas' : ''));
   await page.waitForFunction(() => window.loaded, undefined, {timeout: 4000});
 }
 
@@ -98,13 +101,13 @@ async function result(page, n = 1) {
   return page.evaluate(() => window.results.at(-1));
 }
 
-async function screen(page) {
-  await setup(page, 'screen');
+async function screen(page, canvas = false) {
+  await setup(page, 'screen', canvas);
   await page.mouse.move(102, 111);
   await page.locator('#lens').waitFor({timeout: 2500});
   assert.equal(await page.locator('#readout b').textContent(), '#FF8000');
   assert.equal(await page.locator('#readout span').textContent(), '-138, 11');
-  await screenshot(page, 'lens');
+  await screenshot(page, canvas ? 'canvas-lens' : 'lens');
   await drag(page, [680, 390], [100, 60]);
   await click(page, 'mosaic');
   await drag(page, [148, 112], [210, 112]);
@@ -113,7 +116,7 @@ async function screen(page) {
   await drag(page, [250, 220], [430, 220]);
   await click(page, 'pen');
   await page.mouse.click(180, 112);
-  await screenshot(page, 'paint');
+  await screenshot(page, canvas ? 'canvas-paint' : 'paint');
   await page.keyboard.press('Control+c');
   assert.deepEqual(await result(page), {action: 'copy', x: 100, y: 60, width: 580, height: 330});
   assert.deepEqual(await page.evaluate(() => window.pixelAt(0, 50)), [255, 128, 0, 255]);
@@ -132,6 +135,10 @@ async function screen(page) {
   await click(page, 'more');
   await click(page, 'choose');
   assert.equal((await result(page, 4)).action, 'choose');
+}
+
+async function screenCanvas(page) {
+  await screen(page, true);
 }
 
 async function chat(page) {
@@ -253,7 +260,7 @@ test('capture UI renders and exports synthetic pixels under the editor CSP', {
   const {chromium} = await import(pathToFileURL(modulePath).href);
   const browser = await chromium.launch({executablePath, headless: true, chromiumSandbox: true});
   try {
-    for (const run of [screen, chat, edit, edge]) await t.test(run.name, async () => {
+    for (const run of [screen, screenCanvas, chat, edit, edge]) await t.test(run.name, async () => {
       const page = await browser.newPage({viewport: {width: 960, height: 640}});
       page.setDefaultTimeout(4000);
       const errors = [];

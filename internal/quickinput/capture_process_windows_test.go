@@ -4,11 +4,14 @@ package quickinput
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
+	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
@@ -33,12 +36,15 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 	if os.Getenv("ASTERHAND_DESKTOP_TEST") != "1" || dir == "" {
 		t.Skip("requires matching input host and an interactive test desktop")
 	}
+	stopCursorProbe := sampleCaptureStartupCursor(t)
+	started := time.Now()
 	launch := func() (hostProcess, error) { return launchWindowsHostKind(dir, "--capture-host") }
 	host, err := startRemoteSurface(t.TempDir(), "star", &Draft{}, launch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer host.Close()
+	t.Logf("capture host ready in %v", time.Since(started))
 	packets := make(chan capturePacket, 16)
 	host.mu.Lock()
 	host.captureOnly = true
@@ -61,8 +67,9 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 120, 80))); err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range []string{"pin", "view"} {
-		id := "synthetic-" + op
+	var editor uintptr
+	for i, op := range []string{"view", "view", "pin", "view"} {
+		id := fmt.Sprintf("synthetic-%s-%d", op, i)
 		_ = host.process.GrantForeground()
 		if err := host.sendCapture(capturePacket{Op: op, ID: id, Total: data.Len(), Data: data.Bytes()}); err != nil {
 			t.Fatal(err)
@@ -70,6 +77,15 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 		receive("ack", id)
 		if op == "view" {
 			receive("editing", id)
+			if i == 0 {
+				t.Logf("host and synthetic PNG editor ready in %v", time.Since(started))
+				stopCursorProbe()
+			}
+			hwnd, _ := activationInputState()
+			if activationWindowPID(hwnd) != host.process.(*windowsHostProcess).pid || editor != 0 && editor != hwnd {
+				t.Fatal("viewer did not reuse and activate its original editor")
+			}
+			editor = hwnd
 			if err := host.Update("frost"); err != nil {
 				t.Fatal(err)
 			}
@@ -90,4 +106,54 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 	if err := host.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Observe the two system startup cursors without changing the user's pointer.
+// Record only aggregate counts. Other programs may change the system cursor.
+func sampleCaptureStartupCursor(t *testing.T) func() {
+	t.Helper()
+	var info struct {
+		size, flags uint32
+		cursor      uintptr
+		x, y        int32
+	}
+	get := uiDLL.NewProc("GetCursorInfo")
+	load := uiDLL.NewProc("LoadCursorW")
+	starting, _, _ := load.Call(0, 32650)
+	wait, _, _ := load.Call(0, 32514)
+	if starting == 0 || wait == 0 {
+		t.Fatal("system cursor handles unavailable")
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	var samples, busy, waiting int
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			// GetCursorInfo can overwrite cbSize, even on success.
+			info.size = uint32(unsafe.Sizeof(info))
+			if ok, _, _ := get.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags&1 != 0 {
+				samples++
+				switch info.cursor {
+				case starting:
+					busy++
+				case wait:
+					waiting++
+				}
+			}
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	finish := sync.OnceFunc(func() {
+		close(stop)
+		<-done
+		t.Logf("visible cursor samples=%d, IDC_APPSTARTING=%d, IDC_WAIT=%d", samples, busy, waiting)
+	})
+	t.Cleanup(finish)
+	return finish
 }

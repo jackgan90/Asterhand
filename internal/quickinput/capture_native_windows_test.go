@@ -19,18 +19,19 @@ import (
 func TestCaptureResourceOrigin(t *testing.T) {
 	const id = "capture-1234"
 	c := &captureSurface{id: id, frame: captureFrame{mime: "image/png", pixels: []byte{8}}}
-	for _, name := range []string{"capture.html", "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "frame-" + id} {
-		if data, _, status := c.resource("GET", captureOrigin+"/"+name); status != 200 || len(data) == 0 {
+	const epoch = "page-1234"
+	for _, name := range []string{"capture.html?epoch=" + epoch, "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "frame-" + epoch} {
+		if data, _, status := c.resource("GET", captureOrigin+"/"+name, epoch); status != 200 || len(data) == 0 {
 			t.Fatal(name)
 		}
 	}
-	for _, url := range []string{surfaceURL, captureOrigin + "/input.js", captureOrigin + "/frame-other", captureOrigin + "/frame-" + id + "?x", captureOrigin + "/../capture.html"} {
-		if _, _, status := c.resource("GET", url); status != 403 {
+	for _, url := range []string{surfaceURL, captureOrigin + "/input.js", captureOrigin + "/frame-" + id, captureOrigin + "/frame-" + epoch + "?x", captureOrigin + "/../capture.html", captureOrigin + "/capture.html?epoch=other"} {
+		if _, _, status := c.resource("GET", url, epoch); status != 403 {
 			t.Fatal(url)
 		}
 	}
 	c.closed = true
-	if _, _, status := c.resource("GET", captureOrigin+"/frame-"+id); status != 403 {
+	if _, _, status := c.resource("GET", captureOrigin+"/frame-"+epoch, epoch); status != 403 {
 		t.Fatal("expired frame")
 	}
 }
@@ -107,8 +108,9 @@ func TestCaptureNativeEditorAndPin(t *testing.T) {
 		// Let the host create the pin before retiring the active editor.
 		// The pin must keep keyboard focus without another mouse click.
 		h := captureHost{
-			peer: &hostPeer{ctx: t.Context(), out: make(chan hostDelivery, 2), failures: make(chan error, 1)},
-			pins: newPinCollection(t.Context()),
+			peer:   &hostPeer{ctx: t.Context(), out: make(chan hostDelivery, 2), failures: make(chan error, 1)},
+			pins:   newPinCollection(t.Context()),
+			editor: s,
 		}
 		defer h.pins.closeAll()
 		h.newJob(e.id, "view", "").screen = s

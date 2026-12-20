@@ -14,5 +14,6 @@
 - [010-command-completion-notifications — 本地命令使用独立桌面通知展示器](010-command-completion-notifications.md)
 - [011-runtime-login-autostart — 运行期登录后自动启动与跨平台拓展边界](011-runtime-login-autostart.md)
 - [012-interactive-screen-capture — 截图、编辑和贴图的非提权宿主模式](012-interactive-screen-capture.md)
+- [013-capture-editor-reuse — 复用截图窗口和 WebView2，每次重新取景](013-capture-editor-reuse.md)（替代 012 的空闲退出约定）
 
 新增决策使用 [ADR 模板](../../development/templates/adr.md)。历史决定通过新 ADR 替代，不改写历史理由。

@@ -149,6 +149,12 @@ func (p *windowsHostProcess) createKind(path string, token windows.Token, comman
 	}
 	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
 	startup.Cb = uint32(unsafe.Sizeof(startup))
+	if mode == "--capture-host" {
+		// The first hotkey starts a GUI process without a visible launcher.
+		// Suppress Windows' startup pointer, leaving application cursors alone.
+		const startfForceOffFeedback = 0x80
+		startup.Flags |= startfForceOffFeedback
+	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err

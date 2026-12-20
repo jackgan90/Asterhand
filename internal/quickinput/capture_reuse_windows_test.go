@@ -1,0 +1,148 @@
+//go:build windows
+
+package quickinput
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCaptureRejectsOldDocument(t *testing.T) {
+	events := make(chan captureEvent, 8)
+	c := &captureSurface{id: "active", mode: "screen", events: events, frame: captureFrame{pixels: []byte{7}}}
+	s := &nativeSurface{epoch: "current", capture: c, ready: make(chan error, 1)}
+	c.message(s, `{"version":1,"kind":"ready","generation":"expired","shared":true}`)
+	if s.documentReady || c.shared {
+		t.Fatal("stale ready")
+	}
+	s.documentReady = true
+	c.message(s, `{"version":1,"kind":"initialized","generation":"expired"}`)
+	if s.pageInitialized || len(c.frame.pixels) == 0 {
+		t.Fatal("stale initialized")
+	}
+	s.pageInitialized = true
+	c.message(s, `{"version":1,"kind":"output","generation":"expired","sequence":1,"action":"append"}`)
+	c.message(s, `{"version":1,"kind":"failed","generation":"expired"}`)
+	c.message(s, `{"version":1,"kind":"cancel","generation":"expired"}`)
+	if c.closed || len(events) != 0 || len(s.ready) != 0 {
+		t.Fatal("old document affected active job")
+	}
+	c.message(s, `{"version":1,"kind":"cancel","generation":"current"}`)
+	if !c.closed || len(events) != 1 || (<-events).id != "active" {
+		t.Fatal("current document could not cancel")
+	}
+}
+
+func TestCaptureLockAfterFocusLoss(t *testing.T) {
+	events := make(chan captureEvent, 2)
+	c := &captureSurface{id: "screen", events: events}
+	s := &nativeSurface{capture: c, pageInitialized: true}
+	c.windowEvent(s, 0, 0x1c, 0, 0)  // WM_ACTIVATEAPP
+	c.windowEvent(s, 0, 0x2b1, 7, 0) // WTS_SESSION_LOCK
+	if len(events) != 2 || (<-events).action != "cancel" {
+		t.Fatal("lost lock during cancellation")
+	}
+	if e := <-events; e.source != s || e.action != "lock" {
+		t.Fatal("lock must tear down the entire window")
+	}
+}
+
+func TestCaptureRetiresStalledStandbyDuringPinTransfer(t *testing.T) {
+	s := &nativeSurface{done: make(chan struct{})}
+	close(s.done)
+	h := &captureHost{peer: &hostPeer{ctx: t.Context()}, editor: s, idleSince: time.Now(), standby: make(chan struct{})}
+	defer h.release()
+	j := h.newJob("forward", "forward", "")
+	h.maintain(h.idleSince.Add(11 * time.Second))
+	if h.editor != nil || h.active != j || j.ctx.Err() != nil {
+		t.Fatal("failed to retire only the stalled editor")
+	}
+}
+
+func TestCaptureNativeReuse(t *testing.T) {
+	requireNativeDesktop(t)
+	h := &captureHost{
+		peer: &hostPeer{ctx: t.Context(), out: make(chan hostDelivery, 16), failures: make(chan error, 1)},
+		home: t.TempDir(), theme: "star", locale: "zh-CN",
+		events: make(chan captureEvent, 16), pins: newPinCollection(t.Context()),
+	}
+	defer h.release()
+	frame := syntheticDesktop(t)
+	open := func(id, mode string) *nativeSurface {
+		t.Helper()
+		j := h.newJob(id, mode, "")
+		h.openFrame(frame)
+		select {
+		case err := <-j.ready:
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.ready = nil
+		case e := <-h.events:
+			t.Fatalf("open %s: %s", id, e.action)
+		case <-time.After(12 * time.Second):
+			t.Fatal("timeout", id)
+		}
+		return j.screen
+	}
+	s := open("one", "screen")
+	hwnd := s.hwnd.Load()
+	var epoch string
+	surfaceSync(t, s, func() { epoch = s.epoch })
+	if evaluate(t, s, captureTestDrag(260, 140)) != "true" {
+		t.Fatal("first selection")
+	}
+	h.finish("")
+	if h.active != nil || h.editor != s || h.standby == nil || experienceState(t, s).visible {
+		t.Fatal("editor was not hidden and retained")
+	}
+	select {
+	case <-h.standby:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no clean page")
+	}
+	surfaceSync(t, s, func() {
+		c := s.capture
+		if s.epoch == epoch || c.id != "" || c.frame.pixels != nil || c.stream.data != nil || !c.hidden || s.pageInitialized {
+			t.Error("old edit survived in standby")
+		}
+		// Emulate a runtime without sharedbufferreceived. The fallback uses
+		// the new job's bitmap and must not sample the actual desktop.
+		c.shared = false
+	})
+	h.theme = "frost"
+	if open("two", "start") != s || s.hwnd.Load() != hwnd {
+		t.Fatal("window was recreated")
+	}
+	if evaluate(t, s, `(() => {
+        const img = document.querySelector('#surface > img');
+        return img?.naturalWidth === 900 && document.querySelector('#dock').hidden &&
+               document.documentElement.dataset.theme === 'frost';
+    })()`) != "true" {
+		t.Fatal("expected fresh editor, new theme and BMP fallback")
+	}
+	surfaceSync(t, s, func() {
+		c := s.capture
+		if c.id != "two" || c.mode != "chat" || len(c.frame.pixels) != 0 || c.seq != 0 {
+			t.Error("wrong current job")
+		}
+		if _, _, status := c.resource("GET", captureOrigin+"/frame-"+s.epoch, s.epoch); status != 403 {
+			t.Error("frame readable after initialization")
+		}
+	})
+	h.finish("")
+	// Simulate the session lock message on this test window only.
+	uiDLL.NewProc("SendMessageW").Call(hwnd, 0x2b1, 7, 0)
+	select {
+	case e := <-h.events:
+		if e.source != s || e.action != "lock" {
+			t.Fatal("lock did not address standby editor", e.action)
+		}
+		h.editorLost("")
+	case <-time.After(2 * time.Second):
+		t.Fatal("lock event missing")
+	}
+	if h.editor != nil || s.hwnd.Load() != 0 {
+		t.Fatal("idle editor survived lock")
+	}
+}

@@ -23,7 +23,7 @@ class Editor {
     this.edit = mode === 'edit';
     this.output = output;
     this.cancel = cancel;
-    this.doc = new EditDocument(image.naturalWidth, image.naturalHeight, this.edit);
+    this.doc = new EditDocument(image.naturalWidth ?? image.width, image.naturalHeight ?? image.height, this.edit);
     this.overlay = new Overlay(root, image, this.edit, origin, monitors);
     this.bar = new Toolbar(root, mode, label, (key, value) => this.action(key, value), this.controller.signal);
     this.busy = false;

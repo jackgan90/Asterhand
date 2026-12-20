@@ -27,13 +27,20 @@
 | V12 远端与恢复 | A 面向 B 截图，检查发送前 B 的实际暂存与模型请求。发送前离线、纯文本模型拒绝、第二张传输中断重试、已接纳时丢回执。真实双机及视觉模型专项 | 只捕获 A。发送前 B 无新增图片和模型调用。拒绝时保留 A 草稿，重试沿用原操作且只入队一次。确认原件归属与历史补读，视觉模型能读取仅在成品中的内容 |
 | V13 自动化 | 用 Web、实际 CLI 和 MCP 改相同设置，检查草稿、旧修订、缺省与 false、null、占用、低权限、重试和批次部分失败。用相同 PNG 经桌面和两种 agent 入口读写 | 配置、实际热键、附件顺序、授权和错误一致。旧命令兼容，省略动作仍检查输入键。设置操作不采屏，自动化无法读取未交付的画面或贴图，文字草稿接口仍保护附件 |
 | V14 样式与辅助 | 两种主题、中英切换、键盘导航、窄小选区、系统高对比度和中文组词，检查所有菜单和失败提示 | 标签和错误均可本地化，焦点可见，控件没有被裁掉，不靠单一颜色辨别状态。换语言不改变编辑结果 |
-| V15 隔离和回收 | 锁屏、热插拔、无桌面、运行时不可用、聊天持久在线时反复关闭编辑页面、只保留贴图并重新截图、截图宿主崩溃、节点退出。模拟错误方向、旧代次、错偏移、超长帧和传输停滞 | 不残留遮罩、临时文件、原始屏幕缓存或可读的旧资源。截图浏览器可单独退出，独立 profile 可复用，回收专属进程和 GDI/窗口资源，其他节点、日志、通知、停止回复及后台执行仍正常 |
-| V16 安装与性能 | 全新安装、保留原快捷键升级、旧配置缺失或损坏、带贴图退出升级。分别测冷启动、保留贴图后的再次截图、连续绘制及反复创建关闭 | 同版本宿主校验生效，原配置及数据保留，现有入口没有被截图故障拖垮。记录下述预算实测、超限动作及与无截图基线的差值 |
+| V15 隔离和回收 | 交替用热键、聊天截图和查看器编辑，取消后立即重开。模拟旧页面消息、错误方向、错偏移、超长帧、传输停滞、共享失败。分别测系统内存紧张、锁屏、另存期间锁屏、热插拔、无桌面、编辑器和宿主异常退出 | 按下述方法核对每轮底图与回收。错误数据不进入下一轮。回收空闲编辑器时已有贴图保留，宿主崩溃后不重建旧图。其他节点、聊天、日志、通知和后台执行仍正常 |
+| V16 安装与性能 | 全新安装、保留原快捷键升级、旧配置缺失或损坏、带贴图退出升级。测冷启动、无贴图及有贴图时复用、待机恢复、回收后重建和连续绘制 | 同版本宿主校验生效，原配置及数据保留。检查启动光标、首帧与首次拖动。记录实测、超限动作及与无截图基线的差值。退出和升级时本节点专属进程、窗口、句柄和临时资源完整释放 |
+
+### 连续截图与画面隔离
+
+1. 在本机和配对聊天中分别操作。每轮换用不同颜色及编号的画面和不同目标，交替执行 Esc、复制、另存、钉图和添加到草稿，结束后立即发起下一轮。检查首次拖动、键盘焦点和工具栏，旧图、空白页和旧标注均不闪现。不得多触发一次输出或投错草稿。
+2. 核对窗口与控制器复用、页面地址每轮更新。重放旧页的就绪、取图和输出消息，验证旧底图不可读且新请求不受影响。对同一图案分别验证只读共享和原生共享失败后的 BMP，比较四角、放大镜、裁剪、马赛克和导出结果，确认只取景一次。查看器 PNG 保留透明度，不读桌面。
+3. 检查空页挂起和挂起失败两种情况，均无可访问的旧帧、桌面采样或意外激活。回收后下一次主动请求才重新创建编辑器。取消另存应回到原编辑，系统对话框被锁屏等事件中断时丢弃旧窗口。解锁后检查贴图恢复、聊天状态和新一轮编辑。
 
 ## 性能和结构复核
 
-- 用相同构建、屏幕布局和测试内容，分别采样至少 20 次冷、热入口。记录按键至可操作首帧、连续 10 秒框选和绘制的帧间隔、完成至可粘贴时间，报告中位数和 P95。热态需要记录宿主与编辑页面是否仍存活。对照[资源预算](../../../installation/screen-capture.md#性能与资源预算)解释超标原因。
-- 单屏 4K、双屏混合缩放及超限布局分别运行。重复 50 次截图取消、复制、创建及关闭贴图，记录节点、宿主和渲染器合计私有内存、GDI 对象、句柄、进程数与空闲 CPU。检查释放后是否持续增长。对比同场景聊天流式回复、停止回复和热键激活延迟。
+- **桌面响应。** 固定构建、显示布局和内容，单屏 4K 分别测至少 20 次冷启动和 50 次热启动。热态要求复用窗口和控制器。待机恢复、回收后重建、双屏混合缩放和超限布局单列。分段记录热键派发、聊天隐藏确认、取景、传图、编辑器就绪和可见首帧。用高帧率录像或外部相机核对实际按键到遮罩可见且能接受首次拖动的时间，报告中位数和 P95，对照[资源预算](../../../installation/screen-capture.md#性能与资源预算)。另测连续 10 秒框选和绘制的帧间隔、完成至可粘贴时间。
+- **鼠标。** 在相同系统光标设置下对照优化前后，分别观察从其他应用按热键、点击聊天剪刀和开始拖动时的光标。确认截图宿主启动时不再请求系统的启动忙碌提示。记录仍可见的光标变化及具体阶段，分别核对冷启动和复用。
+- **空闲资源。** 重复 50 次截图取消、复制、创建及关闭贴图。以只开聊天为基线，在截图刚结束、空闲 15 秒和 40 秒、长时间待机及回收后，分别统计节点、聊天和截图宿主及各自浏览器子进程的私有提交量、私有工作集、CPU 时间、进程数、GDI 对象和句柄。私有提交反映已承诺的私有内存，私有工作集反映其中驻留在物理内存的部分，完整工作集相加会重复计算共享页。比较单节点和多节点的增量、反复使用后是否持续增长，以及聊天流式回复和停止操作的延迟。
 - 复核变更和测试的真实调用链，逐项覆盖正确性、计划符合性、权限与生命周期、性能、代码结构、周边回归。重点检查几何单位、状态所有者、资源释放顺序、重复分支、跨层读写、纯转发接口、依赖方向和文案耦合。按[代码风格](../../code-style.md)回填实际规模。
 
 ## 工程检查入口
@@ -42,7 +49,7 @@
 
 ~~~powershell
 go test ./internal/quickinput/... ./internal/conversation/... ./internal/app -run 'Capture|DesktopImage|PeerImageDesktop' -count=1
-node --test tests/capture-editor.test.mjs tests/capture-settings.test.mjs tests/chat-peer-images.test.mjs
+node --test tests/capture-editor.test.mjs tests/capture-shared.test.mjs tests/capture-settings.test.mjs tests/chat-peer-images.test.mjs
 go test ./internal/desktop ./internal/quickinput/... ./internal/chatmedia ./internal/conversation/... ./internal/app
 go test ./internal/app -run 'TestAutomationCoverage|PeerImage' -count=1
 node --test tests/chat-images.test.mjs tests/chat-ui.test.mjs tests/desktop-settings.test.mjs tests/live-editors.test.mjs
@@ -52,7 +59,7 @@ go vet ./...
 node --test tests/*.test.mjs
 ~~~
 
-[原生编辑器与贴图](../../../../internal/quickinput/capture_native_windows_test.go)和[位图取景](../../../../internal/quickinput/capture_desktop_windows_test.go)要求非提权交互桌面和 WebView2。它们会短暂显示测试窗口，使用内存 DC 和合成 PNG，检查跨屏空隙、边界、分块传图和贴图销毁。[宿主进程用例](../../../../internal/quickinput/capture_process_windows_test.go)使用相同源码构建的独立输入宿主，验证受限进程、双向管道以及贴图存在时的编辑和退出。真实桌面隐藏、剪贴板、另存对话框和热键另按 V01–V08 检查。
+[原生编辑器与贴图](../../../../internal/quickinput/capture_native_windows_test.go)和[位图取景](../../../../internal/quickinput/capture_desktop_windows_test.go)要求非提权交互桌面和 WebView2。它们会短暂显示测试窗口，使用内存 DC 和合成 PNG，检查跨屏空隙、边界、分块传图和贴图销毁。[宿主进程用例](../../../../internal/quickinput/capture_process_windows_test.go)使用相同源码构建的独立输入宿主，验证受限进程、双向管道、有无贴图时复用同一编辑窗口和退出。测试从宿主启动到首次打开合成 PNG 期间统计系统启动与等待光标的采样次数，其他应用也可能影响系统光标。[复用测试](../../../../internal/quickinput/capture_reuse_windows_test.go)覆盖旧页消息、清空选区、切换入口、同帧 BMP 回退、锁屏和贴图转发期间的空页超时。真实桌面隐藏、剪贴板、另存对话框和热键另按 V01–V08 检查。
 
 ~~~powershell
 $env:ASTERHAND_DESKTOP_TEST = '1'
@@ -61,6 +68,21 @@ pwsh -NoProfile -File ./scripts/build-input-host.ps1 -OutputDirectory ./out/capt
 $env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY = (Resolve-Path ./out/capture-host-test).Path
 go test ./internal/quickinput -run TestCaptureIsolatedProcess -count=1 -v
 Remove-Item Env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY
+Remove-Item Env:ASTERHAND_DESKTOP_TEST
+~~~
+
+[选框闪现回归](../../../../internal/quickinput/capture_reopen_windows_test.go)在单屏 4K 交互桌面使用合成纯色底图。先在页面内框选，等桌面合成结果显示选区后触发 Esc，交替执行立即重开和挂起后重开。仅在采样点归属测试窗口时检查该点的颜色。原选区内的亮色表示旧画面，蒙版颜色表示本轮画面。在重新显示到新遮罩出现期间不得采到旧选区。手动验收时还要观察原框线、尺寸提示和工具栏位置。
+
+[合成 4K 测试](../../../../internal/quickinput/capture_performance_windows_test.go)需要在已解锁、可交互的 Windows 桌面单独运行，会反复显示真实编辑器。用 3840 × 2160 内存位图逐轮改变像素标记，分别测首次打开、立即重开、挂起后恢复 50 次及空闲 40 秒后恢复。计时从宿主内等待桌面合成开始，包含位图复制和编辑器初始化。另记页面可见后的两次动画帧回调及桌面合成等待，在页面内模拟首次拖动，检查底图标记并采样测试进程树内存。私有工作集统计需要系统提供 `PROCESS_MEMORY_COUNTERS_EX2`。
+
+该测试不含热键派发、启动进程、聊天隐藏、跨进程请求和实际桌面读取。动画帧回调和合成等待会计入脚本调用开销。实际屏幕显示时刻和实体鼠标响应按 V16 单独测量。
+
+~~~powershell
+$env:ASTERHAND_DESKTOP_TEST = '1'
+$env:ASTERHAND_CAPTURE_PERF = '1'
+go test ./internal/quickinput -run '^TestCaptureNativeReopen$' -count=1 -v
+go test ./internal/quickinput -run '^TestCapturePerformance4K$' -count=1 -v -timeout 4m
+Remove-Item Env:ASTERHAND_CAPTURE_PERF
 Remove-Item Env:ASTERHAND_DESKTOP_TEST
 ~~~
 

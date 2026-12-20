@@ -35,8 +35,10 @@ export class Overlay {
     this.edit = edit;
     this.displays = monitors;
     if (!edit) {
-      image.draggable = false;
-      image.alt = '';
+      if (image instanceof HTMLImageElement) {
+        image.draggable = false;
+        image.alt = '';
+      }
       this.surface.prepend(image);
     }
     this.canvas = get('drawing');
@@ -140,6 +142,7 @@ export class Overlay {
     this.painter.dispose();
     this.sample.clearRect(0, 0, 21, 13);
     this.image.remove();
+    if (this.image instanceof HTMLCanvasElement) this.image.width = 0;
     this.image = null;
     this.input.value = '';
   }

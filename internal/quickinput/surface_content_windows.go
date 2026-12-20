@@ -174,7 +174,7 @@ func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
 	var mime string
 	var status int
 	if s.capture != nil {
-		body, mime, status = s.capture.resource(method, uri)
+		body, mime, status = s.capture.resource(method, uri, s.epoch)
 	} else {
 		body, mime, status = inputResource(method, uri)
 	}

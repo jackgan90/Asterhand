@@ -21,6 +21,10 @@ type captureHost struct {
 	events              chan captureEvent
 	pins                pinCollection
 	active              *captureJob
+	editor              *nativeSurface
+	standby             <-chan struct{}
+	idleSince           time.Time
+	pressure            captureMemoryPressure
 }
 
 type captureJob struct {
@@ -32,6 +36,7 @@ type captureJob struct {
 	incoming        captureStream
 	sending         captureStream
 	next            int
+	exporting       bool
 }
 
 func serveCaptureHost(input io.Reader, output io.Writer, initial hostipc.Message) error {
@@ -58,26 +63,31 @@ func serveCaptureHost(input io.Reader, output io.Writer, initial hostipc.Message
 func (h *captureHost) run() error {
 	defer h.pins.closeAll()
 	defer h.release()
+	h.pressure = watchCaptureMemory()
+	defer h.pressure.close()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		var ready <-chan error
 		var closed <-chan struct{}
-		if j := h.active; j != nil && j.screen != nil {
-			ready, closed = j.ready, j.screen.done
+		if h.editor != nil {
+			closed = h.editor.done
+		}
+		if j := h.active; j != nil {
+			ready = j.ready
 		}
 		select {
 		case err := <-h.peer.failures:
 			return err
 		case err := <-ready:
 			if err != nil {
-				h.finish("quickinput.capture.native.unavailable")
+				h.editorLost("quickinput.capture.native.unavailable")
 				continue
 			}
 			h.active.ready = nil
 			h.send(capturePacket{Op: "editing", ID: h.active.id})
 		case <-closed:
-			h.finish("quickinput.capture.native.unavailable")
+			h.editorLost("quickinput.capture.native.unavailable")
 		case m := <-h.peer.in:
 			switch m.Kind {
 			case hostipc.Quit:
@@ -90,7 +100,15 @@ func (h *captureHost) run() error {
 				return hostipc.ErrProtocol
 			}
 		case e := <-h.events:
-			if h.active != nil && h.active.id == e.id {
+			if e.source != nil {
+				if e.source == h.editor {
+					code := "quickinput.capture.native.unavailable"
+					if e.action == "lock" {
+						code = ""
+					}
+					h.editorLost(code)
+				}
+			} else if h.active != nil && h.active.id == e.id {
 				h.event(e)
 			}
 		case e := <-h.pins.events:
@@ -99,6 +117,7 @@ func (h *captureHost) run() error {
 			if j := h.active; j != nil && (j.incoming.expired(now) || j.sending.expired(now)) {
 				h.finish("quickinput.capture.native.timeout")
 			}
+			h.maintain(now)
 		}
 	}
 }
@@ -192,24 +211,12 @@ func (h *captureHost) command(p capturePacket) {
 }
 
 func (h *captureHost) open(data []byte) {
-	j := h.active
 	frame, code := freezeFrame(h.locale, data)
 	if code != "" {
 		h.finish(code)
 		return
 	}
-	mode := map[string]string{"start": "chat", "screen": "screen", "view": "edit"}[j.mode]
-	foreground, _ := activationInputState()
-	s := newWindowSurface(h.home, nil, func(error) {
-		select {
-		case h.events <- captureEvent{id: j.id, action: "error"}:
-		case <-j.ctx.Done():
-		}
-	}, nil, nil)
-	s.theme, s.locale = h.theme, h.locale
-	s.capture = &captureSurface{id: j.id, mode: mode, label: j.label, frame: frame, events: h.events, foreground: foreground}
-	j.screen, j.ready = s, s.ready
-	go s.run()
+	h.openFrame(frame)
 }
 
 func (h *captureHost) event(e captureEvent) {
@@ -218,8 +225,9 @@ func (h *captureHost) event(e captureEvent) {
 	case "cancel":
 		h.finish("")
 	case "error":
-		h.finish("quickinput.capture.native.unavailable")
+		h.editorLost("quickinput.capture.native.unavailable")
 	case "done":
+		j.exporting = false
 		h.result(e.code)
 	case "append", "choose", "copy", "pin", "save":
 		if _, ok := pngBounds(e.png); !ok {
@@ -233,6 +241,7 @@ func (h *captureHost) event(e captureEvent) {
 		case "pin":
 			h.result(h.pins.add(e.png, e.point, j.mode == "view"))
 		default:
+			j.exporting = true
 			hwnd, locale := j.screen.hwnd.Load(), h.locale
 			go func() {
 				var code string
@@ -281,45 +290,36 @@ func (h *captureHost) release() {
 	if j := h.active; j != nil {
 		h.active = nil
 		j.cancel()
-		if j.screen != nil {
-			if err := j.screen.Close(); err != nil {
-				h.peer.fail(err)
-			}
-		}
 	}
+	h.closeEditor()
 }
 
 func (h *captureHost) finish(code string) {
-	p := capturePacket{ID: h.active.id, Op: "end"}
+	h.endJob(code, true)
+}
+
+func (h *captureHost) endJob(code string, reuse bool) {
+	j := h.active
+	p := capturePacket{ID: j.id, Op: "end"}
 	if code != "" && code != "cancel" {
 		p.Op, p.Code = "error", code
 	}
 	// Release the foreground before the input host attempts to restore it.
 	// Do not wait for browser-process cleanup to acknowledge the result.
-	if s := h.active.screen; s != nil {
-		hidden := make(chan struct{})
-		if s.dispatch(h.active.ctx, func() {
-			if fg, _ := activationInputState(); fg == s.hwnd.Load() {
-				allowForegroundTransfer()
-			}
-			s.capture.hidden = true
-			uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 0)
-			close(hidden)
-		}) == nil {
-			select {
-			case <-hidden:
-			case <-s.done:
-			case <-time.After(300 * time.Millisecond):
-			}
-		}
+	if j.screen != nil {
+		reuse = h.park(j, reuse && !j.exporting)
 	}
+	j.cancel()
+	h.active = nil
 	h.send(p)
-	h.release()
+	if j.screen != nil && !reuse {
+		h.closeEditor()
+	}
 	h.idle()
 }
 
 func (h *captureHost) idle() {
-	if h.active == nil && len(h.pins.windows) == 0 {
+	if h.active == nil && h.editor == nil && len(h.pins.windows) == 0 {
 		h.send(capturePacket{Op: "idle", ID: model.ID()})
 	}
 }

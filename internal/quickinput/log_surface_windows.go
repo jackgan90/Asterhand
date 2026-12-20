@@ -43,7 +43,7 @@ func NewLogWindowHost(home string, call CommandHandler) LogWindowHost {
 
 func (s *nativeSurface) pageURL() string {
 	if s.capture != nil {
-		return captureOrigin + "/capture.html"
+		return captureOrigin + "/capture.html?epoch=" + s.epoch
 	}
 	if s.notification != nil {
 		return surfaceOrigin + "/quick-input/notification.html"

@@ -68,7 +68,7 @@ func (s *nativeSurface) showInput(trace *quickInputActivationTrace, intent hosti
 			s.prepareQuickInput()
 			return
 		}
-		s.presentInput()
+		s.presentInput(intent)
 		if intent != hostipc.Toggle {
 			_ = s.postJSON(map[string]string{"kind": string(intent)})
 		}
@@ -108,22 +108,22 @@ func (s *nativeSurface) revealPreparedInput(id string) {
 		return
 	}
 	s.cancelInputReveal()
-	s.presentInput()
+	s.presentInput(hostipc.OpenQuickInput)
 }
 
-func (s *nativeSurface) presentInput() {
+func (s *nativeSurface) presentInput(intent hostipc.Kind) {
 	if minimized, _, _ := uiDLL.NewProc("IsIconic").Call(s.hwnd.Load()); minimized != 0 {
 		uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) // Restore without activating before placement.
 	}
 	s.positionForShow()
 	s.sampleActivation(hostipc.ActivationPositioned, 0, false)
-	s.activate()
+	s.activate(intent)
 	s.scheduleActivationSample()
 }
 
 // Explicit activation is separate from Toggle. Shell activation/restoration
 // never invokes the shortcut's hide action.
-func (s *nativeSurface) activate() {
+func (s *nativeSurface) activate(intent hostipc.Kind) {
 	if s.closing || !s.pageInitialized {
 		return
 	}
@@ -136,7 +136,9 @@ func (s *nativeSurface) activate() {
 	uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 9) // SW_RESTORE also clears a hidden minimized state.
 	s.sampleActivation(hostipc.ActivationShown, 0, false)
 	ok, _, _ := uiDLL.NewProc("SetForegroundWindow").Call(s.hwnd.Load())
-	s.sampleActivation(hostipc.ActivationReturned, 0, ok != 0)
+	if intent == hostipc.Toggle {
+		s.checkShortcutActivation(ok != 0)
+	}
 	if ok == 0 {
 		if s.onFailure != nil {
 			s.onFailure(&RegistrationError{Code: "focus_denied", Detail: i18n.T(i18n.Effective(), "err.quickinput.focus_denied_taskbar"), Key: "err.quickinput.focus_denied_taskbar"})
@@ -145,6 +147,41 @@ func (s *nativeSurface) activate() {
 	}
 	_ = s.controller.call(12, 0)
 	_ = s.postJSON(map[string]string{"kind": "focus"})
+}
+
+// SetForegroundWindow can succeed while another ordinary window still covers
+// the chat. Repair only this shortcut's immediate result, never a later sample.
+func (s *nativeSurface) checkShortcutActivation(activated bool) {
+	hwnd := s.hwnd.Load()
+	before := readActivationSample(hwnd, hostipc.ActivationReturned, 0, activated)
+	s.recordActivation(before)
+	if !shortcutCovered(before) {
+		return
+	}
+	hit := uintptr(before.Hit)
+	// Leave owned popups, tool windows and non-activating overlays alone.
+	root, _, _ := uiDLL.NewProc("GetAncestor").Call(hit, 3)                // GA_ROOTOWNER
+	ex, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hit, ^uintptr(19)) // GWL_EXSTYLE
+	const toolOrNoActivate = 0x00000080 | 0x08000000
+	if root != hit || ex&(wsExTopmost|toolOrNoActivate) != 0 {
+		return
+	}
+	// The user may have switched apps during hit testing. Never reactivate
+	// the chat or schedule a retry if the Z-order change fails.
+	foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
+	if foreground != hwnd || s.closing {
+		return
+	}
+	const hwndTop = 0
+	const flags = swpNoActivate | 0x0001 | 0x0002 | 0x0200 // NOSIZE | NOMOVE | NOOWNERZORDER
+	ok, _, _ := uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTop, 0, 0, 0, 0, flags)
+	s.recordActivation(readActivationSample(hwnd, hostipc.ActivationReorderReturned, hit, ok != 0))
+}
+
+func shortcutCovered(sample hostipc.ActivationSample) bool {
+	return sample.Result && sample.Visible && !sample.Minimized && !sample.Topmost &&
+		sample.Window != 0 && sample.Foreground == sample.Window &&
+		sample.Hit != 0 && sample.Hit != sample.Window && !sample.HitTopmost
 }
 
 func (s *nativeSurface) showContent(visible bool) {

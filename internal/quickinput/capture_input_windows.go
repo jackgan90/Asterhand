@@ -107,7 +107,7 @@ func (s *nativeSurface) inputCaptureCommand(p capturePacket) {
 		s.showContent(true)
 		uiDLL.NewProc("ShowWindow").Call(hwnd, 4)
 		if s.captureFocused && s.captureCanFocus() {
-			s.activate()
+			s.activate(hostipc.Capture)
 		}
 	case "reveal":
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
@@ -116,9 +116,9 @@ func (s *nativeSurface) inputCaptureCommand(p capturePacket) {
 		s.capturePicker = captureReveal{id: p.ID, hidden: visible == 0, paused: paused, minimized: minimized != 0}
 		s.pausedForCapture = ""
 		if visible == 0 && !paused {
-			s.presentInput()
+			s.presentInput(hostipc.Capture)
 		} else {
-			s.activate()
+			s.activate(hostipc.Capture)
 		}
 	default:
 		if p.Op == "end" || p.Op == "error" {

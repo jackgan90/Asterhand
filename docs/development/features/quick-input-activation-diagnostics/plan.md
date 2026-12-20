@@ -1,17 +1,19 @@
-# 快捷输入前台激活诊断
+# 快捷输入前台激活诊断与遮挡恢复
 
 ## 范围
 
-为 Windows 快捷输入的首次呼出和后续激活记录诊断，覆盖 [INST-28](../../../installation/requirements.md) 和 [WEB-CHAT-03](../../../web/requirements.md)。[快捷输入宿主设计](../../../installation/design.md#快捷输入宿主)定义日志归属和 IPC 边界。窗口沿用现有显隐、任务栏和失焦策略。
+为 Windows 快捷输入的首次呼出和后续激活记录诊断，修复快捷键呼出后已取得前台但仍被普通窗口遮挡的问题。覆盖 [INST-28](../../../installation/requirements.md) 和 [WEB-CHAT-03](../../../web/requirements.md)。本机和配对话题共用[快捷输入宿主](../../../installation/design.md#快捷输入宿主)，沿用现有显隐、任务栏和失焦策略。
 
 ## 设计
 
 - 主进程按宿主 `session` 和 `request` 记录前台授权、转发结果与当时的前台窗口和输入时钟。UI 宿主用同一请求编号回传收包时间、首次显示标记和各阶段窗口状态。
-- UI 线程记录定位、显示、前台调用返回值及窗口激活事件。呼出后约一秒追加一次采样，检查前台窗口和聊天窗口中心命中的根窗口及其置顶属性。采样受请求生命周期约束，后续请求或窗口关闭会结束旧采样。
+- UI 线程记录定位、显示、前台调用返回值及窗口激活事件。快捷键激活成功后立即检查聊天窗口中心命中的根窗口。聊天仍在前台且被普通窗口遮挡时，只用 `HWND_TOP` 调整一次普通窗口的顺序，保持位置、大小和焦点，记录调整结果和实际命中窗口。
+- 呼出后约一秒追加一次只读采样。后续请求或窗口关闭会结束旧采样。失焦、最小化、窗口隐藏和其他窗口置顶时均不补做调整，后台回复、托盘打开和系统恢复不触发此逻辑。
 - 诊断通过已有日志出口读取。采集仅针对窗口元数据，日志权限与既有节点日志一致。无新增日常业务操作或自动化入口。
 
 ## 验收与验证
 
 - 同一次呼出的授权、宿主收包与窗口采样可按 `session` 和 `request` 查询。授权拒绝、宿主激活返回失败、短暂激活后失焦、中心被置顶窗口覆盖均有不同的记录。
-- IPC 只接受来自宿主的有界诊断，输入宿主中的普通窗口继续使用原有前台激活和失焦策略。
-- 运行 `go test ./internal/quickinput/... ./internal/desktop` 和 `go vet ./internal/quickinput/... ./internal/desktop`。实机可参照[故障排查](../../../installation/quickstart.md#快捷输入窗口出现在其他应用后面)核对日志，现有[快捷键焦点验证](../quick-input-shortcut-focus/plan.md#验收与验证)覆盖窗口交互行为。
+- IPC 只接受来自宿主的有界诊断。测试用普通窗口在不改变前台的情况下遮住聊天，检查调整后中心命中聊天且未永久置顶。再切换到其他窗口并等待采样完成，确认焦点和遮挡关系保持，覆盖真正的置顶窗口、正常显示和激活失败。
+- 运行 `go test ./internal/quickinput/... ./internal/desktop` 和 `go vet ./internal/quickinput/... ./internal/desktop`。在装有 WebView2 的 Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test ./internal/quickinput -run '^TestNativeChatShortcut(Activation|ZOrder)$' -count=1 -timeout=150s -v`。窗口与权限前提见[快捷键焦点验证](../quick-input-shortcut-focus/plan.md#验收与验证)。
+- 在本机及配对话题分别从普通应用呼出聊天，检查当前视图和草稿。呼出后立即切回原应用，等待一秒以上，确认聊天保持打开且不回到前面。参照[故障排查](../../../installation/quickstart.md#快捷输入窗口出现在其他应用后面)核对日志。

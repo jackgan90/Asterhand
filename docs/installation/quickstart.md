@@ -135,6 +135,8 @@ Select-String -LiteralPath .\error.log -SimpleMatch 'quick_input_activation' | S
 | --- | --- |
 | `handoff` 的 `result=grant_failed` | 主进程未成功交接前台权，该次请求未发到宿主。 |
 | `activate_returned` 的 `result=false` 且 `visible=true` | 聊天窗口已显示，`SetForegroundWindow` 返回失败。`foreground` 显示当时的前台窗口。 |
+| `activate_returned` 的 `foreground=hwnd`，但非零的 `hit` 与 `hwnd` 不同且 `hit_topmost=false` | 聊天已在前台，中心仍被其他非置顶窗口遮挡。检查同一次请求中是否有 `reorder_returned`。 |
+| `reorder_returned` | 宿主尝试调整了一次普通窗口顺序。`result` 是 `SetWindowPos` 的返回值，`hit=hwnd` 表示复查时窗口中心已露出。后续 `settled` 只记录状态，不再调整窗口。 |
 | `activated` 后出现 `deactivated`，或 `foreground` 先等于 `hwnd`、到 `settled` 时变为其他句柄 | 聊天窗口曾激活，随后其他窗口取得前台。 |
 | `hit` 非零、不同于 `hwnd`，且 `hit_topmost=true` | 聊天窗口中心命中了另一个置顶窗口。`hit_pid` 显示它所属的进程。 |
 

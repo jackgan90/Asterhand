@@ -77,7 +77,16 @@ func (s *nativeSurface) sampleActivation(stage hostipc.ActivationStage, related 
 	if s.activationTrace == nil {
 		return
 	}
-	hwnd := s.hwnd.Load()
+	s.recordActivation(readActivationSample(s.hwnd.Load(), stage, related, result))
+}
+
+func (s *nativeSurface) recordActivation(sample hostipc.ActivationSample) {
+	if trace := s.activationTrace; trace != nil {
+		trace.report.Samples = append(trace.report.Samples, sample)
+	}
+}
+
+func readActivationSample(hwnd uintptr, stage hostipc.ActivationStage, related uintptr, result bool) hostipc.ActivationSample {
 	stamp := time.Now().UnixMicro()
 	foreground, input := activationInputState()
 	visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
@@ -87,11 +96,14 @@ func (s *nativeSurface) sampleActivation(stage hostipc.ActivationStage, related 
 		ForegroundPID: activationWindowPID(foreground), InputTick: input, Visible: visible != 0,
 		Minimized: minimized != 0, Topmost: windowTopmost(hwnd), RelatedWindow: uint64(related), Result: result,
 	}
-	if sample.Visible && !sample.Minimized && (stage == hostipc.ActivationReturned || stage == hostipc.ActivationSettled || stage == hostipc.ActivationInterrupted) {
-		hit := activationCenterWindow(hwnd)
-		sample.Hit, sample.HitPID, sample.HitTopmost = uint64(hit), activationWindowPID(hit), windowTopmost(hit)
+	if sample.Visible && !sample.Minimized {
+		switch stage {
+		case hostipc.ActivationReturned, hostipc.ActivationReorderReturned, hostipc.ActivationSettled, hostipc.ActivationInterrupted:
+			hit := activationCenterWindow(hwnd)
+			sample.Hit, sample.HitPID, sample.HitTopmost = uint64(hit), activationWindowPID(hit), windowTopmost(hit)
+		}
 	}
-	s.activationTrace.report.Samples = append(s.activationTrace.report.Samples, sample)
+	return sample
 }
 
 func activationWindowPID(hwnd uintptr) uint32 {

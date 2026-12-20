@@ -2,12 +2,14 @@ package hostipc
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 )
 
 func TestActivationProgressRoundTripAndBounds(t *testing.T) {
 	trace := ActivationTrace{ReceivedMicros: 1, FirstShow: true, Samples: []ActivationSample{
 		{Stage: ActivationReturned, AtMicros: 2, Window: 1, Foreground: 2, Hit: 3, HitPID: 4, HitTopmost: true, Visible: true},
+		{Stage: ActivationReorderReturned, AtMicros: 3, Window: 1, Foreground: 1, Hit: 1, RelatedWindow: 3, Visible: true, Result: true},
 	}}
 	message := Message{Version: Version, Session: "input-host-session", Kind: ActivationProgress, Request: 7, Activation: &trace}
 	var frame bytes.Buffer
@@ -16,7 +18,7 @@ func TestActivationProgressRoundTripAndBounds(t *testing.T) {
 	}
 	got, err := Read(&frame, true)
 	if err != nil || got.Activation == nil || got.Request != 7 || !got.Activation.FirstShow ||
-		len(got.Activation.Samples) != 1 || got.Activation.Samples[0] != trace.Samples[0] {
+		!slices.Equal(got.Activation.Samples, trace.Samples) {
 		t.Fatalf("activation round trip = %+v, %v", got, err)
 	}
 	if message.Validate(false) == nil {

@@ -46,6 +46,8 @@ Windows 快捷输入使用同版本的独立 GUI 宿主 AsterhandInputHost.exe�
 
 快捷输入宿主的激活诊断用宿主会话和请求编号关联主进程的前台授权与 UI 线程的窗口采样。宿主通过既有 IPC 回传有界观测，主进程写入标准错误，安装节点的启动器将其追加到数据目录的 `error.log`。采样包括前台句柄、激活结果、可见性、最小化、置顶位及窗口中心命中的根窗口。诊断仅含窗口元数据和时间，不采集窗口标题、按键内容或聊天文本。缓冲不足时可丢弃诊断，窗口继续按原有路径处理。使用方法见[快捷输入故障排查](quickstart.md#快捷输入窗口出现在其他应用后面)。
 
+快捷键呼出时，`SetForegroundWindow` 成功返回后，UI 线程立即检查窗口顺序。若聊天可见、未最小化且仍是前台，中心却命中另一个普通窗口，则在确认前台未变化后调用一次 `SetWindowPos(HWND_TOP)`。置顶窗口、有所有者的弹窗、工具窗口及不激活的浮层均跳过。使用 `SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER` 保留焦点、位置、大小和所有者顺序。调整后立即复查，保留前后两次采样。此操作不依赖诊断回传，不使用永久置顶或延迟重试。失焦事件和一秒后的诊断采样均不调整层级。
+
 快捷键、主题与可选语言偏好（`locale`，默认 `"auto"`，旧文件缺省兼容为 `"auto"`）保存在节点数据目录的独立 desktop-settings.json，profile 为同目录的专用受保护子目录；程序升级不复制真实 Edge profile，不卸载共享 Runtime。快捷输入宿主在 `init` 与运行期 `locale` IPC 消息中接收节点有效语言并同步原生窗口标题，隐藏挂起期间只保留最新语言状态并在恢复时推送。本地命令文件选择子进程（`pick-local-script`）由父进程通过 `--locale` 传入白名单有效语言，受限子进程无需读取节点私有数据目录；桌面启动器 `AsterhandLauncher.exe` 基于 `installation.json` 数据目录只读尝试解析 `desktop-settings.json` 的 `locale`，缺失、读取受限或 `"auto"` 时直接探测系统 UI 语言并回退 `en-US`。安装与工程维护脚本（`install.ps1`、`install.sh`、`install-local.cmd`、`packaging/*.ps1`、`scripts/*.ps1`）保持单语实现，不纳入运行期多语言词表。普通用户和管理员交互会话使用相同 UI 进程架构，失败时不回退到提权 WebView2。SYSTEM、非交互环境、宿主完整性/版本错误和依赖失败报告具体降级状态，现有 Web、托盘和任务继续。托盘依据实际注册和 UI 就绪状态显示快捷键。草稿不落盘，UI 中断恢复主进程最后接受文本，主进程退出清空。
 
 范围：Windows 安装、启动、诊断与构建；使用 schema 2 包描述。验证方法见 [安装路径](../development/features/installer-path-resolution/plan.md) 与 [公共包契约](../development/features/provider-neutral-flows/validation.md)。

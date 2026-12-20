@@ -18,7 +18,7 @@ func logActivationTrace(session string, request uint64, trace *hostipc.Activatio
 		session, request, trace.ReceivedMicros, trace.FirstShow)
 	for _, sample := range trace.Samples {
 		result := ""
-		if sample.Stage == hostipc.ActivationReturned {
+		if sample.Stage == hostipc.ActivationReturned || sample.Stage == hostipc.ActivationReorderReturned {
 			result = " result=" + strconv.FormatBool(sample.Result)
 		}
 		log.Printf("quick_input_activation session=%s request=%d stage=%s at_us=%d hwnd=%#x visible=%t minimized=%t topmost=%t foreground=%#x foreground_pid=%d input_tick=%d related_hwnd=%#x hit=%#x hit_pid=%d hit_topmost=%t%s",

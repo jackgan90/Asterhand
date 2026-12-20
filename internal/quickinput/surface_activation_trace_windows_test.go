@@ -13,6 +13,32 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestShortcutCovered(t *testing.T) {
+	covered := hostipc.ActivationSample{
+		Stage: hostipc.ActivationReturned, Result: true, Window: 1, Foreground: 1, Visible: true, Hit: 2,
+	}
+	if !shortcutCovered(covered) {
+		t.Fatal("successful foreground activation with an ordinary cover was missed")
+	}
+	for name, change := range map[string]func(*hostipc.ActivationSample){
+		"denied":          func(a *hostipc.ActivationSample) { a.Result = false },
+		"switched":        func(a *hostipc.ActivationSample) { a.Foreground = a.Hit },
+		"no foreground":   func(a *hostipc.ActivationSample) { a.Foreground = 0 },
+		"already exposed": func(a *hostipc.ActivationSample) { a.Hit = a.Window },
+		"missing hit":     func(a *hostipc.ActivationSample) { a.Hit = 0 },
+		"topmost cover":   func(a *hostipc.ActivationSample) { a.HitTopmost = true },
+		"topmost chat":    func(a *hostipc.ActivationSample) { a.Topmost = true },
+		"hidden":          func(a *hostipc.ActivationSample) { a.Visible = false },
+		"minimized":       func(a *hostipc.ActivationSample) { a.Minimized = true },
+	} {
+		sample := covered
+		change(&sample)
+		if shortcutCovered(sample) {
+			t.Errorf("%s should leave Z-order alone: %+v", name, sample)
+		}
+	}
+}
+
 func TestActivationTraceReportsTopmostCover(t *testing.T) {
 	requireNativeDesktop(t)
 	runtime.LockOSThread()

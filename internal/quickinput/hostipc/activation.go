@@ -5,18 +5,19 @@ const MaxActivationSamples = 16
 type ActivationStage string
 
 const (
-	ActivationUIStarted      ActivationStage = "ui_started"
-	ActivationPositioned     ActivationStage = "positioned"
-	ActivationBeforeShow     ActivationStage = "before_show"
-	ActivationShown          ActivationStage = "shown"
-	ActivationReturned       ActivationStage = "activate_returned"
-	ActivationActivated      ActivationStage = "activated"
-	ActivationDeactivated    ActivationStage = "deactivated"
-	ActivationSettled        ActivationStage = "settled"
-	ActivationInterrupted    ActivationStage = "interrupted"
-	ActivationHidden         ActivationStage = "hidden"
-	ActivationNotReady       ActivationStage = "not_ready"
-	ActivationDispatchFailed ActivationStage = "dispatch_failed"
+	ActivationUIStarted       ActivationStage = "ui_started"
+	ActivationPositioned      ActivationStage = "positioned"
+	ActivationBeforeShow      ActivationStage = "before_show"
+	ActivationShown           ActivationStage = "shown"
+	ActivationReturned        ActivationStage = "activate_returned"
+	ActivationReorderReturned ActivationStage = "reorder_returned"
+	ActivationActivated       ActivationStage = "activated"
+	ActivationDeactivated     ActivationStage = "deactivated"
+	ActivationSettled         ActivationStage = "settled"
+	ActivationInterrupted     ActivationStage = "interrupted"
+	ActivationHidden          ActivationStage = "hidden"
+	ActivationNotReady        ActivationStage = "not_ready"
+	ActivationDispatchFailed  ActivationStage = "dispatch_failed"
 )
 
 // ActivationTrace carries bounded window observations, without text or input contents.
@@ -54,7 +55,7 @@ func (t ActivationTrace) valid() bool {
 		switch sample.Stage {
 		case ActivationUIStarted, ActivationPositioned, ActivationBeforeShow, ActivationShown, ActivationReturned,
 			ActivationActivated, ActivationDeactivated, ActivationSettled, ActivationInterrupted, ActivationHidden,
-			ActivationNotReady, ActivationDispatchFailed:
+			ActivationNotReady, ActivationDispatchFailed, ActivationReorderReturned:
 		default:
 			return false
 		}

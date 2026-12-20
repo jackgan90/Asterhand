@@ -1,5 +1,7 @@
 # 测试框架设计
 
+[截图测试](../development/features/screen-capture/validation.md)用确定性图案核对像素和裁剪，用真实窗口检查隐藏、焦点和多屏，用受控连接延迟检查附件归属和恢复。仅原型和人工桌面用例读取专用测试图案。常规自动化套件使用合成源，不采集开发者桌面或覆盖真实剪贴板。
+
 ## 三入口等价验证
 
 同一业务案例分别经过 UI 的 HTTP/IPC、实际 CLI 进程和 MCP 工具调用，比较归一化持久结果、副作用计数、权限拒绝与恢复状态；不只比较 schema 或直接调用服务方法。守卫检查公共操作定义、CLI/MCP 和[覆盖清单](../automation/coverage.md)，接入统一构建/验证入口。计划与故障注入窗口见[自动化验证说明](../development/features/agent-automation/validation.md)；已接入的测试和仍需真实设备验证的项目分别列明，不能用隔离测试替代产品验收。

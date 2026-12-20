@@ -1,5 +1,7 @@
 # 助手设计
 
+[截图与编辑副本](conversations.md#截图入稿与转发)由发起节点处理取景和编辑，用户确认的合成图走既有附件暂存、质量选择与发送能力检查。目标角色只在发送时取得附件。会话适配器、委派协议和图片生成服务无需感知桌面宿主。
+
 当前实现：OpenClaw 2026.10.7、对应 DeepSeek provider、Node.js 24.22.1；默认 `deepseek/deepseek-flash`。精确来源和摘要见 [依赖清单](../../packaging/dependencies.json)。
 
 ## 持续会话路径

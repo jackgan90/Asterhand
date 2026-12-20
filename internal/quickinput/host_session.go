@@ -15,6 +15,8 @@ import (
 // remoteSurface owns one host generation. It never respawns itself; Controller
 // serializes replacement with settings transactions and registration lifetime.
 type remoteSurface struct {
+	onCapture                               func(*remoteSurface, hostipc.CapturePacket)
+	captureOnly                             bool
 	process                                 hostProcess
 	draft                                   *Draft
 	session                                 string
@@ -145,6 +147,18 @@ func (s *remoteSurface) receive(m hostipc.Message) error {
 	s.mu.Unlock()
 	if !initialized {
 		return hostFailure("host_protocol_invalid")
+	}
+	s.mu.Lock()
+	captureOnly, route := s.captureOnly, s.onCapture
+	s.mu.Unlock()
+	if m.Kind == hostipc.Capture {
+		if route != nil {
+			route(s, *m.Capture)
+		}
+		return nil
+	}
+	if captureOnly && m.Kind != hostipc.State {
+		return hostipc.ErrProtocol
 	}
 	switch m.Kind {
 	case hostipc.ActivationProgress:

@@ -49,9 +49,14 @@ type nativeWindowClass struct {
 }
 
 type nativeSurface struct {
-	log          *logSurface
-	notification *notificationSurface
-	workerAction *workerActionSurface
+	capture          *captureSurface
+	pausedForCapture string
+	captureFocused   bool
+	captureBehind    uintptr
+	capturePicker    captureReveal
+	log              *logSurface
+	notification     *notificationSurface
+	workerAction     *workerActionSurface
 
 	hwnd                          atomic.Uintptr
 	ready                         chan error
@@ -195,7 +200,9 @@ func (s *nativeSurface) initializeWebView() error {
 		}
 	}
 	profile := filepath.Join(s.home, "quick-input-profile")
-	if s.notification != nil || s.workerAction != nil {
+	if s.capture != nil {
+		profile = filepath.Join(s.home, "capture-profile")
+	} else if s.notification != nil || s.workerAction != nil {
 		profile = filepath.Join(s.home, "notification-profile")
 	}
 	if s.log != nil {
@@ -225,7 +232,10 @@ func (s *nativeSurface) createWindow() error {
 	const appWindow = 0x00040000                                              // WS_EX_APPWINDOW; no owner or TOOLWINDOW suppression.
 	windowStyle := uintptr(0x80000000 | 0x00080000 | 0x00020000 | 0x00040000) // POPUP | SYSMENU | MINIMIZEBOX | THICKFRAME
 	extendedStyle := uintptr(appWindow)
-	if s.notification != nil {
+	if s.capture != nil {
+		extendedStyle = 0x80 | wsExTopmost
+		windowStyle = 0x80000000
+	} else if s.notification != nil {
 		extendedStyle = 0x08000000 | 0x00000080 | 0x00080000 | wsExTopmost // NOACTIVATE | TOOLWINDOW | LAYERED | TOPMOST
 		windowStyle = 0x80000000
 	} else if s.workerAction != nil {
@@ -243,8 +253,13 @@ func (s *nativeSurface) createWindow() error {
 		return err
 	}
 	s.hwnd.Store(hwnd)
-	s.applyWindowFrame()
-	if s.notification != nil || s.workerAction != nil {
+	if s.capture == nil {
+		s.applyWindowFrame()
+	}
+	if s.capture != nil {
+		uiHosts.Store(hwnd, s)
+		s.capture.place(s)
+	} else if s.notification != nil || s.workerAction != nil {
 		uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 0, 2)
 	} else if s.log == nil {
 		s.geometry.prefs = loadLayout(s.home)
@@ -488,7 +503,9 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		default:
 		}
 	case 0x0010:
-		if s.notification != nil {
+		if s.capture != nil {
+			s.capture.cancel()
+		} else if s.notification != nil {
 			s.notification.emit("dismiss")
 		} else if s.log != nil {
 			s.hide(false)

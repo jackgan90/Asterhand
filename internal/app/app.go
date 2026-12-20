@@ -145,6 +145,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	}
 	a.loginToken = string(b)
 	a.Input = quickinput.New(c.Home)
+	a.Input.SetCaptureRefresh(a.notifyRefresh)
 	if _, development := devnodes.Current(); development {
 		a.Input.UseTrayOnly()
 	} else {

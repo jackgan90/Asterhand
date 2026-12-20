@@ -1,5 +1,7 @@
 # 开发路线图
 
+[屏幕截图、标注与桌面贴图](features/screen-capture/plan.md)已实现截图到草稿、标注与贴图、查看器二次编辑，待桌面验收，覆盖本机与配对聊天。录屏、OCR 和图片翻译不在本期。
+
 [退组历史筛选](features/former-membership-history/plan.md)支持按设备分别查看退组前和重新入组后的会话。
 
 [快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。

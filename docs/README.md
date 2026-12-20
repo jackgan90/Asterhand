@@ -1,5 +1,7 @@
 # 文档导航
 
+[屏幕截图、标注与桌面贴图](development/features/screen-capture/plan.md)已进入本地验收阶段。可分别查看[交互与编辑](web/screen-capture.md)、[Windows 宿主](installation/screen-capture.md)、[草稿和转发](assistant/conversations.md#截图入稿与转发)与[验收矩阵](development/features/screen-capture/validation.md)。
+
 [聊天历史内存缓存与切换体验](development/features/chat-history-cache/plan.md)说明本机和跨节点话题的即时恢复、后台更新与慢网验收。
 
 [Tailnet 节点组](development/features/tailnet-node-groups/plan.md)使用 Peer v4 双向证书认证，覆盖建组、成员审批与离线同步。见[协议信任边界](node/adr/006-tailnet-node-groups.md)和[三节点回归](../scripts/README.md#单机多节点开发与验收)。

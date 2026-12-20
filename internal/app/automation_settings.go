@@ -41,23 +41,27 @@ func desktopError(err error) error {
 	var registration *quickinput.RegistrationError
 	if errors.As(err, &registration) {
 		e.Code = registration.Code
+		if e.Code == "unavailable" {
+			e.Code = "desktop_unavailable"
+		}
 	}
 	return e
 }
 
 func (a *App) registerAutomationSettings(r *automation.Registry) {
 	nodeAccess := func(p automation.Principal, v automation.Empty) error { return p.Require("node", r.Node) }
-	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read ordinary node, desktop input, desktop icon, and login auto-start settings; no credentials or trust settings", Role: "read"}, nil, nodeAccess,
+	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read node, desktop input, screen capture preferences and shortcut status, desktop icon, and login auto-start settings. No credentials, trust settings or screen contents.", Role: "read"}, nil, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			return automation.Outcome{Data: map[string]any{
 				"node":             nodeSettingsView(a.Config.Get()),
 				"desktop":          desktopView(a.Input.Status()),
+				"capture":          a.Input.CaptureStatus(),
 				"desktop_shortcut": a.shortcutStatus().Localize(i18n.Effective()),
 				"auto_start":       a.autoStartStatus().Localize(i18n.Effective()),
 				"notifications":    a.notificationStatus(),
 			}}, nil
 		})
-	automation.Register(r, automation.Definition{Name: "settings_patch", Description: "Atomically update one ordinary settings object against its expected revision", Role: "edit", Write: true, Batch: true}, func(v automation.SettingsPatch) string { return r.Node }, func(p automation.Principal, v automation.SettingsPatch) error { return p.Require("node", r.Node) }, a.automationSettingsPatch)
+	automation.Register(r, automation.Definition{Name: "settings_patch", Description: "Atomically update node, desktop or capture settings. Use the selected object's revision from settings_get (capture.desired.revision for screen capture). Changes never capture the screen.", Role: "edit", Write: true, Batch: true}, func(v automation.SettingsPatch) string { return r.Node }, func(p automation.Principal, v automation.SettingsPatch) error { return p.Require("node", r.Node) }, a.automationSettingsPatch)
 	automation.Register(r, automation.Definition{Name: "settings_desktop_shortcut", Description: "Create or remove this installed node's desktop shortcut icon on the current user's desktop", Role: "edit", Write: true, Batch: true}, func(v automation.DesktopShortcut) string { return r.Node }, func(p automation.Principal, v automation.DesktopShortcut) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.DesktopShortcut) (automation.Outcome, error) {
 			return a.automationDesktopShortcut(ctx, r, call, v)
@@ -66,10 +70,17 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 		func(ctx context.Context, call automation.Call, v automation.AutoStart) (automation.Outcome, error) {
 			return a.automationAutoStart(ctx, r, call, v)
 		})
-	automation.Register(r, automation.Definition{Name: "settings_check_hotkey", Description: "Check a normalized hotkey using the existing registration controller", Role: "edit", Write: true}, func(v automation.HotkeyCheck) string { return r.Node }, func(p automation.Principal, v automation.HotkeyCheck) error { return p.Require("node", r.Node) },
+	automation.Register(r, automation.Definition{Name: "settings_check_hotkey", Description: "Check shortcut availability for quick_input (default) or capture without saving or launching either action", Role: "edit", Write: true}, func(v automation.HotkeyCheck) string { return r.Node }, func(p automation.Principal, v automation.HotkeyCheck) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.HotkeyCheck) (automation.Outcome, error) {
-			err := a.Input.Check(v.Binding)
-			return automation.Outcome{Data: desktopView(a.Input.Status()), Summary: map[string]bool{"available": err == nil}, Accepted: err == nil}, desktopError(err)
+			if err := call.Check(); err != nil {
+				return automation.Outcome{}, err
+			}
+			err := a.Input.CheckHotkey(v.TargetAction(), v.Binding)
+			var result any = desktopView(a.Input.Status())
+			if v.TargetAction() == "capture" {
+				result = a.Input.CaptureStatus()
+			}
+			return automation.Outcome{Data: result, Summary: map[string]bool{"available": err == nil}, Accepted: err == nil}, desktopError(err)
 		})
 	automation.Register(r, automation.Definition{Name: "desktop_retry", Description: "Explicitly retry the existing host and hotkey recovery, preserving saved settings and disabled state", Role: "edit", Write: true, Control: true}, func(v automation.Empty) string { return r.Node }, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
@@ -96,6 +107,22 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 }
 
 func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call, v automation.SettingsPatch) (automation.Outcome, error) {
+	if v.Settings == "capture" {
+		if v.Name != nil || v.Model != nil || v.Theme != nil || v.Locale != nil {
+			return automation.Outcome{}, automation.Fail("invalid_parameters", "Use only capture fields in a capture patch")
+		}
+		if err := call.Check(); err != nil {
+			return automation.Outcome{}, err
+		}
+		st, committed, err := a.Input.ApplyCapture(ctx, quickinput.CaptureChange{
+			Revision: v.Revision, Enabled: v.Enabled, Binding: v.Binding, HideChat: v.HideChat, Reset: v.Reset,
+			Identity: &call.Identity, Authorize: call.Check,
+		})
+		return automation.Outcome{Data: st, Summary: map[string]string{"revision": st.Desired.Revision}, Accepted: committed, Unknown: committed && err != nil}, desktopError(err)
+	}
+	if v.HideChat != nil {
+		return automation.Outcome{}, automation.Fail("invalid_parameters", "hide_chat belongs to capture settings")
+	}
 	if v.Settings == "desktop" {
 		if v.Name != nil || v.Model != nil {
 			return automation.Outcome{}, automation.Fail("invalid_parameters", "Node and desktop fields must be separate patches")
@@ -103,7 +130,7 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 		return a.automationDesktopPatch(ctx, call, v)
 	}
 	if v.Settings != "node" || v.Enabled != nil || v.Binding != nil || v.Theme != nil || v.Locale != nil || v.Reset {
-		return automation.Outcome{}, automation.Fail("invalid_parameters", "Select node or desktop and supply only that object's fields")
+		return automation.Outcome{}, automation.Fail("invalid_parameters", "Select node, desktop or capture and supply only that object's fields")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

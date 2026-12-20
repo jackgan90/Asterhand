@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {harness, target, flush, A, B} from './chat-ui-fixture.mjs';
 import {setLocale} from '../internal/quickinput/assets/i18n.mjs';
 
-const peer = {node_id:'paired-image-node-0001',role_id:'default'};
+const peer = {node_id:'paired-image-node-0001',role_id:'default',history_scope:'abcdef0123456789'};
 const image = id => ({id, name:id+'.png', size:1, width:1, height:1});
 const file = name => new File([Uint8Array.of(42)],name+'.png',{type:'image/png'});
 const byClass = (root, name) => root.children.flatMap(n =>
@@ -34,7 +34,10 @@ function imageHarness(t) {
     for (const id of ['input','image-add','image-picker','image-draft','image-quality','image-draft-count',
       'image-generate','image-channel','image-viewer','image-stage','image-full','image-caption','image-zoom',
       'image-feedback','image-copy','image-save','image-views','image-attach-view','image-prev','image-next',
-      'image-fit','image-close']) elements.set(id,new ImageNode());
+      'image-fit','image-close','image-rotate','image-pin','image-edit','image-forward',
+      'capture-start','capture-menu','capture-options','capture-hide','capture-take','capture-picker','capture-assistant',
+      'capture-topic','capture-notice','capture-accept','capture-more','capture-cancel']) elements.set(id,new ImageNode());
+    elements.get('capture-menu').hidden=true;
     elements.get('image-draft').append(elements.get('image-draft-count'),elements.get('image-quality'));
     document.createElement=tag=>new ImageNode(tag);
     document.querySelectorAll=selector=>selector==='img[data-thumbnail-failed]' ?
@@ -42,6 +45,7 @@ function imageHarness(t) {
         .map(tile=>tile.querySelector('img')).filter(img=>img.dataset.thumbnailFailed)) : [];
     const root=new Node();
     document.addEventListener=root.addEventListener.bind(root);
+    document.removeEventListener=root.removeEventListener.bind(root);
     document.fire=root.fire.bind(root);
   });
   t.after(()=>{
@@ -52,6 +56,14 @@ function imageHarness(t) {
     }
   });
   h.setRunning(false);
+  const post=h.editor.post.bind(h.editor);
+  h.capture=[];
+  h.editor.post=(kind,value)=>kind==='capture'?h.capture.push(value.capture):post(kind,value);
+  h.editor.liveState=h.editor.snapshot;
+  h.receive=packet=>h.bridge.emit({kind:'capture',capture:packet});
+  h.override('image_draft',r=>r.image_append ? {
+    draft_images:[...r.image_append.previous,...r.image_ids].map(image),draft_quality:r.image_append.quality,
+  }:{});
   h.override('hello',()=>({nodes:[target,peer],generation_enabled:true}));
   h.override('peer_hello',r=>({target:r.target,generation_enabled:true,capabilities:{image_input:true}}));
   h.override('history',r=>({target:r.target,page:{messages:[]}}));
@@ -87,6 +99,150 @@ function imageHarness(t) {
   h.calls=action=>h.requests.filter(r=>r.action===action);
   return h;
 }
+
+test('a capture appends once at the end of the original compact draft after confirmation',async t=>{
+  const h=imageHarness(t);
+  h.restore('');
+  h.bridge.emit({kind:'focus'});
+  await flush();
+  await h.paste([file('old'),file('second')]);
+  h.setDraft('// do not send yet\nlet x = 1;');
+  const quality=h.elements.get('image-quality');
+  quality.value='high';
+  await quality.fire('change');
+  await flush();
+  const old=byClass(h.elements.get('image-draft'),'image-tile')[0];
+  // Compact view, no fresh conversation or forced expansion on capture.
+  h.bridge.emit({kind:'quick_input'});
+  await flush();
+  await h.elements.get('capture-start').fire('click');
+  const {id}=h.capture[0];
+  h.bridge.emit({kind:'visibility',visible:false,capture:true});
+  h.hold('image_draft');
+  h.receive({op:'append',id,total:1,data:'Kg=='});
+  await flush();
+  assert.deepEqual(h.capture.at(-1),{op:'ack',id,offset:1});
+  assert.equal(h.elements.get('chat-panel').hidden,true);
+  assert.equal(h.elements.get('input').readOnly,true);
+  assert.equal(h.panel.liveTarget().imagesBusy,true);
+  const request=h.calls('image_draft').at(-1);
+  assert.deepEqual(request.image_append.previous,['staged-1','staged-2']);
+  assert.equal(request.image_append.slot,'');
+  assert.equal(request.image_append.quality,'high');
+  assert.equal(h.elements.get('image-draft-count').textContent,'2 / 4');
+  h.reply('image_draft',{error:{code:'unknown'}});
+  await flush();
+  const probe=h.calls('image_draft').at(-1);
+  assert.deepEqual(probe.image_append,{...request.image_append,receipt:true});
+  assert.deepEqual(probe.image_ids,['staged-3']);
+  h.reply('image_draft');
+  await flush();
+  assert.equal(h.capture.at(-1).op,'result');
+  assert.equal(h.capture.at(-1).code,undefined);
+  assert.equal(h.calls('image_upload').length,3);
+  assert.equal(h.elements.get('image-draft-count').textContent,'3 / 4');
+  assert.equal(h.elements.get('input').readOnly,false);
+  assert.equal(byClass(h.elements.get('image-draft'),'image-tile')[0],old);
+  assert.equal(h.editor.snapshot().text,'// do not send yet\nlet x = 1;');
+  assert.equal(h.calls('prepare').length+h.calls('enqueue').length,0);
+});
+
+test('temporary hiding keeps explicit shared join, ordinary hiding revokes it',async t=>{
+  const h=imageHarness(t);
+  const meta={id:A,shared:true,source_node_id:peer.node_id};
+  h.override('history',()=>({conversation:meta,page:{messages:[]}}));
+  h.override('select',()=>({conversation:meta}));
+  await h.open();
+  await h.elements.get('chat-join').fire('click');
+  await h.elements.get('capture-start').fire('click');
+  const {id}=h.capture[0];
+  h.bridge.emit({kind:'visibility',visible:false,capture:true});
+  h.receive({op:'append',id,total:1,data:'Kg=='});
+  await flush();
+  const draft=h.calls('image_draft').at(-1);
+  assert.equal(draft.image_append.slot,A);
+  assert.equal(draft.image_append.joined,true);
+  h.receive({op:'end',id});
+  h.bridge.emit({kind:'visibility',visible:true});
+  await flush();
+  assert.equal(h.elements.get('input').readOnly,false);
+  h.bridge.emit({kind:'visibility',visible:false});
+  assert.equal(h.elements.get('input').readOnly,true);
+});
+
+test('a changed draft, a different destination or a closed request cannot reuse a capture',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  for (const change of [()=>h.setDraft('other text'),()=>h.switchNode(peer),id=>h.receive({op:'end',id})]) {
+    await h.elements.get('capture-start').fire('click');
+    const {id}=h.capture.at(-1);
+    await change(id);
+    h.receive({op:'append',id,total:1,data:'Kg=='});
+    await flush();
+    assert.equal(h.capture.at(-1).code,'quickinput.capture.changed');
+    h.receive({op:'end',id});
+  }
+  assert.equal(h.calls('image_upload').length,0);
+});
+
+test('capture failure drops only its reservation and discards on the same peer scope',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  await h.switchNode(peer);
+  await h.paste([file('kept')]);
+  h.override('image_draft',()=>({error:{code:'conflict',message_key:'quickinput.capture.changed'}}));
+  await h.elements.get('capture-start').fire('click');
+  const {id}=h.capture[0];
+  h.receive({op:'append',id,total:1,data:'Kg=='});
+  await flush();
+  assert.equal(h.capture.at(-1).code,'quickinput.capture.changed');
+  assert.equal(h.elements.get('image-draft-count').textContent,'1 / 4');
+  assert.equal(byClass(h.elements.get('image-draft'),'draft-tile').length,1);
+  const discard=h.calls('image_discard')[0];
+  assert.equal(discard.image_append.scope,peer.history_scope);
+  assert.equal(discard.target.node_id,peer.node_id);
+  assert.deepEqual(discard.image_ids,['staged-2']);
+});
+
+test('forward waits for explicit choice and preserves the original composition',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  await h.paste([file('original')]);
+  h.setDraft('original text');
+  for (const decision of ['cancel','accept']) {
+    h.receive({op:'choose',id:'screen-copy-'+decision,total:1,data:'Kg=='});
+    await flush();
+    const target=h.elements.get('capture-assistant');
+    target.value=peer.node_id;
+    await target.fire('change');
+    await flush();
+    assert.equal(h.elements.get('capture-topic').value,'new');
+    assert.equal(h.calls('image_upload').length,1);
+    assert.equal(h.editor.snapshot().text,'original text');
+    await h.elements.get('capture-'+decision).fire('click');
+    await flush();
+    if (decision==='cancel') {
+      assert.equal(h.capture.at(-1).code,'cancel');
+      assert.equal(h.panel.liveTarget().conversation_id,A);
+    }
+  }
+  assert.equal(h.capture.at(-1).code,undefined);
+  assert.equal(h.panel.liveTarget().remote,true);
+  assert.equal(h.editor.snapshot().text,'');
+  const copy=h.calls('image_upload')[1];
+  assert.equal(copy.image_append.slot,'new');
+  assert.equal(copy.image_append.scope,peer.history_scope);
+  assert.deepEqual(copy.image_append.previous,[]);
+  assert.equal(copy.transfer.name,'image.png');
+  assert.equal(h.calls('enqueue').length+h.calls('prepare').length,0);
+  await h.elements.get('chat-history').fire('click');
+  await flush();
+  const item=h.elements.get('chat-conversations').children.find(n=>n.dataset.key===JSON.stringify([target.node_id,target.role_id,A,false]));
+  await item.fire('click');
+  await flush();
+  assert.equal(h.editor.snapshot().text,'original text');
+  assert.equal(h.elements.get('image-draft-count').textContent,'1 / 4');
+});
 
 test('a peer thumbnail reappears before the next handshake without another image transfer',async t=>{
   const h=imageHarness(t);

@@ -1,6 +1,7 @@
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
 import {applyTheme} from "./ui.mjs";
+import {hotkeyRecorder, sameBinding} from "./hotkey-recorder.mjs";
 
 const regKeys = {
   initializing: "web.desktop.reg.initializing",
@@ -10,28 +11,6 @@ const regKeys = {
   unsupported: "web.desktop.reg.unsupported",
   config_invalid: "web.desktop.reg.config_invalid",
 };
-
-const recordStatusKeys = {
-  idle: "web.desktop.record_hint",
-  waiting: "web.desktop.record_waiting",
-  done: "web.desktop.record_done",
-  cancelled: "web.desktop.record_cancelled",
-  ime: "web.desktop.record_ime_hint",
-};
-
-function normalizeBinding(value) {
-  return {
-    modifiers: [...(value?.modifiers || [])].sort(),
-    key: value?.key || "",
-  };
-}
-
-function sameBinding(a, b) {
-  const ba = normalizeBinding(a), bb = normalizeBinding(b);
-  return ba.key === bb.key &&
-    ba.modifiers.length === bb.modifiers.length &&
-    ba.modifiers.every((m, idx) => m === bb.modifiers[idx]);
-}
 
 function sameNonLocale(a, b) {
   if (!a || !b) return false;
@@ -53,36 +32,18 @@ function snapshotBaseline(desired) {
 export function desktopSettings(api, post, {listen = (target, event, callback) => target.addEventListener(event, callback), session = () => ({active: true})} = {}) {
   const form = document.querySelector("#desktop-form"), fields = form.elements;
   const state = document.querySelector("#desktop-state");
-  const recordInput = document.querySelector("#desktop-record");
-  const recordStatus = document.querySelector("#desktop-record-status");
-  const recordCancel = document.querySelector("#desktop-record-cancel");
   const manualApplyBtn = document.querySelector("#desktop-manual-apply");
   const themeStatus = document.querySelector("#theme-status");
   const themeRadios = [...(document.querySelectorAll?.('input[name="ui-theme"]') ?? [])];
-  const page = crypto.randomUUID();
-  let current, formBaseline = null, recording, poll, pending, pendingLocale = null, busy, activeSave = null, themeError = null, pendingTheme = null;
-  let recordingGeneration = 0, pageGeneration = 0, localeGeneration = 0;
+  let current, formBaseline = null, pending, pendingLocale = null, busy, activeSave = null, themeError = null, pendingTheme = null;
+  let pageGeneration = 0, localeGeneration = 0;
   let requestClock = 0, latestAppliedClock = 0, manualEditSeq = 0;
-  let stateOverride = null, recordMode = "idle";
-  let cancellation = Promise.resolve();
-  const key = document.querySelector("#desktop-key");
-  for (const name of [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(c => "Key" + c)
-    .concat([..."0123456789"].map(c => "Digit" + c),
-      Array.from({length: 11}, (_, i) => "F" + (i + 1)),
-      ["Space", "Enter", "Pause", "Insert", "Delete", "Home", "End", "PageUp", "PageDown"])) {
-    const option = document.createElement("option");
-    option.value = name; option.textContent = name.replace(/^(Key|Digit)/, ""); key.append(option);
-  }
-  function binding() {
-    return {modifiers: ["ctrl", "alt", "shift"].filter(m => fields[m].checked), key: fields.key.value};
-  }
-  function label(value) {
-    return [...value.modifiers.map(m => m[0].toUpperCase() + m.slice(1)), value.key.replace(/^(Key|Digit)/, "")].join("+");
-  }
-  function setBinding(value) {
-    for (const m of ["ctrl", "alt", "shift"]) fields[m].checked = value.modifiers.includes(m);
-    fields.key.value = value.key; recordInput.value = label(value);
-  }
+  let stateOverride = null;
+  const {binding, label, setBinding, recordInput, paintRecordStatus, endRecording} = hotkeyRecorder({
+    prefix:"desktop", fields, listen, run, post,
+    onStart: () => { pending = null; },
+    onRecorded: nextBinding => applyCheckedBinding(nextBinding, {fromRecording:true}),
+  });
   function syncManualApply() {
     if (!manualApplyBtn) return;
     manualApplyBtn.hidden = !current?.supported || !current?.desired || sameBinding(binding(), current.desired.binding);
@@ -94,16 +55,6 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     if (!themeStatus) return;
     setText(themeStatus, themeError ? localizeError(themeError) : t("web.desktop.theme_hint"));
     setTone(themeStatus, themeError ? "error" : "");
-  }
-  function paintRecordStatus(mode = recordMode) {
-    recordMode = mode;
-    if (typeof mode === "object" && mode?.error) {
-      setText(recordStatus, localizeError(mode.error));
-      setTone(recordStatus, "error");
-      return;
-    }
-    setText(recordStatus, t(recordStatusKeys[mode] || recordStatusKeys.idle));
-    setTone(recordStatus, "");
   }
   function paintState() {
     if (stateOverride?.kind === "error") {
@@ -196,18 +147,6 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     const {stale, value} = await fetchSettings({allowError: true, generation, scope});
     if (!stale && value) render(value, fill);
     return stale ? current : value;
-  }
-  async function endRecording() {
-    recordingGeneration++;
-    const previous = recording; recording = null; clearTimeout(poll);
-    recordCancel.hidden = true;
-    if (previous) cancellation = cancelLease(previous);
-    await cancellation;
-  }
-  async function cancelLease(lease) {
-    if (!lease) return;
-    try { await post("/api/desktop/recording/cancel", {page_id: page, recording_id: lease.recording_id}); }
-    catch { /* The server lease still expires independently after 30 seconds. */ }
   }
   async function run(fn) {
     if (busy?.generation === pageGeneration) return;
@@ -334,63 +273,6 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       throw error;
     }
   }
-  async function recordPoll() {
-    if (!recording) return;
-    const lease = recording, generation = recordingGeneration;
-    const active = () => recording === lease && generation === recordingGeneration;
-    try {
-      const value = await post("/api/desktop/recording/poll", {page_id: page, recording_id: lease.recording_id});
-      if (!active()) return;
-      if (value.binding) {
-        const nextBinding = value.binding;
-        setBinding(nextBinding);
-        pending = null;
-        await endRecording();
-        await run(() => applyCheckedBinding(nextBinding, {fromRecording: true}));
-        return;
-      }
-      poll = setTimeout(recordPoll, 250);
-    } catch (error) {
-      if (active()) {
-        const ended = endRecording();
-        paintRecordStatus({error});
-        await ended;
-      }
-    }
-  }
-  listen(document.querySelector("#desktop-record-start"), "click", () => run(async () => {
-    const cancelled = endRecording();
-    const generation = recordingGeneration;
-    await cancelled;
-    if (generation !== recordingGeneration) return;
-    pending = null;
-    const lease = await post("/api/desktop/recording/start", {page_id: page});
-    if (generation !== recordingGeneration) {
-      await cancelLease(lease);
-      return;
-    }
-    recording = lease;
-    recordCancel.hidden = false;
-    paintRecordStatus("waiting");
-    recordInput.focus();
-    void recordPoll();
-  }));
-  listen(recordInput, "keydown", event => {
-    if (!recording || event.isComposing || event.repeat) return;
-    event.preventDefault(); event.stopPropagation();
-    if (event.key === "Escape") { void endRecording(); paintRecordStatus("cancelled"); return; }
-    const identity = /^[a-z]$/i.test(event.key) ? "Key" + event.key.toUpperCase() : /^[0-9]$/.test(event.key) ? "Digit" + event.key : event.code;
-    if (/^(Key|Digit)/.test(identity) && !/^[a-z0-9]$/i.test(event.key)) { paintRecordStatus("ime"); return; }
-    if (event.metaKey || (!event.ctrlKey && !event.altKey) || ![...key.options].some(o => o.value === identity)) return;
-    const nextBinding = {modifiers: [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift"].filter(Boolean), key: identity};
-    setBinding(nextBinding);
-    pending = null; void endRecording();
-    void run(() => applyCheckedBinding(nextBinding, {fromRecording: true}));
-  });
-  listen(recordInput, "blur", () => { void endRecording(); });
-  listen(recordCancel, "click", () => { void endRecording(); paintRecordStatus("cancelled"); });
-  listen(window, "blur", () => { void endRecording(); });
-  listen(document.querySelector("#settings"), "close", () => { void endRecording(); });
   listen(fields.enabled, "change", () => {
     if (busy?.generation === pageGeneration || activeSave || !current?.supported) {
       if (current?.desired) fields.enabled.checked = Boolean(current.desired.enabled);

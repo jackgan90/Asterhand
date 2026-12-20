@@ -173,6 +173,46 @@
             </form>
           </section>
 
+          <section id="capture-settings" class="desktop-settings" data-pane="hotkey" aria-labelledby="capture-title">
+            <div class="pane-head">
+              <h3 id="capture-title" data-i18n="web.capture.title">屏幕截图</h3>
+              <p data-i18n="web.capture.lead">在其他应用中按快捷键截图。关闭快捷键后，仍可从聊天窗口截图。</p>
+            </div>
+            <div id="capture-state" class="status-line" role="status" data-i18n="web.desktop.loading">正在读取…</div>
+            <form id="capture-form">
+              <fieldset id="capture-fields" disabled>
+                <label class="toggle-row"><span data-i18n="web.capture.enable">启用截图快捷键</span><input type="checkbox" name="enabled" class="switch" /></label>
+                <div class="field">
+                  <span data-i18n="web.desktop.hotkey_label">快捷键</span>
+                  <div class="hotkey-row">
+                    <input id="capture-record" class="keycap" readonly aria-label="截图快捷键" data-i18n-aria-label="web.capture.hotkey_aria" placeholder="未设置" data-i18n-placeholder="web.desktop.hotkey_unset" />
+                    <button type="button" id="capture-record-start" class="secondary" data-i18n="web.desktop.record_start">录制</button>
+                    <button type="button" id="capture-record-cancel" class="quiet" hidden data-i18n="web.desktop.record_cancel">取消</button>
+                  </div>
+                  <small id="capture-record-status" role="status" data-i18n="web.desktop.record_hint">点击“录制”后按下新的组合键，需包含 Ctrl 或 Alt。</small>
+                </div>
+                <details class="advanced">
+                  <summary data-i18n="web.desktop.manual_summary">手动选择按键</summary>
+                  <div class="desktop-modifiers">
+                    <label class="checkbox"><input name="ctrl" type="checkbox" />Ctrl</label>
+                    <label class="checkbox"><input name="alt" type="checkbox" />Alt</label>
+                    <label class="checkbox"><input name="shift" type="checkbox" />Shift</label>
+                    <label class="field compact"><span data-i18n="web.desktop.key_label">按键</span><select name="key" id="capture-key"></select></label>
+                  </div>
+                </details>
+                <label class="toggle-row"><span data-i18n="web.capture.hide_chat">截图时自动隐藏聊天窗口</span><input type="checkbox" name="hide_chat" class="switch" /></label>
+              </fieldset>
+              <div id="capture-feedback" class="status-line" role="status" hidden></div>
+              <div class="actions">
+                <button type="button" id="capture-apply" class="secondary" hidden data-i18n="web.desktop.manual_apply">应用</button>
+                <button type="button" id="capture-reload" class="secondary" hidden data-i18n="web.capture.reload">重新读取</button>
+                <button type="button" id="capture-retry" class="secondary" hidden data-i18n="web.desktop.retry_effect">重试生效</button>
+                <span class="spacer"></span>
+                <button type="button" id="capture-reset" class="quiet" disabled data-i18n="web.capture.reset">恢复截图默认设置</button>
+              </div>
+            </form>
+          </section>
+
           <section id="harnesses-settings" class="harnesses-settings" data-pane="harnesses" aria-labelledby="harnesses-title">
             <div class="pane-head">
               <div class="harness-head-row">

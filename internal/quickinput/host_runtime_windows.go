@@ -25,6 +25,7 @@ func RunInputHost(args []string) error {
 	inputHandle := flags.String("command-handle", "", "inherited command pipe")
 	outputHandle := flags.String("status-handle", "", "inherited status pipe")
 	logs := flags.Bool("log-host", false, "independent command log windows")
+	capture := flags.Bool("capture-host", false, "screen capture and pins")
 	notices := flags.Bool("notification-host", false, "completion notification windows")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *inputHandle == *outputHandle {
 		return hostipc.ErrProtocol
@@ -49,6 +50,12 @@ func RunInputHost(args []string) error {
 	initial, err := hostipc.Read(input, false)
 	if err != nil || initial.Kind != hostipc.Initialize || initial.AppVersion != config.Version || initial.Source != config.SourceDigest || !filepath.IsAbs(initial.Home) {
 		return hostipc.ErrProtocol
+	}
+	if *capture {
+		if *logs || *notices {
+			return hostipc.ErrProtocol
+		}
+		return serveCaptureHost(input, output, initial)
 	}
 	if *logs {
 		if *notices {
@@ -134,6 +141,8 @@ func serveInputHost(input io.Reader, output io.Writer, initial hostipc.Message) 
 
 func serveHostCommand(ctx context.Context, surface *nativeSurface, relay *editorRelay, busy *atomic.Bool, m hostipc.Message, send func(hostipc.Message) error, fail func(error)) error {
 	switch m.Kind {
+	case hostipc.Capture:
+		return surface.dispatch(ctx, func() { surface.inputCaptureCommand(*m.Capture) })
 	case hostipc.EditorCall:
 		return surface.dispatch(ctx, func() { surface.beginEditorRequest(m) })
 	case hostipc.CommandResult:

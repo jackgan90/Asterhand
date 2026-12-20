@@ -63,6 +63,33 @@ type ImageResult struct {
 	Image        *Image    `json:"image,omitempty"`
 }
 
+// ImageAppend binds a desktop upload to the original draft. The router
+// supplies the authenticated session and derives the owner independently.
+type ImageAppend struct {
+	ID       string   `json:"id"`
+	Slot     string   `json:"slot,omitempty"`
+	Scope    string   `json:"scope,omitempty"`
+	Joined   bool     `json:"joined,omitempty"`
+	Previous []string `json:"previous,omitempty"`
+	Quality  string   `json:"quality"`
+	Receipt  bool     `json:"receipt,omitempty"`
+}
+
+func (a ImageAppend) valid(r Request) bool {
+	if !ValidID(a.ID) || a.Scope != "" && (len(a.Scope) != 16 || !ValidID(a.Scope)) ||
+		a.Slot != "" && a.Slot != "new" && !ValidID(a.Slot) || a.Joined && !ValidID(a.Slot) ||
+		len(a.Previous) >= MaxImages || a.Quality != "auto" && a.Quality != "low" && a.Quality != "high" ||
+		r.DraftSlot != "" || r.Quality != "" || a.Receipt && r.Action != "image_draft" {
+		return false
+	}
+	for _, id := range a.Previous {
+		if !ValidID(id) {
+			return false
+		}
+	}
+	return r.Action == "image_upload" || (r.Action == "image_draft" || r.Action == "image_discard") && len(r.ImageIDs) == 1
+}
+
 func (t ImageTransfer) Valid(upload bool) bool {
 	if t.Offset < 0 || t.Offset > 128<<20 || len(t.Name) > 200 || (t.ID != "" && !ValidID(t.ID)) {
 		return false
@@ -105,6 +132,9 @@ func (t ImageTransfer) Valid(upload bool) bool {
 }
 
 func (r Request) validateImages() error {
+	if r.ImageAppend != nil && !r.ImageAppend.valid(r) {
+		return FailKey("invalid_request", "err.conv.wire.extra_fields")
+	}
 	if r.DraftSlot != "" && (r.Action != "image_draft" || r.DraftSlot != "new" && !ValidID(r.DraftSlot)) {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}

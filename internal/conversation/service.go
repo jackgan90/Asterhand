@@ -19,6 +19,7 @@ type Service struct {
 	generating            sync.Mutex
 	media                 *chatmedia.Store
 	imageDrafts           map[string]imageDraft
+	desktopImages         desktopImageAppends
 	mu                    sync.Mutex
 	catalog               catalog
 	runtime               Runtime
@@ -204,6 +205,10 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	}
 	if err := request.Validate(); err != nil {
 		return response, err
+	}
+	if request.ImageAppend != nil {
+		// Conditional uploads can only enter via the local desktop router.
+		return response, FailKey("forbidden", "err.peer.chat_denied")
 	}
 	target, roleState, err := s.resolveTarget(request.Action, request.Target)
 	if err != nil {
@@ -686,6 +691,7 @@ func (s *Service) Close() error {
 			cancel()
 		}
 		s.cancel()
+		s.closeDesktopImages()
 		s.closeErr = s.runtime.Close()
 		s.wg.Wait()
 		s.mu.Lock()

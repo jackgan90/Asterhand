@@ -190,6 +190,9 @@ func requiredStructFields(obj map[string]any, typ reflect.Type, field string, kn
 			return &Error{Code: "invalid_parameters", Message: "Required field is missing", Field: field + "." + name}
 		}
 		if found {
+			if v == nil && (f.Tag.Get("nonnull") == "true" || typ == reflect.TypeFor[SettingsPatch]() && obj["settings"] == "capture") {
+				return &Error{Code: "invalid_parameters", Message: "Value cannot be null", Field: field + "." + name}
+			}
 			if err := requiredFields(v, f.Type, field+"."+name); err != nil {
 				return err
 			}
@@ -255,7 +258,11 @@ func typeSchema(typ reflect.Type) map[string]any {
 			if name == "" {
 				continue
 			}
-			props[name] = typeSchema(f.Type)
+			fieldType := f.Type
+			if fieldType.Kind() == reflect.Pointer && f.Tag.Get("nonnull") == "true" {
+				fieldType = fieldType.Elem()
+			}
+			props[name] = typeSchema(fieldType)
 			if description := f.Tag.Get("description"); description != "" {
 				props[name].(map[string]any)["description"] = description
 			}
@@ -268,6 +275,13 @@ func typeSchema(typ reflect.Type) map[string]any {
 			}
 		}
 		s["type"], s["properties"], s["required"], s["additionalProperties"] = "object", props, required, false
+		if typ == reflect.TypeFor[SettingsPatch]() {
+			s["if"] = map[string]any{"properties": map[string]any{"settings": map[string]any{"const": "capture"}}}
+			s["then"] = map[string]any{"properties": map[string]any{
+				"enabled": map[string]any{"type": "boolean"}, "binding": map[string]any{"type": "object"},
+				"name": false, "model": false, "locale": false, "theme_id": false,
+			}}
+		}
 	case reflect.String:
 		s["type"] = "string"
 	case reflect.Bool:

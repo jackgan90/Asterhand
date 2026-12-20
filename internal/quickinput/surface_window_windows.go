@@ -41,6 +41,7 @@ func (s *nativeSurface) toggle(trace *quickInputActivationTrace) error {
 
 func (s *nativeSurface) showInput(trace *quickInputActivationTrace, intent hostipc.Kind) error {
 	return s.dispatch(context.Background(), func() {
+		s.interruptCapture()
 		preparing := s.pendingReveal != nil
 		s.cancelInputReveal()
 		s.finishActivationTrace(hostipc.ActivationInterrupted)
@@ -199,6 +200,9 @@ func (s *nativeSurface) windowSizeChanged(hwnd, kind uintptr) {
 }
 
 func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
+	if s.capture != nil {
+		return s.capture.windowEvent(s, hwnd, message, wParam, lParam)
+	}
 	if s.notification != nil {
 		return s.notificationWindowEvent(hwnd, message, wParam, lParam)
 	}
@@ -276,6 +280,7 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 		return 0
 	case 0x02b1:
 		if wParam == 7 || wParam == 4 || wParam == 2 || wParam == 6 {
+			s.cancelCaptureOnLock()
 			s.hide(false)
 		}
 	default:

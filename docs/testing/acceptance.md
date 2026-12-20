@@ -1,5 +1,7 @@
 # 节点与聊天人工验收
 
+[屏幕截图与桌面贴图验收](../development/features/screen-capture/validation.md)覆盖从桌面和本机、配对聊天进入截图，编辑、复制、保存、钉图及指定草稿转发。重点核对混合 DPI 截取精度、不会自动发送、原件保留及失败后窗口恢复。
+
 ## 快捷输入与话题切换
 
 1. 已有开发组先运行 `pwsh -NoProfile -File scripts/dev-nodes.ps1 -Action Restart` 加载当前源码。若需保留旧版数据用于回退，先停止该组并备份，或按[开发实例说明](../../scripts/README.md)另建测试组。

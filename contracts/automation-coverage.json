@@ -123,6 +123,9 @@
       "tests": [
         "internal/app/desktop_shortcut_test.go",
         "internal/app/desktop_autostart_test.go",
+        "internal/app/capture_settings_test.go",
+        "internal/quickinput/capture_settings_test.go",
+        "tests/capture-settings.test.mjs",
         "tests/desktop-settings.test.mjs",
         "tests/desktop-shortcut.test.mjs",
         "tests/desktop-autostart.test.mjs",
@@ -306,6 +309,7 @@
   "web_endpoints": {
     "/api/automation/human-call": "composition",
     "/api/desktop/check": "settings",
+    "/api/desktop/capture": "settings",
     "/api/desktop/locale": "settings",
     "/api/desktop/recording/cancel": "display",
     "/api/desktop/recording/poll": "display",

@@ -440,3 +440,28 @@ main:has(#chat-panel:not([hidden])) #chat-destination, main:has(#chat-panel[hidd
 #image-generate { flex: none; }
 #image-full { image-rendering: pixelated; }
 .image-tools select, #image-draft select { color: inherit; background: var(--bg); border: 1px solid var(--line); padding: 3px 6px; border-radius: 6px; font: inherit; }
+
+#capture-tools { display: flex; position: relative; flex: none; }
+#capture-start, #capture-options { display: grid; place-items: center; padding: 4px 6px; border-radius: 7px 0 0 7px; }
+#capture-options { border-radius: 0 7px 7px 0; padding-inline: 4px; border-left: 0; }
+#capture-options::before { content: ""; width: 10px; height: 10px; background: currentColor; mask: var(--icon-down) center / contain no-repeat; }
+#capture-menu, #capture-picker {
+  color: var(--fg); background: var(--bg); border-radius: 10px; border: 1px solid var(--line);
+  box-shadow: 0 5px 20px #0004; padding: 6px;
+}
+#capture-menu { position: absolute; bottom: calc(100% + 5px); left: -30px; z-index: 5; font-size: 13px; white-space: nowrap; }
+#capture-menu label, #capture-take { display: flex; align-items: center; width: 100%; padding: 6px 8px; border-color: transparent; gap: 6px; cursor: pointer; }
+#capture-menu label:hover { color: var(--accent); }
+#capture-menu input { accent-color: var(--accent); margin: 0; }
+#capture-picker[open] { display: grid; width: min(95vw, 480px); max-height: calc(100vh - 8px); gap: 8px; padding: 12px; }
+#capture-picker::backdrop { background: #04070980; }
+#capture-picker select { font: inherit; padding: 5px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; width: 100%; min-width: 0; }
+.capture-confirm { display: flex; gap: 6px; align-items: center; }
+#capture-notice { flex: 1; font-size: 12px; color: var(--muted); }
+#capture-accept { background: var(--accent); color: var(--bg); }
+#capture-picker :focus-visible, #capture-tools :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-height: 290px) {
+  #capture-picker[open] { padding: 6px; gap: 3px; }
+  #capture-picker select { padding-block: 2px; }
+  #image-viewer .image-tools { gap: 3px; padding: 3px 6px; font-size: 12px; }
+}

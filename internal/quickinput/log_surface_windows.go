@@ -42,6 +42,9 @@ func NewLogWindowHost(home string, call CommandHandler) LogWindowHost {
 }
 
 func (s *nativeSurface) pageURL() string {
+	if s.capture != nil {
+		return captureOrigin + "/capture.html"
+	}
 	if s.notification != nil {
 		return surfaceOrigin + "/quick-input/notification.html"
 	}
@@ -54,6 +57,9 @@ func (s *nativeSurface) pageURL() string {
 	return surfaceURL
 }
 func (s *nativeSurface) titleKey() string {
+	if s.capture != nil {
+		return "quickinput.capture.native.title"
+	}
 	if s.notification != nil {
 		return "brand.notification_window_title"
 	}

@@ -2,6 +2,7 @@ import {chatNavigation} from './chat-navigation.mjs';
 import {chatUnread} from './chat-unread.mjs';
 import {conversationDrafts} from './chat-drafts.mjs';
 import {chatImages} from './chat-images.mjs';
+import {chatCapture} from './chat-capture.mjs';
 import {backgroundResults} from './chat-results.mjs';
 import {conversationClient} from './chat-client.mjs';
 import {conversationAccess, participants, targetKey} from './chat-participants.mjs';
@@ -92,8 +93,8 @@ export function chatPanel(bridge, editor) {
     statusView.offline(state.preview && state.offline);
     sendButton.disabled = !canSubmit();
     if (query('chat-role-as-text')) query('chat-role-as-text').disabled = !canSubmit(true);
-    if (query('input')) query('input').readOnly = access.locked();
-    if (query('image-add')) query('image-add').disabled = access.locked();
+    if (query('input')) query('input').readOnly = access.locked() || Boolean(images?.appending);
+    if (query('image-add')) query('image-add').disabled = access.locked() || Boolean(images?.appending);
     if (query('image-generate')) query('image-generate').disabled = access.locked() || Boolean(images?.busy || images?.items.length >= 4);
     const active = queue.enabled ? queue.state.active : state.turn;
     images?.syncLocked?.(); stopButton.hidden = active?.conversation_id !== state.selected || active?.delivery !== 'accepted' || !unsettled(active);
@@ -171,6 +172,7 @@ export function chatPanel(bridge, editor) {
     updateList: conversation => historyList.updateTitle(conversation),
   });
   const images = chatImages(client, {cache, conversation: () => state.selected, sending: () => state.sending, locked: access.locked, show: () => setExpanded(true),
+    viewAction: (...args) => capture.viewAction(...args),
     report: error => sayError(error), changed: updateButtons, connect: () => state.ready ? Promise.resolve() : connect()});
   const drafts = conversationDrafts({editor, images});
   const historyList = createHistoryList({
@@ -183,6 +185,10 @@ export function chatPanel(bridge, editor) {
   const navigation = chatNavigation({query, listen, editor, client, people, historyList, openAddress, setExpanded, connect, updateButtons, refreshDirectory, isArchived: () => access.archived,
     preserveReading: (...args) => viewport.preserveReading(...args), submit: (...args) => submission.submit(...args),
     view: () => ({expanded: state.expanded, ready: state.ready, started: state.started, quick: state.quick, id: state.selected, hasPendingOrImages: Boolean(state.sending || state.creatingRequest || state.pending || outbox.pending('') || images?.items?.length || images?.busy)})});
+  const capture = chatCapture({query, listen, bridge, editor, images, client, state, people, access, navigation, openAddress, connect,
+    pending: () => outbox.pending(state.selected), title: () => titles.meta?.title || titles.localTitles.get(state.selected),
+    report: sayKey});
+  cleanup.push(capture.dispose);
   const unread = chatUnread({client, people, button: query('chat-unread'), listen, historyList, changed: id => reconcile.changed(id), openAddress,
     current: () => ({id: state.selected, selection: state.selection, visible: state.visible, reading: state.visible && state.expanded && !historyList.covering && viewport.followsLatest()})});
   cleanup.push(unread.pause);
@@ -475,7 +481,7 @@ export function chatPanel(bridge, editor) {
     reconcile.schedule();
   }
 
-  async function safely(action) { try { await action(); } catch (error) { sayError(error); } }
+  async function safely(action) { try { return await action(); } catch (error) { sayError(error); } }
 
   function openAddress(address, entry = null, approvalID = '', options = {}) {
     if (state.sending || state.creatingRequest) { sayKey('quickinput.ui.sending_wait_switch'); return false; }
@@ -487,7 +493,7 @@ export function chatPanel(bridge, editor) {
     const to = {address, id: entry?.id || '', quick: Boolean(options.quick)};
     navigation.savePosition(from.address, state.selected, scroll, render.expandedGroups());
     reconcile.saveTopic();
-    void safely(async () => {
+    const switched = safely(async () => {
       const change = !people.same(address) || !state.ready, expand = options.expand ?? !to.quick;
       if (!expand) setExpanded(false);
       if (change) switchTarget(address, Boolean(options.rememberLocalRole));
@@ -521,8 +527,9 @@ export function chatPanel(bridge, editor) {
         syncMeta(response.conversation);
         if (state.preview && state.visible && state.expanded) await reconcile.openHistory(response);
       }
+      return state.ready && people.same(address) && state.selected === to.id && state.quick === to.quick;
     });
-    return true;
+    return options.wait ? switched : true;
   }
 
   function switchTarget(address, rememberLocalRole = false) {
@@ -628,13 +635,13 @@ export function chatPanel(bridge, editor) {
       clearTimeout(directoryTimer);
       state.visible = false;
       retryRead.reset();
-      client.pause();
+      if (!message.capture) client.pause();
       attention.pause();
-      access.leave();
+      if (!message.capture) access.leave();
       updateButtons();
       historyList.suspend();
       unread.pause();
-      navigation.suspend();
+      if (!message.capture) navigation.suspend();
       results.pause();
       statusView.visible(false);
       render.visible?.(false);
@@ -649,7 +656,7 @@ export function chatPanel(bridge, editor) {
   return {
     relocalize, dispose,
     liveTarget: () => {
-      const imagesBusy = Boolean(images?.busy || images?.items.length);
+      const imagesBusy = Boolean(images?.busy || images?.items.length || capture.choosing);
       return {
         remote: client.remote, role_id: client.role, conversation_id: state.selected, selection: state.selection, imagesBusy, imageRevision: images?.revision ?? 0,
         restricted: access.shared || access.locked(),

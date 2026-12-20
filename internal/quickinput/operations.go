@@ -12,8 +12,32 @@ func (c *Controller) SetJournal(j operations.Journal) error {
 	c.op.Lock()
 	defer c.op.Unlock()
 	c.journal = j
-	return c.completePublication()
+	if err := c.completePublication(); err != nil {
+		return err
+	}
+	err := c.finishPublication(c.capture.publication)
+	if errors.Is(err, operations.ErrMissing) || errors.Is(err, operations.ErrConflict) {
+		// An invalid or mismatched capture receipt must not prevent the
+		// node or the independently persisted Quick Input settings starting.
+		c.mu.Lock()
+		c.capture.markInvalid()
+		c.mu.Unlock()
+		return nil
+	}
+	return err
 }
+
+// ConfirmCaptureOperation only finishes the matching journal record. It never
+// re-registers a shortcut or repeats an interrupted settings request.
+func (c *Controller) ConfirmCaptureOperation(identity operations.Identity) error {
+	c.op.Lock()
+	defer c.op.Unlock()
+	if p := c.capture.publication; p != nil && p.Identity == identity {
+		return c.finishPublication(p)
+	}
+	return nil
+}
+
 func (c *Controller) ApplyOperation(ctx context.Context, change Change, i operations.Identity) (Status, error) {
 	change.publication = &i
 	return c.Apply(ctx, change)
@@ -24,7 +48,10 @@ func (c *Controller) LocaleOperation(ctx context.Context, change LocaleChange, i
 }
 
 func (c *Controller) completePublication() error {
-	p := c.Status().Desired.Publication
+	return c.finishPublication(c.Status().Desired.Publication)
+}
+
+func (c *Controller) finishPublication(p *operations.Publication) error {
 	if p == nil {
 		return nil
 	}

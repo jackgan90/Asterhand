@@ -120,6 +120,11 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 	if err := r.Validate(); err != nil {
 		return resp, err
 	}
+	if r.ImageAppend != nil {
+		return a.Chat.AppendDesktopImage(ctx, r, func() (string, error) {
+			return a.desktopImageOwner(ctx, r)
+		})
+	}
 	if r.Action == "peer_hello" {
 		a.peerMedia.resetReads()
 	}
@@ -241,7 +246,7 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 }
 
 func peerAction(r conversation.Request) bool {
-	if r.JoinShared || r.RelationNode != "" || r.Membership != "" || r.RememberRole {
+	if r.ImageAppend != nil || r.JoinShared || r.RelationNode != "" || r.Membership != "" || r.RememberRole {
 		return false
 	}
 	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" || r.Transfer != nil && r.Action != "image_read" {

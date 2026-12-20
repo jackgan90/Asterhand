@@ -57,7 +57,54 @@ test('image-only outbox merges by turn and survives queue recreation',()=>{
   assert.equal(outbox.merge([],'x').length,0);
 });
 
-import {describeImage,saveOriginal,textureOptions} from '../internal/quickinput/assets/image-viewer.mjs';
+import {describeImage,saveOriginal,sourcePixel,textureOptions} from '../internal/quickinput/assets/image-viewer.mjs';
+import {captureTransfer} from '../internal/quickinput/assets/chat-capture.mjs';
+
+test('rotated pixel samples use the original non-square source after zoom and pan',()=>{
+  const corners=[
+    [[0,0],[6,0],[0,2],[6,2]],
+    [[0,2],[0,0],[6,2],[6,0]],
+    [[6,2],[0,2],[6,0],[0,0]],
+    [[6,0],[6,2],[0,0],[0,2]],
+  ];
+  for(const [turns,expected] of corners.entries()) {
+    const rect={left:-34.5,top:67.75,width:turns%2?15:35,height:turns%2?35:15};
+    const sample=(x,y)=>sourcePixel(rect,7,3,turns,x+rect.left,y+rect.top);
+    const right=rect.width-.1, bottom=rect.height-.1;
+    assert.deepEqual([sample(0,0),sample(right,0),sample(0,bottom),sample(right,bottom)],expected);
+    assert.deepEqual(sample(rect.width/2,rect.height/2),[3,1]);
+    assert.equal(sample(rect.width,0),undefined);
+  }
+});
+
+test('capture chunks require exact acknowledgements and never merge disconnected transfers',async()=>{
+  const original=Buffer.alloc(53000,0xa7);
+  const sent=[],received=[];
+  const input=captureTransfer(packet=>sent.push(packet),(...args)=>received.push(args));
+  const id=crypto.randomUUID();
+  const uploader=captureTransfer(packet=>input.receive({...packet,op:'choose'}));
+  const work=uploader.upload('view',id,new Blob([original]),()=>true);
+  for (const offset of [24576,49152,53000]) {
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(sent.length,1);
+    const ack=sent.pop();
+    assert.deepEqual(ack,{op:'ack',id,offset});
+    uploader.receive(ack);
+  }
+  await work;
+  assert.equal(received.length,1);
+  assert.deepEqual(Buffer.from(await received[0][2].arrayBuffer()),original);
+  const start={id,op:'append',total:2,data:'QA=='};
+  input.receive(start);
+  input.reset(id);
+  input.receive({...start,offset:1});
+  assert.equal(sent.at(-1).code,'err.chatimage.invalid');
+  assert.equal(received.length,1);
+  const wrongAck=uploader.upload('pin',id,new Blob([original]),()=>true);
+  await new Promise(resolve=>setImmediate(resolve));
+  uploader.receive({op:'ack',id,offset:1});
+  await assert.rejects(wrongAck,{messageKey:'err.chatimage.invalid'});
+});
 
 test('channel selection is stable across chunks and original export uses a chosen file',async()=>{
   let metadata;

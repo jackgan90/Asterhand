@@ -35,6 +35,11 @@ func (a *App) reconcileAutomationOperationContext(ctx context.Context, receipt o
 		}
 	case "drafts_commit":
 		return a.reconcileEditorCommit(receipt)
+	case "settings_patch":
+		if err := a.Input.ConfirmCaptureOperation(receipt.Identity); err != nil {
+			return receipt, err
+		}
+		return a.Store.Lookup(receipt.Actor, receipt.Node, receipt.ID)
 	case "workspace_files_mutate", "workspace_versions_restore", "workspace_operations_resolve":
 		files, _, err := a.workspaceByID(receipt.Target)
 		if err != nil {

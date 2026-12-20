@@ -57,6 +57,12 @@ type SettingsDraft struct {
 	Locale  *string             `json:"locale,omitempty"`
 }
 
+type CaptureDraft struct {
+	Enabled  bool               `json:"enabled"`
+	Binding  quickinput.Binding `json:"binding"`
+	HideChat bool               `json:"hide_chat"`
+}
+
 func ValidateDraftContent(kind string, target drafts.Target, b json.RawMessage) error {
 	switch kind {
 	case "command":
@@ -78,6 +84,16 @@ func ValidateDraftContent(kind string, target drafts.Target, b json.RawMessage) 
 		}
 		return nil
 	case "settings":
+		if target.Settings == "capture" {
+			draft, err := Decode[CaptureDraft](b)
+			if err != nil {
+				return err
+			}
+			if len(draft.Binding.Modifiers) > 3 || len(draft.Binding.Key) > 32 {
+				return Fail("invalid_parameters", "Capture draft binding exceeds its limits")
+			}
+			return nil
+		}
 		v, err := Decode[SettingsDraft](b)
 		if err != nil {
 			return err

@@ -29,7 +29,7 @@ func (a *App) validateLiveTarget(kind string, t drafts.Target) error {
 		}
 	case "settings":
 		want.Settings = t.Settings
-		if t.Baseline == "" || t.Settings != "node" && t.Settings != "desktop" {
+		if t.Baseline == "" || t.Settings != "node" && t.Settings != "desktop" && t.Settings != "capture" {
 			return automation.Fail("invalid_parameters", "Settings require an object and baseline")
 		}
 	default:

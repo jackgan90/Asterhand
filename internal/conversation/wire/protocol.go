@@ -156,6 +156,9 @@ type Request struct {
 	Quality          string            `json:"quality,omitempty"`
 	Transfer         *ImageTransfer    `json:"transfer,omitempty"`
 	ImageOwner       string            `json:"-"`
+	ImageAppend      *ImageAppend      `json:"image_append,omitempty"`
+	DesktopSession   string            `json:"-"`
+	DesktopActive    func() bool       `json:"-"`
 	DraftSlot        string            `json:"draft_slot,omitempty"`
 	RestoreSlot      string            `json:"-"`
 	Action           string            `json:"action"`

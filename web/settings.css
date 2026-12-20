@@ -160,7 +160,9 @@
 .danger-zone strong { font-weight: 600; font-size: 13px; }
 .danger-zone small { margin-top: 2px; }
 .desktop-settings fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-#desktop-state { margin-top: 12px; }
+#desktop-state, #capture-state, #capture-feedback { margin-top: 12px; }
+#capture-settings { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
+#capture-record-status[data-tone="error"] { color: var(--danger); }
 .toggle-row {
   display: flex;
   align-items: center;

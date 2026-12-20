@@ -1,5 +1,7 @@
 # 测试需求
 
+**TEST-CAP-01**　[截图验收](../development/features/screen-capture/validation.md)必须检查实际输出像素、恢复后的窗口和草稿、两端真实传输、遮罩与贴图资源释放。自动化覆盖设置等价、未分享画面隔离以及图片操作权限。混合 DPI、系统剪贴板、输入法、受限宿主、真实模型、双机和安装分别记结果。
+
 TEST-NTF-01：完成通知必须覆盖默认开关兼容、显式关闭、公共操作和草稿、最终保存后一次性发布、主动停止过滤、有限排队与汇总、悬停/桌面中断计时、迟到事件、原运行日志定位和宿主独立退出。原生动画、焦点、多屏/DPI 与辅助功能按[完成通知验证说明](../development/features/local-command-completion-notifications/validation.md)单独验证，替身不算桌面验收。
 
 ## 自动化验证要求

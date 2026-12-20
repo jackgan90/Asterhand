@@ -90,6 +90,14 @@ func (c *chatController) cancelOldHistoryLocked(request wire.Request) {
 
 func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Message) {
 	request := *message.Chat
+	if request.ImageAppend != nil {
+		request.DesktopSession = surface.session
+		request.DesktopActive = func() bool {
+			surface.mu.Lock()
+			defer surface.mu.Unlock()
+			return !surface.closing && surface.err == nil
+		}
+	}
 	priority := request.Action == "peer_hello" || request.Action == "list" || request.Action == "select" || request.Action == "prepare" || request.Action == "enqueue" || request.Action == "queue" || request.Action == "queue_item" || request.Action == "cancel" || request.Action == "approve_tool"
 	read := request.Action == "history" || request.Action == "message" || request.Action == "reconcile"
 	c.mu.Lock()

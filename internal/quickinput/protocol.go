@@ -14,19 +14,20 @@ import (
 )
 
 type bridgeMessage struct {
-	Edge        int                   `json:"edge,omitempty"`
-	Split       int                   `json:"split,omitempty"`
-	Version     int                   `json:"version"`
-	Kind        string                `json:"kind"`
-	Epoch       string                `json:"generation"`
-	Revision    uint64                `json:"revision"`
-	Text        string                `json:"text"`
-	ID          string                `json:"id"`
-	Height      int                   `json:"height,omitempty"`
-	Expanded    bool                  `json:"expanded,omitempty"`
-	Chat        *wire.Request         `json:"chat,omitempty"`
-	Command     *commandswire.Request `json:"command,omitempty"`
-	EditorReply *editors.Reply        `json:"editor_reply,omitempty"`
+	Capture     *hostipc.CapturePacket `json:"capture,omitempty"`
+	Edge        int                    `json:"edge,omitempty"`
+	Split       int                    `json:"split,omitempty"`
+	Version     int                    `json:"version"`
+	Kind        string                 `json:"kind"`
+	Epoch       string                 `json:"generation"`
+	Revision    uint64                 `json:"revision"`
+	Text        string                 `json:"text"`
+	ID          string                 `json:"id"`
+	Height      int                    `json:"height,omitempty"`
+	Expanded    bool                   `json:"expanded,omitempty"`
+	Chat        *wire.Request          `json:"chat,omitempty"`
+	Command     *commandswire.Request  `json:"command,omitempty"`
+	EditorReply *editors.Reply         `json:"editor_reply,omitempty"`
 }
 
 func decodeBridgeMessage(raw string) (bridgeMessage, error) {
@@ -41,6 +42,9 @@ func decodeBridgeMessage(raw string) (bridgeMessage, error) {
 	}
 	if d.Decode(new(any)) != io.EOF || message.Version != 1 {
 		return message, i18n.Err("err.quickinput.bridge_schema")
+	}
+	if (message.Capture != nil) != (message.Kind == "capture") || message.Capture != nil && (!message.Capture.Valid(true) || message.Chat != nil || message.Command != nil || message.EditorReply != nil) {
+		return message, hostipc.ErrProtocol
 	}
 	if message.Command != nil && message.Kind != "command" || message.Kind == "command" && message.Chat != nil {
 		return message, i18n.Err("err.quickinput.bridge_cmd_fields")

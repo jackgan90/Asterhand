@@ -34,7 +34,46 @@ export function textureOptions(image,mip) {
   };
 }
 
-export function imageViewer(call,read,report,signal,attach) {
+// The bounding rectangle already includes pan and zoom. Undo the quarter
+// turn on integer pixel indices so a mirrored edge never maps to width.
+export function sourcePixel(rect,width,height,turns,clientX,clientY) {
+  const w=turns%2 ? height : width, h=turns%2 ? width : height;
+  if (!rect.width || !rect.height) return;
+  const u=Math.floor((clientX-rect.left)*w/rect.width);
+  const v=Math.floor((clientY-rect.top)*h/rect.height);
+  if (u<0 || v<0 || u>=w || v>=h) return;
+  switch (turns) {
+    case 1: return [v,height-1-u];
+    case 2: return [width-1-u,height-1-v];
+    case 3: return [width-1-v,u];
+    default: return [u,v];
+  }
+}
+
+export async function rotatedView(blob,turns) {
+  if (!turns) return blob;
+  const image=await createImageBitmap(blob);
+  const canvas=document.createElement('canvas');
+  try {
+    const {width:w,height:h}=image;
+    canvas.width=turns%2 ? h : w;
+    canvas.height=turns%2 ? w : h;
+    const ctx=canvas.getContext('2d');
+    // Exact integer transforms, independent of CSS fit and display DPI.
+    if (turns===1) ctx.setTransform(0,1,-1,0,h,0);
+    if (turns===2) ctx.setTransform(-1,0,0,-1,w,h);
+    if (turns===3) ctx.setTransform(0,-1,1,0,0,w);
+    ctx.drawImage(image,0,0);
+    const result=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    if (!result) throw new Error(t('quickinput.image.export_error'));
+    return result;
+  } finally {
+    image.close();
+    canvas.width=canvas.height=0;
+  }
+}
+
+export function imageViewer(call,read,report,signal,viewAction) {
   const dialog = document.getElementById('image-viewer');
   const surface = document.getElementById('image-stage');
   const pic = document.getElementById('image-full');
@@ -47,7 +86,12 @@ export function imageViewer(call,read,report,signal,attach) {
   for (const c of ['rgba','rgb','r','g','b','a']) channel.add(new Option(c.toUpperCase(),c));
   const controls=document.getElementById('image-views');
   const attachView=document.getElementById('image-attach-view');
-  let current,view={},sampleID=0;
+  const rotate=document.getElementById('image-rotate');
+  const edit=document.getElementById('image-edit');
+  const pin=document.getElementById('image-pin');
+  const forward=document.getElementById('image-forward');
+  const buttons=[rotate,edit,pin,forward,attachView,copy,save].filter(Boolean);
+  let current,view={},sampleID=0,turns=0,reading=false,exporting=false;
   function configure(image) {
     controls.replaceChildren();
     const labels={mip:'MIP',face:t('quickinput.image.face'),layer:t('quickinput.image.layer'),
@@ -76,30 +120,29 @@ export function imageViewer(call,read,report,signal,attach) {
   let conv, images=[], index=0, generation=0, url='', drag;
   let scale=1, x=0, y=0;
   function draw() {
-    pic.style.transform = 'translate('+x+'px,'+y+'px) scale('+scale+')';
+    pic.style.transform = 'translate('+x+'px,'+y+'px) scale('+scale+') rotate('+turns*90+'deg)';
     zoom.textContent = Math.round(scale*100)+'%';
   }
   function fit(native=false,source=pic) {
     if (!source.naturalWidth) return;
     x=y=0;
-    scale = native ? 1 : Math.min(1,surface.clientWidth/source.naturalWidth,surface.clientHeight/source.naturalHeight);
+    const w=turns%2 ? source.naturalHeight : source.naturalWidth;
+    const h=turns%2 ? source.naturalWidth : source.naturalHeight;
+    scale = native ? 1 : Math.min(1,surface.clientWidth/w,surface.clientHeight/h);
     draw();
   }
   function loading(active) {
+    reading=active;
     surface.setAttribute('aria-busy',String(active));
-    for (const button of [attachView,copy]) {
-      if (active) button.setAttribute('aria-disabled','true');
-      else button.removeAttribute('aria-disabled');
-    }
+    for (const button of buttons) button.disabled=active || exporting || !current;
   }
   function reset() {
     zoom.textContent='';
     pic.alt='';
     feedback.textContent='';
     current=null;
-    attachView.disabled=true;
-    copy.disabled=true;
-    save.disabled=true;
+    turns=0;
+    for (const button of buttons) button.disabled=true;
     if (url) URL.revokeObjectURL(url);
     url='';
     drag=null;
@@ -114,6 +157,7 @@ export function imageViewer(call,read,report,signal,attach) {
   }
   async function display(i,change=false) {
     const version = ++generation;
+    exporting=false;
     if (!change) reset();
     loading(true);
     index = (i+images.length)%images.length;
@@ -153,9 +197,6 @@ export function imageViewer(call,read,report,signal,attach) {
       pic.alt=image.name;
       if (!sameSize) fit(false,next);
       if (previousURL) URL.revokeObjectURL(previousURL);
-      attachView.disabled=false;
-      copy.disabled=false;
-      save.disabled=false;
       // A channel switch does not invalidate an existing source pixel reading.
       if (!previousURL || feedback.textContent===t('quickinput.image.processing')) {
         feedback.textContent=t('quickinput.image.pixel');
@@ -172,31 +213,61 @@ export function imageViewer(call,read,report,signal,attach) {
     }
   }
   channel.onchange=()=>display(index,true);
-  async function exportImage(button) {
+  if (rotate) rotate.onclick=()=>{
+    if (reading || exporting || !current) return;
+    turns=(turns+1)%4;
+    sampleID++;
+    feedback.textContent=t('quickinput.image.pixel');
+    fit();
+  };
+  async function exportImage(action) {
+    if (reading || exporting || !current) return;
     const version=generation, image=images[index];
-    button.disabled=true;
+    const active=()=>version===generation && !signal.aborted;
+    const transfer={...view,channel:channel.value,id:image.id,variant:'preview',offset:0};
+    const source=conv;
+    async function authorize() {
+      if (!active()) return false;
+      // Refetch the first range under the original conversation's current
+      // grant. A cached local frame is not a grant to export a revoked image.
+      const {media}=await call('image_read',{conversation_id:source,transfer});
+      if (media?.id!==image.id || !media.data) throw new Error(t('err.chatimage.missing'));
+      return active();
+    }
+    exporting=true;
+    sampleID++;
+    loading(false);
     feedback.textContent=t('quickinput.image.processing');
     try {
-      if (button===copy) {
-        await navigator.clipboard.write([new ClipboardItem({'image/png':current})]);
-      } else {
+      if (action==='save') {
         await saveOriginal(options=>window.showSaveFilePicker(options),image,
-          ()=>read(call,conv,image.id,'original',()=>version===generation));
+          ()=>read(call,source,image.id,'original',active));
+        if(active())feedback.textContent=t('quickinput.image.saved');
+        return;
       }
-      if(version===generation)feedback.textContent=t(button===copy?'quickinput.image.copied':'quickinput.image.saved');
+      const blob=await rotatedView(current,turns);
+      if (!await authorize()) return;
+      if (action==='copy') {
+        await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
+        if(active())feedback.textContent=t('quickinput.image.copied');
+        return;
+      }
+      const name=action==='attach' ? image.name.replace(/\.[^.]+$/,'').slice(0,28)+'-'+channel.value+'.png' : 'image.png';
+      const accepted=await viewAction(action,new File([blob],name,{type:'image/png'}),{active,authorize});
+      if (active() && accepted && (action==='attach' || action==='forward')) close();
+      if (active()) feedback.textContent=t('quickinput.image.pixel');
     } catch (e) {
-      if(version===generation)feedback.textContent=e.name==='AbortError'?'':t('quickinput.image.export_error');
-    } finally {if(version===generation)button.disabled=false;}
+      if(active())feedback.textContent=e.name==='AbortError'?'':t(e.messageKey || 'quickinput.image.export_error');
+    } finally {
+      if(active()) { exporting=false; loading(false); }
+    }
   }
-  attachView.onclick=()=>{
-    if (!current || surface.ariaBusy==='true') return;
-    const name=images[index].name.replace(/\.[^.]+$/,'').slice(0,28)+'-'+channel.value+'.png';
-    const file=new File([current],name,{type:'image/png'});
-    close();
-    void attach(file);
-  };
-  copy.onclick=()=>{if (surface.ariaBusy!=='true') return exportImage(copy);};
-  save.onclick=()=>exportImage(save);
+  attachView.onclick=()=>exportImage('attach');
+  copy.onclick=()=>exportImage('copy');
+  save.onclick=()=>exportImage('save');
+  if (edit) edit.onclick=()=>exportImage('view');
+  if (pin) pin.onclick=()=>exportImage('pin');
+  if (forward) forward.onclick=()=>exportImage('forward');
   const move = n=>{if (images.length>1) void display(index+n);};
   dialog.addEventListener('keydown',event=>{
     if (event.key==='Escape') {event.preventDefault();event.stopPropagation();close();}
@@ -221,10 +292,10 @@ export function imageViewer(call,read,report,signal,attach) {
   };
   let origin;
   pic.onpointerup=async event=>{
-    if(!current || surface.ariaBusy==='true' || !origin || Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>3)return;
-    const rect=pic.getBoundingClientRect();
-    const x=Math.floor((event.clientX-rect.left)*pic.naturalWidth/rect.width);
-    const y=Math.floor((event.clientY-rect.top)*pic.naturalHeight/rect.height);
+    if(!current || reading || exporting || !origin || Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>3)return;
+    const point=sourcePixel(pic.getBoundingClientRect(),pic.naturalWidth,pic.naturalHeight,turns,event.clientX,event.clientY);
+    if (!point) return;
+    const [x,y]=point;
     const version=generation,seq=++sampleID;
     const {exposure,...part}=view;
     feedback.textContent=t('quickinput.image.processing');

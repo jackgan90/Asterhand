@@ -97,6 +97,7 @@ export function inputEditor(bridge) {
   // Capture before search, pickers and dialogs consume Escape.
   const hideOnEscape = event => {
     if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
+    if (document.getElementById('capture-picker')?.open || document.getElementById('capture-menu')?.hidden === false) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) send("hide");

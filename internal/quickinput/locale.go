@@ -21,7 +21,14 @@ type LocaleChange struct {
 
 func (c *Controller) SetLocale(ctx context.Context, change LocaleChange) (Status, error) {
 	c.op.Lock()
-	defer c.op.Unlock()
+	before := c.status.Desired.Locale
+	defer func() {
+		changed := before != c.status.Desired.Locale
+		c.op.Unlock()
+		if changed {
+			c.refreshCaptureAppearance()
+		}
+	}()
 	if err := c.completePublication(); err != nil {
 		return c.Status(), err
 	}

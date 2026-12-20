@@ -12,7 +12,14 @@ import (
 
 func (c *Controller) Apply(ctx context.Context, change Change) (Status, error) {
 	c.op.Lock()
-	defer c.op.Unlock()
+	before := c.status.Desired
+	defer func() {
+		changed := before.Theme != c.status.Desired.Theme || before.Locale != c.status.Desired.Locale
+		c.op.Unlock()
+		if changed {
+			c.refreshCaptureAppearance()
+		}
+	}()
 	if err := c.completePublication(); err != nil {
 		return c.Status(), err
 	}
@@ -92,6 +99,9 @@ func (c *Controller) apply(ctx context.Context, change Change) (Status, error) {
 		return c.persist(ctx, change, next, 0)
 	}
 	needsRegistration := !next.Binding.Equal(before.Desired.Binding) || (next.Enabled && c.active == 0)
+	if next.Enabled && (needsRegistration || !before.Desired.Enabled) && c.inputConflicts(next.Binding) {
+		return before, hotkeyConflict()
+	}
 	if err := c.cleanup(); err != nil && needsRegistration {
 		return c.Status(), err
 	}
@@ -122,7 +132,7 @@ func (c *Controller) apply(ctx context.Context, change Change) (Status, error) {
 	}
 	candidate := 0
 	if needsRegistration {
-		candidate, err = c.registrar.Register(next.Binding)
+		candidate, err = c.registerInput(next.Binding)
 		if err != nil {
 			if c.active == 0 {
 				c.registrationFailed(err)
@@ -166,7 +176,6 @@ func (c *Controller) publish(change Change, next Preferences, candidate int) {
 	old := c.active
 	c.status.Desired, c.status.LastOperation = next, change.Operation
 	c.clearErrorLocked()
-	c.record = nil
 	if next.Enabled && !c.trayOnly {
 		if candidate != 0 {
 			c.active = candidate
@@ -198,27 +207,39 @@ func (c *Controller) publish(change Change, next Preferences, candidate int) {
 }
 
 func (c *Controller) Check(binding Binding) error {
+	return c.CheckHotkey("quick_input", binding)
+}
+
+func (c *Controller) CheckHotkey(action string, binding Binding) error {
 	c.op.Lock()
 	defer c.op.Unlock()
+	if action != "quick_input" && action != "capture" {
+		return statusError(400, "err.quickinput.hotkey_action")
+	}
 	if c.isStopping() || c.registrar == nil {
 		return statusError(503, "err.quickinput.desktop_unavailable_stopping")
 	}
-	if err := c.cleanup(); err != nil {
+	capture := action == "capture"
+	if err := c.cleanupHotkeys(capture); err != nil {
 		return err
 	}
 	normal, err := binding.Normalize()
 	if err != nil {
 		return wrapStatusError(400, err)
 	}
-	if c.active != 0 && normal.Equal(c.Status().Desired.Binding) {
+	if capture && c.capture.active != 0 && normal.Equal(c.capture.status.Desired.Binding) ||
+		!capture && c.active != 0 && normal.Equal(c.status.Desired.Binding) {
 		return nil
+	}
+	if capture && c.captureConflicts(normal) || !capture && c.inputConflicts(normal) {
+		return hotkeyConflict()
 	}
 	id, err := c.registrar.Register(normal)
 	if err != nil {
 		return err
 	}
-	c.retire(id)
-	if len(c.retired) != 0 {
+	c.retireHotkey(id, capture)
+	if capture && len(c.capture.retired) != 0 || !capture && len(c.retired) != 0 {
 		return statusError(409, "err.quickinput.temp_reg_cleanup")
 	}
 	return nil

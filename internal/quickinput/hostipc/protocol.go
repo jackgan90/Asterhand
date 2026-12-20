@@ -58,6 +58,7 @@ const (
 // Sequence is an editor revision within one Session. Revision belongs to the
 // parent draft, and Epoch invalidates edits after an explicit draft reset.
 type Message struct {
+	Capture       *CapturePacket          `json:"capture,omitempty"`
 	Notifications *notifications.Snapshot `json:"notifications,omitempty"`
 	Notification  *notifications.Event    `json:"notification,omitempty"`
 	RunID         string                  `json:"run_id,omitempty"`
@@ -99,6 +100,15 @@ func (m Message) Validate(fromHost bool) error {
 		return ErrProtocol
 	}
 	if len(m.Home) > 32768 || len(m.AppVersion) > 64 || len(m.Source) > 64 || len(m.Runtime) > 64 || len(m.Code) > 64 || len(m.Locale) > 32 {
+		return ErrProtocol
+	}
+	if m.Kind == Capture {
+		if !m.Capture.Valid(fromHost) || m != (Message{Version: m.Version, Session: m.Session, Kind: Capture, Capture: m.Capture}) {
+			return ErrProtocol
+		}
+		return nil
+	}
+	if m.Capture != nil {
 		return ErrProtocol
 	}
 	var allowed bool

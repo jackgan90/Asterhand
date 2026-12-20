@@ -73,12 +73,13 @@ export function domFixture() {
   document.createTextNode = text => ({textContent:text});
   document.getElementById = id => document.querySelector("#"+id);
   document.documentElement = {dataset:{}};
-  for (const id of ["#target", "#project", "#desktop-key", "#locale-select", "#settings-locale"]) select(id).tagName = "SELECT";
+  for (const id of ["#target", "#project", "#desktop-key", "#capture-key", "#locale-select", "#settings-locale"]) select(id).tagName = "SELECT";
   for (const [id, names] of Object.entries({
     "#desktop-form":["ctrl","alt","shift","key","enabled","theme"],
+    "#capture-form":["ctrl","alt","shift","key","enabled","hide_chat"],
     "#login-form":["token"],
   })) {
-    for (const name of names) select(id).elements[name] = name === "key" && id === "#desktop-form" ? select("#desktop-key") : document.createElement(["agent_runtime","provider","model"].includes(name) ? "select" : "input");
+    for (const name of names) select(id).elements[name] = name === "key" ? select(id.replace("-form", "-key")) : document.createElement(["agent_runtime","provider","model"].includes(name) ? "select" : "input");
   }
   return {document, elements, select};
 }

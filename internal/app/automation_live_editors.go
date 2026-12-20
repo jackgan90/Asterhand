@@ -27,7 +27,7 @@ type liveWrite struct {
 type liveUpdate struct {
 	ID       string          `json:"draft_id"`
 	Revision string          `json:"expected_revision"`
-	Content  json.RawMessage `json:"content"`
+	Content  json.RawMessage `json:"content" description:"Complete editor snapshot. A settings/capture draft requires enabled, binding (modifiers and key), and hide_chat."`
 }
 type liveList struct {
 	Kind         string `json:"kind,omitempty"`
@@ -51,7 +51,7 @@ func (a *App) serveNativeEditors(ctx context.Context, page string, send func(hos
 func editorError(err error) error {
 	code := err.Error()
 	switch code {
-	case "busy", "conflict", "editor_closed", "result_unknown", "invalid_parameters", "forbidden", "capacity", "node_unavailable", "submission_pending":
+	case "busy", "conflict", "editor_closed", "result_unknown", "invalid_parameters", "forbidden", "capacity", "node_unavailable", "desktop_unavailable", "submission_pending":
 	default:
 		code = "operation_failed"
 	}

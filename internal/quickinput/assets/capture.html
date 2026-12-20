@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="quickinput.capture.editor.title"></title>
+  <link rel="stylesheet" href="capture.css">
+  <script type="module" src="capture-bridge.mjs"></script>
+</head>
+<body>
+  <main id="editor">
+    <div id="surface" tabindex="0" data-i18n-aria-label="quickinput.capture.editor.canvas">
+      <canvas id="drawing" width="1" height="1" hidden></canvas>
+      <div id="frame" hidden></div>
+      <div id="handles" hidden></div>
+      <div id="dimensions" class="badge" hidden></div>
+      <div id="brush" hidden></div>
+      <div id="lens" class="panel" hidden>
+        <canvas id="sample" width="21" height="13"></canvas>
+        <div id="readout"><i></i><b></b><span></span></div>
+        <div id="instruction" data-i18n="quickinput.capture.editor.hint"></div>
+      </div>
+    </div>
+    <div id="writing" hidden>
+      <textarea wrap="off" spellcheck="false" autocomplete="off" maxlength="8192"
+        data-i18n-aria-label="quickinput.capture.editor.textInput"></textarea>
+    </div>
+    <section id="dock" hidden data-i18n-aria-label="quickinput.capture.editor.toolbar">
+      <div id="main-tools" class="panel row" role="toolbar" data-i18n-aria-label="quickinput.capture.editor.toolbar">
+        <div id="grip" data-i18n-title="quickinput.capture.editor.grip"></div>
+        <div id="tools" class="row"></div>
+        <div id="crop-tools" class="row" hidden></div>
+      </div>
+      <div id="target" class="panel" hidden></div>
+      <div id="options" class="panel row" hidden></div>
+      <div id="style-tools" class="panel" hidden>
+        <div class="row">
+          <div id="variants" class="row"></div>
+          <div id="palette" class="row"></div>
+          <label class="row"><span></span><input type="range"><output></output></label>
+          <label class="row"><span></span><input type="range"><output></output></label>
+        </div>
+        <div id="warning" data-i18n="quickinput.capture.editor.warning" hidden></div>
+        <div id="tip" class="row"><span data-i18n="quickinput.capture.editor.wheel"></span></div>
+      </div>
+      <div id="feedback" class="panel" role="status" hidden></div>
+    </section>
+  </main>
+</body>
+</html>

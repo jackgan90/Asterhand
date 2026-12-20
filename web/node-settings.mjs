@@ -16,6 +16,7 @@ export function nodeSettings({
   post,
   session,
   desktop,
+  capture,
   shortcut,
   autostart,
   tools,
@@ -374,6 +375,7 @@ export function nodeSettings({
     const generation = ++openGeneration;
     const seq = ++readSeq;
     void desktop.open();
+    void capture?.open();
     void shortcut?.open?.();
     void autostart?.open?.();
     void tools?.open?.();

@@ -38,6 +38,45 @@ func incomingImageOwner(source, conversationID string) string {
 	return model.Hash([]string{"incoming", source}) + "." + conversationID
 }
 
+// Resolve on every chunk, including the first one. Even an empty new draft
+// belongs to the pairing shown when the user chose the destination.
+func (a *App) desktopImageOwner(ctx context.Context, r conversation.Request) (string, error) {
+	guard := r.ImageAppend
+	if r.Target.Node == a.Chat.Target().Node {
+		if guard.Scope != "" {
+			return "", deniedChat()
+		}
+		return localImageOwner(r.Target.Role), nil
+	}
+	p, err := a.Peers.Get(r.Target.Node)
+	if err != nil || a.Config.Get().PeerListen == "" || p.Revoked || p.PairID == "" ||
+		guard.Joined || guard.Scope != model.Digest([]byte(p.PairID))[:16] {
+		return "", deniedChat()
+	}
+	if r.Action == "image_draft" && !guard.Receipt {
+		// Only check the target's current permissions. Neither the local
+		// upload nor the desktop's draft condition leaves this node.
+		probe := conversation.Request{Action: "peer_hello", Target: r.Target}
+		if conversation.ValidID(guard.Slot) {
+			probe.Action, probe.Conversation = "select", guard.Slot
+		}
+		reply, err := a.callPeerChat(ctx, p, probe)
+		if err != nil {
+			return "", err
+		}
+		if reply.RoleArchived {
+			return "", conversation.FailKey("role_archived", "err.conv.role_archived")
+		}
+		if probe.Conversation != "" {
+			c := reply.Conversation
+			if c == nil || c.ID != probe.Conversation || c.Target != r.Target || c.AccessClosed || c.RoleArchived {
+				return "", deniedChat()
+			}
+		}
+	}
+	return outgoingImageOwner(p, r.Target.Role, ""), nil
+}
+
 func (a *App) ownsPeerConversation(source, id string) bool {
 	var owner string
 	return id != "" && a.Store.Get("chat-peer-owner", id, &owner) == nil && owner == source

@@ -166,6 +166,8 @@ type Controller struct {
 	unreadChats       int
 	resultAlerts      uint64
 	captureIntent     func() activationIntent
+	captureDesk       captureDesk
+	capture           captureSettings
 }
 
 type operation struct {
@@ -191,6 +193,7 @@ func New(home string) *Controller {
 	if !c.status.Supported {
 		c.status.Registration = "unsupported"
 	}
+	c.capture.load(home, c.status.Supported)
 	return c
 }
 
@@ -218,10 +221,19 @@ func (c *Controller) Status() Status {
 func (c *Controller) UseTrayOnly() {
 	c.trayOnly = true
 	c.status.Registration = "disabled"
+	c.capture.trayOnly()
 }
 
 func (c *Controller) Attach(registrar Registrar, factory SurfaceFactory) {
 	c.op.Lock()
+	c.mu.Lock()
+	c.capture.status.Available = c.status.Supported && (c.trayOnly || registrar != nil)
+	c.capture.status.HotkeyAvailable = c.status.Supported && !c.trayOnly && registrar != nil
+	if c.capture.status.HotkeyAvailable && !c.capture.invalid {
+		c.capture.status.Registration = "initializing"
+		c.capture.status.ErrorCode, c.capture.status.ErrorKey = "", ""
+	}
+	c.mu.Unlock()
 	if c.trayOnly {
 		c.factory = factory
 		c.op.Unlock()
@@ -230,7 +242,14 @@ func (c *Controller) Attach(registrar Registrar, factory SurfaceFactory) {
 	}
 	c.registrar, c.factory = registrar, factory
 	c.op.Unlock()
-	go func() { _, _ = c.Retry() }()
+	go func() {
+		c.op.Lock()
+		defer c.op.Unlock()
+		// Existing installations keep their original shortcut even if it
+		// coincides with the new default. A failed chat host is independent.
+		_, _ = c.retryInput()
+		c.startCaptureHotkey()
+	}()
 }
 
 // Prepare the hidden host without registering a hotkey or consuming the
@@ -316,6 +335,10 @@ func (c *Controller) ReadySurface() (Surface, error) {
 func (c *Controller) Retry() (Status, error) {
 	c.op.Lock()
 	defer c.op.Unlock()
+	return c.retryInput()
+}
+
+func (c *Controller) retryInput() (Status, error) {
 	if c.isStopping() {
 		return c.Status(), statusError(503, "err.app.node_stopping")
 	}
@@ -347,7 +370,7 @@ func (c *Controller) Retry() (Status, error) {
 		c.mu.Unlock()
 		return c.Status(), nil
 	}
-	id, err := c.registrar.Register(c.Status().Desired.Binding)
+	id, err := c.registerInput(c.Status().Desired.Binding)
 	if err != nil {
 		c.registrationFailed(err)
 		return c.Status(), err
@@ -373,24 +396,33 @@ func (c *Controller) registrationFailed(err error) {
 
 func (c *Controller) OnHotkey(id int, combination ...uint32) {
 	c.mu.Lock()
-	if c.stopping || c.active == 0 || c.active != id {
+	if c.stopping || id == 0 || id != c.active && id != c.capture.active {
 		c.mu.Unlock()
 		return
 	}
+	capture := id == c.capture.active
+	b := c.status.Desired.Binding
+	if capture {
+		b = c.capture.status.Desired.Binding
+	}
 	if len(combination) == 2 {
-		modifiers, key, _ := c.status.Desired.Binding.WindowsKeys()
+		modifiers, key, _ := b.WindowsKeys()
 		if combination[0] != modifiers&7 || combination[1] != key {
 			c.mu.Unlock()
 			return
 		}
 	}
 	if c.record != nil && time.Now().Before(c.record.Expires) {
-		b := c.status.Desired.Binding
 		c.record.Binding = &b
 		c.mu.Unlock()
 		return
 	}
 	c.record = nil
+	if capture {
+		c.mu.Unlock()
+		go c.startScreenCapture()
+		return
+	}
 	if c.status.Registration == "recovering" {
 		c.pendingActivation = c.captureIntent()
 		c.mu.Unlock()
@@ -451,7 +483,7 @@ func (c *Controller) open(intent activationIntent) error {
 			c.clearErrorLocked()
 			c.mu.Unlock()
 		} else if c.active == 0 {
-			id, registrationErr := c.registrar.Register(c.Status().Desired.Binding)
+			id, registrationErr := c.registerInput(c.Status().Desired.Binding)
 			if registrationErr != nil {
 				c.registrationFailed(registrationErr)
 			} else {
@@ -552,15 +584,24 @@ func (c *Controller) closeSurface() {
 }
 
 func (c *Controller) cleanup() error {
+	return c.cleanupHotkeys(false)
+}
+
+func (c *Controller) cleanupHotkeys(capture bool) error {
+	retired := &c.retired
+	if capture {
+		retired = &c.capture.retired
+	}
 	remaining := []int{}
-	for _, id := range c.retired {
+	for _, id := range *retired {
 		if c.registrar.Unregister(id) != nil {
 			remaining = append(remaining, id)
 		}
 	}
-	c.retired = remaining
+	*retired = remaining
 	c.mu.Lock()
-	c.status.CleanupPending = len(remaining)
+	c.status.CleanupPending = len(c.retired)
+	c.capture.status.CleanupPending = len(c.capture.retired)
 	c.mu.Unlock()
 	if len(remaining) != 0 {
 		return statusError(409, "err.quickinput.old_reg_cleanup")
@@ -569,13 +610,22 @@ func (c *Controller) cleanup() error {
 }
 
 func (c *Controller) retire(id int) {
+	c.retireHotkey(id, false)
+}
+
+func (c *Controller) retireHotkey(id int, capture bool) {
 	if c.registrar.Unregister(id) != nil {
-		c.retired = append(c.retired, id)
+		if capture {
+			c.capture.retired = append(c.capture.retired, id)
+		} else {
+			c.retired = append(c.retired, id)
+		}
 	}
 	c.mu.Lock()
 	c.status.CleanupPending = len(c.retired)
+	c.capture.status.CleanupPending = len(c.capture.retired)
 	c.mu.Unlock()
-	if len(c.retired) != 0 && !c.cleanupScheduled && !c.isStopping() {
+	if len(c.retired)+len(c.capture.retired) != 0 && !c.cleanupScheduled && !c.isStopping() {
 		c.cleanupScheduled = true
 		go c.retryCleanup()
 	}
@@ -585,7 +635,11 @@ func (c *Controller) retryCleanup() {
 	for _, delay := range []time.Duration{100 * time.Millisecond, 300 * time.Millisecond, time.Second} {
 		time.Sleep(delay)
 		c.op.Lock()
-		if c.isStopping() || c.cleanup() == nil {
+		if !c.isStopping() {
+			_ = c.cleanup()
+			_ = c.cleanupHotkeys(true)
+		}
+		if c.isStopping() || len(c.retired)+len(c.capture.retired) == 0 {
 			c.cleanupScheduled = false
 			c.op.Unlock()
 			return
@@ -612,11 +666,19 @@ func (c *Controller) isStopping() bool {
 }
 
 func (c *Controller) Close() {
+	c.BeginStop()
+	c.captureDesk.stop(c)
 	c.op.Lock()
 	defer c.op.Unlock()
 	c.mu.Lock()
 	c.stopping = true
 	id := c.active
+	captureID := c.capture.active
+	c.capture.active = 0
+	c.capture.status.Effective = nil
+	c.capture.status.Available = false
+	c.capture.status.HotkeyAvailable = false
+	c.capture.status.Registration = "disabled"
 	c.active = 0
 	c.record = nil
 	c.status.Effective = nil
@@ -626,7 +688,11 @@ func (c *Controller) Close() {
 		c.retire(id)
 	}
 	if c.registrar != nil {
+		if captureID != 0 {
+			c.retireHotkey(captureID, true)
+		}
 		_ = c.cleanup()
+		_ = c.cleanupHotkeys(true)
 	}
 	if c.surface != nil {
 		c.closeSurface()

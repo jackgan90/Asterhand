@@ -63,7 +63,7 @@ function transferClient(client) {
   };
 }
 
-export function chatImages(client,{cache,conversation,show,changed,report,connect,sending,locked = () => false}) {
+export function chatImages(client,{cache,conversation,show,changed,report,connect,sending,locked = () => false,viewAction}) {
   const bar = document.getElementById('image-draft');
   const picker = document.getElementById('image-picker');
   if (!bar || !picker || typeof IntersectionObserver === 'undefined') return null;
@@ -78,10 +78,10 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   const count = document.getElementById('image-draft-count');
   const select = document.getElementById('image-quality');
   const tiles = new Map();
-  const viewer = imageViewer(call,imageBlob,report,signal,file=>add([file]));
+  const viewer = imageViewer(call,imageBlob,report,signal,viewAction);
   let quality = 'auto';
   let slot = '';
-  let items = [], busy = false, revision = 0, initial = true, saving = 0;
+  let items = [], busy = false, revision = 0, initial = true, saving = 0, appending = false;
   let imageInput = false;
   const retryTimers = new WeakMap();
   const thumb = async (el,retry=true) => {
@@ -208,7 +208,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     if (select.value!==quality) select.value=quality;
     changed();
   }
-  select.addEventListener('change',()=>{ if (locked()) { select.value = quality; return; } quality=select.value; sync(); },{signal});
+  select.addEventListener('change',()=>{ if (busy || locked()) { select.value = quality; return; } quality=select.value; sync(); },{signal});
   function sync() {
     revision++;
     if (!items.length) quality='auto';
@@ -216,6 +216,63 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     paint();
     void saveDraft('image_draft',{image_ids:items.map(x=>x.id),quality:items.length ? quality : '', ...(slot ? {draft_slot:slot} : {})})
       .catch(report).finally(()=>{ saving--;changed(); });
+  }
+
+  // Only a service receipt publishes the reserved tile. A timeout checks the
+  // same upload ID in the original slot, without repeating the write.
+  async function appendCopy(file, {scope, joined, active}) {
+    if (busy || saving || sending() || locked() || !active()) throw imageError('quickinput.node.busy');
+    if (items.length>=4 || file.size>maxSize || items.reduce((n,f)=>n+f.size,file.size)>2*maxSize) {
+      throw imageError('err.chatimage.limit');
+    }
+    const target = {node_id:client.node, role_id:client.role};
+    const generation=client.generation, originalRevision=revision;
+    const previous = items.map(item=>item.id);
+    const guard = {id:crypto.randomUUID(),slot,scope,joined,previous,quality};
+    const staged=[];
+    const tile=reserveTile(count);
+    busy=appending=true;
+    paint();
+    function check() {
+      if (signal.aborted || saving || sending() || locked() || !active()) throw imageError('quickinput.capture.changed');
+    }
+    try {
+      const image=await uploadImage((action,fields)=>{
+        check();
+        return saveDraft(action,{...fields,target,image_append:guard});
+      },file,staged);
+      check();
+      const commit=condition=>saveDraft('image_draft',{target,image_ids:[image.id],image_append:condition});
+      let receipt;
+      try {
+        receipt=await commit(guard);
+      } catch(error) {
+        if (error.code!=='unknown') throw error;
+        receipt=await commit({...guard,receipt:true});
+      }
+      const files=receipt.draft_images;
+      if (!files || files.length!==previous.length+1 || files.at(-1).id!==image.id ||
+          previous.some((id,i)=>id!==files[i].id) || receipt.draft_quality!==quality) {
+        throw imageError('quickinput.capture.changed');
+      }
+      // The viewer can close while the final receipt is in flight. It no
+      // longer owns the copy. Reflect it only in the unchanged draft.
+      if (signal.aborted || generation!==client.generation || slot!==guard.slot || revision!==originalRevision) {
+        throw imageError('quickinput.capture.changed');
+      }
+      items.push(image);
+      revision++;
+      appendTile(image,tile);
+    } catch(error) {
+      tile.remove();
+      if (staged.length && !signal.aborted) {
+        await saveDraft('image_discard',{target,image_ids:staged,image_append:guard}).catch(()=>{});
+      }
+      throw error;
+    } finally {
+      busy=appending=false;
+      if (!signal.aborted) paint();
+    }
   }
   async function add(files,prompt='') {
     if (locked()) return;
@@ -276,7 +333,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     void add([...(event.dataTransfer?.files ?? [])]);
   },{signal});
   return {
-    imageView,
+    imageView, appendCopy,
     syncLocked() {
       const dis = busy || locked();
       for (const {remove} of tiles.values()) remove.disabled = dis;
@@ -289,6 +346,8 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     },
     get items(){return items.slice();},
     get revision(){return revision;},
+    get slot(){return slot;},
+    get appending(){return appending;},
     get busy(){return busy || saving>0;},
     get quality(){return quality;},
     bindDraft(id) {slot=id;},

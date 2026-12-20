@@ -1,0 +1,370 @@
+package quickinput
+
+import (
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
+)
+
+type capturePacket = hostipc.CapturePacket
+
+type captureDelivery struct {
+	source *remoteSurface
+	packet capturePacket
+}
+
+// One serial owner per node. No tray lock or browser callback waits on
+// another host's response. A packet is always tied to a specific pipe.
+type captureDesk struct {
+	mu         sync.Mutex
+	queue      chan captureDelivery
+	quit, done chan struct{}
+	stopped    bool
+}
+
+func (c *Controller) receiveCapture(s *remoteSurface, p capturePacket) {
+	d := &c.captureDesk
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return
+	}
+	if d.queue == nil {
+		if p.Op == "appearance" {
+			return
+		}
+		d.queue = make(chan captureDelivery, 32)
+		d.quit = make(chan struct{})
+		d.done = make(chan struct{})
+		go (&captureRouter{controller: c}).run(d)
+	}
+	select {
+	case d.queue <- captureDelivery{s, p}:
+	default:
+		if s != nil {
+			_ = s.sendCapture(capturePacket{ID: p.ID, Op: "error", Code: "quickinput.capture.native.busy"})
+		}
+	}
+}
+
+func (c *Controller) startScreenCapture() {
+	c.receiveCapture(nil, capturePacket{Op: "screen", ID: model.ID()})
+}
+func (c *Controller) refreshCaptureAppearance() {
+	c.receiveCapture(nil, capturePacket{Op: "appearance"})
+}
+func (d *captureDesk) stop(_ *Controller) {
+	d.mu.Lock()
+	if !d.stopped && d.queue != nil {
+		close(d.quit)
+	}
+	d.stopped = true
+	done := d.done
+	d.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (s *remoteSurface) sendCapture(p capturePacket) error {
+	if s == nil {
+		return errors.New("capture peer unavailable")
+	}
+	return s.send(hostipc.Message{Kind: hostipc.Capture, Capture: &p})
+}
+
+type captureRequest struct {
+	begin                     capturePacket
+	origin, recipient, hidden *remoteSurface
+	waitingHide               bool
+	lastOffset, total         int
+	deadline                  time.Time
+}
+
+type captureRouter struct {
+	controller *Controller
+	host       *remoteSurface
+	pending    *captureRequest
+}
+
+func (r *captureRouter) input() *remoteSurface {
+	c := r.controller
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, _ := c.surface.(*remoteSurface)
+	if c.status.Surface != "ready" || c.stopping {
+		return nil
+	}
+	return s
+}
+
+func (r *captureRouter) run(d *captureDesk) {
+	defer close(d.done)
+	defer r.retire()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		var failed <-chan struct{}
+		if r.host != nil {
+			failed = r.host.done
+		}
+		select {
+		case <-d.quit:
+			return
+		case <-failed:
+			r.complete("quickinput.capture.native.unavailable")
+			r.retire()
+		case <-ticker.C:
+			if a := r.pending; a != nil {
+				switch {
+				case !a.deadline.IsZero() && time.Now().After(a.deadline):
+					r.abort("quickinput.capture.native.timeout")
+				case a.origin != nil && r.input() != a.origin:
+					r.abort("quickinput.capture.native.changed")
+				case a.recipient != nil && a.recipient != r.input():
+					_ = r.host.sendCapture(capturePacket{Op: "result", ID: a.begin.ID, Code: "quickinput.capture.native.changed"})
+					a.recipient = nil
+					a.deadline = time.Time{}
+				}
+			}
+		case e := <-d.queue:
+			switch {
+			case e.source == nil && e.packet.Op == "appearance":
+				r.appearance()
+			case e.source == nil:
+				r.begin(nil, e.packet)
+			case e.source == r.host:
+				r.fromCapture(e.packet)
+			case e.source == r.input():
+				r.fromInput(e.source, e.packet)
+			}
+		}
+	}
+}
+
+func (r *captureRouter) retire() {
+	if h := r.host; h != nil {
+		r.host = nil
+		_ = h.Close()
+	}
+}
+
+func (r *captureRouter) appearance() {
+	if r.host != nil {
+		status := r.controller.Status()
+		_ = r.host.Update(status.Desired.Theme)
+		_ = r.host.UpdateLocale(status.EffectiveLocale)
+	}
+}
+
+func (r *captureRouter) begin(s *remoteSurface, p capturePacket) {
+	if r.pending != nil {
+		_ = s.sendCapture(capturePacket{Op: "error", ID: p.ID, Code: "quickinput.capture.native.busy"})
+		return
+	}
+	if p.Offset != 0 {
+		return
+	}
+	a := &captureRequest{begin: p, origin: s, deadline: time.Now().Add(10 * time.Second)}
+	r.pending = a
+	foreground, _ := activationInputState()
+	if r.host == nil {
+		c := r.controller
+		host, err := startRemoteSurface(c.home, c.Status().Desired.Theme, &Draft{}, launchCaptureHost, nil)
+		if err != nil {
+			if host != nil {
+				_ = host.Close()
+			}
+			r.complete("quickinput.capture.native.unavailable")
+			return
+		}
+		host.mu.Lock()
+		host.onCapture = c.receiveCapture
+		host.captureOnly = true
+		host.mu.Unlock()
+		r.host = host
+	}
+	current, _ := activationInputState()
+	if foreground != 0 && current != foreground || (s != nil && r.input() != s) || r.controller.isStopping() {
+		r.abort("quickinput.capture.native.changed")
+		return
+	}
+	_ = r.host.process.GrantForeground()
+	if p.Op == "start" || p.Op == "screen" {
+		if hide, _ := r.controller.CapturePreference(); hide {
+			if active := r.input(); active != nil {
+				a.hidden = active
+				a.waitingHide = true
+				a.deadline = time.Now().Add(2 * time.Second)
+				if active.sendCapture(capturePacket{Op: "hide", ID: p.ID}) != nil {
+					r.abort("quickinput.capture.native.unavailable")
+				}
+				return
+			}
+		}
+	}
+	r.sendBegin()
+}
+
+func (r *captureRouter) sendBegin() {
+	a := r.pending
+	a.waitingHide = false
+	a.deadline = time.Now().Add(10 * time.Second)
+	if r.host.sendCapture(a.begin) != nil {
+		r.abort("quickinput.capture.native.unavailable")
+	}
+}
+
+func (r *captureRouter) abort(code string) {
+	if r.pending == nil {
+		return
+	}
+	_ = r.host.sendCapture(capturePacket{ID: r.pending.begin.ID, Op: "cancel"})
+	r.complete(code)
+}
+
+func (r *captureRouter) complete(code string) {
+	a := r.pending
+	if a == nil {
+		return
+	}
+	r.pending = nil
+	p := capturePacket{ID: a.begin.ID, Op: "end"}
+	if code != "" {
+		p.Op, p.Code = "error", code
+	}
+	if a.hidden != nil {
+		_ = a.hidden.process.GrantForeground()
+		_ = a.hidden.sendCapture(capturePacket{ID: p.ID, Op: "restore"})
+	}
+	if a.origin != nil {
+		_ = a.origin.sendCapture(p)
+	}
+	if a.recipient != nil && a.origin != a.recipient {
+		_ = a.recipient.sendCapture(p)
+	}
+	if a.origin == nil && code != "" && !r.controller.isStopping() {
+		reportCaptureError(code)
+	}
+}
+
+func (r *captureRouter) fromInput(s *remoteSurface, p capturePacket) {
+	a := r.pending
+	switch p.Op {
+	case "prefs", "set_hide":
+		var err error
+		if p.Op == "set_hide" {
+			err = r.controller.SetCaptureHide(p.Hide, p.Revision)
+		}
+		hide, rev := r.controller.CapturePreference()
+		response := capturePacket{Op: "prefs", ID: p.ID, Hide: hide, Revision: rev}
+		if err != nil {
+			response.Code = "quickinput.capture.native.settings_failed"
+		}
+		_ = s.sendCapture(response)
+		return
+	case "start", "pin", "view":
+		if p.Offset == 0 {
+			r.begin(s, p)
+			return
+		}
+	}
+	if a == nil || a.begin.ID != p.ID {
+		return
+	}
+	switch p.Op {
+	case "hidden":
+		if a.waitingHide && a.hidden == s {
+			r.sendBegin()
+		}
+	case "cancel":
+		if a.origin == s || a.hidden == s || a.recipient == s {
+			r.abort("")
+		}
+	case "pin", "view":
+		if s == a.origin && p.Op == a.begin.Op && p.Total == a.begin.Total {
+			a.deadline = time.Now().Add(15 * time.Second)
+			_ = r.host.sendCapture(p)
+		}
+	case "result", "ack":
+		if s == a.recipient {
+			if p.Op == "ack" && (p.Offset != a.lastOffset || a.total == 0) {
+				return
+			}
+			if p.Op == "result" || p.Offset == a.total {
+				a.deadline = time.Time{}
+				a.total = 0
+			}
+			_ = r.host.sendCapture(p)
+		}
+	}
+}
+
+func (r *captureRouter) fromCapture(p capturePacket) {
+	if p.Op == "idle" {
+		if r.pending == nil {
+			r.retire()
+		}
+		return
+	}
+	if r.pending == nil && p.Op == "choose" && p.Offset == 0 {
+		r.pending = &captureRequest{begin: capturePacket{ID: p.ID, Op: "pin"}}
+	}
+	a := r.pending
+	if a == nil || p.ID != a.begin.ID || a.waitingHide {
+		return
+	}
+	switch p.Op {
+	case "editing":
+		a.deadline = time.Time{}
+	case "end":
+		r.complete("")
+	case "error":
+		if p.Code == "" {
+			p.Code = "quickinput.capture.native.unavailable"
+		}
+		r.complete(p.Code)
+	case "ack":
+		if a.origin != nil && (a.begin.Op == "view" || a.begin.Op == "pin") {
+			_ = a.origin.sendCapture(p)
+		}
+	case "append", "choose":
+		r.deliver(a, p)
+	}
+}
+
+func (r *captureRouter) deliver(a *captureRequest, p capturePacket) {
+	if p.Offset == 0 {
+		if p.Op == "append" && a.begin.Op == "start" {
+			a.recipient = a.origin
+		} else if p.Op == "choose" {
+			a.recipient = r.input()
+			if a.recipient == nil {
+				c := r.controller
+				if c.op.TryLock() {
+					if !c.isStopping() {
+						_, _ = c.ReadySurface()
+					}
+					c.op.Unlock()
+				}
+				a.recipient = r.input()
+			}
+			if a.recipient != nil {
+				_ = a.recipient.process.GrantForeground()
+				_ = a.recipient.sendCapture(capturePacket{Op: "reveal", ID: p.ID})
+			}
+		} else {
+			return
+		}
+	}
+	if a.recipient == nil || a.recipient != r.input() || a.recipient.sendCapture(p) != nil {
+		_ = r.host.sendCapture(capturePacket{Op: "result", ID: p.ID, Code: "quickinput.capture.native.unavailable"})
+		return
+	}
+	a.deadline = time.Now().Add(15 * time.Second)
+	a.lastOffset = p.Offset + len(p.Data)
+	a.total = p.Total
+}

@@ -29,6 +29,7 @@ func nativeFactory(c *Controller, launch hostLauncher) SurfaceFactory {
 		}
 		if err == nil {
 			s.mu.Lock()
+			s.onCapture = c.receiveCapture
 			s.chat = c.chat
 			s.commands = c.commands
 			s.mu.Unlock()
@@ -127,6 +128,8 @@ func (s *nativeSurface) bridgeMessage(raw string) {
 				_ = s.postJSON(map[string]string{"kind": "error", "message": i18n.T(s.locale, "err.quickinput.copy_failed"), "message_key": "err.quickinput.copy_failed"})
 			}
 		}
+	case "capture":
+		s.captureInput(m.Capture)
 	case "chat":
 		s.chatRequest(m)
 	case "command":

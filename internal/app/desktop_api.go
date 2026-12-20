@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
@@ -19,8 +20,12 @@ func desktopErr(status int, key string) *quickinput.Error {
 // routes through general node settings or peer metadata.
 func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
+	if r.URL.Path == "/api/desktop/capture" && r.Method == http.MethodGet {
+		send(w, 200, a.Input.CaptureStatus())
+		return
+	}
 	if r.URL.Path == "/api/desktop/settings" && r.Method == http.MethodGet {
-		send(w, 200, a.Input.Status().Localize(reqLocale))
+		send(w, 200, desktopView(a.Input.Status()).Localize(reqLocale))
 		return
 	}
 	select {
@@ -57,7 +62,7 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 				if change.Locale != nil {
 					outLocale = st.EffectiveLocale
 				}
-				result = st.Localize(outLocale)
+				result = desktopView(st).Localize(outLocale)
 			}
 		}
 	case "/api/desktop/locale":
@@ -68,16 +73,23 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 			if err == nil {
 				a.notifyRefresh()
 				a.updateDesktopAppearance(st)
-				result = st.Localize(st.EffectiveLocale)
+				result = desktopView(st).Localize(st.EffectiveLocale)
 			}
 		}
 	case "/api/desktop/check":
-		var input struct {
-			Binding quickinput.Binding `json:"binding"`
-		}
-		if err = readDesktop(w, r, &input); err == nil {
-			err = a.Input.Check(input.Binding)
-			result = a.Input.Status().Localize(reqLocale)
+		var raw json.RawMessage
+		if err = readDesktop(w, r, &raw); err == nil {
+			input, decodeErr := automation.Decode[automation.HotkeyCheck](raw)
+			if decodeErr != nil {
+				err = desktopErr(400, "err.quickinput.hotkey_action")
+				break
+			}
+			err = a.Input.CheckHotkey(input.TargetAction(), input.Binding)
+			if input.TargetAction() == "capture" {
+				result = a.Input.CaptureStatus()
+			} else {
+				result = desktopView(a.Input.Status()).Localize(reqLocale)
+			}
 		}
 	case "/api/desktop/retry":
 		var input struct{}
@@ -85,7 +97,7 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 			var st quickinput.Status
 			st, err = a.Input.Retry()
 			if err == nil {
-				result = st.Localize(reqLocale)
+				result = desktopView(st).Localize(reqLocale)
 			}
 		}
 	case "/api/desktop/recording/start", "/api/desktop/recording/poll", "/api/desktop/recording/cancel":
@@ -230,7 +242,7 @@ func (a *App) sendDesktopError(w http.ResponseWriter, reqLocale string, err erro
 		status = 409
 	}
 	payload := errorPayload(reqLocale, err)
-	payload["desktop"] = a.Input.Status().Localize(reqLocale)
+	payload["desktop"] = desktopView(a.Input.Status()).Localize(reqLocale)
 	send(w, status, payload)
 }
 

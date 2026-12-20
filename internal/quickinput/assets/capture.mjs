@@ -1,0 +1,520 @@
+import {
+  between, boundary, clamp, contains, display, hitHandle, mapRect, move, pan, pixel,
+  resize, sourcePoint, turnPoint, viewport, zoom,
+} from './capture-geometry.mjs';
+import {addSample, CapacityError, colors, EditDocument, tools, validGesture} from './capture-document.mjs';
+import {lineHeight, RenderError, textAt} from './capture-render.mjs';
+import {Overlay} from './capture-overlay.mjs';
+import {Toolbar} from './capture-toolbar.mjs';
+
+const mouse = event => ({x: event.clientX, y: event.clientY});
+const actionKeys = {c: 'copy', s: 'save', t: 'pin', z: 'undo'};
+const offsets = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1]};
+
+export async function mountEditor({image, mode, x = 0, y = 0, monitors = [], label, output, cancel}) {
+  const root = document.getElementById('editor');
+  const editor = new Editor(root, image, mode, {x, y}, monitors, label, output, cancel);
+  return {dispose: () => editor.dispose(), appearance: () => editor.appearance()};
+}
+
+class Editor {
+  constructor(root, image, mode, origin, monitors, label, output, cancel) {
+    this.controller = new AbortController();
+    this.edit = mode === 'edit';
+    this.output = output;
+    this.cancel = cancel;
+    this.doc = new EditDocument(image.naturalWidth, image.naturalHeight, this.edit);
+    this.overlay = new Overlay(root, image, this.edit, origin, monitors);
+    this.bar = new Toolbar(root, mode, label, (key, value) => this.action(key, value), this.controller.signal);
+    this.busy = false;
+    this.gesture = null;
+    this.text = null;
+    this.error = null;
+    this.clip = null;
+    this.pointer = null;
+    this.frame = 0;
+    this.fit();
+    this.listen();
+    this.refresh();
+    this.overlay.surface.focus({preventScroll: true});
+  }
+
+  get source() { return this.edit ? this.doc.crop : this.doc.frame; }
+
+  get selection() {
+    if (this.gesture?.rect) return this.gesture.rect;
+    if (this.clip) return this.clip;
+    return this.edit ? this.v.bounds : this.doc.crop;
+  }
+
+  get rect() {
+    return this.selection && mapRect(this.selection, p => display(this.v, p));
+  }
+
+  get ready() { return !this.controller.signal.aborted && !this.busy; }
+
+  fit() {
+    this.v = viewport(this.source, this.doc.turns, window.innerWidth, window.innerHeight, this.edit);
+    this.overlay.layout(this.v);
+  }
+
+  listen() {
+    const {surface, writing, input} = this.overlay;
+    const on = (node, name, handler, options) =>
+      node.addEventListener(name, handler, {signal: this.controller.signal, ...options});
+    on(surface, 'pointerdown', e => this.start(e));
+    on(surface, 'pointerleave', () => {
+      if (!this.gesture) {
+        this.pointer = null;
+        this.cursor();
+      }
+    });
+    on(writing, 'pointerdown', e => {
+      if (e.target === writing) this.start(e, 'textMove');
+    });
+    on(this.bar.grip, 'pointerdown', e => this.start(e, 'dock'));
+    on(this.bar.styles, 'mousedown', e => {
+      // Mouse changes inside the style palette keep the IME and caret alive.
+      if (this.text && e.target.closest('button')) e.preventDefault();
+    });
+    on(input, 'compositionstart', () => { this.composing = true; });
+    on(input, 'compositionend', () => { this.composing = false; });
+    on(input, 'input', () => this.positionText());
+    on(window, 'focusout', e => {
+      if (e.target !== input && !this.bar.styles.contains(e.target)) return;
+      if (!this.text || this.gesture || this.bar.styles.contains(e.relatedTarget) || e.relatedTarget === input) return;
+      this.commitText();
+      this.refresh();
+    });
+    on(window, 'pointermove', e => this.track(e));
+    on(window, 'pointerup', e => this.finish(e));
+    on(window, 'lostpointercapture', e => {
+      if (this.gesture?.id === e.pointerId) this.abortGesture();
+    });
+    on(window, 'pointercancel', e => {
+      if (this.gesture?.id === e.pointerId) this.abortGesture();
+    });
+    on(window, 'blur', () => {
+      if (this.gesture) this.abortGesture();
+    });
+    on(window, 'keydown', e => this.keyboard(e), {capture: true});
+    on(window, 'wheel', e => this.wheel(e), {passive: false});
+    on(window, 'contextmenu', e => e.preventDefault());
+    on(window, 'dragstart', e => e.preventDefault());
+    on(window, 'resize', () => {
+      if (this.gesture) this.abortGesture();
+      this.fit();
+      this.refresh();
+    });
+    on(surface, 'dblclick', e => {
+      if (!this.ready || this.clip || this.gesture || this.text || this.doc.tool || !this.doc.crop) return;
+      const p = this.point(mouse(e));
+      const index = textAt(this.overlay.painter.ctx, this.doc.marks, p);
+      if (index >= 0 && contains(this.rect, mouse(e))) this.beginText(p, index);
+    });
+  }
+
+  appearance() {
+    this.bar.appearance();
+    this.refresh();
+  }
+
+  point(p) {
+    const q = pixel(this.v, p);
+    return sourcePoint({x: q.x + 0.5, y: q.y + 0.5}, this.source, this.doc.turns);
+  }
+
+  positionText() {
+    this.overlay.text(this.v, this.source, this.doc.turns, this.text?.mark);
+  }
+
+  beginText(p, index) {
+    const {doc, overlay} = this;
+    doc.tool = 'text';
+    const original = doc.marks[index];
+    const mark = original ? {...original} : {
+      tool: 'text', ...doc.style, turns: doc.turns, text: '',
+    };
+    if (original) {
+      const {size, bold, color} = original;
+      doc.styles.text = {size, bold, color};
+    } else {
+      const bounds = this.selection;
+      const q = turnPoint(p, this.source, doc.turns);
+      Object.assign(mark, sourcePoint({
+        x: clamp(Math.floor(q.x), bounds.x, bounds.x + bounds.width - mark.size),
+        y: clamp(Math.floor(q.y), bounds.y, bounds.y + bounds.height - lineHeight(mark)),
+      }, this.source, doc.turns));
+    }
+    this.text = {index, mark};
+    overlay.input.value = mark.text;
+    this.refresh();
+    overlay.input.focus({preventScroll: true});
+    overlay.input.setSelectionRange(mark.text.length, mark.text.length);
+  }
+
+  closeText() {
+    this.text = null;
+    this.composing = false;
+    this.overlay.input.value = '';
+    this.overlay.writing.hidden = true;
+  }
+
+  commitText() {
+    if (!this.text) return true;
+    const {index, mark} = this.text;
+    const text = this.overlay.input.value.replaceAll('\t', '    ');
+    try {
+      this.doc.replace(text.trim() ? {...mark, text} : undefined, index);
+      this.closeText();
+      return true;
+    } catch (e) {
+      this.report(e);
+      return false;
+    }
+  }
+
+  handleAt(p) {
+    if (!this.rect || (this.edit && !this.clip)) return null;
+    return hitHandle(this.rect, p);
+  }
+
+  cursor() {
+    const {doc, pointer, gesture, overlay} = this;
+    const handle = pointer && this.handleAt(pointer);
+    const inside = pointer && this.rect && contains(this.rect, pointer);
+    let cursor = 'crosshair';
+    if (handle) cursor = handle + '-resize';
+    else if (inside && !doc.tool) cursor = this.edit && !this.clip ? 'grab' : 'move';
+    else if (inside && doc.tool === 'text') cursor = 'text';
+    if (gesture?.type === 'pan') cursor = 'grabbing';
+    if (this.busy) cursor = 'progress';
+    overlay.surface.style.cursor = cursor;
+    const lens = !this.edit && (!doc.crop || handle || ['select', 'resize', 'move'].includes(gesture?.type));
+    const brush = inside && !handle && ['mosaic', 'pen'].includes(doc.tool) && doc.style.size;
+    overlay.cursor(this.v, pointer, lens, brush);
+  }
+
+  refresh() {
+    const {overlay, doc, bar, gesture} = this;
+    const dragging = ['move', 'resize', 'select', 'pan', 'paint', 'textMove'].includes(gesture?.type);
+    overlay.selection(this.selection, this.rect, !this.edit || this.clip, dragging);
+    this.positionText();
+    try {
+      overlay.draw(doc, this.v, this.rect, gesture?.mark, this.text?.index);
+    } catch (e) {
+      this.report(e);
+    }
+    bar.dock.hidden = !doc.crop || dragging;
+    if (!bar.dock.hidden) {
+      bar.update(doc, !!this.clip, this.busy, this.error, this.v.sx);
+      bar.place(this.rect, overlay.monitors, gesture?.type === 'dock' ? this.pointer : null);
+    }
+    this.cursor();
+  }
+
+  report(e) {
+    if (e instanceof CapacityError) this.error = {messageKey: 'quickinput.capture.editor.limit'};
+    else if (e instanceof RenderError) this.error = {messageKey: 'quickinput.capture.editor.fail'};
+    else this.error = e;
+  }
+
+  start(event, type) {
+    if (!this.ready || this.gesture || event.button !== 0 || !event.isPrimary) return;
+    const p = mouse(event);
+    event.preventDefault();
+    this.error = null;
+    if (!type) {
+      if (this.bar.menu) {
+        this.bar.menu = false;
+        this.refresh();
+        return;
+      }
+      if (!this.commitText()) return this.refresh();
+      this.overlay.surface.focus({preventScroll: true});
+    }
+    const {doc, v, bar} = this;
+    const gesture = {id: event.pointerId, target: event.currentTarget, start: p, type};
+    if (type === 'dock') {
+      const pos = bar.dock.getBoundingClientRect();
+      gesture.pos = {x: pos.x, y: pos.y};
+      gesture.manual = bar.manual;
+    } else if (type === 'textMove') {
+      gesture.pos = {...this.text.mark};
+    } else if (!doc.crop) {
+      if (!this.overlay.monitors.some(m => contains(m, p))) return;
+      gesture.type = 'select';
+    } else if (this.handleAt(p)) {
+      gesture.type = 'resize';
+      gesture.handle = this.handleAt(p);
+      gesture.base = this.selection;
+    } else if (this.clip && (this.clip === v.bounds || !contains(this.rect, p))) {
+      gesture.type = 'select';
+    } else if (contains(this.rect, p) && doc.tool) {
+      const source = this.point(p);
+      if (doc.tool === 'text') {
+        const index = textAt(this.overlay.painter.ctx, doc.marks, source);
+        return this.beginText(source, index >= 0 ? index : undefined);
+      }
+      gesture.type = 'paint';
+      gesture.mark = {tool: doc.tool, ...source, end: source, ...doc.style};
+      if (['pen', 'mosaic'].includes(doc.tool)) gesture.mark.points = [source];
+    } else if (this.edit && !this.clip) {
+      gesture.type = 'pan';
+      gesture.view = v;
+    } else if (contains(this.rect, p)) {
+      gesture.type = 'move';
+      gesture.base = this.selection;
+    } else {
+      this.refresh();
+      return;
+    }
+    gesture.target.setPointerCapture(gesture.id);
+    this.gesture = gesture;
+    this.pointer = p;
+    this.refresh();
+  }
+
+  track(event) {
+    if (!this.ready) return;
+    const g = this.gesture;
+    if (g && g.id !== event.pointerId) return;
+    if (!g && event.target !== this.overlay.surface) return;
+    this.pointer = mouse(event);
+    if (g) {
+      try {
+        this.advance(event);
+      } catch (e) {
+        this.report(e);
+        this.abortGesture();
+        return;
+      }
+    }
+    if (!this.frame) {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        if (this.gesture) this.refresh();
+        else this.cursor();
+      });
+    }
+  }
+
+  advance(event) {
+    const {gesture: g, v, pointer, bar} = this;
+    const x = pointer.x - g.start.x;
+    const y = pointer.y - g.start.y;
+    const dx = Math.round(x / v.sx);
+    const dy = Math.round(y / v.sy);
+    switch (g.type) {
+      case 'select':
+        g.rect = between(boundary(v, g.start), boundary(v, pointer));
+        break;
+      case 'move':
+        g.rect = move(g.base, dx, dy, v.bounds);
+        break;
+      case 'resize':
+        g.rect = resize(g.base, g.handle, dx, dy, v.bounds);
+        break;
+      case 'pan':
+        this.v = pan(g.view, x, y, window.innerWidth, window.innerHeight);
+        break;
+      case 'dock':
+        bar.manual = {x: g.pos.x + x, y: g.pos.y + y};
+        break;
+      case 'textMove': {
+        const at = turnPoint(g.pos, this.source, this.doc.turns);
+        const to = sourcePoint({
+          x: clamp(at.x + dx, 0, v.bounds.width - 1), y: clamp(at.y + dy, 0, v.bounds.height - 1),
+        }, this.source, this.doc.turns);
+        Object.assign(this.text.mark, to);
+        break;
+      }
+      case 'paint':
+        if (g.mark.points) {
+          for (const e of event.getCoalescedEvents?.() || []) addSample(g.mark, this.point(mouse(e)));
+          addSample(g.mark, this.point(pointer));
+        } else {
+          g.mark.end = this.point(pointer);
+        }
+    }
+  }
+
+  finish(event) {
+    if (!this.gesture || this.gesture.id !== event.pointerId) return;
+    this.track(event);
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    try {
+      if (g.rect?.width && g.rect.height) {
+        if (this.clip) this.clip = g.rect;
+        else this.doc.select(g.rect);
+      }
+      if (g.mark && validGesture(g.mark)) this.doc.replace(g.mark);
+    } catch (e) {
+      this.report(e);
+    }
+    if (g.type === 'dock') this.pointer = null;
+    this.refresh();
+  }
+
+  abortGesture() {
+    const g = this.gesture;
+    this.gesture = null;
+    if (g.type === 'textMove') this.text.mark = g.pos;
+    if (g.type === 'pan') this.v = g.view;
+    if (g.type === 'dock') this.bar.manual = g.manual;
+    if (g.target.hasPointerCapture(g.id)) g.target.releasePointerCapture(g.id);
+    this.refresh();
+  }
+
+  escape() {
+    if (this.gesture) return this.abortGesture();
+    if (this.bar.menu) this.bar.menu = false;
+    else if (this.text) this.closeText();
+    else if (this.clip) this.clip = null;
+    else return this.cancel();
+    this.overlay.surface.focus({preventScroll: true});
+    this.refresh();
+  }
+
+  style(action, value) {
+    const {doc, bar} = this;
+    if (action === 'dismiss') bar.tip.hidden = true;
+    else if (!doc.tool) return false;
+    else if (Object.hasOwn(colors, action)) doc.style.color = colors[action];
+    else if (action === 'size' || action === 'block') doc.style[action] = value;
+    else if (action === 'bold') doc.style.bold = !doc.style.bold;
+    else if (['solid', 'open'].includes(action)) doc.style.solid = action === 'solid';
+    else return false;
+    if (this.text) Object.assign(this.text.mark, doc.styles.text);
+    return true;
+  }
+
+  action(key, value) {
+    const {doc, bar} = this;
+    if (!this.ready || this.gesture || this.composing) return;
+    this.error = null;
+    if (this.style(key, value) || !this.commitText()) return this.refresh();
+    bar.menu = key === 'more' && !bar.menu;
+    if (key === 'cancel') return this.cancel();
+    if (this.clip) {
+      if (key === 'confirm') {
+        doc.select(mapRect(this.clip, p => sourcePoint(p, this.source, doc.turns)));
+        this.fit();
+      }
+      if (key === 'confirm' || key === 'discard') this.clip = null;
+    } else if (tools.includes(key)) {
+      doc.tool = doc.tool === key ? '' : key;
+    } else if (key === 'crop') {
+      doc.tool = '';
+      this.fit();
+      this.clip = this.v.bounds;
+    } else if (key === 'rotate') {
+      doc.rotate();
+      this.fit();
+    } else if (key === 'fit') {
+      this.fit();
+    } else if (key === 'undo' || key === 'redo') {
+      const {crop, turns} = doc;
+      doc[key]();
+      if (this.edit && (crop !== doc.crop || turns !== doc.turns)) this.fit();
+    } else if (['done', 'forward', 'copy', 'pin', 'append', 'choose', 'save'].includes(key)) {
+      const action = {done: 'copy', forward: 'choose'}[key] || key;
+      return this.submit(action);
+    }
+    this.refresh();
+    if (bar.menu) bar.options.querySelector('button').focus();
+  }
+
+  async submit(action) {
+    const {doc} = this;
+    if (!doc.crop || !this.ready) return;
+    this.busy = true;
+    this.refresh();
+    try {
+      await document.fonts.ready;
+      if (this.controller.signal.aborted) return;
+      const blob = await this.overlay.painter.encode(doc);
+      if (this.controller.signal.aborted) return;
+      const {x, y} = doc.crop;
+      await this.output(action, blob, {x, y});
+    } catch (e) {
+      if (this.controller.signal.aborted) return;
+      this.busy = false;
+      if (e?.name !== 'AbortError') this.report(e);
+      this.refresh();
+      this.overlay.surface.focus({preventScroll: true});
+    }
+  }
+
+  zoom(factor, at) {
+    if (!this.edit || this.clip) return;
+    this.v = zoom(this.v, at || {x: window.innerWidth / 2, y: window.innerHeight / 2},
+      this.v.sx * factor, window.innerWidth, window.innerHeight);
+    this.refresh();
+  }
+
+  wheel(event) {
+    if (event.target.closest('textarea, #target, #feedback') || !event.deltaY) return;
+    if (event.target.closest('#dock') && this.bar.dock.scrollHeight > this.bar.dock.clientHeight) return;
+    event.preventDefault();
+    if (!this.ready || this.gesture || this.clip || this.bar.menu || this.composing) return;
+    const step = -Math.sign(event.deltaY);
+    if (this.doc.tool) {
+      this.doc.adjust(step);
+      if (this.text) this.text.mark.size = this.doc.style.size;
+      this.refresh();
+    } else if (!event.target.closest('#dock')) this.zoom(step > 0 ? 1.15 : 1 / 1.15, mouse(event));
+  }
+
+  keyboard(event) {
+    const {key, target, ctrlKey, shiftKey} = event;
+    if (event.isComposing || event.keyCode === 229 || this.composing) return;
+    if (event.altKey || event.metaKey) return;
+    if (!this.ready) {
+      event.preventDefault();
+      return;
+    }
+    if (key === 'Escape') {
+      event.preventDefault();
+      if (!event.repeat) this.escape();
+      return;
+    }
+    if (target === this.overlay.input) return;
+    if (this.gesture) return event.preventDefault();
+    if (this.bar.navigate(event)) return event.preventDefault();
+    if (target.matches?.('button') && ['Enter', ' '].includes(key)) return;
+    const action = ctrlKey && actionKeys[key.toLowerCase()];
+    if (action) {
+      event.preventDefault();
+      if (!this.clip && !event.repeat) this.action(action === 'undo' && shiftKey ? 'redo' : action);
+      return;
+    }
+    if (ctrlKey || this.bar.menu) return;
+    if (key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) this.action(this.clip ? 'confirm' : this.bar.primary);
+    } else if (target === this.overlay.surface && !this.doc.tool && this.selection && offsets[key]) {
+      event.preventDefault();
+      const [x, y] = offsets[key];
+      const rect = move(this.selection, x, y, this.v.bounds);
+      if (this.clip) this.clip = rect;
+      else if (!this.edit) this.doc.select(rect);
+      else this.v = pan(this.v, -x * 12, -y * 12, window.innerWidth, window.innerHeight);
+      this.refresh();
+    } else if (this.edit && !this.clip && ['+', '=', '-', '0'].includes(key)) {
+      event.preventDefault();
+      if (key === '0') this.action('fit');
+      else this.zoom(key === '-' ? 1 / 1.15 : 1.15);
+    }
+  }
+
+  dispose() {
+    this.controller.abort();
+    cancelAnimationFrame(this.frame);
+    this.overlay.dispose();
+    this.bar.dock.hidden = true;
+    this.doc = this.text = this.gesture = null;
+  }
+}

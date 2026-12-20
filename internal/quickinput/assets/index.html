@@ -68,6 +68,14 @@
   </section>
   <div class="chat-actions">
     <button type="button" id="image-add" data-i18n-title="quickinput.image.add" data-i18n-aria-label="quickinput.image.add"></button>
+    <div id="capture-tools">
+      <button type="button" id="capture-start" data-i18n-title="quickinput.capture.start" data-i18n-aria-label="quickinput.capture.start"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="5" cy="5" r="3"/><circle cx="5" cy="15" r="3"/><path d="M7.3 7 17 17M7.3 13 17 3"/></svg></button>
+      <button type="button" id="capture-options" aria-expanded="false" aria-controls="capture-menu" data-i18n-title="quickinput.capture.options" data-i18n-aria-label="quickinput.capture.options"></button>
+      <div id="capture-menu" hidden>
+        <button type="button" id="capture-take" data-i18n="quickinput.capture.start"></button>
+        <label><input type="checkbox" id="capture-hide" disabled><span data-i18n="quickinput.capture.hide"></span></label>
+      </div>
+    </div>
     <button id="image-generate" type="button" hidden data-i18n="quickinput.image.generate" data-i18n-title="quickinput.image.generate_hint"></button>
     <button id="chat-destination" type="button" data-i18n-title="quickinput.people.choose" aria-controls="chat-roles"></button>
     <span id="chat-status" role="status"><span data-i18n="quickinput.chat_hint">Enter 发送 · Shift+Enter 换行 · Esc 隐藏</span></span>
@@ -90,9 +98,25 @@
     <select id="image-channel" data-i18n-aria-label="quickinput.image.channel"></select>
     <button id="image-zoom" type="button" data-i18n-title="quickinput.image.native"></button>
     <button id="image-fit" type="button" data-i18n="quickinput.image.fit"></button>
+    <button id="image-rotate" type="button" data-i18n="quickinput.capture.rotate"></button>
+    <button id="image-edit" type="button" data-i18n="quickinput.capture.edit"></button>
+    <button id="image-pin" type="button" data-i18n="quickinput.capture.pin"></button>
+    <button id="image-forward" type="button" data-i18n="quickinput.capture.forward"></button>
     <button id="image-attach-view" type="button" data-i18n="quickinput.image.attach_view"></button>
     <button id="image-copy" type="button" data-i18n="quickinput.image.copy"></button>
     <button id="image-save" type="button" data-i18n="quickinput.image.save"></button>
   </div>
   <output id="image-feedback" aria-live="polite"></output>
-</dialog><div id="resize-grips" aria-hidden="true"></div></body></html>
+</dialog>
+<dialog id="capture-picker" aria-labelledby="capture-picker-title">
+  <strong id="capture-picker-title" data-i18n="quickinput.capture.choose"></strong>
+  <select id="capture-assistant" data-i18n-aria-label="quickinput.people.choose"></select>
+  <select id="capture-topic" data-i18n-aria-label="quickinput.conversations_aria"></select>
+  <div class="capture-confirm">
+    <span id="capture-notice" role="status"></span>
+    <button type="button" id="capture-more" hidden data-i18n="quickinput.ui.more_conversations"></button>
+    <button type="button" id="capture-cancel" data-i18n="quickinput.nav.cancel"></button>
+    <button type="button" id="capture-accept" data-i18n="quickinput.capture.add"></button>
+  </div>
+</dialog>
+<div id="resize-grips" aria-hidden="true"></div></body></html>

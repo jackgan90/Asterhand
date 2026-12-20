@@ -1,5 +1,18 @@
 # 自动化公共操作设计
 
+## 截图设置与图片授权
+
+[截图功能计划](../development/features/screen-capture/plan.md)复用现有设置操作。CLI 和 MCP 共享以下机器 schema。
+
+- `settings_get` 增加 `capture`，返回本机支持状态、配置修订、`enabled`、规范化 `binding`、`hide_chat`、实际注册状态及原因码。只读查询不启动 GUI 或模型，不返回截图内容、贴图清单、输出路径或内部操作凭据。
+- `settings_patch` 增加 `settings="capture"`，必须提供 `expected_revision`，允许部分修改上述三个配置字段或单独 `reset=true`。省略保留原值，拒绝显式 null、未知字段、跨对象混填及重置夹带修改。截图和原 desktop 的修订各自独立，两个热键共用注册互斥与冲突校验。已有调用保持原输入与返回形状。
+- `settings_check_hotkey` 新增可选 `action`，缺省沿用 `quick_input`，另接受 `capture`。按目标动作试注册后释放，不持久化、不触发动作。检查成功后实际注册仍要复核。与 patch 共用 `edit` 和当前节点授权，查询使用 `read`。Web 设置与剪刀菜单调用同一截图设置服务。
+- 现有 `settings` 草稿增加 `capture` 目标，内容只含完整的 `enabled`、`binding`、`hide_chat`。复用打开窗口的草稿修订、保存及冲突处理。录制未结束时拒绝抢占提交。菜单或外部修改导致旧表单过期时保留未提交内容并提示刷新。
+- 参数无效、旧修订或占用、无桌面和权限不足分别使用公共参数错误、冲突、桌面不可用及授权错误。占用和修订冲突应有可区分的原因键。沿用操作身份和持久回执，未知结果只查原操作。批次中的设置按项提交，失败不回滚先前成功项。
+- 接口定义见[类型定义](../../internal/automation/settings_types.go)、[设置注册](../../internal/app/automation_settings.go)、[结果 schema](../../internal/app/automation_schemas.go)、[草稿校验](../../internal/automation/draft_types.go)、两端命令说明及[机器覆盖清单](../../contracts/automation-coverage.json)中的测试依据。相同操作只在清单出现一次。
+
+[截图覆盖清单](coverage.md#截图与图片编辑)将本机取景选择与已获准图片的业务读写分开。`read`、`edit` 或会话执行权限均不包含从桌面取得新内容的授权，设置保存、恢复重试、脚本结果和模型响应不触发取景。
+
 ## 节点会话
 
 节点信息提供 `roles`。节点聊天操作可指定 `role_id`，省略时沿用稳定默认角色。收到的共享会话通过本机会话接口查看，发送须明确指定 `join_shared`。发送者和共享范围由服务确定，不能由调用者覆盖。节点列表与本机、远端会话可按节点和角色组合读取。

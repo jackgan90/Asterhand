@@ -138,7 +138,8 @@ export function participants(client) {
     if (historyNodes.some(n => n.node_id === address.node_id && n.roles?.some(r => r.role_id === address.role_id))) return true;
     return Boolean(address.node_id === client.local && activeNode?.roles?.length);
   }
-  return {current, same, targets, historyTargets, targetArchived, nodeName, roleName, roleDescription, assistant, populate, user, route, summary, audience, author, incoming, hasSharedAudience};
+  const historyScope = address => nodes.find(node=>node.node_id===address.node_id)?.history_scope || '';
+  return {current, same, targets, historyTargets, targetArchived, historyScope, nodeName, roleName, roleDescription, assistant, populate, user, route, summary, audience, author, incoming, hasSharedAudience};
 }
 
 export function conversationAccess(people, client, query, onDirectoryDrift, onRemoteProbe) {

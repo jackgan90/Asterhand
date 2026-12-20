@@ -5,6 +5,7 @@ import {t} from "./i18n.mjs";
 import {localeController} from "./locale-controller.mjs";
 import {$, localizeError, noticeView, applyTheme, restoreTheme, settingsTabs, trapDialogWheel} from "./ui.mjs";
 import {desktopSettings} from "./desktop-settings.mjs";
+import {captureSettings} from "./capture-settings.mjs";
 import {desktopShortcut} from "./desktop-shortcut.mjs";
 import {desktopAutoStart} from "./desktop-autostart.mjs";
 import {displayNodeName, nodeController} from "./node-controller.mjs";
@@ -36,6 +37,7 @@ export function mountApp() {
   }
   const editors = liveEditors();
   const desktop = desktopSettings(client.api, client.post, {listen, session});
+  const capture = captureSettings({...client, listen, session, editors});
   const shortcut = desktopShortcut(client.api, client.post, {listen, session});
   const autostart = desktopAutoStart(client.api, client.post, {listen, session});
   const commands = localCommands({...client, listen, session, guarded, actions, editors});
@@ -45,7 +47,7 @@ export function mountApp() {
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
   const nodes = nodeController({...client, session, guarded, notice, actions, listen, infoChanged:() => paintConnection()});
   const roles = rolesSettings({...client, listen, session, refreshPeers:nodes.refresh});
-  const settings = nodeSettings({...client, session, desktop, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
+  const settings = nodeSettings({...client, session, desktop, capture, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
   settingsTabs($("#settings"), listen);
   const paintConnection = () => {
     if (onlineState === "unauthenticated") {
@@ -70,6 +72,7 @@ export function mountApp() {
     paintConnection();
     nodes.relocalize();
     desktop.relocalize();
+    capture.relocalize();
     shortcut.relocalize();
     autostart.relocalize();
     settings.relocalize();
@@ -88,6 +91,7 @@ export function mountApp() {
   // Views above created runtime text before the restored locale was applied.
   relocalizeViews();
   async function syncDesktopStream(scope) {
+    void capture.refreshIfOpen();
     const rec = await desktop.reconcileLocale();
     if (scope?.active && rec?.outcome !== "stale" && rec?.status) {
       applyTheme(rec.status?.desired?.theme_id);
@@ -140,7 +144,7 @@ export function mountApp() {
     refreshDesktop:syncDesktopStream,
     refreshWorkers:async () => { await workers.refreshIfOpen(); },
     connection,
-    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); roles.stop(); workers.stop(); notices.stop(); },
+    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); capture.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); roles.stop(); workers.stop(); notices.stop(); },
     failed:error => {
       if (error?.messageKey === "err.http.login_link_required") return;
       notice(localizeError(error));

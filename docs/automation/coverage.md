@@ -1,5 +1,18 @@
 # 日常操作覆盖清单
 
+## 截图与图片编辑
+
+[AUTO-CAP-01](requirements.md) 的公共操作和人工交互边界。授权、设置字段和验证方式见[操作设计](design.md#截图设置与图片授权)与[验收方案](../development/features/screen-capture/validation.md)。
+
+| 人类入口 | CLI 与 MCP 等价方式 | 边界 |
+|---|---|---|
+| 截图热键、启停、恢复默认、自动隐藏、检查占用 | 扩展 `settings_get`、`settings_patch`、`settings_check_hotkey`。未保存的普通截图设置纳入现有设置草稿操作 | 同一修订、冲突、权限和失效规则。修改设置不触发截图 |
+| 截图取景、选择桌面内容、剪贴板、系统文件选择 | 用户在本机选择允许交出的内容。客户端提供自己已获授权的图片，或读取有权限的会话图片 | 屏幕内容授权和系统交互保留人工，不提供远程抓屏、读贴图、读剪贴板或写任意本机路径的接口 |
+| 标注、裁剪、旋转、取色、撤销、贴图管理 | 用户在本地准备图片和调整显示。客户端通过 `conversations_image_read` 或 `node_chat_read` 取得获准视图，在自己持有的副本上编辑与取样 | 无独立持久化编辑对象。贴图、窗口位置和编辑历史仅属本机展示 |
+| 添加到聊天、转发、重新发送编辑副本 | 由客户端将结果分块交给 `conversations_image_upload` 或 `node_chat_image_upload`，再按显式目标调用 `conversations_send` 或 `node_chat_send` | 添加与发送分开，同样限制张数、质量、目标权限和恢复。客户端不接管人工附件草稿，已有附件或写入中沿用 `busy` |
+
+## 通用覆盖原则
+
 快捷窗口显隐、缩放、分栏、恢复尺寸和浏览器导航属于本机展示偏好。业务内容仍通过原有会话、命令和设置读取接口访问，见[窗口交互](../development/features/input-window-layout/plan.md)。
 
 [聊天历史缓存](../development/features/chat-history-cache/plan.md)仅优化桌面展示。会话、历史及结果读取继续使用下述本机和远端 CLI/MCP 操作，直接查询所属节点，不读取或影响窗口缓存。

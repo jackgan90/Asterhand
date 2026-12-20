@@ -144,7 +144,9 @@ func (s *nativeSurface) receiveMessage(_ uintptr, args *comRef) uintptr {
 	}
 	message, err := args.boundedText(4, 128*1024)
 	if err == nil && len(message) <= 128*1024 {
-		if s.notification != nil {
+		if s.capture != nil {
+			s.capture.message(s, message)
+		} else if s.notification != nil {
 			s.notificationBridgeMessage(message)
 		} else if s.workerAction != nil {
 			s.workerActionBridgeMessage(message)
@@ -168,7 +170,14 @@ func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
 	defer request.release()
 	uri, _ := request.text(3)
 	method, _ := request.text(5)
-	body, mime, status := inputResource(method, uri)
+	var body []byte
+	var mime string
+	var status int
+	if s.capture != nil {
+		body, mime, status = s.capture.resource(method, uri)
+	} else {
+		body, mime, status = inputResource(method, uri)
+	}
 	streamPointer, _, _ := windows.NewLazySystemDLL("shlwapi.dll").NewProc("SHCreateMemStream").Call(uintptr(unsafe.Pointer(&body[0])), uintptr(len(body)))
 	if streamPointer == 0 {
 		return 0

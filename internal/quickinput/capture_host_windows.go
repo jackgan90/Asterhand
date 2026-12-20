@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/quickinput/hdr"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
 
@@ -25,6 +26,7 @@ type captureHost struct {
 	standby             <-chan struct{}
 	idleSince           time.Time
 	pressure            captureMemoryPressure
+	graphics            hdr.Cache
 }
 
 type captureJob struct {
@@ -211,8 +213,9 @@ func (h *captureHost) command(p capturePacket) {
 }
 
 func (h *captureHost) open(data []byte) {
-	frame, code := freezeFrame(h.locale, data)
+	frame, code := h.freezeFrame(data)
 	if code != "" {
+		h.graphics.Close()
 		h.finish(code)
 		return
 	}

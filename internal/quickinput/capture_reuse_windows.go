@@ -100,6 +100,7 @@ func (h *captureHost) editorLost(code string) {
 }
 
 func (h *captureHost) closeEditor() {
+	h.graphics.Close()
 	if s := h.editor; s != nil {
 		h.editor, h.standby, h.idleSince = nil, nil, time.Time{}
 		if err := s.Close(); err != nil {

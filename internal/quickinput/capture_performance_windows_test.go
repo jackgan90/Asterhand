@@ -134,7 +134,7 @@ func (d capturePerfDesktop) open(t *testing.T, h *captureHost, round int) captur
 	start := time.Now()
 	capturePerfFlush(t)
 	flushed := time.Now()
-	frame.pixels = copyDesktopRects(d.dc, frame.bounds, frame.displays)
+	frame.pixels = copyDesktopRects(d.dc, frame.bounds, frame.displays, nil)
 	copied := time.Now()
 	if len(frame.pixels) != len(d.data)+54 {
 		t.Fatal("copy synthetic 4K frame")

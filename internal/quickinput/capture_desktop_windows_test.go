@@ -12,14 +12,11 @@ import (
 	"unsafe"
 )
 
-// Draw into our own DIB and use its DC in place of a real desktop. The
-// middle 100 columns intentionally have no monitor.
-func syntheticDesktop(t *testing.T) captureFrame {
+// Draw into a known 32-bit DIB in place of the real GDI desktop.
+func syntheticPixels(t *testing.T, displays []captureDisplay, outputs desktopOutputs) []byte {
 	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	displays := []captureDisplay{{0, 0, 400, 600, 96}, {500, 0, 400, 600, 96}}
-	bounds := desktopBounds(displays)
 	src, _, _ := captureGDI.NewProc("CreateCompatibleDC").Call(0)
 	if src == 0 {
 		t.Fatal("memory DC")
@@ -40,7 +37,15 @@ func syntheticDesktop(t *testing.T) captureFrame {
 	defer captureGDI.NewProc("DeleteObject").Call(brush)
 	rect := nativeRect{Right: 900, Bottom: 600}
 	uiDLL.NewProc("FillRect").Call(src, uintptr(unsafe.Pointer(&rect)), brush)
-	pixels := copyDesktopRects(src, bounds, displays)
+	return copyDesktopRects(src, desktopBounds(displays), displays, outputs)
+}
+
+func syntheticDesktop(t *testing.T) captureFrame {
+	t.Helper()
+	// The middle 100 columns intentionally have no monitor.
+	displays := []captureDisplay{{0, 0, 400, 600, 96}, {500, 0, 400, 600, 96}}
+	bounds := desktopBounds(displays)
+	pixels := syntheticPixels(t, displays, nil)
 	if len(pixels) != 54+900*600*4 {
 		t.Fatal("unexpected bitmap size", len(pixels))
 	}

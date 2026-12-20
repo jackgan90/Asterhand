@@ -8,6 +8,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/quickinput/hdr"
 	"golang.org/x/sys/windows"
 )
 
@@ -51,7 +52,7 @@ func currentDisplay(list []captureDisplay) captureDisplay {
 	return list[0]
 }
 
-func freezeFrame(locale string, source []byte) (captureFrame, string) {
+func (h *captureHost) freezeFrame(source []byte) (captureFrame, string) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if checkInteractiveDesktop() != nil {
@@ -75,68 +76,110 @@ func freezeFrame(locale string, source []byte) (captureFrame, string) {
 		if !validFrameSize(m.Width, m.Height) {
 			return captureFrame{}, "quickinput.capture.native.invalid"
 		}
-		if captureAlert(0, locale, "quickinput.capture.native.large", 0x34|0x40000) != 6 {
+		if captureAlert(0, h.locale, "quickinput.capture.native.large", 0x34|0x40000) != 6 {
 			return captureFrame{}, "cancel"
 		}
 		displays = []captureDisplay{m}
 		bounds = m.bounds()
 	}
+	rects := make([]image.Rectangle, len(displays))
+	for i, m := range displays {
+		rects[i] = m.bounds()
+	}
+	outputs := h.graphics.Prepare(rects)
+	defer outputs.Close()
 	if hr, _, _ := dwmDLL.NewProc("DwmFlush").Call(); int32(hr) < 0 {
 		return captureFrame{}, "quickinput.capture.native.unavailable"
 	}
 	targets := desktopWindows(bounds.Min, displays)
-	pixels := readDesktop(bounds, displays)
+	pixels := copyDesktopRects(0, bounds, displays, outputs)
 	if pixels == nil || !slices.Equal(layout, captureDisplays()) || checkInteractiveDesktop() != nil {
 		return captureFrame{}, "quickinput.capture.native.unavailable"
 	}
 	return captureFrame{bounds: bounds, displays: displays, mime: "image/bmp", pixels: pixels, windows: targets}, ""
 }
 
-// Copy only physical monitor rectangles. The untouched space between them
-// stays black, even with a non-rectangular monitor layout.
-func readDesktop(bounds image.Rectangle, displays []captureDisplay) []byte {
-	screen, _, _ := uiDLL.NewProc("GetDC").Call(0)
-	if screen == 0 {
-		return nil
-	}
-	defer uiDLL.NewProc("ReleaseDC").Call(0, screen)
-	return copyDesktopRects(screen, bounds, displays)
+type desktopOutputs interface {
+	Read(image.Rectangle, []byte, int) hdr.Result
 }
 
-func copyDesktopRects(screen uintptr, bounds image.Rectangle, displays []captureDisplay) []byte {
+// Each screen writes only its own rectangle. Tests supply a synthetic DC
+// and may substitute outputs without accessing the interactive desktop.
+func copyDesktopRects(screen uintptr, bounds image.Rectangle, displays []captureDisplay, outputs desktopOutputs) []byte {
+	data := screenBitmap(bounds.Dx(), bounds.Dy())
+	stride := bounds.Dx() * 4
+	var ordinary []captureDisplay
+	for _, m := range displays {
+		if outputs != nil {
+			pos := m.bounds().Min.Sub(bounds.Min)
+			switch outputs.Read(m.bounds(), data[54+pos.Y*stride+pos.X*4:], stride) {
+			case hdr.Captured:
+				continue
+			case hdr.Unavailable:
+				return nil
+			}
+		}
+		ordinary = append(ordinary, m)
+	}
+	if len(ordinary) > 0 {
+		if screen == 0 {
+			screen, _, _ = uiDLL.NewProc("GetDC").Call(0)
+			if screen == 0 {
+				return nil
+			}
+			defer uiDLL.NewProc("ReleaseDC").Call(0, screen)
+		}
+		if !blitDesktopRects(screen, bounds, ordinary, data) {
+			return nil
+		}
+	}
+	// GDI leaves alpha undefined. Uncovered space between screens is black.
+	if len(ordinary) > 0 || len(displays) > 1 {
+		for i := 57; i < len(data); i += 4 {
+			data[i] = 255
+		}
+	}
+	return data
+}
+
+func blitDesktopRects(screen uintptr, bounds image.Rectangle, displays []captureDisplay, data []byte) bool {
 	dest, _, _ := captureGDI.NewProc("CreateCompatibleDC").Call(screen)
 	if dest == 0 {
-		return nil
+		return false
 	}
 	defer captureGDI.NewProc("DeleteDC").Call(dest)
-	data := screenBitmap(bounds.Dx(), bounds.Dy())
-	var pixels uintptr
+	var pixels unsafe.Pointer
 	bitmap, _, _ := captureGDI.NewProc("CreateDIBSection").Call(screen, uintptr(unsafe.Pointer(&data[14])), 0, uintptr(unsafe.Pointer(&pixels)), 0, 0)
 	if bitmap == 0 {
-		return nil
+		return false
 	}
 	defer captureGDI.NewProc("DeleteObject").Call(bitmap)
-	if pixels == 0 {
-		return nil
+	if pixels == nil {
+		return false
 	}
 	old, _, _ := captureGDI.NewProc("SelectObject").Call(dest, bitmap)
 	if old == 0 || old == ^uintptr(0) {
-		return nil
+		return false
 	}
 	defer captureGDI.NewProc("SelectObject").Call(dest, old)
 	blit := captureGDI.NewProc("BitBlt")
 	for _, m := range displays {
 		if ok, _, _ := blit.Call(dest, uintptr(m.X-bounds.Min.X), uintptr(m.Y-bounds.Min.Y),
 			uintptr(m.Width), uintptr(m.Height), screen, uintptr(m.X), uintptr(m.Y), 0x00cc0020|0x40000000); ok == 0 {
-			return nil
+			return false
 		}
 	}
 	if ok, _, _ := captureGDI.NewProc("GdiFlush").Call(); ok == 0 {
-		return nil
+		return false
 	}
-	captureCopy.Call(uintptr(unsafe.Pointer(&data[54])), pixels, uintptr(len(data)-54))
-	for i := 57; i < len(data); i += 4 {
-		data[i] = 255
+	// Copy only the GDI rectangles to preserve mapped HDR pixels on mixed desktops.
+	src := unsafe.Slice((*byte)(pixels), len(data)-54)
+	for _, m := range displays {
+		area := m.bounds().Sub(bounds.Min)
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			start := 4 * (y*bounds.Dx() + area.Min.X)
+			copy(data[54+start:], src[start:start+4*m.Width])
+		}
 	}
-	return data
+	return true
 }

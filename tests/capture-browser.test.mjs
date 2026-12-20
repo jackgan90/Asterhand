@@ -19,8 +19,8 @@ import {setLocale} from './i18n.mjs';
 const params = new URLSearchParams(location.search);
 const mode = params.get('mode');
 const canvas = document.createElement('canvas');
-canvas.width = mode === 'edit' ? 300 : 960;
-canvas.height = mode === 'edit' ? 200 : 640;
+canvas.width = mode === 'edit' ? 300 : window.desktop?.width ?? 960;
+canvas.height = mode === 'edit' ? 200 : window.desktop?.height ?? 640;
 const ctx = canvas.getContext('2d');
 ctx.fillStyle = '#173048';
 ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -43,7 +43,15 @@ window.results = [];
 window.cancels = 0;
 const editor = await mountEditor({
   image, mode, x: -240, y: -100,
-  monitors: [{x: -240, y: -100, width: 960, height: 640}],
+  monitors: [{x: -240, y: -100, width: 960, height: 640, dragX: 4, dragY: 6}],
+  ...(params.has('windows') ? {
+    cursor: {x: 112, y: 115},
+    windows: [
+      {x: 0, y: 590, width: 960, height: 50, taskbar: true},
+      {x: 180, y: 90, width: 590, height: 240},
+      {x: 70, y: 60, width: 530, height: 560},
+    ],
+  } : window.desktop),
   label: 'Demo (A) · Draft',
   cancel: () => window.cancels++,
   output: async (action, blob, origin) => {
@@ -68,7 +76,7 @@ window.appearance = () => {
 window.loaded = true;
 `;
 
-async function setup(page, mode, canvas = false) {
+async function setup(page, mode, canvas = false, windows = false) {
   await page.route('**/*', async route => {
     const file = new URL(route.request().url()).pathname.slice(1);
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?)\.(?:html|css|mjs)$/.test(file)) return route.abort();
@@ -76,7 +84,7 @@ async function setup(page, mode, canvas = false) {
     const body = file === 'capture-bridge.mjs' ? fixture : await readFile(new URL(file, assets));
     await route.fulfill({body, contentType: type + '; charset=utf-8', headers: {'Content-Security-Policy': csp}});
   });
-  await page.goto('http://capture.test/capture.html?mode=' + mode + (canvas ? '&canvas' : ''));
+  await page.goto('http://capture.test/capture.html?mode=' + mode + (canvas ? '&canvas' : '') + (windows ? '&windows' : ''));
   await page.waitForFunction(() => window.loaded, undefined, {timeout: 4000});
 }
 
@@ -191,6 +199,155 @@ async function chat(page) {
   assert.equal(await page.evaluate(() => window.cancels), 1);
 }
 
+async function windowClick(page) {
+  await setup(page, 'screen', true, true);
+  const frame = page.locator('#frame');
+  const back = {x: 70, y: 60, width: 530, height: 560};
+  const front = {x: 180, y: 90, width: 590, height: 240};
+  assert.deepEqual(await frame.boundingBox(), back);
+  assert.equal(await page.locator('#instruction').innerText(), '单击确认 · 拖动框选');
+  assert.equal(await page.locator('#readout b').textContent(), '#FF8000');
+  assert.equal(await page.locator('#handles').isHidden(), true);
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('ArrowRight');
+  assert.deepEqual(await page.evaluate(() => window.results), []);
+  await page.mouse.move(280, 220);
+  await page.waitForFunction(() => document.querySelector('#frame').offsetLeft === 180);
+  assert.deepEqual(await frame.boundingBox(), front);
+  // The down position wins even if a small tremor crosses a window edge.
+  await page.mouse.move(179, 120);
+  await page.mouse.down();
+  await page.mouse.move(182, 125);
+  await page.mouse.up();
+  assert.deepEqual(await frame.boundingBox(), back);
+  assert.equal(await page.locator('#handles').isVisible(), true);
+  assert.equal(await page.locator('#dock').isVisible(), true);
+  assert.deepEqual(await page.evaluate(() => window.results), []);
+  await page.mouse.move(400, 150);
+  await click(page, 'pen');
+  await page.mouse.click(340, 200);
+  await page.keyboard.press('Control+c');
+  assert.deepEqual(await result(page), {action: 'copy', ...back});
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(270, 140)), [255, 65, 65, 255]);
+  // The front window's test pattern is still present inside the rear crop.
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(110, 60)), [255, 255, 255, 255]);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await frame.boundingBox(), back);
+}
+
+async function windowChat(page) {
+  await setup(page, 'chat', false, true);
+  await page.mouse.move(130, 600); // Taskbar over the rear window.
+  await page.waitForFunction(() => document.querySelector('#frame').offsetHeight === 640);
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  await page.mouse.click(850, 200); // Desktop.
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  await page.mouse.click(325, 140);
+  assert.deepEqual(await page.evaluate(() => window.results), []);
+  assert.equal(await page.locator('#target').textContent(), 'Demo (A) · Draft');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'append', x: 180, y: 90, width: 590, height: 240});
+}
+
+async function taskbarScreens(page) {
+  await page.addInitScript(() => {
+    window.desktop = {
+      monitors: [
+        {x: -240, y: -100, width: 400, height: 500, dragX: 4, dragY: 4, dpi: 96},
+        {x: 160, y: 0, width: 560, height: 540, dragX: 6, dragY: 6, dpi: 144},
+      ],
+      cursor: {x: 8, y: 200},
+      windows: [
+        {x: 0, y: 0, width: 30, height: 500, taskbar: true},
+        {x: 400, y: 595, width: 560, height: 45, taskbar: true},
+        {x: 30, y: 0, width: 370, height: 500},
+        {x: 430, y: 200, width: 500, height: 230},
+      ],
+    };
+  });
+  await setup(page, 'screen', true);
+  const frame = page.locator('#frame');
+  assert.deepEqual(await frame.boundingBox(), {x: 0, y: 0, width: 400, height: 500});
+  await page.mouse.move(180, 200);
+  await page.waitForFunction(() => document.querySelector('#frame').offsetLeft === 30);
+  assert.deepEqual(await frame.boundingBox(), {x: 30, y: 0, width: 370, height: 500});
+  await page.mouse.move(640, 615);
+  await page.waitForFunction(() => document.querySelector('#frame').offsetLeft === 400);
+  assert.deepEqual(await frame.boundingBox(), {x: 400, y: 100, width: 560, height: 540});
+  await page.mouse.click(640, 615);
+  assert.equal(await page.locator('#dock').isVisible(), true);
+  assert.deepEqual(await page.evaluate(() => window.results), []);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'copy', x: 400, y: 100, width: 560, height: 540});
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(559, 539)), [23, 48, 72, 255]);
+}
+
+async function taskbarDrag(page) {
+  await setup(page, 'chat', false, true);
+  await drag(page, [350, 610], [580, 355]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'append', x: 350, y: 355, width: 230, height: 255});
+}
+
+async function windowDrag(page) {
+  await setup(page, 'screen', false, true);
+  await page.mouse.move(350, 135);
+  await page.mouse.down();
+  await page.mouse.move(430, 149);
+  await page.mouse.move(350, 135);
+  await page.mouse.up();
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  await page.mouse.down();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  assert.equal(await page.evaluate(() => window.cancels), 0);
+  await page.mouse.down();
+  await page.evaluate(() => {
+    const move = new PointerEvent('pointermove', {bubbles: true, pointerId: 1, clientX: 350, clientY: 135});
+    move.getCoalescedEvents = () => [{clientX: 362, clientY: 148}, move];
+    document.querySelector('#surface').dispatchEvent(move);
+  });
+  await page.mouse.up();
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  await drag(page, [370, 155], [80, 435]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'copy', x: 80, y: 155, width: 290, height: 280});
+}
+
+async function preciseDrag(page) {
+  await setup(page, 'screen', true, true);
+  await page.keyboard.down('Shift');
+  await drag(page, [281, 110], [282, 111]);
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'copy', x: 281, y: 110, width: 1, height: 1});
+}
+
+async function fractionalClick(page) {
+  await page.addInitScript(() => {
+    window.desktop = {
+      width: 2560, height: 1440,
+      monitors: [{x: -240, y: -100, width: 2560, height: 1440, dragX: 6, dragY: 6, dpi: 144}],
+      cursor: {x: 1500, y: 450},
+      windows: [
+        {x: 0, y: 0, width: 1500, height: 1440},
+        {x: 1500, y: 0, width: 1060, height: 1440},
+      ],
+    };
+  });
+  await setup(page, 'screen', true);
+  const size = page.locator('#dimensions');
+  assert.equal(await size.textContent(), '1060 × 1440 px');
+  await page.mouse.click(1000, 300);
+  assert.equal(await size.textContent(), '1060 × 1440 px');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await result(page), {action: 'copy', x: 1500, y: 0, width: 1060, height: 1440});
+}
+
 async function edge(page) {
   await setup(page, 'screen');
   await drag(page, [905, 610], [906, 611]);
@@ -260,8 +417,12 @@ test('capture UI renders and exports synthetic pixels under the editor CSP', {
   const {chromium} = await import(pathToFileURL(modulePath).href);
   const browser = await chromium.launch({executablePath, headless: true, chromiumSandbox: true});
   try {
-    for (const run of [screen, screenCanvas, chat, edit, edge]) await t.test(run.name, async () => {
-      const page = await browser.newPage({viewport: {width: 960, height: 640}});
+    const cases = [screen, screenCanvas, chat, edit, edge, windowClick, windowChat, windowDrag, preciseDrag,
+      fractionalClick, taskbarScreens, taskbarDrag];
+    for (const run of cases) await t.test(run.name, async () => {
+      const page = await browser.newPage(run === fractionalClick
+        ? {viewport: {width: 1707, height: 960}, deviceScaleFactor: 1.5}
+        : {viewport: {width: 960, height: 640}});
       page.setDefaultTimeout(4000);
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));

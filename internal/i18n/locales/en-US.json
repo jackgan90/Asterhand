@@ -51,6 +51,7 @@
   "quickinput.capture.editor.toolbar": "Capture tools",
   "quickinput.capture.editor.grip": "Drag toolbar",
   "quickinput.capture.editor.hint": "Drag to select · Esc to cancel",
+  "quickinput.capture.editor.windowHint": "Click to confirm · Drag to select",
   "quickinput.capture.editor.size": "{width} × {height} px",
   "quickinput.capture.editor.coords": "{x}, {y}",
   "quickinput.capture.editor.rectangle": "Rectangle",

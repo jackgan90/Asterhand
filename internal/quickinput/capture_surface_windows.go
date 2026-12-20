@@ -181,6 +181,7 @@ func (c *captureSurface) message(s *nativeSurface, raw string) {
 			return
 		}
 		c.frame.pixels = nil
+		c.frame.windows = nil
 		foreground, _ := activationInputState()
 		if foreground != 0 && c.foreground != 0 && foreground != c.foreground {
 			c.cancel()

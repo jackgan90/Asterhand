@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  between, boundary, contains, display, floatAt, handles, hitHandle, mapRect, move,
-  nearest, pixel, resize, rotated, sourcePoint, turnPoint, viewport, zoom,
+  between, boundary, contains, desktopPointer, display, exceedsDrag, floatAt, handles, hitHandle, mapRect, move,
+  nearest, pixel, resize, rotated, sourcePoint, turnPoint, viewport, windowAt, zoom,
 } from '../internal/quickinput/assets/capture-geometry.mjs';
 import {
   addSample, CapacityError, colors, EditDocument, validGesture,
@@ -27,6 +27,42 @@ test('physical screen coordinates stay contiguous across the virtual desktop ori
   const original = viewport(frame, 0, 3840, 2160, false);
   assert.deepEqual(between(boundary(original, frame), boundary(original, {x: 3839, y: 2159})), frame);
   assert.deepEqual(boundary(original, {x: -2, y: -22}), {x: 0, y: 0});
+});
+
+test('window hits and drag tolerance use source pixels across display scales', () => {
+  const v = viewport(frame, 0, 3072, 1728, false);
+  const taskbar = {x: 100, y: 90, width: 20, height: 20, taskbar: true};
+  const windows = [taskbar, region, frame];
+  const screen = {x: 0, y: 0, width: 1920, height: 1080};
+  assert.equal(windowAt(windows, v, {x: 80, y: 72}, screen), screen);
+  assert.equal(windowAt([region, taskbar], v, {x: 80, y: 72}, screen), region);
+  assert.equal(windowAt(windows, v, {x: 96, y: 72}, screen), region);
+  assert.equal(windowAt(windows, v, {x: 320, y: 72}), frame);
+  assert.equal(windowAt(windows, v, {x: -1, y: 72}), null);
+  const monitor = {dragX: 4, dragY: 6};
+  const down = {x: 100, y: 120};
+  assert.equal(exceedsDrag(v, down, {x: 97, y: 124}, monitor), false);
+  assert.equal(exceedsDrag(v, down, {x: 96, y: 120}, monitor), true);
+  assert.equal(exceedsDrag(v, down, {x: 100, y: 125}, monitor), true);
+});
+
+test('native preview and pointer down agree on adjacent pixels at fractional DPI', () => {
+  const source = {x: 0, y: 0, width: 2560, height: 1440};
+  for (const ratio of [1.25, 1.5]) {
+    const v = viewport(source, 0, Math.round(2560 / ratio), Math.round(1440 / ratio), false);
+    const left = {...source, width: 1500};
+    const right = {...source, x: 1500, width: 1060};
+    for (const x of [1499, 1500, 1501]) {
+      const native = display(v, {x: x + 0.5, y: 450.5});
+      const click = desktopPointer(v, {x: Math.fround(x / ratio), y: 450 / ratio}, ratio);
+      assert.deepEqual(click, native);
+      assert.deepEqual(pixel(v, click), {x, y: 450});
+      assert.equal(windowAt([left, right], v, click), x < 1500 ? left : right);
+    }
+  }
+  const scaled = viewport(source, 0, 1280, 720, false);
+  const p = {x: 350, y: 260};
+  assert.deepEqual(desktopPointer(scaled, p, 1.5), p);
 });
 
 test('moving clamps the whole selection and all eight handles are reachable on small selections', () => {

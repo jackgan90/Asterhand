@@ -51,6 +51,7 @@
   "quickinput.capture.editor.toolbar": "截图工具",
   "quickinput.capture.editor.grip": "拖动工具栏",
   "quickinput.capture.editor.hint": "拖动框选 · Esc 退出",
+  "quickinput.capture.editor.windowHint": "单击确认 · 拖动框选",
   "quickinput.capture.editor.size": "{width} × {height} px",
   "quickinput.capture.editor.coords": "{x}, {y}",
   "quickinput.capture.editor.rectangle": "矩形",

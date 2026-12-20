@@ -20,6 +20,7 @@ var pinProcedure = windows.NewCallback(pinWindowProc)
 var pinSession = windows.NewLazySystemDLL("wtsapi32.dll")
 
 const (
+	pinClassPrefix        = "Asterhand.Pin."
 	pinBorderWidth        = 2        // Physical pixels, independent of image zoom.
 	pinBorderColor        = 0xf5bd52 // GDI COLORREF for #52BDF5.
 	pinFocusedBorderColor = 0xffea9a // GDI COLORREF for #9AEAFF.
@@ -142,7 +143,7 @@ func (p *pinWindow) emit(action string) {
 func (p *pinWindow) run(ready chan<- bool, center bool) {
 	runtime.LockOSThread()
 	instance, _, _ := captureKernel.NewProc("GetModuleHandleW").Call(0)
-	name, _ := windows.UTF16PtrFromString(fmt.Sprintf("Asterhand.Pin.%d", uiSequence.Add(1)))
+	name, _ := windows.UTF16PtrFromString(fmt.Sprintf("%s%d", pinClassPrefix, uiSequence.Add(1)))
 	cursor, _, _ := uiDLL.NewProc("LoadCursorW").Call(0, 32512)
 	cls := nativeWindowClass{Instance: instance, ClassName: name, Procedure: pinProcedure, Cursor: cursor}
 	cls.Size = uint32(unsafe.Sizeof(cls))

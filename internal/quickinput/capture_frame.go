@@ -41,6 +41,17 @@ type captureFrame struct {
 	displays []captureDisplay
 	mime     string
 	pixels   []byte
+	windows  []captureWindow
+}
+
+// Coordinates are relative to the frozen bitmap, including for a desktop
+// whose top left is on a monitor with negative screen coordinates.
+type captureWindow struct {
+	X       int  `json:"x"`
+	Y       int  `json:"y"`
+	Width   int  `json:"width"`
+	Height  int  `json:"height"`
+	Taskbar bool `json:"taskbar,omitempty"`
 }
 
 func pngBounds(data []byte) (image.Rectangle, bool) {

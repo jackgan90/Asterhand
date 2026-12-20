@@ -1,6 +1,6 @@
 import {
-  between, boundary, clamp, contains, display, hitHandle, mapRect, move, pan, pixel,
-  resize, sourcePoint, turnPoint, viewport, zoom,
+  between, boundary, clamp, contains, desktopPointer, display, exceedsDrag, hitHandle, mapRect, move, pan, pixel,
+  resize, sourcePoint, turnPoint, viewport, windowAt, zoom,
 } from './capture-geometry.mjs';
 import {addSample, CapacityError, colors, EditDocument, tools, validGesture} from './capture-document.mjs';
 import {lineHeight, RenderError, textAt} from './capture-render.mjs';
@@ -11,29 +11,30 @@ const mouse = event => ({x: event.clientX, y: event.clientY});
 const actionKeys = {c: 'copy', s: 'save', t: 'pin', z: 'undo'};
 const offsets = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1]};
 
-export async function mountEditor({image, mode, x = 0, y = 0, monitors = [], label, output, cancel}) {
+export async function mountEditor(options) {
   const root = document.getElementById('editor');
-  const editor = new Editor(root, image, mode, {x, y}, monitors, label, output, cancel);
+  const editor = new Editor(root, options);
   return {dispose: () => editor.dispose(), appearance: () => editor.appearance()};
 }
 
 class Editor {
-  constructor(root, image, mode, origin, monitors, label, output, cancel) {
+  constructor(root, {image, mode, x = 0, y = 0, monitors = [], windows = [], cursor, label, output, cancel}) {
     this.controller = new AbortController();
     this.edit = mode === 'edit';
     this.output = output;
     this.cancel = cancel;
     this.doc = new EditDocument(image.naturalWidth ?? image.width, image.naturalHeight ?? image.height, this.edit);
-    this.overlay = new Overlay(root, image, this.edit, origin, monitors);
+    this.overlay = new Overlay(root, image, this.edit, {x, y}, monitors);
+    this.windows = this.edit ? [] : windows;
     this.bar = new Toolbar(root, mode, label, (key, value) => this.action(key, value), this.controller.signal);
     this.busy = false;
     this.gesture = null;
     this.text = null;
     this.error = null;
     this.clip = null;
-    this.pointer = null;
     this.frame = 0;
     this.fit();
+    this.pointer = !this.edit && cursor ? display(this.v, {x: cursor.x + 0.5, y: cursor.y + 0.5}) : null;
     this.listen();
     this.refresh();
     this.overlay.surface.focus({preventScroll: true});
@@ -66,6 +67,7 @@ class Editor {
     on(surface, 'pointerleave', () => {
       if (!this.gesture) {
         this.pointer = null;
+        this.previewWindow();
         this.cursor();
       }
     });
@@ -122,6 +124,10 @@ class Editor {
   point(p) {
     const q = pixel(this.v, p);
     return sourcePoint({x: q.x + 0.5, y: q.y + 0.5}, this.source, this.doc.turns);
+  }
+
+  pointerAt(p) {
+    return this.doc.crop ? p : desktopPointer(this.v, p, window.devicePixelRatio);
   }
 
   positionText() {
@@ -195,10 +201,28 @@ class Editor {
     overlay.cursor(this.v, pointer, lens, brush);
   }
 
+  // Preview is only a mask. In particular it must not become a handle,
+  // a movable selection, an undo step or an exportable crop.
+  previewWindow(force = false) {
+    if (this.doc.crop) return;
+    const hit = this.gesture ? this.gesture.window : this.selectionAt(this.pointer).target;
+    if (!force && this.preview === hit) return;
+    this.preview = hit;
+    const rect = hit && mapRect(hit, p => display(this.v, p));
+    this.overlay.selection(hit, rect, {active: true, preview: true});
+  }
+
+  selectionAt(pointer) {
+    const monitor = pointer && this.overlay.monitors.find(m => contains(m, pointer));
+    const target = monitor && windowAt(this.windows, this.v, pointer, monitor.source);
+    return {monitor, target};
+  }
+
   refresh() {
     const {overlay, doc, bar, gesture} = this;
     const dragging = ['move', 'resize', 'select', 'pan', 'paint', 'textMove'].includes(gesture?.type);
-    overlay.selection(this.selection, this.rect, !this.edit || this.clip, dragging);
+    if (!doc.crop && (!gesture || gesture.window)) this.previewWindow(true);
+    else overlay.selection(this.selection, this.rect, {active: !this.edit || this.clip, dragging});
     this.positionText();
     try {
       overlay.draw(doc, this.v, this.rect, gesture?.mark, this.text?.index);
@@ -234,6 +258,7 @@ class Editor {
       this.overlay.surface.focus({preventScroll: true});
     }
     const {doc, v, bar} = this;
+    const pointer = this.pointerAt(p);
     const gesture = {id: event.pointerId, target: event.currentTarget, start: p, type};
     if (type === 'dock') {
       const pos = bar.dock.getBoundingClientRect();
@@ -242,8 +267,13 @@ class Editor {
     } else if (type === 'textMove') {
       gesture.pos = {...this.text.mark};
     } else if (!doc.crop) {
-      if (!this.overlay.monitors.some(m => contains(m, p))) return;
+      const {monitor, target} = this.selectionAt(pointer);
+      if (!monitor) return;
       gesture.type = 'select';
+      if (!event.shiftKey) {
+        gesture.window = target;
+        gesture.monitor = monitor;
+      }
     } else if (this.handleAt(p)) {
       gesture.type = 'resize';
       gesture.handle = this.handleAt(p);
@@ -271,7 +301,7 @@ class Editor {
     }
     gesture.target.setPointerCapture(gesture.id);
     this.gesture = gesture;
-    this.pointer = p;
+    this.pointer = pointer;
     this.refresh();
   }
 
@@ -280,10 +310,11 @@ class Editor {
     const g = this.gesture;
     if (g && g.id !== event.pointerId) return;
     if (!g && event.target !== this.overlay.surface) return;
-    this.pointer = mouse(event);
+    const p = mouse(event);
+    this.pointer = this.pointerAt(p);
     if (g) {
       try {
-        this.advance(event);
+        this.advance(event, p);
       } catch (e) {
         this.report(e);
         this.abortGesture();
@@ -294,19 +325,28 @@ class Editor {
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
         if (this.gesture) this.refresh();
-        else this.cursor();
+        else {
+          this.previewWindow();
+          this.cursor();
+        }
       });
     }
   }
 
-  advance(event) {
-    const {gesture: g, v, pointer, bar} = this;
+  advance(event, pointer) {
+    const {gesture: g, v, bar} = this;
     const x = pointer.x - g.start.x;
     const y = pointer.y - g.start.y;
     const dx = Math.round(x / v.sx);
     const dy = Math.round(y / v.sy);
     switch (g.type) {
       case 'select':
+        if (g.window) {
+          // A fast out-and-back can arrive as a single coalesced move.
+          if (!exceedsDrag(v, g.start, pointer, g.monitor) &&
+              !event.getCoalescedEvents?.().some(e => exceedsDrag(v, g.start, mouse(e), g.monitor))) break;
+          g.window = null;
+        }
         g.rect = between(boundary(v, g.start), boundary(v, pointer));
         break;
       case 'move':
@@ -346,9 +386,10 @@ class Editor {
     if (!g) return;
     this.gesture = null;
     try {
-      if (g.rect?.width && g.rect.height) {
-        if (this.clip) this.clip = g.rect;
-        else this.doc.select(g.rect);
+      const rect = g.window || g.rect;
+      if (rect?.width && rect.height) {
+        if (this.clip) this.clip = rect;
+        else this.doc.select(rect);
       }
       if (g.mark && validGesture(g.mark)) this.doc.replace(g.mark);
     } catch (e) {

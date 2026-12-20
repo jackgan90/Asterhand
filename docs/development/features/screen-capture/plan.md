@@ -33,6 +33,7 @@
 |---|---|---|---|
 | WEB-CAP-01、INST-CAP-01 | 独立热键、聊天剪刀按钮、隐藏偏好、冲突处理和恢复 | [Web 需求](../../../web/requirements.md)、[安装需求](../../../installation/requirements.md) | V01–02 |
 | WEB-CAP-02、INST-CAP-02 | 静态取景、跨屏矩形、放大镜、坐标、HEX、尺寸、移动与八向调节 | [宿主设计](../../../installation/design.md)、[Web 设计](../../../web/design.md) | V03–04 |
+| WEB-CAP-02、INST-CAP-02、04 | 按窗口层级预选，单击确认与直接拖动 | [窗口预选](../capture-window-selection/plan.md) | V17 |
 | WEB-CAP-03 | 可拖动工具栏、形状、两种箭头、画笔、马赛克、文字、样式、撤销重做 | [编辑模型](../../../web/screen-capture.md) | V04–06 |
 | WEB-CAP-04、INST-CAP-03 | 完成、复制、另存、取消、置顶贴图、缩放、透明度和多图管理 | [Windows 实现设计](../../../installation/screen-capture.md) | V07–08 |
 | WEB-CAP-05、AST-CHAT-CAP | 查看器旋转、二次编辑、裁剪、转发及贴图添加到聊天 | [助手需求](../../../assistant/requirements.md)、[会话设计](../../../assistant/conversations.md) | V09–12 |
@@ -40,7 +41,7 @@
 | TEST-CAP-01 | 中英文、双主题、可访问性、资源回收、故障和升级 | [测试需求](../../../testing/requirements.md)、[测试设计](../../../testing/design.md) | V14–16 |
 | INST-CAP-04、WEB-CAP-02、TEST-CAP-01 | 再次截图的响应、画面隔离、启动光标和空闲回收 | [安装需求](../../../installation/requirements.md)、[编辑器复用](../../../installation/screen-capture.md#编辑器复用) | V15–16 |
 
-**本期排除**录屏、文字提取（OCR）、图片翻译。手动输入文字标注完整保留。暂不提供滚动长截图、延时拍摄、窗口自动吸附、跨重启贴图库、无人值守抓屏或远程桌面控制。不为这些能力预建插件接口、配置或占位按钮。
+[窗口预选](../capture-window-selection/plan.md)支持在冻结画面中单击选择窗口或拖动框选。**本期排除**录屏、文字提取（OCR）、图片翻译。手动输入文字标注完整保留。暂不提供滚动长截图、延时拍摄、跨重启贴图库、无人值守抓屏或远程桌面控制。不为这些能力预建插件接口、配置或占位按钮。
 
 ## 用户路径
 

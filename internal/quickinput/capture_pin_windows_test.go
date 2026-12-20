@@ -184,6 +184,7 @@ func TestCaptureNativePinOpacity(t *testing.T) {
 			ctrlWheelPin(step.wheel, step.ticks)
 		}
 		checkBounds(step.opacity)
+		checkPinWindowTarget(t, frame, picture, hitArea, step.opacity)
 		checkPinFrameRegion(t, frame, want.Inset(-2).Size(), step.opacity)
 		if show, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hitArea); (show != 0) != (step.opacity == 0) {
 			t.Fatalf("opacity %d%%: hit area visible=%v", step.opacity, show != 0)

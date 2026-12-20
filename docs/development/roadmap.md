@@ -1,6 +1,6 @@
 # 开发路线图
 
-[屏幕截图、标注与桌面贴图](features/screen-capture/plan.md)已实现截图到草稿、标注与贴图、查看器二次编辑。[连续截图响应优化](features/screen-capture/plan.md#连续截图响应优化)复用窗口、加快底图传递并回收空闲内存。桌面验收覆盖本机与配对聊天、首帧和启动光标。录屏、OCR 和图片翻译不在本期。
+[屏幕截图、标注与桌面贴图](features/screen-capture/plan.md)已实现截图到草稿、标注与贴图、查看器二次编辑。[窗口预选](features/capture-window-selection/plan.md)支持单击选窗口、拖动选区域。[连续截图响应优化](features/screen-capture/plan.md#连续截图响应优化)复用窗口、加快底图传递并回收空闲内存。桌面验收覆盖本机与配对聊天、首帧和启动光标。录屏、OCR 和图片翻译不在本期。
 
 [退组历史筛选](features/former-membership-history/plan.md)支持按设备分别查看退组前和重新入组后的会话。
 

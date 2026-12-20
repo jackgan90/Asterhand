@@ -49,7 +49,7 @@ func syntheticDesktop(t *testing.T) captureFrame {
 			t.Fatal("bad pixel", x)
 		}
 	}
-	return captureFrame{bounds, displays, "image/bmp", pixels}
+	return captureFrame{bounds: bounds, displays: displays, mime: "image/bmp", pixels: pixels}
 }
 
 func TestCaptureNativeDesktopCrop(t *testing.T) {

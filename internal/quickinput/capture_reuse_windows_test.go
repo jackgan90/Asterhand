@@ -68,6 +68,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 	}
 	defer h.release()
 	frame := syntheticDesktop(t)
+	frame.windows = []captureWindow{{Width: 400, Height: 600}}
 	open := func(id, mode string) *nativeSurface {
 		t.Helper()
 		j := h.newJob(id, mode, "")
@@ -103,7 +104,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 	}
 	surfaceSync(t, s, func() {
 		c := s.capture
-		if s.epoch == epoch || c.id != "" || c.frame.pixels != nil || c.stream.data != nil || !c.hidden || s.pageInitialized {
+		if s.epoch == epoch || c.id != "" || c.frame.pixels != nil || c.frame.windows != nil || c.stream.data != nil || !c.hidden || s.pageInitialized {
 			t.Error("old edit survived in standby")
 		}
 		// Emulate a runtime without sharedbufferreceived. The fallback uses
@@ -111,6 +112,7 @@ func TestCaptureNativeReuse(t *testing.T) {
 		c.shared = false
 	})
 	h.theme = "frost"
+	frame.windows = []captureWindow{{X: 10, Y: 30, Width: 300, Height: 200}}
 	if open("two", "start") != s || s.hwnd.Load() != hwnd {
 		t.Fatal("window was recreated")
 	}
@@ -120,6 +122,20 @@ func TestCaptureNativeReuse(t *testing.T) {
                document.documentElement.dataset.theme === 'frost';
     })()`) != "true" {
 		t.Fatal("expected fresh editor, new theme and BMP fallback")
+	}
+	if evaluate(t, s, `(() => {
+        const surface = document.querySelector('#surface');
+        surface.setPointerCapture = () => {};
+        for (const kind of ['pointerdown', 'pointerup']) {
+            surface.dispatchEvent(new PointerEvent(kind, {pointerId: 1, button: 0, isPrimary: true,
+                bubbles: true, clientX: innerWidth / 5, clientY: innerHeight / 5}));
+        }
+        const r = document.querySelector('#frame').getBoundingClientRect();
+        return !document.querySelector('#dock').hidden && !document.querySelector('#handles').hidden &&
+            Math.round(r.x * 900 / innerWidth) === 10 && Math.round(r.y * 600 / innerHeight) === 30 &&
+            Math.round(r.width * 900 / innerWidth) === 300 && Math.round(r.height * 600 / innerHeight) === 200;
+    })()`) != "true" {
+		t.Fatal("click did not commit the new window on fallback")
 	}
 	surfaceSync(t, s, func() {
 		c := s.capture

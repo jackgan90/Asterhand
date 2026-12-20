@@ -6,6 +6,30 @@ export const bottom = r => r.y + r.height;
 export const contains = (r, p) => p.x >= r.x && p.y >= r.y && p.x < right(r) && p.y < bottom(r);
 export const sameRect = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
+// innerWidth and innerHeight round to whole CSS pixels. When the bitmap
+// matches the physical surface, recover the actual pixel before mapping
+// its center into the displayed image, just like the initial native cursor.
+export function desktopPointer(v, p, ratio) {
+  const {width, height} = v.bounds;
+  if (!ratio || Math.round(width / ratio) !== Math.round(width * v.sx) ||
+      Math.round(height / ratio) !== Math.round(height * v.sy)) return p;
+  return display(v, {x: Math.round(p.x * ratio) + 0.5, y: Math.round(p.y * ratio) + 0.5});
+}
+
+// Resolve Z order before expanding a taskbar hit to the pointer's display.
+// A popup in front of the taskbar must remain selectable.
+export function windowAt(windows, v, p, screen) {
+  if (!p || !contains(v.bounds, {x: (p.x - v.x) / v.sx, y: (p.y - v.y) / v.sy})) return null;
+  const point = pixel(v, p);
+  const hit = windows.find(rect => contains(rect, point));
+  return hit?.taskbar ? screen : hit ?? null;
+}
+
+export function exceedsDrag(v, start, point, monitor) {
+  return Math.abs(point.x - start.x) > monitor.dragX * v.sx ||
+    Math.abs(point.y - start.y) > monitor.dragY * v.sy;
+}
+
 export function between(a, b) {
   return {
     x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),

@@ -66,7 +66,7 @@ func freezeFrame(locale string, source []byte) (captureFrame, string) {
 			return captureFrame{}, "quickinput.capture.native.invalid"
 		}
 		m := currentDisplay(layout)
-		return captureFrame{m.bounds(), []captureDisplay{m}, "image/png", source}, ""
+		return captureFrame{bounds: m.bounds(), displays: []captureDisplay{m}, mime: "image/png", pixels: source}, ""
 	}
 	displays := layout
 	bounds := desktopBounds(displays)
@@ -84,11 +84,12 @@ func freezeFrame(locale string, source []byte) (captureFrame, string) {
 	if hr, _, _ := dwmDLL.NewProc("DwmFlush").Call(); int32(hr) < 0 {
 		return captureFrame{}, "quickinput.capture.native.unavailable"
 	}
+	targets := desktopWindows(bounds.Min, displays)
 	pixels := readDesktop(bounds, displays)
 	if pixels == nil || !slices.Equal(layout, captureDisplays()) || checkInteractiveDesktop() != nil {
 		return captureFrame{}, "quickinput.capture.native.unavailable"
 	}
-	return captureFrame{bounds, displays, "image/bmp", pixels}, ""
+	return captureFrame{bounds: bounds, displays: displays, mime: "image/bmp", pixels: pixels, windows: targets}, ""
 }
 
 // Copy only physical monitor rectangles. The untouched space between them

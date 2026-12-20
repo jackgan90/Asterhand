@@ -58,10 +58,13 @@ export class Overlay {
 
   layout(v) {
     const full = {x: 0, y: 0, width: window.innerWidth, height: window.innerHeight};
-    this.monitors = !this.edit && this.displays?.length ? this.displays.map(m => ({
-      ...display(v, {x: m.x - this.origin.x, y: m.y - this.origin.y}),
-      width: m.width * v.sx, height: m.height * v.sy, dpi: m.dpi,
-    })) : [full];
+    this.monitors = !this.edit && this.displays?.length ? this.displays.map(m => {
+      const source = {x: m.x - this.origin.x, y: m.y - this.origin.y, width: m.width, height: m.height};
+      return {
+        ...display(v, source), width: m.width * v.sx, height: m.height * v.sy,
+        source, dpi: m.dpi, dragX: m.dragX, dragY: m.dragY,
+      };
+    }) : [full];
     if (!this.edit) place(this.image, full);
   }
 
@@ -82,16 +85,19 @@ export class Overlay {
     this.painter.render(doc, draft, editing);
   }
 
-  selection(region, rect, active, dragging) {
+  selection(region, rect, {active, dragging, preview = false}) {
     this.frame.hidden = !active;
     this.frame.classList.toggle('empty', !region);
+    this.frame.classList.toggle('preview', preview && !!region);
     this.dimensions.hidden = !active || !region;
-    this.handles.hidden = !active || !region || dragging;
+    this.handles.hidden = !active || !region || dragging || preview;
     if (!active) return;
     place(this.frame, rect || {x: 0, y: 0, width: 0, height: 0});
     if (!region) return;
-    const points = Object.values(handles(rect));
-    this.dots.forEach((dot, i) => place(dot, points[i]));
+    if (!this.handles.hidden) {
+      const points = Object.values(handles(rect));
+      this.dots.forEach((dot, i) => place(dot, points[i]));
+    }
     const badge = this.dimensions;
     badge.textContent = t('quickinput.capture.editor.size', region);
     const m = nearest(this.monitors, rect);

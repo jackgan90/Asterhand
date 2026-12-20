@@ -74,7 +74,7 @@ func TestCaptureNativeEditorAndPin(t *testing.T) {
 	}
 	events := make(chan captureEvent, 8)
 	s := newWindowSurface(t.TempDir(), nil, func(err error) { t.Errorf("renderer: %v", err) }, nil, nil)
-	frame := captureFrame{image.Rect(40, 40, 940, 620), []captureDisplay{{40, 40, 900, 580, 96}}, "image/png", buffer.Bytes()}
+	frame := captureFrame{bounds: image.Rect(40, 40, 940, 620), displays: []captureDisplay{{40, 40, 900, 580, 96}}, mime: "image/png", pixels: buffer.Bytes()}
 	s.capture = &captureSurface{id: "synthetic-frame", mode: "edit", frame: frame, events: events}
 	go s.run()
 	defer s.Close()

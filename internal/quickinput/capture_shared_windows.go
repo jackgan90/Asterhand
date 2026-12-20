@@ -17,12 +17,20 @@ import (
 // until initialized so a failed canvas upload can still load the original BMP.
 func (c *captureSurface) frameInit(s *nativeSurface) map[string]any {
 	b := c.frame.bounds
-	return map[string]any{
+	init := map[string]any{
 		"kind": "init", "generation": s.epoch, "theme": s.theme, "locale": s.locale,
 		"mode": c.mode, "label": c.label, "monitors": c.frame.displays,
 		"x": b.Min.X, "y": b.Min.Y, "width": b.Dx(), "height": b.Dy(),
 		"src": captureOrigin + "/frame-" + s.epoch,
 	}
+	if c.mode != "edit" && len(c.frame.windows) != 0 {
+		init["windows"] = c.frame.windows
+		init["monitors"] = captureDragMetrics(c.frame.displays)
+		// Sample near presentation, after any cold WebView startup delay.
+		p := cursorPoint().Sub(b.Min)
+		init["cursor"] = map[string]int{"x": p.X, "y": p.Y}
+	}
+	return init
 }
 
 func (c *captureSurface) sendSharedFrame(s *nativeSurface) error {

@@ -32,7 +32,7 @@ func TestCaptureNativeReopen(t *testing.T) {
 	for i := 54; i < len(data); i += 4 {
 		data[i], data[i+1], data[i+2], data[i+3] = 81, 38, 227, 255
 	}
-	frame := captureFrame{image.Rect(0, 0, 3840, 2160), []captureDisplay{{0, 0, 3840, 2160, 96}}, "image/bmp", data}
+	frame := captureFrame{bounds: image.Rect(0, 0, 3840, 2160), displays: []captureDisplay{{0, 0, 3840, 2160, 96}}, mime: "image/bmp", pixels: data}
 	var window uintptr
 	// Alternate reopens after standby and immediately after Esc.
 	for i := range 21 {

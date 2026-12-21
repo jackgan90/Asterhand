@@ -144,6 +144,62 @@ test('durable input receipts confirm custody before visible history without gues
   }
 });
 
+test('cancelled input still counted by OpenClaw settles before transcript promotion and after restart', () => {
+  const history = {
+    sessionInfo: {hasActiveRun: false}, messages: [],
+    pendingInputs: {total: 1, items: [{runId: 'image', state: 'cancelled'}]},
+    inputReceipts: [{runId: 'image', state: 'pending', cancelled: true}],
+  };
+  for (const processStarted of [100, 300]) {
+    const result = observation(history, 'image', 200, processStarted, null);
+    assert.equal(result.accepted, true);
+    assert.equal(result.run, 'cancelled');
+    assert.equal(result.stopped, true);
+    assert.equal(result.saved, false);
+    assert.equal(result.user_message, '');
+  }
+  // The bounded list can omit the row. The requested run's receipt still proves cancellation.
+  history.pendingInputs.items = [];
+  assert.equal(observation(history, 'image', 200, 100, null).run, 'cancelled');
+  for (const info of [{}, {hasActiveRun:true}, {hasActiveRun:false, activeRunIds:['image']}]) {
+    assert.equal(observation({...history, sessionInfo:info}, 'image', 200, 100, null).stopped, false);
+  }
+});
+
+test('pending input status follows the original run and requires an idle gateway', () => {
+  const history = {sessionInfo:{hasActiveRun:false}, pendingInputs:{items:[{runId:'this',state:'interrupted'}]},
+    inputReceipts:[{runId:'this',state:'pending'}]};
+  assert.equal(observation(history, 'this', 100, 200, null).run, 'interrupted');
+  history.sessionInfo.hasActiveRun = true;
+  assert.equal(observation(history, 'this', 100, 200, null).stopped, false);
+  history.sessionInfo.hasActiveRun = false;
+  history.pendingInputs.items = [];
+  history.inputReceipts = [{runId:'other',idempotencyKey:'this',state:'pending',cancelled:true}];
+  const result = observation(history, 'this', 200, 100, null);
+  assert.equal(result.stopped, false);
+  assert.equal(result.accepted, false);
+});
+
+test('an older cancelled input cannot block a later answer or cancel a queued turn', () => {
+  const history = {
+    sessionInfo: {hasActiveRun:false},
+    pendingInputs: {total:1, items:[{runId:'old', state:'cancelled'}]},
+    inputReceipts: [{runId:'old', state:'pending', cancelled:true}],
+  };
+  const answer = {role:'assistant', stopReason:'stop', content:'reply', __openclaw:{id:'saved', runId:'next'}};
+  const completed = observation({...history, messages:[answer]}, 'next', 200, 100, null);
+  assert.equal(completed.run, 'completed');
+  assert.equal(completed.stopped, true);
+  assert.equal(completed.saved, true);
+  assert.equal(observation(history, 'next', 200, 100, null).stopped, false);
+  for (const state of ['queued','pending']) {
+    const waiting = {...history, inputReceipts:[...history.inputReceipts, {runId:'next', state}]};
+    assert.equal(observation(waiting, 'next', 100, 200, null).stopped, false);
+  }
+  history.pendingInputs.items.push({runId:'next', state:'queued'});
+  assert.equal(observation(history, 'next', 100, 200, null).stopped, false);
+});
+
 test('outbox merges by identity, preserves distinct equal text, and separates delivery from generation', () => {
   const box = new ChatOutbox();
   box.begin('first','A','same'); box.begin('second','A','same'); box.begin('third','B','elsewhere');

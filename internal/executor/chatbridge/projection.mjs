@@ -246,6 +246,10 @@ export class StreamState {
   }
 }
 
+function forRun(items, runID) {
+  return items?.find(item => (item.runId ?? item.idempotencyKey) === runID);
+}
+
 // Durable input custody may precede the visible transcript row. Submit and
 // Observe must use the same run identity evidence, never the acknowledgement's
 // started status or matching text alone.
@@ -253,22 +257,37 @@ export function inputReceipt(history, runID) {
   const messages = history.messages ?? [];
   const user = messages.find(message => message.role === 'user' &&
     (message.idempotencyKey === runID + ':user' || message.__openclaw?.idempotencyKey === runID + ':user'));
-  const receipt = (history.inputReceipts ?? []).find(item => item.runId === runID || item.idempotencyKey === runID);
+  const receipt = forRun(history.inputReceipts, runID);
   return {accepted: Boolean(user || receipt), user_message: user?.__openclaw?.id ?? ''};
+}
+
+// OpenClaw keeps cancelled and interrupted inputs in the pending page. Its
+// total spans the session. The targeted receipt also covers rows off that page.
+function inputDisposition(history, runID) {
+  const receipt = forRun(history.inputReceipts, runID);
+  if (receipt?.state === 'consumed') return 'consumed';
+  if (receipt?.cancelled === true) return 'cancelled';
+  const row = forRun(history.pendingInputs?.items, runID);
+  return row?.state ?? receipt?.state;
 }
 
 export function observation(history, runID, startedAt, processStarted, stream) {
   const messages = history.messages ?? [];
   const assistant = messages.findLast(message => message.role === 'assistant' && message.__openclaw?.runId === runID);
   const info = history.sessionInfo ?? {};
-  const active = info.hasActiveRun === true || (info.activeRunIds ?? []).includes(runID) || (history.pendingInputs?.total ?? 0) > 0;
+  const input = inputDisposition(history, runID);
+  const active = info.hasActiveRun === true || (info.activeRunIds ?? []).includes(runID) ||
+    input === 'queued' || input === 'pending';
   const terminal = stream?.terminal;
+  const cancelled = input === 'cancelled' || terminal === 'aborted' || assistant?.stopReason === 'aborted' ||
+    (info.lastRunId === runID && (info.abortedLastRun || info.status === 'cancelled'));
   const nativeTerminal = info.lastRunId === runID && ['completed', 'done', 'error', 'failed', 'killed', 'cancelled'].includes(info.status);
   const finalAssistant = assistant && ['stop', 'endTurn', 'aborted', 'error'].includes(assistant.stopReason);
-  const stopped = !active && info.hasActiveRun === false && (Boolean(terminal) || finalAssistant || nativeTerminal || startedAt < processStarted);
+  const stopped = !active && info.hasActiveRun === false && (cancelled || input === 'interrupted' ||
+    Boolean(terminal) || finalAssistant || nativeTerminal || startedAt < processStarted);
   let run = active ? 'running' : 'unknown';
   if (stopped) {
-    if (terminal === 'aborted' || assistant?.stopReason === 'aborted' || info.lastRunId === runID && info.abortedLastRun) run = 'cancelled';
+    if (cancelled) run = 'cancelled';
     else if (terminal === 'error' || assistant?.stopReason === 'error') run = 'failed';
     else if (assistant && (finalAssistant || terminal === 'final' || nativeTerminal)) run = 'completed';
     else run = 'interrupted';

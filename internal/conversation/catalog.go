@@ -35,14 +35,16 @@ type turnRecord struct {
 	SourceRole          string            `json:"source_role_id,omitempty"`
 	DelegationID        string            `json:"delegation_id,omitempty"`
 	cancelAfterDispatch bool
-	Version             int     `json:"version"`
-	Target              Target  `json:"target"`
-	Turn                Turn    `json:"turn"`
-	Digest              string  `json:"digest"`
-	DraftRevision       uint64  `json:"draft_revision"`
-	RuntimeRequest      string  `json:"runtime_request"`
-	Binding             Binding `json:"binding"`
-	Unsettled           bool    `json:"unsettled"`
+	Version             int       `json:"version"`
+	Target              Target    `json:"target"`
+	Turn                Turn      `json:"turn"`
+	Digest              string    `json:"digest"`
+	DraftRevision       uint64    `json:"draft_revision"`
+	RuntimeRequest      string    `json:"runtime_request"`
+	Binding             Binding   `json:"binding"`
+	Unsettled           bool      `json:"unsettled"`
+	TimeoutStops        uint8     `json:"timeout_stops,omitempty"`
+	TimeoutStopAt       time.Time `json:"timeout_stop_at,omitzero"`
 }
 
 func (r *turnRecord) effectiveAuthSource() string {

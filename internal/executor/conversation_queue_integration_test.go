@@ -28,6 +28,15 @@ func (r queueNativeRuntime) Describe() (conversation.Descriptor, error) {
 		Capabilities: conversation.Capabilities{History: true, Streaming: true, Cancellation: true, DurableReceipts: true}}, nil
 }
 
+// The service asks for a role-specific descriptor before queue admission.
+// The fixture's local model has no credentials in the user's settings.
+func (r queueNativeRuntime) DescribeRole(role string) (conversation.Descriptor, error) {
+	if role == config.DefaultRoleID {
+		return r.Describe()
+	}
+	return r.ConversationRuntime.DescribeRole(role)
+}
+
 func TestNativeConversationQueuedStartupAndHistory(t *testing.T) {
 	if os.Getenv("ASTERHAND_CHAT_RUNTIME") != "1" {
 		t.Skip("explicit locked native runtime required")

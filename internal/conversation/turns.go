@@ -339,13 +339,64 @@ func (s *Service) reconcileRole(ctx context.Context, roleID, operation string) (
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	if record.Unsettled && time.Since(record.Turn.StartedAt) >= TurnTimeout {
-		_ = s.runtime.Cancel(queryCtx, record.Binding, record.RuntimeRequest)
-	}
 	observation, err := s.runtime.Observe(queryCtx, record.Binding, record.RuntimeRequest, record.Turn.StartedAt)
-	if err != nil {
-		return &record.Turn, nil, err
+	turn := &record.Turn
+	var live *Message
+	if err == nil {
+		turn, live, err = s.commitObservation(slot, record, observation)
 	}
+	// Recover a terminal result before enforcing the timeout. A failed read
+	// must not suppress cancellation of local tools for a still-active turn.
+	if record.Unsettled && time.Since(record.Turn.StartedAt) >= TurnTimeout {
+		if stopErr := s.stopTimedOutTurn(slot, operation); err == nil {
+			err = stopErr
+		}
+	}
+	return turn, live, err
+}
+
+// Polls from the UI and the background worker share the same durable budget.
+// A timeout is only a reason to request a stop, never proof that it worked.
+func (record *turnRecord) reserveTimeoutStop(now time.Time) bool {
+	delays := [...]time.Duration{0, 5 * time.Second, 30 * time.Second}
+	attempt := int(record.TimeoutStops)
+	if !record.Unsettled || now.Sub(record.Turn.StartedAt) < TurnTimeout || attempt >= len(delays) ||
+		now.Sub(record.TimeoutStopAt) < delays[attempt] {
+		return false
+	}
+	record.TimeoutStops++
+	record.TimeoutStopAt = now
+	return true
+}
+
+// The caller holds slot.observe. The previous turn may already have settled
+// and woken the next sender. Persist the attempt before issuing the RPC.
+func (s *Service) stopTimedOutTurn(slot *roleSlot, operation string) error {
+	s.mu.Lock()
+	if s.stopping || slot.active == nil || slot.active.Turn.Operation != operation {
+		s.mu.Unlock()
+		return nil
+	}
+	record := *slot.active
+	if !record.reserveTimeoutStop(time.Now().UTC()) {
+		s.mu.Unlock()
+		return nil
+	}
+	if err := s.catalog.saveObservedTurn(&record); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	record.needsSave = false
+	*slot.active = record
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+	defer cancel()
+	_ = s.runtime.Cancel(ctx, record.Binding, record.RuntimeRequest)
+	return nil
+}
+
+func (s *Service) commitObservation(slot *roleSlot, record turnRecord, observation Observation) (*Turn, *Message, error) {
+	operation := record.Turn.Operation
 	previous, unsettled := record.Turn, record.Unsettled
 	wasCompleted := previous.Run == "completed"
 	applyObservation(&record, observation)
@@ -354,6 +405,7 @@ func (s *Service) reconcileRole(ctx context.Context, roleID, operation string) (
 	if changed {
 		record.Turn.UpdatedAt = time.Now().UTC()
 	}
+	var err error
 	s.mu.Lock()
 	if changed || record.needsSave {
 		err = s.catalog.saveObservedTurn(&record)

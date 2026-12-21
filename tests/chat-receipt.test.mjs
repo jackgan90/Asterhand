@@ -37,6 +37,12 @@ test('submit preserves durable receipts and stop targets the reply without withd
         async readyRead(method, params) {
           record(method, params);
           const scenario = process.env.RECEIPT_CASE;
+          if (scenario === 'upgrade') {
+            const runId = params.inputRunIds[0];
+            return {sessionId:'native-session', sessionInfo:{lifecycleRevision:'native-lifecycle',hasActiveRun:false},
+              messages:[], pendingInputs:{total:1,items:[{runId,state:'cancelled'}]},
+              inputReceipts:[{runId,state:'pending',cancelled:true}]};
+          }
           if (params.inputRunIds && scenario === 'read-failure') throw Error('read unavailable');
           return {sessionId: scenario === 'binding-change' && params.inputRunIds ? 'different' : 'native-session',
             sessionInfo: {lifecycleRevision: 'native-lifecycle', hasActiveRun: true}, messages: [],
@@ -45,7 +51,7 @@ test('submit preserves durable receipts and stop targets the reply without withd
         }
       }
     `);
-    for (const scenario of ['sequence', 'receipt', 'missing', 'read-failure', 'binding-change']) {
+    for (const scenario of ['sequence', 'receipt', 'missing', 'read-failure', 'binding-change', 'upgrade']) {
       const child = spawn(process.execPath, [join(root, 'main.mjs')], {cwd: root, windowsHide: true,
         env: {...process.env, RECEIPT_CASE: scenario}, stdio: ['pipe', 'pipe', 'pipe']});
       const exited = new Promise(resolve => child.once('exit', resolve));
@@ -71,6 +77,17 @@ test('submit preserves durable receipts and stop targets the reply without withd
         };
         assert.deepEqual(await call({id: '1', action: 'bootstrap', entry: 'fixture', port: 1234, token: 'fixture',
           prompt: {mode: 'unsupported', state: 'degraded'}}), {id: '1', result: {ready: 1, conflict: false}});
+        if (scenario === 'upgrade') {
+          const reply = await call({id:'2', action:'observe', binding, run, started:1});
+          assert.equal(reply.error, undefined);
+          assert.equal(reply.result.run, 'cancelled');
+          assert.equal(reply.result.stopped, true);
+          assert.equal(reply.result.accepted, true);
+          const calls = JSON.parse(readFileSync(join(root, 'calls.json'), 'utf8'));
+          assert.deepEqual(calls.map(c => c.method), ['chat.history','chat.history']);
+          assert.deepEqual(calls[1].params.inputRunIds, [run]);
+          continue;
+        }
         const reply = await call({id: '2', action: 'submit', binding, run, text: 'fixture input'});
         assert.equal(reply.error, undefined, scenario);
         assert.equal(reply.result.accepted, ['sequence', 'receipt'].includes(scenario), scenario);

@@ -108,6 +108,7 @@ async function checkViewerSize(page) {
   await page.mouse.up();
   await page.waitForFunction(()=>document.querySelector('#image-full').getBoundingClientRect().width===900);
   assert.ok(before.width<900);
+  await checkToolbarSelection(page);
   await page.locator('#image-rotate').click();
   await page.setViewportSize({width:540,height:460});
   await page.waitForFunction(()=>{
@@ -141,6 +142,20 @@ async function checkViewerSize(page) {
   await checkEdges(page);
   assert.equal(await page.locator('#image-draft .image-tile').count(),3);
   assert.equal(await page.locator('#input').inputValue(),'original');
+}
+
+async function checkToolbarSelection(page) {
+  const start=await page.locator('#image-fit').boundingBox();
+  const end=await page.locator('#image-save').boundingBox();
+  for (const x of [start.x+12,start.x-3]) {
+    await page.mouse.move(x,start.y+start.height/2);
+    await page.mouse.down();
+    await page.mouse.move(end.x+end.width-8,end.y+end.height/2,{steps:8});
+    await page.mouse.up();
+    assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'');
+  }
+  await page.locator('#image-caption').dblclick({position:{x:10,y:9}});
+  assert.match(await page.evaluate(()=>getSelection().toString()),/large/);
 }
 
 async function inspect(browser,locale,theme,width) {

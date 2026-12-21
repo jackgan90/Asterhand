@@ -99,6 +99,7 @@ hr { border: 0; border-top: 1px solid var(--line-soft); margin: 24px 0; }
 
 /* Buttons: the unclassed button is the primary action. */
 button, input, textarea, select { font: inherit; color: inherit; }
+button, [role="button"], select, summary { user-select: none; }
 button {
   display: inline-flex;
   align-items: center;

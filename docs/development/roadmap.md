@@ -8,6 +8,8 @@
 
 [快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。打开图片预览时仍可拖动窗口四边和四角调整大小。
 
+[按钮文字选择](features/control-text-selection/plan.md)统一桌面窗口和 Web 管理页的行为，拖动鼠标时不会选中按钮文字。
+
 [聊天启动与历史恢复](features/chat-runtime-admission/plan.md)覆盖正常退出、重启后按角色检查历史可读性和初始化冲突恢复。
 
 [聊天历史内存缓存与切换体验](features/chat-history-cache/plan.md)覆盖快捷输入绘制职责整理、列表与正文即时恢复、缩略图复用和远端断线补读。

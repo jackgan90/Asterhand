@@ -8,6 +8,7 @@
 /* Same-origin SVG masks shared by the quick panel and log window (colored via currentColor). */
 :root { --icon-check: url(icons/check.svg); --icon-cross: url(icons/cross.svg); --icon-alert: url(icons/alert.svg); --icon-logs: url(icons/logs.svg); --icon-stop: url(icons/stop.svg); --icon-gear: url(icons/gear.svg); --icon-more: url(icons/more.svg); --icon-down: url(icons/down.svg); }
 body { margin: 0; background: var(--bg); color: var(--fg); }
+button, [role="button"], select, summary { user-select: none; }
 main {
   height: 100vh; border: 1px solid var(--line);
   overflow: hidden; position: relative;

@@ -519,10 +519,14 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
 	checkCompactPreviewResize(t, s)
 	checkImageNavigation(t, s)
 	surfaceSync(t, s, func() { uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) })
-	escapeControl(t, s, "#image-viewer")
+	evaluate(t, s, `document.querySelector('#image-next').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`)
+	waitChatScript(t, s, `!document.querySelector('#image-viewer').open && !document.querySelector('#chat-panel').hidden &&
+	  document.querySelectorAll('#image-draft .image-tile').length===2`)
+	if !experienceState(t, s).visible {
+		t.Fatal("Escape in image preview hid the chat window")
+	}
+	escapeControl(t, s, "#input")
 	surfaceSync(t, s, func() { s.showContent(true); uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) })
-	evaluate(t, s, `document.querySelector('#image-close').click();true`)
-	waitChatScript(t, s, `!document.querySelector('#image-viewer').open`)
 	evaluate(t, s, `document.querySelector('#image-draft select').value='high';document.querySelector('#image-draft select').dispatchEvent(new Event('change'));true`)
 	waitChatScript(t, s, `!document.querySelector('#chat-send').disabled`)
 	evaluate(t, s, `document.querySelector('#chat-send').click();true`)

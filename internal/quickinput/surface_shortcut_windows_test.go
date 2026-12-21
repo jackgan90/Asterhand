@@ -43,6 +43,8 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	requireShortcutForeground(t, s, s.hwnd.Load())
 	waitChatScript(t, s, `document.hasFocus() && document.activeElement.id==='input' && document.querySelector('#input').value==='shortcut draft'`)
 
+	// The global shortcut toggles the entire window even with a modal preview.
+	evaluate(t, s, `document.querySelector('#image-viewer').showModal();true`)
 	s.Toggle()
 	for deadline := time.Now().Add(2 * time.Second); experienceState(t, s).visible; {
 		if time.Now().After(deadline) {
@@ -56,6 +58,8 @@ func TestNativeChatShortcutActivation(t *testing.T) {
 	if !experienceState(t, s).visible {
 		t.Fatal("shortcut did not show the hidden chat")
 	}
+	waitChatScript(t, s, `document.querySelector('#image-viewer').open`)
+	evaluate(t, s, `document.querySelector('#image-viewer').close();true`)
 
 	surfaceSync(t, s, func() {
 		uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 6) // SW_MINIMIZE retains the taskbar entry.

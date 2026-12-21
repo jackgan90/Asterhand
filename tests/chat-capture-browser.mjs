@@ -27,9 +27,11 @@ function bridge({locale,theme}) {
   const send=capture=>post({kind:'capture',capture});
   const images=new Map();
   window.actions=[];
+  window.hideRequests=0;
   window.selected=[];
   window.edges=[];
   host.postMessage=({kind,chat,capture,id,edge})=>{
+    if (kind==='hide') window.hideRequests++;
     if (kind==='size_edge') window.edges.push(edge);
     if (kind==='ready') post({kind:'init',generation:'example',revision:1,locale,theme,text:'original'});
     if (kind==='initialized') post({kind:'focus'});
@@ -79,6 +81,20 @@ async function checkEdges(page) {
     await page.mouse.click(a,b);
   }
   assert.deepEqual(await page.evaluate(()=>window.edges),[1,2,3,4,5,6,7,8]);
+}
+
+async function checkViewerEscape(page,compact,count) {
+  assert.ok(await page.locator('#image-viewer').isVisible());
+  await page.keyboard.down('Escape');
+  assert.ok(await page.locator('#image-viewer').isHidden());
+  // Holding Escape must not also hide the window once focus leaves the dialog.
+  await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  assert.equal(await page.evaluate(()=>window.hideRequests),0);
+  assert.equal(await page.locator('#chat-panel').isHidden(),compact);
+  assert.equal(await page.locator('#image-draft .image-tile').count(),count);
+  assert.equal(await page.locator('#input').inputValue(),'original');
+  await checkEdges(page);
 }
 
 async function checkViewerSize(page) {
@@ -138,10 +154,9 @@ async function checkViewerSize(page) {
     return Math.abs(image.top-area.top)<1 && Math.abs(image.bottom-area.bottom)<1;
   });
   assert.equal(await pic.getAttribute('src'),src);
-  await page.locator('#image-close').click();
-  await checkEdges(page);
-  assert.equal(await page.locator('#image-draft .image-tile').count(),3);
-  assert.equal(await page.locator('#input').inputValue(),'original');
+  await checkViewerEscape(page,false,3);
+  await page.locator('#input').press('Escape');
+  assert.equal(await page.evaluate(()=>window.hideRequests),1);
 }
 
 async function checkToolbarSelection(page) {
@@ -204,6 +219,7 @@ async function inspect(browser,locale,theme,width) {
   await get('image-forward').click();
   await get('capture-picker').waitFor();
   await page.keyboard.press('Escape');
+  await get('capture-picker').waitFor({state:'hidden'});
   assert.ok(await get('image-viewer').isVisible());
   await get('image-edit').click();
   await page.waitForFunction(()=>window.actions.at(-1).op==='view');
@@ -224,7 +240,9 @@ async function inspect(browser,locale,theme,width) {
     return [edit.data===pin.data && pin.data===window.added,bitmap.width,bitmap.height,pixel(4,0),pixel(0,8),pixel(2,4)];
   });
   assert.deepEqual(agreement,[true,5,9,[255,0,0,255],[0,0,255,255],[0,0,0,0]]);
-  await checkEdges(page);
+  await page.locator('#image-draft .image-tile').first().click();
+  await get('image-channel').focus();
+  await checkViewerEscape(page,true,2);
   await checkViewerSize(page);
   assert.deepEqual(errors,[]);
   await context.close();

@@ -94,10 +94,12 @@ export function inputEditor(bridge) {
     if (action === 'send') { if (!commands.submit()) submit(); }
     else send("hide");
   });
-  // Capture before search, pickers and dialogs consume Escape.
+  // The image viewer, forward picker and capture menu handle their own Escape.
   const hideOnEscape = event => {
     if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
-    if (document.getElementById('capture-picker')?.open || document.getElementById('capture-menu')?.hidden === false) return;
+    if (document.getElementById('image-viewer')?.open ||
+        document.getElementById('capture-picker')?.open ||
+        document.getElementById('capture-menu')?.hidden === false) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) send("hide");

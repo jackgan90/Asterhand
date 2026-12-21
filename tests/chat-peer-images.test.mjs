@@ -25,6 +25,10 @@ function imageHarness(t) {
       click() { this.clicked=true; }
     }
     globalThis.Option=globalThis.Image=ImageNode;
+    window.ResizeObserver=class { observe() {} disconnect() {} };
+    document.body=new Node();
+    elements.set('resize-grips',new Node());
+    document.body.append(elements.get('resize-grips'));
     globalThis.IntersectionObserver=class {
       constructor(update) { this.update=update; }
       observe(target) { queueMicrotask(()=>this.update([{isIntersecting:true,target}])); }
@@ -394,6 +398,7 @@ test('peer history previews use the owning conversation and drop late reads when
   tiles[0].onclick();
   await flush();
   assert.equal(h.elements.get('image-viewer').open,true);
+  assert.equal(h.elements.get('resize-grips').parent,h.elements.get('image-viewer'));
   assert.equal(h.calls('image_read').at(-1).transfer.variant,'preview');
   assert.ok(h.calls('image_read').every(r=>r.conversation_id===A && r.target.node_id===peer.node_id));
   h.hold('image_read');
@@ -409,6 +414,7 @@ test('peer history previews use the owning conversation and drop late reads when
   await flush();
   assert.equal(h.calls('image_read').length,count);
   assert.equal(h.elements.get('image-viewer').open,false);
+  assert.equal(h.elements.get('resize-grips').parent,document.body);
   assert.equal(h.elements.get('image-generate').hidden,false);
   assert.equal(byClass(h.elements.get('chat-messages'),'image-tile').length,0);
 });

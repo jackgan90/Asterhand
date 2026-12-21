@@ -90,6 +90,20 @@ func checkLayoutMenu(t *testing.T, s *nativeSurface, want string, selectItem boo
 	}
 }
 
+// Reproduce Windows sizing notifications on the isolated window without
+// injecting system mouse events into other applications.
+func resizeTestInput(t *testing.T, s *nativeSurface, w, h int32, edge uintptr) {
+	t.Helper()
+	surfaceSync(t, s, func() {
+		hwnd := s.hwnd.Load()
+		dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(hwnd)
+		s.beginSizing(edge)
+		s.windowEvent(hwnd, 0x0214, edge, 0)
+		uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, uintptr(scaled(w, uint32(dpi))), uintptr(scaled(h, uint32(dpi))), 0x0016)
+		s.windowEvent(hwnd, 0x0232, 0, 0)
+	})
+}
+
 func TestNativeChatWindowLayout(t *testing.T) {
 	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
 		t.Skip("explicit desktop gate required")
@@ -120,18 +134,6 @@ func TestNativeChatWindowLayout(t *testing.T) {
 	}
 	home()
 	checkLayoutMenu(t, s, "恢复默认大小", false)
-	// Reproduce the Windows sizing notifications on the isolated window,
-	// without injecting system mouse events into other applications.
-	resize := func(w, h int32, edge uintptr) {
-		surfaceSync(t, s, func() {
-			hwnd := s.hwnd.Load()
-			dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(hwnd)
-			s.beginSizing(edge)
-			s.windowEvent(hwnd, 0x0214, edge, 0)
-			uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, uintptr(scaled(w, uint32(dpi))), uintptr(scaled(h, uint32(dpi))), 0x0016)
-			s.windowEvent(hwnd, 0x0232, 0, 0)
-		})
-	}
 	checkDragArea := func() {
 		t.Helper()
 		waitChatScript(t, s, `Math.abs(innerWidth-480)<=1`)
@@ -139,9 +141,9 @@ func TestNativeChatWindowLayout(t *testing.T) {
 			t.Fatalf("narrow caption blank area app-region = %s, want drag", got)
 		}
 	}
-	resize(480, 260, 8)
+	resizeTestInput(t, s, 480, 260, 8)
 	checkDragArea()
-	resize(740, 260, 8)
+	resizeTestInput(t, s, 740, 260, 8)
 	waitChatScript(t, s, `Math.abs(innerWidth-740)<=1 && Math.abs(innerHeight-260)<=1`)
 	composerText(t, s, "1\n2\n3\n4\n5\n6\n7\n8\n9")
 	waitChatScript(t, s, `innerHeight>300`)
@@ -150,9 +152,9 @@ func TestNativeChatWindowLayout(t *testing.T) {
 	evaluate(t, s, `document.querySelector('#chat-history').click();true`)
 	waitChatScript(t, s, `innerHeight>400 && !document.querySelector('#chat-sidebar').hidden && Math.abs(innerWidth-740)<=1`)
 	home()
-	resize(480, 454, 8)
+	resizeTestInput(t, s, 480, 454, 8)
 	checkDragArea()
-	resize(720, 490, 8)
+	resizeTestInput(t, s, 720, 490, 8)
 	waitChatScript(t, s, `Math.abs(innerHeight-490)<=1 && Math.abs(innerWidth-720)<=1`)
 	if err := s.UpdateLocale("en-US"); err != nil {
 		t.Fatal(err)

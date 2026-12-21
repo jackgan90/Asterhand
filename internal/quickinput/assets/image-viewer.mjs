@@ -75,6 +75,7 @@ export async function rotatedView(blob,turns) {
 
 export function imageViewer(call,read,report,signal,viewAction) {
   const dialog = document.getElementById('image-viewer');
+  const grips = document.getElementById('resize-grips');
   const surface = document.getElementById('image-stage');
   const pic = document.getElementById('image-full');
   const caption = document.getElementById('image-caption');
@@ -118,19 +119,24 @@ export function imageViewer(call,read,report,signal,viewAction) {
     }
   }
   let conv, images=[], index=0, generation=0, url='', drag;
-  let scale=1, x=0, y=0;
+  let scale=1, x=0, y=0, autoFit=true;
   function draw() {
     pic.style.transform = 'translate('+x+'px,'+y+'px) scale('+scale+') rotate('+turns*90+'deg)';
     zoom.textContent = Math.round(scale*100)+'%';
   }
   function fit(native=false,source=pic) {
     if (!source.naturalWidth) return;
+    autoFit=!native;
     x=y=0;
     const w=turns%2 ? source.naturalHeight : source.naturalWidth;
     const h=turns%2 ? source.naturalWidth : source.naturalHeight;
     scale = native ? 1 : Math.min(1,surface.clientWidth/w,surface.clientHeight/h);
     draw();
   }
+  // The toolbar can wrap as the window narrows. Fit the remaining image area.
+  const resize = new window.ResizeObserver(()=>{
+    if (autoFit && current && surface.clientWidth && surface.clientHeight) fit();
+  });
   function loading(active) {
     reading=active;
     surface.setAttribute('aria-busy',String(active));
@@ -150,6 +156,8 @@ export function imageViewer(call,read,report,signal,viewAction) {
   }
   function close() {
     generation++;
+    resize.disconnect();
+    if (dialog.open) document.body.append(grips);
     loading(false);
     reset();
     dialog.close();
@@ -287,6 +295,7 @@ export function imageViewer(call,read,report,signal,viewAction) {
   pic.ondblclick=()=>fit(scale!==1);
   surface.onwheel=event=>{
     event.preventDefault();
+    autoFit=false;
     scale=Math.min(32,Math.max(.02,scale*(event.deltaY<0?1.2:1/1.2)));
     draw();
   };
@@ -317,13 +326,22 @@ export function imageViewer(call,read,report,signal,viewAction) {
     drag=[event.clientX-x,event.clientY-y];
     pic.setPointerCapture(event.pointerId);
   };
-  pic.onpointermove=event=>{if(drag){x=event.clientX-drag[0];y=event.clientY-drag[1];draw();}};
+  pic.onpointermove=event=>{
+    if (!drag) return;
+    x=event.clientX-drag[0];
+    y=event.clientY-drag[1];
+    if (x || y) autoFit=false;
+    draw();
+  };
   pic.onlostpointercapture=()=>{drag=null;};
   return {
     open(conversation,gallery,image){
       conv=conversation;images=gallery.slice();
       prevButton.hidden = nextButton.hidden = images.length < 2;
       dialog.showModal();
+      // showModal makes everything outside the dialog inert, including the window edges.
+      dialog.append(grips);
+      resize.observe(surface);
       void display(images.indexOf(image));
     },close,
   };

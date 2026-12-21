@@ -6,7 +6,7 @@
 
 [退组历史筛选](features/former-membership-history/plan.md)支持按设备分别查看退组前和重新入组后的会话。
 
-[快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。
+[快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。打开图片预览时仍可拖动窗口四边和四角调整大小。
 
 [聊天启动与历史恢复](features/chat-runtime-admission/plan.md)覆盖正常退出、重启后按角色检查历史可读性和初始化冲突恢复。
 

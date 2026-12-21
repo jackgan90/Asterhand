@@ -28,7 +28,9 @@ function bridge({locale,theme}) {
   const images=new Map();
   window.actions=[];
   window.selected=[];
-  host.postMessage=({kind,chat,capture,id})=>{
+  window.edges=[];
+  host.postMessage=({kind,chat,capture,id,edge})=>{
+    if (kind==='size_edge') window.edges.push(edge);
     if (kind==='ready') post({kind:'init',generation:'example',revision:1,locale,theme,text:'original'});
     if (kind==='initialized') post({kind:'focus'});
     if (kind==='capture') {
@@ -47,7 +49,8 @@ function bridge({locale,theme}) {
     if (chat.action==='image_upload') {
       const data=chat.transfer.data, size=atob(data).length;
       const id='attachment-'+images.size;
-      const image={id,size,name:'example.png',width:9,height:5};
+      const image=chat.transfer.name==='large.png' ? {id,size,name:'large.png',width:900,height:600}
+        : {id,size,name:'example.png',width:9,height:5};
       images.set(id,{id,next:size,data,done:true,image});
       response.media={id,next:size,image};
     }
@@ -66,6 +69,78 @@ function bridge({locale,theme}) {
     }
     post({kind:'chat_result',id,reply:{response}});
   };
+}
+
+async function checkEdges(page) {
+  const {width,height}=page.viewportSize();
+  const x=width/2, y=height/2, right=width-2, bottom=height-2;
+  await page.evaluate(()=>{window.edges=[];});
+  for (const [a,b] of [[2,y],[right,y],[x,2],[2,2],[right,2],[x,bottom],[2,bottom],[right,bottom]]) {
+    await page.mouse.click(a,b);
+  }
+  assert.deepEqual(await page.evaluate(()=>window.edges),[1,2,3,4,5,6,7,8]);
+}
+
+async function checkViewerSize(page) {
+  // Use the regular file input to open the expanded chat with a large image.
+  await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=900; canvas.height=600;
+    const png=await new Promise(resolve=>canvas.toBlob(resolve));
+    const files=new DataTransfer();
+    files.items.add(new File([png],'large.png',{type:'image/png'}));
+    const picker=document.querySelector('#image-picker');
+    picker.files=files.files;
+    picker.dispatchEvent(new Event('change'));
+  });
+  await page.setViewportSize({width:700,height:480});
+  await page.locator('#chat-panel').waitFor();
+  await page.locator('#image-draft .image-tile').nth(2).click();
+  const pic=page.locator('#image-full');
+  await page.waitForFunction(()=>document.querySelector('#image-full').naturalWidth===900);
+  await checkEdges(page);
+  const src=await pic.getAttribute('src');
+  const before=await pic.boundingBox();
+  // The browser fixture records the sizing request. Simulate the host's new client area.
+  await page.mouse.move(698,478);
+  await page.mouse.down();
+  await page.setViewportSize({width:1060,height:840});
+  await page.mouse.up();
+  await page.waitForFunction(()=>document.querySelector('#image-full').getBoundingClientRect().width===900);
+  assert.ok(before.width<900);
+  await page.locator('#image-rotate').click();
+  await page.setViewportSize({width:540,height:460});
+  await page.waitForFunction(()=>{
+    const box=document.querySelector('#image-full').getBoundingClientRect();
+    return Math.abs(box.height-document.querySelector('#image-stage').clientHeight)<1 && box.height>box.width;
+  });
+  await page.locator('#image-zoom').click();
+  await page.setViewportSize({width:720,height:540});
+  assert.equal((await pic.boundingBox()).height,900);
+  await page.mouse.move(300,220);
+  await page.mouse.wheel(0,-100);
+  await page.waitForFunction(()=>document.querySelector('#image-zoom').textContent==='120%');
+  await page.mouse.down();
+  await page.mouse.move(340,250,{steps:3});
+  await page.mouse.up();
+  await page.setViewportSize({width:850,height:660});
+  const stage=await page.locator('#image-stage').boundingBox();
+  const moved=await pic.boundingBox();
+  assert.equal(Math.round(moved.height),1080);
+  assert.equal(Math.round(moved.x+moved.width/2-stage.x-stage.width/2),40);
+  assert.equal(Math.round(moved.y+moved.height/2-stage.y-stage.height/2),30);
+  await page.locator('#image-fit').click();
+  await page.setViewportSize({width:640,height:480});
+  await page.waitForFunction(()=>{
+    const image=document.querySelector('#image-full').getBoundingClientRect();
+    const area=document.querySelector('#image-stage').getBoundingClientRect();
+    return Math.abs(image.top-area.top)<1 && Math.abs(image.bottom-area.bottom)<1;
+  });
+  assert.equal(await pic.getAttribute('src'),src);
+  await page.locator('#image-close').click();
+  await checkEdges(page);
+  assert.equal(await page.locator('#image-draft .image-tile').count(),3);
+  assert.equal(await page.locator('#input').inputValue(),'original');
 }
 
 async function inspect(browser,locale,theme,width) {
@@ -104,6 +179,8 @@ async function inspect(browser,locale,theme,width) {
   assert.deepEqual(await get('input').evaluate(el=>[el.selectionStart,el.selectionEnd,el.value]),[1,4,'original']);
   assert.ok(await get('chat-panel').isHidden());
   await page.locator('#image-draft .image-tile').click();
+  await checkEdges(page);
+  assert.ok(await get('image-viewer').isVisible());
   await get('image-rotate').click();
   const bounds=await get('image-full').boundingBox();
   assert.deepEqual([bounds.width,bounds.height],[5,9]);
@@ -132,6 +209,8 @@ async function inspect(browser,locale,theme,width) {
     return [edit.data===pin.data && pin.data===window.added,bitmap.width,bitmap.height,pixel(4,0),pixel(0,8),pixel(2,4)];
   });
   assert.deepEqual(agreement,[true,5,9,[255,0,0,255],[0,0,255,255],[0,0,0,0]]);
+  await checkEdges(page);
+  await checkViewerSize(page);
   assert.deepEqual(errors,[]);
   await context.close();
 }

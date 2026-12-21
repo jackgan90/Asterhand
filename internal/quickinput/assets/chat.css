@@ -399,6 +399,8 @@ main:has(#chat-panel:not([hidden])) #chat-destination, main:has(#chat-panel[hidd
 #image-full { max-width: none; max-height: none; flex: none; cursor: grab; touch-action: none; background: repeating-conic-gradient(#888 0 25%,#bbb 25% 50%) 0 / 16px 16px; }
 #image-full:active { cursor: grabbing; }
 #image-stage:not([aria-busy="true"]) #image-loading { display: none; }
+/* Keep the toolbar steady while the spinner covers a pending channel change. */
+#image-stage[aria-busy="true"]:has(#image-full[src]) + .image-tools button:disabled { opacity: 1; }
 #image-loading {
   position: absolute; inset: 0; margin: auto; pointer-events: none;
   width: 30px; height: 30px; border-radius: 50%;

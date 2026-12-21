@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +43,19 @@ func (f *surfaceChatFixture) Call(ctx context.Context, request wire.Request) (wi
 			v, e := f.media.Upload(ctx, "", *request.Transfer)
 			response.Media = &v
 			return response, e
+		case "image_draft":
+			// Adding the preview to the draft waits for the complete attachment list.
+			if a := request.ImageAppend; a != nil {
+				files, err := f.media.Resolve("", slices.Concat(a.Previous, request.ImageIDs))
+				if err != nil {
+					return response, err
+				}
+				for _, file := range files {
+					response.DraftImages = append(response.DraftImages, file.Image)
+				}
+				response.DraftQuality = a.Quality
+			}
+			return response, nil
 		case "image_discard":
 			f.media.UpdateReferences(nil, request.ImageIDs)
 			f.discarded <- request.ImageIDs
@@ -427,6 +441,25 @@ func checkDraftImageAppend(t *testing.T, s *nativeSurface) {
 	waitChatScript(t, s, `window.__draftAppended()`)
 }
 
+func checkCompactPreviewResize(t *testing.T, s *nativeSurface) {
+	t.Helper()
+	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
+	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden && innerHeight<400`)
+	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();true`)
+	waitChatScript(t, s, `document.querySelector('#image-viewer').open &&
+	  document.elementFromPoint(innerWidth/2,innerHeight-2)?.className==='grip-s'`)
+	resizeTestInput(t, s, 640, 350, 6)
+	waitChatScript(t, s, `document.querySelector('#image-viewer').open && Math.abs(innerHeight-350)<=1`)
+	evaluate(t, s, `document.querySelector('#image-close').click();true`)
+	waitChatScript(t, s, `!document.querySelector('#image-viewer').open && Math.abs(innerHeight-350)<=1 &&
+	  document.elementFromPoint(innerWidth/2,innerHeight-2)?.className==='grip-s'`)
+	if p := loadLayout(s.home); p.Width != 640 || p.Chat != 480 || p.Compact != 350 {
+		t.Fatal("resizing a compact preview must preserve the chat height", p)
+	}
+	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && Math.abs(innerHeight-480)<=1`)
+}
+
 func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixture) {
 	t.Helper()
 	// Dispatch the browser's paste payload without modifying the Windows clipboard.
@@ -464,6 +497,14 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
 	checkDraftImageAppend(t, s)
 	evaluate(t, s, `document.querySelector('#image-draft .image-tile').click();true`)
 	waitChatScript(t, s, `document.querySelector('#image-viewer').open&&document.querySelector('#image-full').naturalWidth===192`)
+	waitChatScript(t, s, `document.elementFromPoint(innerWidth-2,innerHeight-2)?.className==='grip-se'`)
+	resizeTestInput(t, s, 640, 480, 8)
+	waitChatScript(t, s, `document.querySelector('#image-viewer').open &&
+	  Math.abs(innerWidth-640)<=1 && Math.abs(innerHeight-480)<=1 &&
+	  document.elementFromPoint(innerWidth-2,innerHeight/2)?.className==='grip-e'`)
+	if p := loadLayout(s.home); p.Width != 640 || p.Chat != 480 || p.Compact != 0 {
+		t.Fatal("resizing the preview should update the chat layout", p)
+	}
 	if result := evaluate(t, s, `[typeof showSaveFilePicker,typeof navigator.clipboard?.write,typeof ClipboardItem]`); result != `["function","function","function"]` {
 		t.Fatal("export APIs", result)
 	}
@@ -473,6 +514,9 @@ func checkImageViewer(t *testing.T, s *nativeSurface, fixture *surfaceChatFixtur
 	checkChannelTransition(t, s)
 	evaluate(t, s, `document.querySelector('#image-attach-view').click();true`)
 	waitChatScript(t, s, `!document.querySelector('#image-viewer').open&&document.querySelectorAll('#image-draft img').length===2&&!document.querySelector('#image-draft [aria-busy="true"]')&&!document.querySelector('#chat-send').disabled`)
+	waitChatScript(t, s, `Math.abs(innerWidth-640)<=1 && Math.abs(innerHeight-480)<=1 &&
+	  document.elementFromPoint(innerWidth-2,innerHeight/2)?.className==='grip-e'`)
+	checkCompactPreviewResize(t, s)
 	checkImageNavigation(t, s)
 	surfaceSync(t, s, func() { uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 4) })
 	escapeControl(t, s, "#image-viewer")

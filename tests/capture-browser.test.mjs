@@ -167,6 +167,7 @@ async function chat(page) {
   assert.equal(await button(page, 'append').textContent(), 'Add to current draft');
   await input.dispatchEvent('compositionstart');
   await page.keyboard.press('Escape');
+  await page.mouse.click(400, 240, {button: 'right'});
   assert.equal(await input.isVisible(), true);
   await input.dispatchEvent('compositionend');
   await click(page, 'bold');
@@ -250,6 +251,38 @@ async function windowChat(page) {
   assert.equal(await page.locator('#target').textContent(), 'Demo (A) · Draft');
   await page.keyboard.press('Enter');
   assert.deepEqual(await result(page), {action: 'append', x: 180, y: 90, width: 590, height: 240});
+}
+
+async function rightClickCancel(page) {
+  await setup(page, 'screen', true, true);
+  await page.mouse.click(280, 220, {button: 'middle'});
+  assert.equal(await page.evaluate(() => window.cancels), 0);
+  await page.mouse.down({button: 'right'});
+  assert.equal(await page.evaluate(() => window.cancels), 1);
+  await page.mouse.up({button: 'right'});
+  assert.equal(await page.evaluate(() => window.cancels), 1);
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  assert.deepEqual(await page.evaluate(() => window.results), []);
+}
+
+async function rightClickChat(page) {
+  await setup(page, 'chat');
+  await page.mouse.move(100, 100);
+  await page.mouse.down();
+  await page.mouse.move(500, 300);
+  await page.mouse.down({button: 'right'});
+  await page.mouse.up({button: 'right'});
+  await page.mouse.up();
+  assert.equal(await page.locator('#dock').isHidden(), true);
+  assert.equal(await page.evaluate(() => window.cancels), 0);
+  await drag(page, [100, 100], [880, 355]);
+  await click(page, 'more');
+  await page.mouse.click(250, 200, {button: 'right'});
+  assert.equal(await page.locator('#options').isHidden(), true);
+  assert.equal(await page.evaluate(() => window.cancels), 0);
+  await page.mouse.click(250, 200, {button: 'right'});
+  assert.equal(await page.evaluate(() => window.cancels), 1);
+  assert.deepEqual(await page.evaluate(() => window.results), []);
 }
 
 async function taskbarScreens(page) {
@@ -378,6 +411,8 @@ async function edge(page) {
   await page.evaluate(() => { window.blockOutput = true; });
   await page.keyboard.press('Control+c');
   await page.waitForFunction(() => window.release !== undefined);
+  await page.mouse.click(310, 303, {button: 'right'});
+  assert.equal(await page.evaluate(() => window.cancels), 0);
   await page.keyboard.press('Control+s');
   await page.keyboard.press('Enter');
   await page.evaluate(() => window.release());
@@ -388,6 +423,8 @@ async function edge(page) {
 
 async function edit(page) {
   await setup(page, 'edit');
+  await page.mouse.click(480, 320, {button: 'right'});
+  assert.equal(await page.evaluate(() => window.cancels), 0);
   await click(page, 'rotate');
   await click(page, 'crop');
   const frame = await page.locator('#frame').boundingBox();
@@ -418,7 +455,7 @@ test('capture UI renders and exports synthetic pixels under the editor CSP', {
   const browser = await chromium.launch({executablePath, headless: true, chromiumSandbox: true});
   try {
     const cases = [screen, screenCanvas, chat, edit, edge, windowClick, windowChat, windowDrag, preciseDrag,
-      fractionalClick, taskbarScreens, taskbarDrag];
+      fractionalClick, taskbarScreens, taskbarDrag, rightClickCancel, rightClickChat];
     for (const run of cases) await t.test(run.name, async () => {
       const page = await browser.newPage(run === fractionalClick
         ? {viewport: {width: 1707, height: 960}, deviceScaleFactor: 1.5}

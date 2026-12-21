@@ -63,6 +63,16 @@ class Editor {
     const {surface, writing, input} = this.overlay;
     const on = (node, name, handler, options) =>
       node.addEventListener(name, handler, {signal: this.controller.signal, ...options});
+    if (!this.edit) {
+      const rightPress = e => {
+        if (e.button !== 2 || !(e.buttons & 2) || e.pointerType !== 'mouse') return;
+        e.preventDefault();
+        if (this.ready && !this.composing) this.escape();
+      };
+      on(window, 'pointerdown', rightPress);
+      // Pressing another button during a left drag produces pointermove.
+      on(window, 'pointermove', rightPress);
+    }
     on(surface, 'pointerdown', e => this.start(e));
     on(surface, 'pointerleave', () => {
       if (!this.gesture) {

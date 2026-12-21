@@ -1,5 +1,7 @@
 # 开发路线图
 
+[桌面会话查询与草稿预览](features/draft-preview-availability/plan.md)在窗口反复显隐时合并相同的会话列表和未读查询，为本机暂存的草稿大图保留独立读取名额。
+
 [屏幕截图、标注与桌面贴图](features/screen-capture/plan.md)已实现截图到草稿、标注与贴图、查看器二次编辑。[窗口预选](features/capture-window-selection/plan.md)支持单击选窗口、拖动选区域。全局和聊天截图均可用右键或 Esc 取消。[连续截图响应优化](features/screen-capture/plan.md#连续截图响应优化)复用窗口、加快底图传递并回收空闲内存。桌面验收覆盖本机与配对聊天、首帧、启动光标及[全屏应用最小化时的焦点处理](../installation/screen-capture.md#全屏应用最小化)。录屏、OCR 和图片翻译不在本期。
 
 [HDR 截图](features/capture-hdr/plan.md)在 Windows 取景时自动将高亮画面映射为 SDR，沿用现有编辑与输出。验收覆盖游戏高光、普通桌面、混合显示器和设备回退。

@@ -173,6 +173,8 @@ Windows 面板由独立非提权 UI 进程中的 STA 承载 WebView2，资源为
 
 ## 持续聊天面板
 
+窗口恢复时，当前视图可以复用上次显示期间发起、仍在等待返回的同一列表页或未读查询。旧视图不能回填当前页面。草稿预览的分块单独串行读取，无需排在远端历史图片或缩略图之后。关闭或切换预览仍会丢弃过期结果，文件不可读或解码失败时仍提示错误。详见[窗口恢复时的查询与草稿预览](../assistant/conversations.md#窗口恢复时的查询与草稿预览)。
+
 本节定义 WEB-CHAT-01—12 的交互设计；基础会话见[本机持续聊天计划](../development/features/local-node-chat/plan.md)，展示与桌面改进见[聊天桌面体验计划](../development/features/chat-desktop-experience/plan.md)。会话身份、数据保存和恢复状态由[持续会话设计](../assistant/conversations.md)定义，UI 不另建权威消息库。主 Web 页面管理设备与应用设置。
 
 ### 入口与布局

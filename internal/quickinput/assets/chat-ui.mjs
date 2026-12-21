@@ -120,6 +120,7 @@ export function chatPanel(bridge, editor) {
     cache.forget(address, id);
     historyList.forget(address, id);
     navigation.forget(address, id);
+    if (error && !id && !address.role_id) unread.forget(address.node_id);
     if (address.node_id !== client.node || address.role_id && !people.same(address) ||
         !state.selected || id && id !== state.selected || state.denied) return;
     state.denied = true;
@@ -150,6 +151,10 @@ export function chatPanel(bridge, editor) {
     const isFullLocalDir = Boolean(data && (data.localDirectory || (!client.remote && Array.isArray(data.nodes))));
     const isLocalResp = Boolean(data && (data.localDirectory || (!Array.isArray(data) && !client.remote)));
     const changedMembers = isFullLocalDir && data.nodes?.length ? cache.changedMembers(data.nodes) : [];
+    if (changedMembers.length) {
+      client.invalidateDirectory();
+      unread.membersChanged(changedMembers);
+    }
     for (const node_id of changedMembers) invalidate({node_id});
     people.populate(Array.isArray(data) ? data : data?.nodes, isFullLocalDir ? (data.history_targets ?? []) : undefined);
     navigation.reconcileLocalTarget(isLocalResp ? (data.last_local_role_id || '') : '', isFullLocalDir);

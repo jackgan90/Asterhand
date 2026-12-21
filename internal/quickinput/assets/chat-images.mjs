@@ -1,5 +1,6 @@
 import {t} from './i18n.mjs';
 import {imageViewer} from './image-viewer.mjs';
+import {isDraftPreview} from './chat-client.mjs';
 
 const chunkBytes = 24 * 1024;
 const maxSize = 80 * 1024 * 1024;
@@ -70,7 +71,10 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   const listeners = new AbortController();
   const signal = listeners.signal;
   const input = document.getElementById('input');
-  const call = transferClient(client);
+  // A slow history image must not hold the serial queue for local previews.
+  const media = transferClient(client);
+  const preview = transferClient(client);
+  const call = (action,fields) => (isDraftPreview(action,fields) ? preview : media)(action,fields);
   // A slow remote preview must not delay a local draft update or node change.
   const saveDraft = transferClient(client);
   const stagedImages = new WeakSet();

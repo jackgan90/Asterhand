@@ -8,8 +8,14 @@ export function capacityError(error) {
 }
 
 const topicReads = new Set(['select','history','message']);
+const directoryReads = new Set(['directory','inbox']);
 const retryableReads = new Set(['hello','peer_hello','remember_role','probe_target','list','queue','queue_item',...topicReads]);
 const switched = () => Object.assign(new Error(t('quickinput.client.closed')), {code:'switched'});
+
+// An unsent attachment stays on this device even when addressed to a peer.
+export function isDraftPreview(action, fields) {
+  return action === 'image_read' && !fields.conversation_id && fields.transfer?.variant === 'preview';
+}
 
 function waitForCapacity(signal, delay) {
   return new Promise((resolve, reject) => {
@@ -46,6 +52,20 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
   const reads = new Map();
   let target = null, local = '', generation = 0, rememberNext = false;
   let topic = new AbortController(), session = new AbortController();
+  // A permission change can arrive on a different request while an earlier
+  // page is still travelling. Keep its capacity charged until the host replies.
+  function invalidateDirectory(address, error = switched()) {
+    for (const [key, {directory}] of reads) {
+      if (!directory || (address && !matches(directory.target, address))) continue;
+      directory.invalid = error;
+      reads.delete(key);
+    }
+  }
+  function matches(target, address) {
+    // An inbox spans every role on the node.
+    return target.node_id === address.node_id &&
+      (!target.role_id || !address.role_id || target.role_id === address.role_id);
+  }
   const unsubscribe = bridge.subscribe(message => {
     if (message.kind !== 'chat_result' || !message.reply) return;
     const envelope = message.reply;
@@ -54,6 +74,12 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
     // An invalidated read is stale even after A → B → A. Native receipts
     // survive a cancelled view and are reconciled by operation ID on return.
     if (!entry) return;
+    if (entry.directory?.invalid) {
+      pending.delete(message.id);
+      clearTimeout(entry.timer);
+      entry.reject(entry.directory.invalid);
+      return;
+    }
     if (entry.action === 'hello' && response.target?.node_id) {
       const first = !local;
       local = response.target.node_id;
@@ -130,11 +156,16 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
     clearTimeout(entry.timer);
     if (response.error) {
       const err = response.error;
+      const text = localizeMessage(err.message_key, err.message_args, err.message);
       if (['forbidden','not_found'].includes(err.code) && entry.target?.node_id !== local &&
           ['peer_hello','list','directory','inbox','select','history','results'].includes(entry.action)) {
-        onDenied?.(entry.target, entry.conversation, err);
+        // Chat permission spans all roles. A single inaccessible topic can
+        // also return chat_denied, so only widen a refusal without a topic.
+        const nodeDenied = !entry.conversation && err.code === 'forbidden' && err.message_key === 'err.peer.chat_denied';
+        const address = nodeDenied ? {node_id:entry.target.node_id} : entry.target;
+        invalidateDirectory(address, entry.conversation ? switched() : Object.assign(new Error(text), {code:err.code}));
+        onDenied?.(address, entry.conversation, err);
       }
-      const text = localizeMessage(err.message_key, err.message_args, err.message);
       entry.reject(Object.assign(new Error(text), {
         code: err.code,
         messageKey: err.message_key || '',
@@ -143,12 +174,19 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
         response,
         envelope,
       }));
-    } else entry.resolve({...response, envelope});
+    } else entry.resolve({...response, envelope, ...(entry.directory?.changed ? {refreshAfter:true} : {})});
   });
 
-  function dispatch(action, fields) {
+  function dispatch(action, fields, directory) {
     const priority = ['nodes','peer_hello','remember_role','probe_target','list','directory','select','prepare','enqueue','queue','queue_item','cancel','approve_tool'].includes(action);
-    if (pending.size >= (priority ? 8 : 4)) return Promise.reject(Object.assign(new Error(t('quickinput.client.busy')), {notDispatched: true, messageKey: 'quickinput.client.busy'}));
+    const draftPreview = isDraftPreview(action, fields);
+    // Derive both counts from pending so timeout, target switch and disposal
+    // release the reservation through the same paths as an ordinary reply.
+    const previewActive = [...pending.values()].some(entry => entry.draftPreview);
+    const shared = pending.size - Number(previewActive);
+    if (draftPreview ? previewActive : shared >= (priority ? 8 : 4)) {
+      return Promise.reject(Object.assign(new Error(t('quickinput.client.busy')), {notDispatched: true, messageKey: 'quickinput.client.busy'}));
+    }
     if (action !== 'hello' && !target) return Promise.reject(Object.assign(new Error(t('quickinput.client.connect_first')), {notDispatched: true, messageKey: 'quickinput.client.connect_first'}));
     const id = crypto.randomUUID();
     const request = action === 'nodes' ? {action:'hello', target:{}} :
@@ -161,12 +199,12 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
         reject(Object.assign(new Error(t('quickinput.client.timeout_unknown')), {code: 'unknown', messageKey: 'quickinput.client.timeout_unknown'}));
       // wire.ChatTimeout plus five seconds for the host to return the receipt.
       }, action === 'enqueue' && fields.image_ids?.length ? 65000 + Math.min(4, fields.image_ids.length) * 90000 : 100000);
-      pending.set(id, {resolve, reject, timer, action, target:request.target, conversation:request.conversation_id});
+      pending.set(id, {resolve, reject, timer, action, draftPreview, directory, target:request.target, conversation:request.conversation_id});
       editor.post('chat', {id, revision: fields.draft_revision ?? 0, chat: request});
     });
   }
 
-  function call(action, fields = {}, directoryRevision = 0) {
+  function call(action, fields = {}) {
     // After a choice, handshakes always name the destination. This also
     // distinguishes switching back to this node from a directory refresh.
     if (action === 'hello' && generation) {
@@ -176,18 +214,21 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
         rememberNext = false;
       }
     }
-    const send = () => dispatch(action, fields);
+    const directory = directoryReads.has(action) ? {action, target:fields.target || target} : undefined;
+    const send = () => dispatch(action, fields, directory);
     const signal = (topicReads.has(action) ? topic : session).signal;
     const run = () => retryableReads.has(action) ? readWithRetry(send, signal) : send();
     if (!['hello','nodes','peer_hello','probe_target','list','history','message','queue','queue_item','directory','pending_approvals','approval_details','inbox'].includes(action)) return run();
-    // A new membership can change the local list even with identical fields.
-    const key = JSON.stringify([generation, action, fields, directoryRevision]);
+    // Visibility changes replace the session signal, but the host is still
+    // fetching the same directory page or inbox. Each view checks its own age.
+    const scope = directory ? undefined : signal;
+    const key = JSON.stringify([generation, action, fields]);
     const previous = reads.get(key);
-    if (previous?.signal === signal) return previous.promise;
+    if (previous && previous.scope === scope) return previous.promise;
     const promise = run().finally(() => {
       if (reads.get(key)?.promise === promise) reads.delete(key);
     });
-    reads.set(key, {promise,signal});
+    reads.set(key, {promise,scope,directory});
     return promise;
   }
 
@@ -242,9 +283,15 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
       if (!local || !target) return Promise.resolve(null);
       return call('probe_target', {target}).catch(() => null);
     },
-    listFor(address, offset, relation, membership, directoryRevision) {
+    invalidateDirectory,
+    markDirectoryChanged(address) {
+      for (const {directory} of reads.values()) {
+        if (directory?.action === 'directory' && (!address || matches(directory.target, address))) directory.changed = true;
+      }
+    },
+    listFor(address, offset, relation, membership) {
       return call('directory', {target:address, offset, ...(relation ? {relation_node_id:relation} : {}),
-        ...(membership ? {membership} : {})}, directoryRevision);
+        ...(membership ? {membership} : {})});
     },
     pendingApprovals: () => call('pending_approvals', {target:{node_id:local, role_id:''}}),
     inbox: async address => (await call('inbox', {target:address})).inbox ?? {unread_count:0},

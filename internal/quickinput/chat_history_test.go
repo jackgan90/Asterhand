@@ -93,6 +93,59 @@ func TestChatHistorySwitchCancelsBeforeBusyAndReleasesOnReturn(t *testing.T) {
 	}
 }
 
+func TestChatDraftPreviewHasOneIndependentSlot(t *testing.T) {
+	c, host, start := holdChatCalls(t)
+	target := wire.Target{Node: model.ID(), Role: wire.DefaultRole}
+	preview := wire.Request{Action: "image_read", Target: target,
+		Transfer: &wire.ImageTransfer{ID: model.ID(), Variant: "preview"}}
+	expectBusy := func(r wire.Request) {
+		t.Helper()
+		id := model.ID()
+		c.dispatch(host, hostipc.Message{ChatID: id, Chat: &r})
+		select {
+		case msg := <-host.out:
+			if msg.ChatID != id || msg.ChatReply.Response.Error == nil || msg.ChatReply.Response.Error.Code != "busy" {
+				t.Fatalf("expected busy for %s, got %+v", r.Action, msg)
+			}
+		default:
+			t.Fatalf("unexpected admission for %+v", r)
+		}
+	}
+	var shared []heldChatCall
+	for range 4 {
+		shared = append(shared, start(wire.Request{Action: "inbox", Target: target}))
+	}
+	for _, variant := range []string{"thumbnail", "original", "pixel"} {
+		expectBusy(wire.Request{Action: "image_read", Target: target,
+			Transfer: &wire.ImageTransfer{ID: model.ID(), Variant: variant}})
+	}
+	history := preview
+	history.Conversation = model.ID()
+	expectBusy(history)
+	for range 4 {
+		shared = append(shared, start(wire.Request{Action: "list", Target: target}))
+	}
+	expectBusy(wire.Request{Action: "list", Target: target})
+	first := start(preview)
+	expectBusy(preview)
+	close(first.release)
+	select {
+	case <-first.ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("preview did not finish")
+	}
+	// The next chunk must be admitted while all eight shared calls still wait.
+	preview.Transfer = &wire.ImageTransfer{ID: preview.Transfer.ID, Variant: "preview", Offset: wire.ImageChunk}
+	close(start(preview).release)
+	for _, call := range shared {
+		close(call.release)
+	}
+	c.wg.Wait()
+	if c.draftPreview || c.inflight != 0 || c.reads != 0 {
+		t.Fatal("preview and shared work did not release their slots")
+	}
+}
+
 func TestChatHistorySwitchKeepsCurrentPagesAndIndependentWork(t *testing.T) {
 	c, _, start := holdChatCalls(t)
 	target := wire.Target{Node: model.ID(), Role: wire.DefaultRole}

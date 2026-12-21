@@ -69,7 +69,8 @@ export function chatUnread({client, people, button, historyList, current, change
           if (version !== generation || error.code === 'switched') return;
           const attempts = Math.min(4, (last?.attempts || 0) + 1);
           ticks.set(node_id, Date.now() + 3000 * 2 ** attempts);
-          snapshots.set(node_id, {...(error.code === 'forbidden' || error.code === 'not_found' ? {} : last), node_id, failed:true, attempts});
+          const previous = error.code === 'forbidden' || error.code === 'not_found' ? {} : snapshots.get(node_id);
+          snapshots.set(node_id, {...previous, node_id, failed:true, attempts});
           render();
         }
       }
@@ -111,6 +112,18 @@ export function chatUnread({client, people, button, historyList, current, change
   }
   return {
     render, open, visible, readySequence,
+    forget(node) {
+      if (snapshots.delete(node)) render();
+    },
+    membersChanged(nodes) {
+      generation++;
+      running = queued = false;
+      for (const node of nodes) {
+        snapshots.delete(node);
+        ticks.delete(node);
+      }
+      render();
+    },
     viewed(conversation) {
       if (!conversation?.unread || !conversation.activity_seq) return;
       const state = current();

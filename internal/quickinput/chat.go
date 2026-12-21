@@ -20,6 +20,7 @@ type chatController struct {
 	wg                sync.WaitGroup
 	closing           bool
 	inflight          int
+	draftPreview      bool
 	reads             int
 	history           []*historyRead
 	pending           map[string]*chatSubmission
@@ -88,6 +89,50 @@ func (c *chatController) cancelOldHistoryLocked(request wire.Request) {
 	}
 }
 
+// Unsent images for both local and paired chats are read on this device.
+// Classify the request here, without trusting a priority flag from the UI.
+func (c *chatController) acquireLocked(request *wire.Request) bool {
+	if c.closing {
+		return false
+	}
+	if isDraftPreview(request) {
+		if c.draftPreview {
+			return false
+		}
+		c.draftPreview = true
+		return true
+	}
+	priority := request.Action == "peer_hello" || request.Action == "list" || request.Action == "select" || request.Action == "prepare" || request.Action == "enqueue" || request.Action == "queue" || request.Action == "queue_item" || request.Action == "cancel" || request.Action == "approve_tool"
+	history := isHistoryRead(request)
+	if c.inflight >= 8 || !priority && c.inflight >= 4 || history && c.reads >= 2 {
+		return false
+	}
+	c.inflight++
+	if history {
+		c.reads++
+	}
+	return true
+}
+
+func isDraftPreview(r *wire.Request) bool {
+	return r.Action == "image_read" && r.Conversation == "" && r.Transfer != nil && r.Transfer.Variant == "preview"
+}
+
+func isHistoryRead(r *wire.Request) bool {
+	return r.Action == "history" || r.Action == "message" || r.Action == "reconcile"
+}
+
+func (c *chatController) releaseLocked(request *wire.Request) {
+	if isDraftPreview(request) {
+		c.draftPreview = false
+		return
+	}
+	c.inflight--
+	if isHistoryRead(request) {
+		c.reads--
+	}
+}
+
 func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Message) {
 	request := *message.Chat
 	if request.ImageAppend != nil {
@@ -98,8 +143,6 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 			return !surface.closing && surface.err == nil
 		}
 	}
-	priority := request.Action == "peer_hello" || request.Action == "list" || request.Action == "select" || request.Action == "prepare" || request.Action == "enqueue" || request.Action == "queue" || request.Action == "queue_item" || request.Action == "cancel" || request.Action == "approve_tool"
-	read := request.Action == "history" || request.Action == "message" || request.Action == "reconcile"
 	c.mu.Lock()
 	c.cancelOldHistoryLocked(request)
 	// A targetless hello only discovers this node and its directory. A targeted
@@ -112,15 +155,11 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 	if request.Action == "hello" || request.Action == "peer_hello" {
 		request.RestoreSlot = c.selected
 	}
-	if c.closing || c.inflight >= 8 || !priority && c.inflight >= 4 || read && c.reads >= 2 {
+	if !c.acquireLocked(&request) {
 		c.mu.Unlock()
 		_ = surface.send(hostipc.Message{Kind: hostipc.ChatResult, ChatID: message.ChatID,
 			ChatReply: &hostipc.ChatReply{Response: wire.Response{Error: wire.PublicError(wire.FailKey("busy", "err.quickinput.chat_busy_retry"))}}})
 		return
-	}
-	c.inflight++
-	if read {
-		c.reads++
 	}
 	c.wg.Add(1)
 	changesSelection := request.Action == "select" || request.Action == "create" || request.Action == "prepare"
@@ -137,7 +176,7 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 			}
 		}
 		if len(c.pending) >= 16 {
-			c.inflight--
+			c.releaseLocked(&request)
 			if changesSelection {
 				c.selectionInFlight--
 			}
@@ -161,19 +200,16 @@ func (c *chatController) dispatch(surface *remoteSurface, message hostipc.Messag
 	c.mu.Unlock()
 	go func() {
 		defer func() {
-			cancel()
 			c.mu.Lock()
-			c.inflight--
+			c.releaseLocked(&request)
 			if changesSelection {
 				c.selectionInFlight--
-			}
-			if read {
-				c.reads--
 			}
 			if history != nil {
 				c.history = slices.DeleteFunc(c.history, func(h *historyRead) bool { return h == history })
 			}
 			c.mu.Unlock()
+			cancel()
 			c.wg.Done()
 		}()
 		var response wire.Response

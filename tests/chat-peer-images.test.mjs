@@ -386,6 +386,32 @@ test('peer image-only draft reconnects on its owner, survives a text model and s
   assert.equal(h.elements.get('image-draft').hidden,true);
 });
 
+test('a draft for a peer opens while a previous history preview is still waiting on that peer',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  h.override('history',r=>({target:r.target,page:{messages:[
+    {role:'assistant',id:'peer-message',blocks:[{type:'image',image:image('remote')}]}
+  ]}}));
+  await h.openPeerHistory();
+  await h.paste([file('local')]);
+  const get=id=>h.elements.get(id);
+  h.hold('image_read');
+  byClass(get('chat-messages'),'image-tile')[0].onclick();
+  await flush();
+  assert.equal(h.calls('image_read').at(-1).conversation_id,A);
+  get('image-close').onclick();
+  byClass(get('image-draft'),'image-tile')[0].onclick();
+  await flush();
+  const reads=h.calls('image_read').filter(r=>r.transfer.variant==='preview');
+  assert.deepEqual(reads.map(r=>[r.conversation_id,r.transfer.id]),[[A,'remote'],['','staged-1']]);
+  h.reply('image_read');
+  await flush();
+  assert.equal(get('image-full').alt,'');
+  h.reply('image_read');
+  await flush();
+  assert.equal(get('image-full').alt,'staged-1.png');
+});
+
 test('peer history previews use the owning conversation and drop late reads when switching nodes',async t=>{
   const h=imageHarness(t);
   await h.open();

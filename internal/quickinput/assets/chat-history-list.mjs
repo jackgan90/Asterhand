@@ -15,7 +15,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
   let suspended = false, workspace = false, approvals = [], unreadOnly = false, searchText = '';
   const filters = query('chat-filters'), byNode = query('chat-relation'), byRole = query('chat-role');
   const membershipOptions = ['', 'current', 'former'].map(value => [value, query('chat-membership-' + (value || 'all'))]);
-  let membership = '', directoryRevision = 0, participantNames = new Map();
+  let membership = '', participantNames = new Map();
   const status = query('chat-list-status'), retry = query('chat-list-retry');
   // A folded sidebar keeps its pages and pending reads. Leaving the workspace
   // ends that list's lifetime without changing the user's wide-window choice.
@@ -214,8 +214,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
         const source = pending.shift();
         const {address} = source;
         try {
-          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address), membershipFor(address), directoryRevision);
+          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address), membershipFor(address));
           if (!active(version)) return;
+          if (response.refreshAfter) source.refreshAfter = true;
           applyPage(source, response, refresh);
         } catch (error) {
           if (!active(version)) return;
@@ -223,6 +224,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
           else {
             source.failed = true;
             if (error.code === 'forbidden' || error.code === 'not_found') {
+              source.refreshAfter = false;
               source.entries = [];
               source.readThrough.clear();
             }
@@ -388,6 +390,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
       render();
     },
     refresh(address) {
+      // Quick input has no mounted list, but expanding it can join an
+      // earlier page. Preserve the notification for that page's next view.
+      client.markDirectoryChanged(address);
       if (!mounted) return;
       if (!sources.length) return show();
       if (!address) return read(sources, true);
@@ -397,7 +402,6 @@ export function createHistoryList({list, button, client, people, getView, onSele
       read(matched, true);
     },
     directoryChanged(membershipChanged = false) {
-      if (membershipChanged) directoryRevision++;
       if (!mounted) return;
       if (membershipChanged) return show();
       const all = people.historyTargets ? people.historyTargets() : people.targets();

@@ -130,6 +130,133 @@ test('the header unread shortcut widens a former membership search to both hosts
     [[target.node_id, undefined], [peer.node_id, undefined]]);
 });
 
+test('reopening the sidebar shares pending pages and unread polls, then refreshes after completion', async t => {
+  const h = await sidebar(t);
+  h.hold('list');
+  h.hold('inbox');
+  const start = h.reads().length;
+  const polls = [];
+  async function reopen() {
+    h.bridge.emit({kind:'visibility',visible:false});
+    h.bridge.emit({kind:'visibility',visible:true});
+    h.bridge.emit({kind:'focus'});
+    await flush();
+    polls.push(h.resultTick(120));
+    await flush();
+  }
+  await reopen();
+  await reopen();
+  await reopen();
+  assert.deepEqual(h.reads().slice(start).map(r=>r.target.node_id),[target.node_id,peer.node_id]);
+  assert.deepEqual(h.requests.filter(r=>r.action==='inbox').map(r=>r.target.node_id),[target.node_id,peer.node_id]);
+  h.reply('list',{conversations:[{...privateChat,title:'Fresh result'}]});
+  h.reply('list');
+  h.reply('inbox',{inbox:{unread_count:0}});
+  h.reply('inbox',{inbox:{unread_count:0}});
+  await Promise.all(polls);
+  assert.match(h.list.textContent,/Fresh result/);
+  await reopen();
+  assert.equal(h.reads().length,start+4);
+  assert.equal(h.requests.filter(r=>r.action==='inbox').length,4);
+  h.reply('list');
+  h.reply('list');
+  h.reply('inbox');
+  h.reply('inbox');
+  await Promise.all(polls);
+});
+
+for (const compact of [false,true]) test(`a slow list catches up after an unread change in ${compact ? 'quick input' : 'chat'} and a reopen`, async t => {
+  const h = await sidebar(t);
+  h.override('inbox',()=>({inbox:{unread_count:0}}));
+  await h.resultTick(120);
+  h.hold('list');
+  const peerReads = () => h.reads().filter(r=>r.target.node_id===peer.node_id).length;
+  const start = peerReads();
+  async function reopen() {
+    h.bridge.emit({kind:'visibility',visible:false});
+    h.bridge.emit({kind:'visibility',visible:true});
+    await flush();
+  }
+  await reopen();
+  h.reply('list'); // local page
+  await flush();
+  if (compact) await h.click('expand');
+  const latest = {...outgoing,id:'new-topic',title:'New topic',activity_seq:2,unread:true,target:peer};
+  h.override('inbox',r=>({inbox:r.target.node_id===peer.node_id ?
+    {unread_count:1,latest} : {unread_count:0}}));
+  await h.resultTick(120);
+  await reopen();
+  if (compact) await h.click('expand');
+  assert.equal(peerReads(),start+1);
+  h.reply('list'); // old remote snapshot
+  h.reply('list'); // new local page
+  await flush();
+  assert.equal(peerReads(),start+2);
+  h.reply('list',{conversations:[latest,outgoing]});
+  await flush();
+  assert.match(h.list.textContent,/New topic/);
+  await h.resultTick(120);
+  assert.equal(peerReads(),start+2);
+});
+
+test('a late page cannot restore titles after an inbox denial on the same pairing', async t => {
+  const h = await sidebar(t);
+  await h.select('role',peer.node_id);
+  h.hold('list');
+  async function reopen() {
+    h.bridge.emit({kind:'visibility',visible:false});
+    h.bridge.emit({kind:'visibility',visible:true});
+    await flush();
+  }
+  await reopen();
+  const start = h.reads().length;
+  assert.match(h.list.textContent,/Outbound/);
+  h.override('inbox', r => r.target.node_id === peer.node_id ? {error:{code:'forbidden'}} : {inbox:{unread_count:0}});
+  await reopen();
+  await h.resultTick(120);
+  assert.doesNotMatch(h.list.textContent,/Outbound/);
+  h.reply('list');
+  await flush();
+  assert.doesNotMatch(h.list.textContent,/Outbound/);
+  assert.equal(h.reads().length,start);
+  await reopen();
+  assert.doesNotMatch(h.list.textContent,/Outbound/);
+  h.reply('list',{error:{code:'forbidden'}});
+  await flush();
+  assert.equal(h.reads().length,start+1);
+});
+
+test('revoking node chat invalidates all its roles even when only one role has replied', async t => {
+  const h = await sidebar(t);
+  h.override('hello', () => ({nodes:[target,{...peer,roles:[{role_id:'default'},{role_id:'extra'}]}]}));
+  h.override('inbox', r => ({inbox:{unread_count:Number(r.target.node_id===peer.node_id)}}));
+  h.bridge.emit({kind:'focus'});
+  await flush();
+  await h.resultTick(120);
+  assert.equal(h.get('unread').hidden,false);
+  h.hold('list');
+  h.hold('inbox');
+  h.bridge.emit({kind:'visibility',visible:false});
+  h.bridge.emit({kind:'visibility',visible:true});
+  await flush();
+  h.reply('list'); // local page, allowing the second remote role to start
+  await flush();
+  assert.deepEqual(h.reads().slice(-2).map(r=>r.target.role_id),['default','extra']);
+  const poll = h.resultTick(120);
+  await flush();
+  h.reply('inbox'); // local inbox
+  const denied = {error:{code:'forbidden',message_key:'err.peer.chat_denied'}};
+  h.reply('list',denied);
+  await flush();
+  assert.doesNotMatch(h.list.textContent,/Outbound/);
+  assert.equal(h.get('unread').hidden,true);
+  h.reply('list',{conversations:[{...outgoing,title:'Old extra title'}]});
+  h.reply('inbox',denied);
+  await poll;
+  assert.doesNotMatch(h.list.textContent,/Outbound|Old extra title/);
+  assert.match(h.list.textContent,/Local notes/);
+});
+
 test('a rejoin invalidates even an in-flight local page with the same filter', async t => {
   const h = await sidebar(t);
   h.hold('list');

@@ -72,18 +72,57 @@ func (a *App) registerNodeChat(r *automation.Registry) {
 		return p.Require("conversations", conversationID)
 	}
 	a.registerNodeFiles(r, access)
-	automation.Register(r, automation.Definition{Name: "node_chat_read", Description: "Read paired conversations, history, results and turns. For reconcile use activities.next. For file_read or image_read use media.next as transfer.offset until media.done.", Role: "read", Large: true},
+	automation.Register(r, automation.Definition{
+		Name:          "node_chat_read",
+		Description:   "Read paired conversations, history, results and turns. For reconcile use activities.next. For file_read or image_read use media.next as transfer.offset until media.done.",
+		Role:          "read",
+		Large:         true,
+		ScopeFamily:   automation.ScopeNodeChat,
+		DataSchema:    nodeChatReadResultSchema(),
+		TimeoutPolicy: automation.NodeChatReadTimeoutPolicy,
+		TextProjector: automation.RichMCPText,
+	},
 		func(v nodeChatReadInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatReadInput) error { return access(p, v.Target, v.Conversation) }, a.automationNodeChatRead)
-	automation.Register(r, automation.Definition{Name: "node_chat_image_upload", Description: "Stage an image locally for a paired chat. Upload at most 24576 decoded bytes per chunk as base64 data. Start with name, continue with id and next offset, mark the last chunk final. Only node_chat_send transfers it to the peer.", Role: "edit", Write: true, Batch: true},
+	automation.Register(r, automation.Definition{
+		Name:          "node_chat_image_upload",
+		Description:   "Stage an image locally for a paired chat. Upload at most 24576 decoded bytes per chunk as base64 data. Start with name, continue with id and next offset, mark the last chunk final. Only node_chat_send transfers it to the peer.",
+		Role:          "edit",
+		Write:         true,
+		Batch:         true,
+		ScopeFamily:   automation.ScopeNodeChat,
+		DataSchema:    automation.Schema[conversation.ImageResult](),
+		TextProjector: automation.RichMCPText,
+	},
 		func(v nodeChatImageUploadInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatImageUploadInput) error {
 			return access(p, v.Target, v.Conversation)
 		}, a.automationNodeChatImageUpload)
-	automation.Register(r, automation.Definition{Name: "node_chat_send", Description: "Queue text, images and synced files on a paired node. Save conversation_id and turn_operation_id for follow-ups and status.", Role: "execute", Write: true, Batch: true},
+	automation.Register(r, automation.Definition{
+		Name:          "node_chat_send",
+		Description:   "Queue text, images and synced files on a paired node. Save conversation_id and turn_operation_id for follow-ups and status.",
+		Role:          "execute",
+		Write:         true,
+		Batch:         true,
+		ScopeFamily:   automation.ScopeNodeChat,
+		DataSchema:    automation.Schema[nodeChatReceipt](),
+		TimeoutPolicy: automation.MediaSendTimeoutPolicy,
+		Reconciler:    a.reconcileNodeChatSend,
+		TextProjector: automation.RichMCPText,
+	},
 		func(v nodeChatSendInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatSendInput) error { return access(p, v.Target, v.Conversation) }, a.automationNodeChatSend)
-	automation.Register(r, automation.Definition{Name: "node_chat_stop", Description: "Stop one identified remote reply. Background commands and workers continue separately.", Role: "execute", Write: true, Batch: true, Control: true},
+	automation.Register(r, automation.Definition{
+		Name:          "node_chat_stop",
+		Description:   "Stop one identified remote reply. Background commands and workers continue separately.",
+		Role:          "execute",
+		Write:         true,
+		Batch:         true,
+		Control:       true,
+		ScopeFamily:   automation.ScopeNodeChat,
+		DataSchema:    resultObject("target_node_id conversation_id turn_operation_id", "stop_requested", "", nil),
+		TextProjector: automation.RichMCPText,
+	},
 		func(v nodeChatStopInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatStopInput) error { return access(p, v.Target, v.Conversation) }, a.automationNodeChatStop)
 }

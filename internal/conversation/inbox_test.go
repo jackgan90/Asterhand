@@ -20,7 +20,7 @@ func TestInboxReadersHaveIndependentDurablePositions(t *testing.T) {
 	}
 	check := func(source string, seq int64, unread bool, kind, preview string) {
 		t.Helper()
-		list, err := s.Call(t.Context(), Request{Action: "list", Source: source, Target: s.Target()})
+		list, err := s.Call(t.Context(), Request{CallContext: CallContext{Source: source}, Action: "list", Target: s.Target()})
 		if err != nil || len(list.Conversations) != 1 {
 			t.Fatal(list, err)
 		}
@@ -29,19 +29,19 @@ func TestInboxReadersHaveIndependentDurablePositions(t *testing.T) {
 			c.ActivityKind != kind || c.Preview != preview {
 			t.Fatalf("unexpected projection: %+v", c)
 		}
-		r, err := s.Call(t.Context(), Request{Action: "inbox", Source: source, Target: s.Target()})
+		r, err := s.Call(t.Context(), Request{CallContext: CallContext{Source: source}, Action: "inbox", Target: s.Target()})
 		if err != nil || r.Queue != nil || r.Inbox == nil || (r.Inbox.UnreadCount == 1) != unread || (r.Inbox.Latest != nil) != unread {
 			t.Fatalf("inconsistent inbox: %+v, %v", r.Inbox, err)
 		}
 	}
 	ack := func(source string, seq int64) {
 		t.Helper()
-		r := Request{Action: "mark_read", Target: s.Target(), Conversation: id, Source: source, ActivitySeq: seq}
+		r := Request{CallContext: CallContext{Source: source}, Action: "mark_read", Target: s.Target(), Conversation: id, ActivitySeq: seq}
 		if _, err := s.Call(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	send := Request{Action: "submit", Target: s.Target(), Conversation: id, Source: source, Text: "hello", Operation: model.ID()}
+	send := Request{CallContext: CallContext{Source: source}, Action: "submit", Target: s.Target(), Conversation: id, Text: "hello", Operation: model.ID()}
 	if _, err := s.Call(t.Context(), send); err != nil {
 		t.Fatal(err)
 	}

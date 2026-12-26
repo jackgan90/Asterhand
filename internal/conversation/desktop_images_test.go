@@ -19,8 +19,8 @@ func desktopCopy(t *testing.T, s *Service, guard wire.ImageAppend) Request {
 	}
 	guard.ID = model.ID()
 	r := Request{Target: s.Target(), Action: "image_upload", ImageAppend: &guard,
-		Transfer:       &ImageTransfer{Name: "image.png", Data: base64.StdEncoding.EncodeToString(data), Final: true},
-		DesktopSession: model.ID(), DesktopActive: func() bool { return true }}
+		Transfer:    &ImageTransfer{Name: "image.png", Data: base64.StdEncoding.EncodeToString(data), Final: true},
+		CallContext: CallContext{DesktopSession: model.ID(), DesktopActive: func() bool { return true }}}
 	result, err := s.AppendDesktopImage(t.Context(), r, localDesktopOwner)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestDesktopImageAppendAndReceipt(t *testing.T) {
 	if got, _ := s.ImageDraft(""); len(got) != 0 {
 		t.Fatal("new conversation copy entered quick input")
 	}
-	if _, err := s.media.Resolve("", r.ImageIDs); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve("", r.ImageIDs); err != nil {
 		t.Fatal("discard deleted a committed copy")
 	}
 }
@@ -102,10 +102,10 @@ func TestDesktopImageAppendDetectsChangesAndReleasesOnlyItsCopy(t *testing.T) {
 	if got, quality := s.ImageDraft(""); quality != "low" || !slices.Equal(prior, imageIDs(got)) {
 		t.Fatal("changed draft lost")
 	}
-	if _, err := s.media.Resolve("", r.ImageIDs); err == nil {
+	if _, err := s.mediaDrafts.store.Resolve("", r.ImageIDs); err == nil {
 		t.Fatal("staged copy survived")
 	}
-	if _, err := s.media.Resolve("", prior); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve("", prior); err != nil {
 		t.Fatal("prior image lost")
 	}
 }

@@ -59,10 +59,10 @@ func TestV6ToV7LosslessUpgradeAndMediaLedger(t *testing.T) {
 	}
 	attrHash := model.Digest([]byte("img1"))
 	orphanHash := model.Digest([]byte("old"))
-	if err := os.WriteFile(filepath.Join(imgRoot, "turns", model.Hash([2]string{"conv1", "run1"})), []byte(`[{"id":"img1","name":"a.png"}]`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(imgRoot, "turns", model.ConversationMediaRefKey("conv1", "run1")), []byte(`[{"id":"img1","name":"a.png"}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(imgRoot, "refs", model.Hash([2]string{"conv1", "img1"})), []byte(`{"Image":{"id":"img1","name":"a.png"},"Hash":"`+attrHash+`"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(imgRoot, "refs", model.ConversationMediaRefKey("conv1", "img1")), []byte(`{"Image":{"id":"img1","name":"a.png"},"Hash":"`+attrHash+`"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(imgRoot, "objects", attrHash), []byte("img1"), 0600); err != nil {

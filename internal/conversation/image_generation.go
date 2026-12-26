@@ -12,26 +12,36 @@ type ImageGenerator interface {
 }
 
 // EnableImageGeneration is configured once, before Start.
-func (s *Service) EnableImageGeneration(g ImageGenerator) { s.generator = g }
+func (s *Service) EnableImageGeneration(g ImageGenerator) {
+	s.mediaDrafts.enableGeneration(g)
+}
 
-func (s *Service) generate(ctx context.Context, r Request) (Response, error) {
+func (m *mediaDraftManager) enableGeneration(g ImageGenerator) {
+	m.generator = g
+}
+
+func (m *mediaDraftManager) generationEnabled() bool {
+	return m.generator != nil
+}
+
+func (m *mediaDraftManager) generate(ctx context.Context, r Request) (Response, error) {
 	target := r.Target
 	if target.Node == "" {
-		target = s.Target()
+		target = m.catalog.target
 	}
-	out := Response{Target: target, GenerationEnabled: s.generator != nil}
-	if s.generator == nil || s.media == nil {
+	out := Response{Target: target, GenerationEnabled: m.generator != nil}
+	if m.generator == nil || m.store == nil {
 		return out, FailKey("unsupported", "err.chatimage.generation_disabled")
 	}
-	if !s.generating.TryLock() {
+	if !m.generating.TryLock() {
 		return out, FailKey("busy", "err.chatimage.generation_busy")
 	}
-	defer s.generating.Unlock()
+	defer m.generating.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
-	stop := context.AfterFunc(s.ctx, cancel)
+	stop := context.AfterFunc(m.ctx, cancel)
 	defer stop()
 	defer cancel()
-	data, err := s.generator.GeneratePNG(ctx, r.ImagePrompt)
+	data, err := m.generator.GeneratePNG(ctx, r.ImagePrompt)
 	if err != nil || ctx.Err() != nil {
 		return out, FailKey("generation_failed", "err.chatimage.generation_failed")
 	}
@@ -39,27 +49,14 @@ func (s *Service) generate(ctx context.Context, r Request) (Response, error) {
 	if roleID == "" {
 		roleID = DefaultRole
 	}
-	st := s.roleState(roleID)
-	if st.Deleted || st.Deleting {
-		return out, FailKey("role_deleted", "err.conv.wrong_node_target")
+	if stateErr := roleWritableError(m.roleState(roleID)); stateErr != nil {
+		return out, stateErr
 	}
-	if !st.Exists {
-		return out, FailKey("wrong_target", "err.conv.wrong_node_target")
-	}
-	if st.Archived {
-		return out, FailKey("role_archived", "err.conv.role_archived")
-	}
-	v, err := s.media.StagePNGForRole(ctx, r.ImageOwner, roleID, data)
+	v, err := m.store.StagePNGForRole(ctx, r.ImageOwner, roleID, data)
 	if err == nil && v.ID != "" {
-		if st = s.roleState(roleID); st.Deleted || st.Deleting || !st.Exists || st.Archived {
-			s.DiscardPeerUploads(r.ImageOwner, []string{v.ID})
-			if st.Deleted || st.Deleting {
-				return out, FailKey("role_deleted", "err.conv.wrong_node_target")
-			}
-			if !st.Exists {
-				return out, FailKey("wrong_target", "err.conv.wrong_node_target")
-			}
-			return out, FailKey("role_archived", "err.conv.role_archived")
+		if stateErr := roleWritableError(m.roleState(roleID)); stateErr != nil {
+			m.discardPeerUploads(r.ImageOwner, []string{v.ID})
+			return out, stateErr
 		}
 	}
 	out.Media = &v

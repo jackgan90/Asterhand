@@ -143,53 +143,23 @@ func (a *App) registerAutomationRoles(r *automation.Registry) {
 	nodeAccess := func(p automation.Principal) error {
 		return p.Require("node", r.Node)
 	}
+	roleDetailSchema := automation.Schema[AutomationRoleDetail]()
 	automation.Register(r, automation.Definition{
 		Name:        "roles_list",
 		Description: "List configured roles on this node as compact paginated summaries (use roles_get for full persona and detailed metadata sync)",
 		Role:        "read",
+		ScopeFamily: automation.ScopeRoles,
+		DataSchema:  resultObject("next", "", "", map[string]any{"items": arrayOf(automation.Schema[AutomationRoleSummary]())}),
 	}, nil, func(p automation.Principal, v rolesListInput) error {
 		return nodeAccess(p)
-	}, func(ctx context.Context, call automation.Call, v rolesListInput) (automation.Outcome, error) {
-		limit := v.Limit
-		if limit <= 0 {
-			limit = defaultRolesListLimit
-		}
-		if limit > maxRolesListLimit {
-			limit = maxRolesListLimit
-		}
-		offset := 0
-		if v.Cursor != "" {
-			parsed, err := strconv.Atoi(v.Cursor)
-			if err != nil || parsed < 0 {
-				return automation.Outcome{}, automation.Fail("invalid_parameters", "Invalid cursor")
-			}
-			offset = parsed
-		}
-		all := a.ListRoles(v.IncludeArchived)
-		items := make([]AutomationRoleSummary, 0, min(limit, max(0, len(all)-offset)))
-		bytes := 0
-		next := ""
-		for i := offset; i < len(all); i++ {
-			summary := automationRoleSummary(all[i])
-			encoded, _ := json.Marshal(summary)
-			if len(items) >= limit || (len(items) > 0 && bytes+len(encoded) > rolesListPageBytes) {
-				next = strconv.Itoa(i)
-				break
-			}
-			items = append(items, summary)
-			bytes += len(encoded)
-		}
-		data := map[string]any{"items": items}
-		if next != "" {
-			data["next"] = next
-		}
-		return automation.Outcome{Data: data}, nil
-	})
+	}, a.automationRolesList)
 
 	automation.Register(r, automation.Definition{
 		Name:        "roles_get",
 		Description: "Read one role definition, effective model, workspace_id, persona, and optional read-only metadata sync status",
 		Role:        "read",
+		ScopeFamily: automation.ScopeRoles,
+		DataSchema:  roleDetailSchema,
 	}, nil, func(p automation.Principal, v rolesGetInput) error {
 		return nodeAccess(p)
 	}, func(ctx context.Context, call automation.Call, v rolesGetInput) (automation.Outcome, error) {
@@ -208,6 +178,9 @@ func (a *App) registerAutomationRoles(r *automation.Registry) {
 		Description: "Create a new role on this node. Automation-created roles always start with local tools disabled.",
 		Role:        "edit",
 		Write:       true,
+		ScopeFamily: automation.ScopeRoles,
+		DataSchema:  roleDetailSchema,
+		Reconciler:  a.reconcileRoleCreate,
 	}, func(v rolesCreateInput) string { return r.Node }, func(p automation.Principal, v rolesCreateInput) error {
 		return nodeAccess(p)
 	}, a.automationRoleCreate)
@@ -217,6 +190,8 @@ func (a *App) registerAutomationRoles(r *automation.Registry) {
 		Description: "Update allowed role fields (name, description, persona, model_override). Modifying persona or model_override on a tools-enabled role requires execute permission; renaming with unresolved metadata drift requires human confirmation.",
 		Role:        "edit",
 		Write:       true,
+		ScopeFamily: automation.ScopeRoles,
+		DataSchema:  roleDetailSchema,
 	}, func(v rolesPatchInput) string { return "role:" + v.RoleID }, func(p automation.Principal, v rolesPatchInput) error {
 		return nodeAccess(p)
 	}, a.automationRolePatch)
@@ -226,9 +201,48 @@ func (a *App) registerAutomationRoles(r *automation.Registry) {
 		Description: "Archive a non-default role to read-only or restore an archived tools-disabled role. Restoring a tools-enabled role requires human confirmation in Web Settings.",
 		Role:        "edit",
 		Write:       true,
+		ScopeFamily: automation.ScopeRoles,
+		DataSchema:  roleDetailSchema,
 	}, func(v rolesArchiveInput) string { return "role:" + v.RoleID }, func(p automation.Principal, v rolesArchiveInput) error {
 		return nodeAccess(p)
 	}, a.automationRoleArchive)
+}
+
+func (a *App) automationRolesList(ctx context.Context, call automation.Call, v rolesListInput) (automation.Outcome, error) {
+	limit := v.Limit
+	if limit <= 0 {
+		limit = defaultRolesListLimit
+	}
+	if limit > maxRolesListLimit {
+		limit = maxRolesListLimit
+	}
+	offset := 0
+	if v.Cursor != "" {
+		parsed, err := strconv.Atoi(v.Cursor)
+		if err != nil || parsed < 0 {
+			return automation.Outcome{}, automation.Fail("invalid_parameters", "Invalid cursor")
+		}
+		offset = parsed
+	}
+	all := a.ListRoles(v.IncludeArchived)
+	items := make([]AutomationRoleSummary, 0, min(limit, max(0, len(all)-offset)))
+	bytes := 0
+	next := ""
+	for i := offset; i < len(all); i++ {
+		summary := automationRoleSummary(all[i])
+		encoded, _ := json.Marshal(summary)
+		if len(items) >= limit || (len(items) > 0 && bytes+len(encoded) > rolesListPageBytes) {
+			next = strconv.Itoa(i)
+			break
+		}
+		items = append(items, summary)
+		bytes += len(encoded)
+	}
+	data := map[string]any{"items": items}
+	if next != "" {
+		data["next"] = next
+	}
+	return automation.Outcome{Data: data}, nil
 }
 
 func (a *App) automationRoleCreate(ctx context.Context, call automation.Call, v rolesCreateInput) (automation.Outcome, error) {

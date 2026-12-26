@@ -12,6 +12,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 const (
@@ -86,7 +87,7 @@ func (g *refreshGroup) join(ctx context.Context, key [3]string, run func() (Obse
 
 func (m *Manager) CachedInfo(p model.Peer) (Observation, bool) {
 	var cached pairedObservation
-	if p.Revoked || p.PairID == "" || m.Store.Get("peer-info", p.ID, &cached) != nil {
+	if p.Revoked || p.PairID == "" || m.Store.Get(store.BucketPeerInfo, p.ID, &cached) != nil {
 		return Observation{}, false
 	}
 	if cached.PairID != p.PairID || cached.Info.NodeID != p.ID || cached.Info.Protocol != ProtocolVersion || validateInfoRoles(cached.Info.Roles) != nil || validateHistoryRoles(cached.Info.HistoryRoles) != nil {
@@ -126,7 +127,7 @@ func (m *Manager) verifyUpdate(ctx context.Context, p model.Peer) (Observation, 
 	}
 	observed := Observation{Info: info, Checked: model.Now()}
 	// Cached grants are display-only. A cache write failure does not undo a verified refresh.
-	_ = m.Store.Put("peer-info", p.ID, pairedObservation{PairID: p.PairID, Observation: observed})
+	_ = m.Store.Put(store.BucketPeerInfo, p.ID, pairedObservation{PairID: p.PairID, Observation: observed})
 	return observed, nil
 }
 

@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
@@ -179,11 +177,8 @@ func (a *App) chatWorkerWait(ctx context.Context, req workspace.PlatformRequest)
 			return nil, err
 		}
 		view := buildWorkerWaitViewBudgeted(wait.Turn, wait.Preview, wait.Truncated, wait.Expired,
-			wait.Commentaries, false, v.Has("after_commentary_seq"), int64(v.Int("after_commentary_seq")), workspace.PlatformResultBytes-1024)
-		view.NextStep = chatWorkerHint(view.NextStep)
-		if view.PendingInteraction != nil {
-			view.PendingInteraction.InspectHint = chatWorkerHint(view.PendingInteraction.InspectHint)
-		}
+			wait.Commentaries, false, v.Has("after_commentary_seq"), int64(v.Int("after_commentary_seq")),
+			workspace.PlatformResultBytes-1024, &chatPlatformWorkerHints)
 		return view, nil
 	case "result":
 		return a.chatWorkerResult(v)
@@ -204,22 +199,4 @@ func (a *App) chatWorkerWait(ctx context.Context, req workspace.PlatformRequest)
 		return chatWorkerView(worker), nil
 	}
 	return nil, platformError("invalid_request")
-}
-
-var platformWorkerHints = strings.NewReplacer(
-	"workers_result(", "coding_worker_wait(action=\"result\", ",
-	"workers_logs(", "coding_worker_wait(action=\"logs\", ",
-	"tail=true, ", "",
-	"workers_wait", "coding_worker_wait",
-	"workers_reply(", "coding_worker_send(action=\"reply\", ",
-	"workers_send", "coding_worker_send",
-	"workers_steer(", "coding_worker_send(action=\"steer\", ",
-	"workers_get", "coding_workers_list",
-	"workers_interactions", "the desktop or Web interaction view",
-)
-
-var quotedWorkerCursor = regexp.MustCompile(`cursor="([0-9]+)"`)
-
-func chatWorkerHint(hint string) string {
-	return quotedWorkerCursor.ReplaceAllString(platformWorkerHints.Replace(hint), "cursor=$1")
 }

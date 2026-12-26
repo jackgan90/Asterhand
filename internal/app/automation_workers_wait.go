@@ -62,11 +62,14 @@ type workerWaitAnyView struct {
 
 func (a *App) registerWorkerWait(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_wait",
-		Description: "Wait up to 30 seconds for a worker turn to progress or finish; returns status, final answer preview, or next-step guidance",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
-		Wait:        true,
+		Name:          "workers_wait",
+		Description:   "Wait up to 30 seconds for a worker turn to progress or finish; returns status, final answer preview, or next-step guidance",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		Wait:          true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerWaitView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerWaitInput) string { return v.TurnID },
 		func(p automation.Principal, v workerWaitInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerWaitInput) (automation.Outcome, error) {
@@ -97,11 +100,14 @@ func (a *App) registerWorkerWait(r *automation.Registry) {
 
 func (a *App) registerWorkerWaitAny(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_wait_any",
-		Description: "Monitor up to 16 worker turns concurrently in one bounded wait (up to 30 seconds); returns immediately when any turn finishes or enters reconciliation, avoiding sequential wait overhead across multiple workers",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
-		Wait:        true,
+		Name:          "workers_wait_any",
+		Description:   "Monitor up to 16 worker turns concurrently in one bounded wait (up to 30 seconds); returns immediately when any turn finishes or enters reconciliation, avoiding sequential wait overhead across multiple workers",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		Wait:          true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerWaitAnyView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerWaitAnyInput) string {
 		if len(v.TurnIDs) == 1 {
 			return v.TurnIDs[0]
@@ -128,53 +134,136 @@ func (a *App) registerWorkerWaitAny(r *automation.Registry) {
 		})
 }
 
-func workerWaitNextStep(t workers.Turn, truncated bool, nextCursor string, newCommentaries int) string {
-	return workerWaitNextStepWithExpiry(t, truncated, nextCursor, newCommentaries, false)
+// workerHintFormatter renders tool-call guidance strings for a specific caller
+// surface (MCP/CLI workers_* vs chat platform coding_worker_*) without brittle
+// post-hoc string replacement or regex rewriting.
+type workerHintFormatter struct {
+	WaitCall   func(args string) string
+	ResultCall func(turnID, cursor string) string
+	LogsCall   func(turnID, extraArgs string, tail bool) string
+	SteerCall  func(turnID string) string
+	ReplyCall  func(turnID, extraArgs string) string
+	GetTool    string
 }
 
-func workerWaitNextStepWithExpiry(t workers.Turn, truncated bool, nextCursor string, newCommentaries int, expired bool) string {
+var automationWorkerHints = workerHintFormatter{
+	WaitCall: func(args string) string {
+		return fmt.Sprintf("workers_wait(%s)", args)
+	},
+	ResultCall: func(turnID, cursor string) string {
+		if cursor != "" {
+			return fmt.Sprintf("workers_result(turn_id=%q, cursor=%q)", turnID, cursor)
+		}
+		return fmt.Sprintf("workers_result(turn_id=%q)", turnID)
+	},
+	LogsCall: func(turnID, extraArgs string, tail bool) string {
+		parts := []string{fmt.Sprintf("turn_id=%q", turnID)}
+		if tail {
+			parts = append(parts, "tail=true")
+		}
+		if extraArgs != "" {
+			parts = append(parts, extraArgs)
+		}
+		return "workers_logs(" + strings.Join(parts, ", ") + ")"
+	},
+	SteerCall: func(turnID string) string {
+		return fmt.Sprintf("workers_steer(turn_id=%q, text=...)", turnID)
+	},
+	ReplyCall: func(turnID, extraArgs string) string {
+		return fmt.Sprintf("workers_reply(turn_id=%q, %s)", turnID, extraArgs)
+	},
+	GetTool: "workers_get",
+}
+
+var chatPlatformWorkerHints = workerHintFormatter{
+	WaitCall: func(args string) string {
+		return fmt.Sprintf("coding_worker_wait(%s)", args)
+	},
+	ResultCall: func(turnID, cursor string) string {
+		if cursor != "" {
+			return fmt.Sprintf("coding_worker_wait(action=\"result\", turn_id=%q, cursor=%s)", turnID, cursor)
+		}
+		return fmt.Sprintf("coding_worker_wait(action=\"result\", turn_id=%q)", turnID)
+	},
+	LogsCall: func(turnID, extraArgs string, _ bool) string {
+		parts := []string{`action="logs"`, fmt.Sprintf("turn_id=%q", turnID)}
+		if extraArgs != "" {
+			parts = append(parts, extraArgs)
+		}
+		return "coding_worker_wait(" + strings.Join(parts, ", ") + ")"
+	},
+	SteerCall: func(turnID string) string {
+		return fmt.Sprintf("coding_worker_send(action=\"steer\", turn_id=%q, text=...)", turnID)
+	},
+	ReplyCall: func(turnID, extraArgs string) string {
+		return fmt.Sprintf("coding_worker_send(action=\"reply\", turn_id=%q, %s)", turnID, extraArgs)
+	},
+	GetTool: "coding_workers_list",
+}
+
+func resolveWorkerHints(hints *workerHintFormatter) *workerHintFormatter {
+	if hints != nil {
+		return hints
+	}
+	return &automationWorkerHints
+}
+
+func workerWaitNextStep(t workers.Turn, truncated bool, nextCursor string, newCommentaries int) string {
+	return workerWaitNextStepFormatted(t, truncated, nextCursor, newCommentaries, false, &automationWorkerHints)
+}
+
+func workerWaitNextStepFormatted(t workers.Turn, truncated bool, nextCursor string, newCommentaries int, expired bool, hints *workerHintFormatter) string {
+	h := resolveWorkerHints(hints)
+	waitSelf := h.WaitCall(fmt.Sprintf("turn_id=%q", t.ID))
 	switch t.State {
 	case workers.TurnRunning, workers.TurnPrepared:
 		if newCommentaries > 0 {
-			return fmt.Sprintf("Turn is still %s with %d commentary update(s) (latest_commentary_seq=%d). Review commentaries, optionally call workers_steer(turn_id=%q, text=...) if supported, and continue calling workers_wait(turn_id=%q, after_commentary_seq=%d).", t.State, newCommentaries, t.LatestCommentarySeq, t.ID, t.ID, t.LatestCommentarySeq)
+			return fmt.Sprintf("Turn is still %s with %d commentary update(s) (latest_commentary_seq=%d). Review commentaries, optionally call %s if supported, and continue calling %s.",
+				t.State, newCommentaries, t.LatestCommentarySeq,
+				h.SteerCall(t.ID),
+				h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d", t.ID, t.LatestCommentarySeq)))
 		}
 		if t.StreamEvents > 0 {
-			return fmt.Sprintf("Turn is still %s (elapsed=%ds, idle=%ds, stream_events=%d). Continue calling workers_wait(turn_id=%q).", t.State, t.ElapsedSeconds, t.IdleSeconds, t.StreamEvents, t.ID)
+			return fmt.Sprintf("Turn is still %s (elapsed=%ds, idle=%ds, stream_events=%d). Continue calling %s.", t.State, t.ElapsedSeconds, t.IdleSeconds, t.StreamEvents, waitSelf)
 		}
-		return fmt.Sprintf("Turn is still %s. Continue calling workers_wait(turn_id=%q).", t.State, t.ID)
+		return fmt.Sprintf("Turn is still %s. Continue calling %s.", t.State, waitSelf)
 	case workers.TurnWaitingApproval:
-		return fmt.Sprintf("Turn is waiting for human permission approval in Asterhand desktop/Web UI. Caller cannot approve on the user's behalf; do not cancel—inform the user if helpful and continue calling workers_wait(turn_id=%q).", t.ID)
+		return fmt.Sprintf("Turn is waiting for human permission approval in Asterhand desktop/Web UI. Caller cannot approve on the user's behalf; do not cancel—inform the user if helpful and continue calling %s.", waitSelf)
 	case workers.TurnWaitingInput:
 		if t.PendingInteraction != nil && t.PendingInteraction.VisibleToHuman {
-			return fmt.Sprintf("Turn is waiting for human input in Asterhand desktop/Web UI (already escalated). Continue calling workers_wait(turn_id=%q).", t.ID)
+			return fmt.Sprintf("Turn is waiting for human input in Asterhand desktop/Web UI (already escalated). Continue calling %s.", waitSelf)
 		}
-		return fmt.Sprintf("Worker asked a business question (see pending_interaction.questions). Answer via workers_reply(turn_id=%q, text=...), defer escalation while verifying via workers_reply(turn_id=%q, defer_seconds=120), or escalate via workers_reply(turn_id=%q, escalate_to_human=true, note=...).", t.ID, t.ID, t.ID)
+		return fmt.Sprintf("Worker asked a business question (see pending_interaction.questions). Answer via %s, defer escalation while verifying via %s, or escalate via %s.",
+			h.ReplyCall(t.ID, "text=..."),
+			h.ReplyCall(t.ID, "defer_seconds=120"),
+			h.ReplyCall(t.ID, "escalate_to_human=true, note=..."))
 	case workers.TurnCompleted:
 		if truncated {
 			if nextCursor != "" {
-				return fmt.Sprintf("Turn completed with truncated preview. Call workers_result(turn_id=%q, cursor=%q) to read the rest.", t.ID, nextCursor)
+				return fmt.Sprintf("Turn completed with truncated preview. Call %s to read the rest.", h.ResultCall(t.ID, nextCursor))
 			}
-			return fmt.Sprintf("Turn completed with truncated preview. Call workers_result(turn_id=%q) with cursor to read the rest.", t.ID)
+			return fmt.Sprintf("Turn completed with truncated preview. Call %s with cursor to read the rest.", h.ResultCall(t.ID, ""))
 		}
 		if !t.AnswerAvailable {
-			return fmt.Sprintf("Turn completed without a candidate final answer; inspect workers_logs(turn_id=%q).", t.ID)
+			return fmt.Sprintf("Turn completed without a candidate final answer; inspect %s.", h.LogsCall(t.ID, "", false))
 		}
 	case workers.TurnBlockedApproval, workers.TurnBlockedUserInput:
-		return appendWaitPartialAndChangedFilesNote("Worker requested an unsupported interactive approval or user question and stopped cleanly; report the reason to the user.", t, expired)
+		return appendWaitPartialAndChangedFilesNote("Worker requested an unsupported interactive approval or user question and stopped cleanly; report the reason to the user.", t, expired, h)
 	case workers.TurnInterrupted, workers.TurnCancelled, workers.TurnCancelledRevoked, workers.TurnFailed:
-		return appendWaitPartialAndChangedFilesNote(fmt.Sprintf("Turn ended with non-success state %q; inspect workers_logs(turn_id=%q).", t.State, t.ID), t, expired)
+		return appendWaitPartialAndChangedFilesNote(fmt.Sprintf("Turn ended with non-success state %q; inspect %s.", t.State, h.LogsCall(t.ID, "", false)), t, expired, h)
 	case workers.TurnReconcile:
-		return fmt.Sprintf("Turn requires reconciliation before continuing; do not resend automatically. Inspect workers_get or workers_logs(turn_id=%q).", t.ID)
+		return fmt.Sprintf("Turn requires reconciliation before continuing; do not resend automatically. Inspect %s or %s.", h.GetTool, h.LogsCall(t.ID, "", false))
 	}
 	return ""
 }
 
-func appendWaitPartialAndChangedFilesNote(base string, t workers.Turn, expired bool) string {
+func appendWaitPartialAndChangedFilesNote(base string, t workers.Turn, expired bool, hints *workerHintFormatter) string {
+	h := resolveWorkerHints(hints)
 	if !t.AnswerAvailable && t.ResultBytes > 0 && (t.ResultBytes > 4096 || t.ResultBytes > len(t.PartialOutput)) {
 		if expired {
 			base += fmt.Sprintf(" Stored full partial output (%d bytes) has expired under retention or capacity limits; only the 4 KiB partial_output preview remains.", t.ResultBytes)
 		} else {
-			base += fmt.Sprintf(" Retained partial output (%d bytes) exceeds preview; call workers_result(turn_id=%q, cursor=\"0\") to paginate the partial output (not a completed final answer).", t.ResultBytes, t.ID)
+			base += fmt.Sprintf(" Retained partial output (%d bytes) exceeds preview; call %s to paginate the partial output (not a completed final answer).", t.ResultBytes, h.ResultCall(t.ID, "0"))
 		}
 	}
 	return appendWaitChangedFilesNote(base, t)

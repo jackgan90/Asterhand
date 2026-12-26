@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
 		var input struct {
 			ID       string `json:"id"`
 			Revision string `json:"revision"`
@@ -20,30 +20,30 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 			Approve  bool   `json:"allow_approve"`
 		}
 		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
 		access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve}
 		if err := a.Peers.SetPermissions(input.ID, input.Revision, access); err != nil {
-			a.fail(w, r, 409, err)
+			a.fail(w, r, http.StatusConflict, err)
 			return
 		}
 
-		var current model.Peer
-		if err := a.Store.Get("peer", input.ID, &current); err != nil {
-			a.fail(w, r, 500, err)
+		current, err := a.Peers.Get(input.ID)
+		if err != nil {
+			a.fail(w, r, http.StatusInternalServerError, err)
 			return
 		}
-		send(w, 200, map[string]any{"saved": true, "revision": current.Revision, "allow_chat": current.Chat, "allow_execute": current.Execute, "allow_approve": current.Approve})
+		send(w, http.StatusOK, map[string]any{"saved": true, "revision": current.Revision, "allow_chat": current.Chat, "allow_execute": current.Execute, "allow_approve": current.Approve})
 		return
 	}
-	if r.Method != "GET" {
-		w.WriteHeader(405)
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	peers, err := a.Peers.List()
 	if err != nil {
-		a.fail(w, r, 500, err)
+		a.fail(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	reqLocale := a.requestLocale(r)
@@ -96,7 +96,7 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	send(w, 200, result)
+	send(w, http.StatusOK, result)
 }
 
 func (a *App) peerAccessChanged(previous model.Peer, access peer.Access) {

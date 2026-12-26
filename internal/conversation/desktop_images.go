@@ -27,28 +27,28 @@ type desktopImageAppends struct {
 	closed   bool
 }
 
-func (s *Service) forgetDesktopImageLocked(key desktopImageKey, entry *desktopImageAppend) {
-	if s.desktopImages.requests[key] != entry {
+func (m *mediaDraftManager) forgetDesktopImageLocked(key desktopImageKey, entry *desktopImageAppend) {
+	if m.desktop.requests[key] != entry {
 		return
 	}
 	entry.expiry.Stop()
-	delete(s.desktopImages.requests, key)
+	delete(m.desktop.requests, key)
 	if !entry.committed && entry.upload != "" {
-		s.DiscardPeerUploads(entry.owner, []string{entry.upload})
+		m.discardPeerUploads(entry.owner, []string{entry.upload})
 	}
 }
 
-func (s *Service) closeDesktopImages() {
-	s.desktopImages.mu.Lock()
-	defer s.desktopImages.mu.Unlock()
-	s.desktopImages.closed = true
-	for key, entry := range s.desktopImages.requests {
-		s.forgetDesktopImageLocked(key, entry)
+func (m *mediaDraftManager) closeDesktop() {
+	m.desktop.mu.Lock()
+	defer m.desktop.mu.Unlock()
+	m.desktop.closed = true
+	for key, entry := range m.desktop.requests {
+		m.forgetDesktopImageLocked(key, entry)
 	}
 }
 
-func (s *Service) beginDesktopImageLocked(key desktopImageKey, r Request, owner string) (*desktopImageAppend, error) {
-	requests := &s.desktopImages.requests
+func (m *mediaDraftManager) beginDesktopImageLocked(key desktopImageKey, r Request, owner string) (*desktopImageAppend, error) {
+	requests := &m.desktop.requests
 	if len(*requests) >= 64 {
 		return nil, FailKey("busy", "quickinput.node.busy")
 	}
@@ -59,9 +59,9 @@ func (s *Service) beginDesktopImageLocked(key desktopImageKey, r Request, owner 
 	entry.guard.Previous = slices.Clone(entry.guard.Previous)
 	(*requests)[key] = entry
 	entry.expiry = time.AfterFunc(5*time.Minute, func() {
-		s.desktopImages.mu.Lock()
-		defer s.desktopImages.mu.Unlock()
-		s.forgetDesktopImageLocked(key, entry)
+		m.desktop.mu.Lock()
+		defer m.desktop.mu.Unlock()
+		m.forgetDesktopImageLocked(key, entry)
 	})
 	return entry, nil
 }
@@ -77,18 +77,22 @@ func draftChanged() error { return FailKey("conflict", "quickinput.capture.chang
 // AppendDesktopImage handles a single staged PNG and its receipt. Cleanup
 // remains addressable through the original session even after a re-pair.
 func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwner func() (string, error)) (Response, error) {
+	return s.mediaDrafts.appendDesktopImage(ctx, r, resolveOwner)
+}
+
+func (m *mediaDraftManager) appendDesktopImage(ctx context.Context, r Request, resolveOwner func() (string, error)) (Response, error) {
 	out := Response{Target: r.Target}
 	if err := r.Validate(); err != nil {
 		return out, err
 	}
-	if r.ImageAppend == nil || r.DesktopSession == "" || r.DesktopActive == nil || r.Source != "" || r.ImageOwner != "" || s.media == nil {
+	if r.ImageAppend == nil || r.DesktopSession == "" || r.DesktopActive == nil || r.Source != "" || r.ImageOwner != "" || m.store == nil {
 		return out, FailKey("forbidden", "err.peer.chat_denied")
 	}
-	s.desktopImages.mu.Lock()
-	defer s.desktopImages.mu.Unlock()
+	m.desktop.mu.Lock()
+	defer m.desktop.mu.Unlock()
 	key := desktopImageKey{r.DesktopSession, r.ImageAppend.ID}
-	entry := s.desktopImages.requests[key]
-	if s.desktopImages.closed || !r.DesktopActive() || ctx.Err() != nil {
+	entry := m.desktop.requests[key]
+	if m.desktop.closed || !r.DesktopActive() || ctx.Err() != nil {
 		return out, draftChanged()
 	}
 	if entry == nil {
@@ -102,7 +106,7 @@ func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwne
 		}
 		if r.Action == "image_discard" {
 			if !entry.committed {
-				s.forgetDesktopImageLocked(key, entry)
+				m.forgetDesktopImageLocked(key, entry)
 			}
 			return out, nil
 		}
@@ -114,13 +118,13 @@ func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwne
 	if err != nil {
 		return out, err
 	}
-	if r.Target.Node == s.Target().Node {
-		if _, _, err := s.resolveTarget(r.Action, r.Target); err != nil {
+	if r.Target.Node == m.catalog.target.Node {
+		if _, _, err := m.resolveTarget(r.Action, r.Target); err != nil {
 			return out, err
 		}
 	}
 	if entry == nil {
-		entry, err = s.beginDesktopImageLocked(key, r, owner)
+		entry, err = m.beginDesktopImageLocked(key, r, owner)
 		if err != nil {
 			return out, err
 		}
@@ -129,10 +133,10 @@ func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwne
 	}
 	if r.Transfer != nil {
 		role := r.Target.Role
-		if r.Target.Node != s.Target().Node {
+		if r.Target.Node != m.catalog.target.Node {
 			role = DefaultRole
 		}
-		result, err := s.media.UploadForRole(ctx, owner, role, *r.Transfer)
+		result, err := m.store.UploadForRole(ctx, owner, role, *r.Transfer)
 		if result.ID != "" {
 			entry.upload = result.ID
 		}
@@ -140,7 +144,7 @@ func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwne
 			err = FailKey("invalid_image", "err.chatimage.invalid")
 		}
 		if err != nil || !r.DesktopActive() {
-			s.forgetDesktopImageLocked(key, entry)
+			m.forgetDesktopImageLocked(key, entry)
 			if err == nil {
 				err = draftChanged()
 			}
@@ -150,27 +154,27 @@ func (s *Service) AppendDesktopImage(ctx context.Context, r Request, resolveOwne
 		out.Media = &result
 		return out, nil
 	}
-	return s.commitDesktopImage(ctx, r, entry)
+	return m.commitDesktopImage(ctx, r, entry)
 }
 
-func (s *Service) commitDesktopImage(ctx context.Context, r Request, entry *desktopImageAppend) (Response, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (m *mediaDraftManager) commitDesktopImage(ctx context.Context, r Request, entry *desktopImageAppend) (Response, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := Response{Target: r.Target}
 	guard := entry.guard
-	if s.stopping || ctx.Err() != nil || !r.DesktopActive() {
+	if m.isStopping() || ctx.Err() != nil || !r.DesktopActive() {
 		return out, draftChanged()
 	}
-	if r.Target.Node == s.Target().Node && ValidID(guard.Slot) {
-		if _, err := s.catalog.conversationForTarget(guard.Slot, r.Target); err != nil {
+	if r.Target.Node == m.catalog.target.Node && ValidID(guard.Slot) {
+		if _, err := m.catalog.conversationForTarget(guard.Slot, r.Target); err != nil {
 			return out, err
 		}
-		if err := s.catalog.checkJoin(Request{Conversation: guard.Slot, JoinShared: guard.Joined}); err != nil {
+		if err := m.catalog.checkJoin(Request{Conversation: guard.Slot, JoinShared: guard.Joined}); err != nil {
 			return out, err
 		}
 	}
 	key := draftKey(entry.owner, guard.Slot)
-	draft := s.imageDrafts[key]
+	draft := m.drafts[key]
 	expected := guard.Previous
 	if entry.committed {
 		expected = append(slices.Clone(expected), entry.upload)
@@ -183,18 +187,18 @@ func (s *Service) commitDesktopImage(ctx context.Context, r Request, entry *desk
 		return out, draftChanged()
 	}
 	if !entry.committed {
-		files, err := s.media.Resolve(entry.owner, append(slices.Clone(expected), entry.upload))
+		files, err := m.store.Resolve(entry.owner, append(slices.Clone(expected), entry.upload))
 		if err != nil {
 			return out, err
 		}
-		if s.imageDrafts == nil {
-			s.imageDrafts = make(map[string]imageDraft)
+		if m.drafts == nil {
+			m.drafts = make(map[string]imageDraft)
 		}
-		s.imageDrafts[key] = imageDraft{imagesOf(files), quality}
+		m.drafts[key] = imageDraft{imagesOf(files), quality}
 		entry.committed = true
 		entry.expiry.Reset(5 * time.Minute)
-		s.syncOwnerImagesLocked(entry.owner)
+		m.syncOwnerImagesLocked(entry.owner)
 	}
-	out.DraftImages, out.DraftQuality = s.imageDraftLocked(key)
+	out.DraftImages, out.DraftQuality = m.imageDraftLocked(key)
 	return out, nil
 }

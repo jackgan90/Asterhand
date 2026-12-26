@@ -27,6 +27,10 @@ type sqlQueryExec interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+type legacyMediaTurn struct {
+	convID, turnID, roleID string
+}
+
 // RecordMediaRef registers an immutable (role_id, conversation_id, image_id) -> object_hash
 // reference in the SQLite media ledger.
 func (s *Store) RecordMediaRef(roleID, conversationID, imageID, objectHash string) error {
@@ -112,86 +116,68 @@ func (s *Store) ReconcileLegacyMediaLedger(imagesRoot string) error {
 }
 
 func reconcileLegacyMediaLedger(ctx context.Context, q sqlQueryExec, imagesRoot string) error {
-	// Build conversation -> role_id map from persisted chat-conversation records.
-	convRoles := map[string]string{}
-	rows, err := q.QueryContext(ctx, `SELECT id,body FROM records WHERE kind='chat-conversation'`)
+	convRoles, err := loadLegacyConversationRoles(ctx, q)
 	if err != nil {
 		return err
+	}
+	turns, err := collectLegacyMediaTurns(ctx, q, convRoles)
+	if err != nil {
+		return err
+	}
+	attributedHashes, err := backfillLegacyTurnMediaRefs(ctx, q, imagesRoot, turns)
+	if err != nil {
+		return err
+	}
+	return retainUnattributedLegacyObjects(ctx, q, imagesRoot, attributedHashes)
+}
+
+func loadLegacyConversationRoles(ctx context.Context, q sqlQueryExec) (map[string]string, error) {
+	convRoles := map[string]string{}
+	rows, err := q.QueryContext(ctx, `SELECT id,body FROM records WHERE kind=?`, BucketChatConversation)
+	if err != nil {
+		return nil, err
 	}
 	for rows.Next() {
 		var id string
 		var body []byte
 		if err := rows.Scan(&id, &body); err != nil {
 			rows.Close()
-			return err
-		}
-		var doc struct {
-			Conversation struct {
-				Target struct {
-					Role string `json:"role_id"`
-				} `json:"target"`
-			} `json:"conversation"`
-			Target struct {
-				Role string `json:"role_id"`
-			} `json:"target"`
+			return nil, err
 		}
 		roleID := "default"
+		var doc persistedConversationRecord
 		if json.Unmarshal(body, &doc) == nil {
-			if doc.Conversation.Target.Role != "" {
-				roleID = doc.Conversation.Target.Role
-			} else if doc.Target.Role != "" {
-				roleID = doc.Target.Role
+			if r := doc.roleID(); r != "" {
+				roleID = r
 			}
 		}
 		convRoles[id] = roleID
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return nil, err
 	}
+	return convRoles, rows.Err()
+}
 
-	// Collect (convID, turnID, roleID) tuples from persisted chat-turn records
-	// to match chatmedia's turns/<model.Hash([2]string{conv, turn})> manifests
-	// and refs/<model.Hash([2]string{conv, imgID})> records.
-	type turnKey struct {
-		convID, turnID, roleID string
-	}
-	var turns []turnKey
-	trows, err := q.QueryContext(ctx, `SELECT id,body FROM records WHERE kind='chat-turn'`)
+func collectLegacyMediaTurns(ctx context.Context, q sqlQueryExec, convRoles map[string]string) ([]legacyMediaTurn, error) {
+	var turns []legacyMediaTurn
+	rows, err := q.QueryContext(ctx, `SELECT id,body FROM records WHERE kind=?`, BucketChatTurn)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for trows.Next() {
+	for rows.Next() {
 		var id string
 		var body []byte
-		if err := trows.Scan(&id, &body); err != nil {
-			trows.Close()
-			return err
+		if err := rows.Scan(&id, &body); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		var doc struct {
-			RuntimeRequest string `json:"runtime_request"`
-			Target         struct {
-				Role string `json:"role_id"`
-			} `json:"target"`
-			Turn struct {
-				ID           string `json:"id"`
-				Operation    string `json:"operation_id"`
-				Conversation string `json:"conversation_id"`
-			} `json:"turn"`
-		}
+		var doc persistedTurnRecord
 		if json.Unmarshal(body, &doc) != nil {
 			continue
 		}
-		turnID := doc.RuntimeRequest
-		if turnID == "" {
-			turnID = doc.Turn.ID
-		}
-		if turnID == "" {
-			turnID = doc.Turn.Operation
-		}
-		if turnID == "" {
-			turnID = id
-		}
 		convID := doc.Turn.Conversation
+		turnID := doc.resolvedTurnID(id)
 		if convID == "" || turnID == "" {
 			continue
 		}
@@ -202,18 +188,21 @@ func reconcileLegacyMediaLedger(ctx context.Context, q sqlQueryExec, imagesRoot 
 		if roleID == "" {
 			roleID = "default"
 		}
-		turns = append(turns, turnKey{convID: convID, turnID: turnID, roleID: roleID})
+		turns = append(turns, legacyMediaTurn{convID: convID, turnID: turnID, roleID: roleID})
 	}
-	if err := trows.Close(); err != nil {
-		return err
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
+	return turns, rows.Err()
+}
 
+func backfillLegacyTurnMediaRefs(ctx context.Context, q sqlQueryExec, imagesRoot string, turns []legacyMediaTurn) (map[string]bool, error) {
 	attributedHashes := map[string]bool{}
 	refsDir := filepath.Join(imagesRoot, "refs")
 	turnsDir := filepath.Join(imagesRoot, "turns")
 
 	for _, tk := range turns {
-		manifestPath := filepath.Join(turnsDir, model.Hash([2]string{tk.convID, tk.turnID}))
+		manifestPath := filepath.Join(turnsDir, model.ConversationMediaRefKey(tk.convID, tk.turnID))
 		raw, err := os.ReadFile(manifestPath)
 		if err != nil {
 			continue
@@ -228,7 +217,7 @@ func reconcileLegacyMediaLedger(ctx context.Context, q sqlQueryExec, imagesRoot 
 			if img.ID == "" {
 				continue
 			}
-			refPath := filepath.Join(refsDir, model.Hash([2]string{tk.convID, img.ID}))
+			refPath := filepath.Join(refsDir, model.ConversationMediaRefKey(tk.convID, img.ID))
 			refRaw, err := os.ReadFile(refPath)
 			if err != nil {
 				continue
@@ -243,38 +232,42 @@ func reconcileLegacyMediaLedger(ctx context.Context, q sqlQueryExec, imagesRoot 
 				`INSERT OR IGNORE INTO chat_media_refs(role_id,conversation_id,image_id,object_hash) VALUES(?,?,?,?)`,
 				tk.roleID, tk.convID, img.ID, storedRef.Hash,
 			); err != nil {
-				return err
+				return nil, err
 			}
 			attributedHashes[storedRef.Hash] = true
 		}
 	}
+	return attributedHashes, nil
+}
 
-	// Any existing objects/<hash> not reliably attributed above (for example,
-	// remote_* imported assistant snapshots or orphan legacy objects) is marked
-	// conservatively retained in chat_media_retained so deleting a new role can
-	// never unlink a legacy shared-hash object.
+// retainUnattributedLegacyObjects marks any objects/<hash> not attributed via
+// turn manifests (for example, remote_* imported assistant snapshots or orphan
+// legacy objects) as conservatively retained so deleting a new role can never
+// unlink a legacy shared-hash object.
+func retainUnattributedLegacyObjects(ctx context.Context, q sqlQueryExec, imagesRoot string, attributedHashes map[string]bool) error {
 	objectsDir := filepath.Join(imagesRoot, "objects")
-	if entries, rerr := os.ReadDir(objectsDir); rerr == nil {
-		for _, ent := range entries {
-			if ent.IsDir() {
-				continue
-			}
-			hash := strings.TrimSpace(ent.Name())
-			if hash == "" || attributedHashes[hash] {
-				continue
-			}
-			var existing int
-			if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_media_refs WHERE object_hash=?`, hash).Scan(&existing); err != nil {
-				return err
-			}
-			if existing > 0 {
-				continue
-			}
-			if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO chat_media_retained(object_hash) VALUES(?)`, hash); err != nil {
-				return err
-			}
+	entries, rerr := os.ReadDir(objectsDir)
+	if rerr != nil {
+		return nil
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		hash := strings.TrimSpace(ent.Name())
+		if hash == "" || attributedHashes[hash] {
+			continue
+		}
+		var existing int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_media_refs WHERE object_hash=?`, hash).Scan(&existing); err != nil {
+			return err
+		}
+		if existing > 0 {
+			continue
+		}
+		if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO chat_media_retained(object_hash) VALUES(?)`, hash); err != nil {
+			return err
 		}
 	}
-
 	return nil
 }

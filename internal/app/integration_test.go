@@ -273,7 +273,7 @@ func TestRetiredLocalJobAPI(t *testing.T) {
 func TestModelProbeCallbackRejectsRetiredTools(t *testing.T) {
 	a := deliveryFixture(t)
 	const token = "test-local-probe"
-	a.probeTokens[token] = false
+	a.probes.registerTokenForTest(token)
 	for _, name := range []string{"asterhand_ask_user", "asterhand_submit", "asterhand_create_text", "asterhand_read_text", "asterhand_probe"} {
 		body, _ := json.Marshal(map[string]string{"tool": name, "operation_id": model.ID()})
 		req := httptest.NewRequest(http.MethodPost, "/internal/tool", bytes.NewReader(body))
@@ -285,8 +285,8 @@ func TestModelProbeCallbackRejectsRetiredTools(t *testing.T) {
 		if name == "asterhand_probe" {
 			want = http.StatusOK
 		}
-		if w.Code != want || a.probeTokens[token] != (want == http.StatusOK) {
-			t.Errorf("%s returned %d, probe = %v", name, w.Code, a.probeTokens[token])
+		if w.Code != want || a.probes.tokenCalledForTest(token) != (want == http.StatusOK) {
+			t.Errorf("%s returned %d, probe = %v", name, w.Code, a.probes.tokenCalledForTest(token))
 		}
 	}
 }

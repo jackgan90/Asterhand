@@ -14,24 +14,24 @@ import (
 // turn overrides remain on the authenticated human Web settings surface per AUTO-19.
 func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 	if a.Harnesses == nil || a.Workers == nil {
-		a.fail(w, r, 503, automation.Fail("unavailable", "Harness service is unavailable"))
+		a.fail(w, r, http.StatusServiceUnavailable, automation.Fail("unavailable", "Harness service is unavailable"))
 		return
 	}
 	switch r.URL.Path {
 	case "/api/harnesses/status":
 		if r.Method != http.MethodGet {
-			w.WriteHeader(405)
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		a.sendHarnessStatus(w, a.Harnesses.Status())
 	case "/api/harnesses/policy":
 		if r.Method != http.MethodPost {
-			w.WriteHeader(405)
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		var in harnesses.UpdatePolicyInput
 		if err := read(w, r, &in); err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
 		st, err := a.Harnesses.UpdatePolicy(in)
@@ -44,13 +44,13 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
 		a.sendHarnessStatus(w, st)
 	case "/api/harnesses/turn-action":
 		if r.Method != http.MethodPost {
-			w.WriteHeader(405)
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		var in struct {
@@ -59,7 +59,7 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			Reason string `json:"reason,omitempty"`
 		}
 		if err := read(w, r, &in); err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
 		var (
@@ -77,14 +77,14 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			turn, err = a.Workers.ResolveTurn(in.TurnID, "human:web", in.Reason)
 		default:
-			a.fail(w, r, 400, automation.Fail("invalid_parameters", "action must be cancel, reconcile, or resolve"))
+			a.fail(w, r, http.StatusBadRequest, automation.Fail("invalid_parameters", "action must be cancel, reconcile, or resolve"))
 			return
 		}
 		if err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		send(w, 200, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		send(w, http.StatusOK, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
 	default:
 		http.NotFound(w, r)
 	}

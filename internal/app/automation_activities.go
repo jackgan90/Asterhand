@@ -36,7 +36,8 @@ func activityAccess(p automation.Principal, op workspace.Operation) error {
 }
 
 func (a *App) registerAutomationActivities(r *automation.Registry) {
-	automation.Register(r, automation.Definition{Name: "turn_activities_list", Description: "Read bounded durable tool metadata and model-declared progress after a sequence", Role: "read"}, nil, nil,
+	opSchema := automation.Schema[workspace.Operation]()
+	automation.Register(r, automation.Definition{Name: "turn_activities_list", Description: "Read bounded durable tool metadata and model-declared progress after a sequence", Role: "read", ScopeFamily: automation.ScopeWorkspaces, DataSchema: resultObject("", "", "next", map[string]any{"items": arrayOf(opSchema)})}, nil, nil,
 		func(ctx context.Context, call automation.Call, v automation.WorkspaceActivities) (automation.Outcome, error) {
 			files, wsRole, err := a.publicWorkspaceForRole(call.Principal, "", v.Workspace, true, true)
 			if err != nil {
@@ -51,7 +52,7 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 		})
 	for _, name := range []string{"turn_activities_get", "workspace_versions_get", "workspace_operations_get"} {
 		opName := name
-		automation.Register(r, automation.Definition{Name: opName, Description: "Read one durable operation and its actual per-file outcomes without file contents", Role: "read"}, nil, nil,
+		automation.Register(r, automation.Definition{Name: opName, Description: "Read one durable operation and its actual per-file outcomes without file contents", Role: "read", ScopeFamily: automation.ScopeWorkspaces, DataSchema: opSchema}, nil, nil,
 			func(ctx context.Context, call automation.Call, v automation.WorkspaceObject) (automation.Outcome, error) {
 				var files *workspace.Service
 				var err error
@@ -73,7 +74,7 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 				return automation.Outcome{Data: op}, nil
 			})
 	}
-	automation.Register(r, automation.Definition{Name: "workspace_operations_resolve", Description: "Record explicit reconciliation evidence for an unknown operation after its owned runtime stopped; does not replay or restore files", Role: "edit", Write: true, Control: true}, func(v automation.WorkspaceResolve) string { return v.Workspace }, nil,
+	automation.Register(r, automation.Definition{Name: "workspace_operations_resolve", Description: "Record explicit reconciliation evidence for an unknown operation after its owned runtime stopped; does not replay or restore files", Role: "edit", Write: true, Control: true, ScopeFamily: automation.ScopeWorkspaces, DataSchema: opSchema, Reconciler: a.reconcileWorkspaceOp}, func(v automation.WorkspaceResolve) string { return v.Workspace }, nil,
 		func(ctx context.Context, call automation.Call, v automation.WorkspaceResolve) (automation.Outcome, error) {
 			files, err := a.publicWorkspace(call.Principal, v.Workspace, true)
 			if err != nil {
@@ -92,7 +93,12 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 			op, err = files.ResolveRequest(call.Identity.NativeID(), v.ID, v.Evidence)
 			return workspaceOutcome(op, err)
 		})
-	automation.Register(r, automation.Definition{Name: "artifacts_list", Description: "List stable references to changed files, bound to the operation and content revision", Role: "read"}, nil, nil,
+	a.registerAutomationArtifacts(r)
+}
+
+func (a *App) registerAutomationArtifacts(r *automation.Registry) {
+	artifactSchema := automation.Schema[workspace.Artifact]()
+	automation.Register(r, automation.Definition{Name: "artifacts_list", Description: "List stable references to changed files, bound to the operation and content revision", Role: "read", ScopeFamily: automation.ScopeWorkspaces, DataSchema: resultObject("", "", "next", map[string]any{"items": arrayOf(artifactSchema)})}, nil, nil,
 		func(ctx context.Context, call automation.Call, v automation.WorkspaceActivities) (automation.Outcome, error) {
 			files, wsRole, err := a.publicWorkspaceForRole(call.Principal, "", v.Workspace, true, true)
 			if err != nil {
@@ -111,8 +117,15 @@ func (a *App) registerAutomationActivities(r *automation.Registry) {
 			}
 			return automation.Outcome{Data: map[string]any{"items": filtered, "next": next}}, nil
 		})
-	for _, name := range []string{"artifacts_get", "artifacts_read"} {
-		automation.Register(r, automation.Definition{Name: name, Description: "Inspect or read a bounded fragment of an artifact after revalidating authorization and its saved revision", Role: "read"}, nil, nil,
+	for _, spec := range []struct {
+		name   string
+		schema map[string]any
+	}{
+		{"artifacts_get", artifactSchema},
+		{"artifacts_read", automation.Schema[workspace.Fragment]()},
+	} {
+		name := spec.name
+		automation.Register(r, automation.Definition{Name: name, Description: "Inspect or read a bounded fragment of an artifact after revalidating authorization and its saved revision", Role: "read", ScopeFamily: automation.ScopeWorkspaces, DataSchema: spec.schema}, nil, nil,
 			func(ctx context.Context, call automation.Call, v automation.ArtifactRead) (automation.Outcome, error) {
 				files, err := a.publicWorkspace(call.Principal, v.Workspace, true)
 				if err != nil {

@@ -177,7 +177,7 @@ func TestCaptureSettingsDraftAndBatch(t *testing.T) {
 	if reply.Error != nil || reply.Receipt == nil || !reply.Receipt.Accepted {
 		t.Fatal(reply)
 	}
-	await(t, "capture batch completion", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.runningBatches == 0 })
+	await(t, "capture batch completion", func() bool { return a.batches.Active() == 0 })
 	reply = testAutomationCall(a, token, "batches_get", "", automation.BatchGet{ID: id})
 	var page struct {
 		Items []struct {

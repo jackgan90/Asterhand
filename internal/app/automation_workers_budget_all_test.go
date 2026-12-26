@@ -584,7 +584,7 @@ func TestWorkersBudgetGuaranteesPreserveActionResultsAndWaitCursors(t *testing.T
 	minWV := minimalWorkerWaitView(heavyTurn, workerWaitView{
 		WorkerID: "wkr_1", TurnID: "turn_heavy", State: workers.TurnCompleted, AnswerAvailable: true,
 		Truncated: true, NextCursor: "0", LatestCommentarySeq: 3, DeliveredCommentarySeq: &zeroSeq, CommentariesTruncated: true,
-	})
+	}, nil)
 	if minWV.NextCursor != "0" || minWV.DeliveredCommentarySeq == nil || *minWV.DeliveredCommentarySeq != 0 {
 		t.Fatalf("minimalWorkerWaitView lost cursor/seq=0: %+v", minWV)
 	}

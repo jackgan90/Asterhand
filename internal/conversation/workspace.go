@@ -8,21 +8,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
-// WorkspaceRuntime is the optional capability contract. It is independent of
-// runtime/provider names; ordinary text-only Runtime implementations need not
-// expose files or permission management.
-type WorkspaceRuntime interface {
-	Workspace() (*workspace.Service, error)
-	SetWorkspacePolicy(context.Context, bool, string) (workspace.Status, error)
-}
-
-// WorkspaceTrustRuntime extends WorkspaceRuntime with live trust mode/rule updates
-// and user approval attention notifications without restarting the chat Gateway.
-type WorkspaceTrustRuntime interface {
-	SetWorkspaceTrustPolicy(ctx context.Context, executionMode, removeRuleID string) (workspace.Status, error)
-	SetApprovalHandler(func())
-}
-
 func (s *Service) Workspace() (*workspace.Service, error) {
 	return s.WorkspaceForRole(DefaultRole)
 }
@@ -32,7 +17,7 @@ func (s *Service) WorkspaceForRole(roleID string) (*workspace.Service, error) {
 }
 
 func (s *Service) SetWorkspacePolicy(ctx context.Context, enabled bool, expected string) (workspace.Status, error) {
-	provider, ok := s.runtime.(WorkspaceRuntime)
+	provider, ok := asWorkspaceRuntime(s.runtime)
 	if !ok {
 		return workspace.Status{}, FailKey("unsupported", "err.workspace.unsupported")
 	}
@@ -45,7 +30,7 @@ func (s *Service) SetWorkspacePolicy(ctx context.Context, enabled bool, expected
 }
 
 func (s *Service) SetWorkspaceTrustPolicy(ctx context.Context, executionMode, removeRuleID string) (workspace.Status, error) {
-	provider, ok := s.runtime.(WorkspaceTrustRuntime)
+	provider, ok := asWorkspaceTrustRuntime(s.runtime)
 	if !ok {
 		return workspace.Status{}, FailKey("unsupported", "err.workspace.unsupported")
 	}
@@ -54,15 +39,13 @@ func (s *Service) SetWorkspaceTrustPolicy(ctx context.Context, executionMode, re
 
 // ApplyWorkspaceWebSearch publishes settings to a live tool service, if present.
 func (s *Service) ApplyWorkspaceWebSearch(policy config.WebSearchPolicy, drainSecrets bool) {
-	if runtime, ok := s.runtime.(interface {
-		ApplyWorkspaceWebSearch(config.WebSearchPolicy, bool)
-	}); ok {
-		runtime.ApplyWorkspaceWebSearch(policy, drainSecrets)
+	if rt, ok := asWorkspaceWebSearchRuntime(s.runtime); ok {
+		rt.ApplyWorkspaceWebSearch(policy, drainSecrets)
 	}
 }
 
 func (s *Service) SetApprovalHandler(handler func()) {
-	if provider, ok := s.runtime.(WorkspaceTrustRuntime); ok {
+	if provider, ok := asWorkspaceTrustRuntime(s.runtime); ok {
 		provider.SetApprovalHandler(handler)
 	}
 }

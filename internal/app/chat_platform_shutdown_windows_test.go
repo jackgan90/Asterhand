@@ -80,8 +80,8 @@ func TestChatPlatformAppCloseKeepsStoreOpenAfterDrainTimeout(t *testing.T) {
 	func() {
 		// Hold RequestStop's first lock so the platform signal must come
 		// before the normal application shutdown sequence.
-		a.mu.Lock()
-		defer a.mu.Unlock()
+		a.shutdown.mu.Lock()
+		defer a.shutdown.mu.Unlock()
 		go func() { closed <- a.Close() }()
 		select {
 		case <-fixture.cancelled:

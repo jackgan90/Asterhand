@@ -28,26 +28,26 @@ func (a *App) networkSwitch(w http.ResponseWriter, r *http.Request) {
 		Enabled *bool `json:"enabled"`
 	}
 	if err := read(w, r, &input); err != nil || input.Enabled == nil {
-		w.WriteHeader(400)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if _, dev := devnodes.Current(); dev {
-		a.fail(w, r, 403, i18n.Err("err.devnodes.user_settings"))
+		a.fail(w, r, http.StatusForbidden, i18n.Err("err.devnodes.user_settings"))
 		return
 	}
 	status := network.Status{}
 	if *input.Enabled {
 		status = network.Inspect(r.Context(), "17433")
 		if status.Endpoint == "" {
-			a.fail(w, r, 409, i18n.Err(status.MessageKey))
+			a.fail(w, r, http.StatusConflict, i18n.Err(status.MessageKey))
 			return
 		}
 	}
 	if err := a.applyNetwork(status); err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	send(w, 200, a.infoFor(a.requestLocale(r)))
+	send(w, http.StatusOK, a.infoFor(a.requestLocale(r)))
 }
 
 // A dedicated context cancels any pending bind retry before replacing the listener.
@@ -63,7 +63,8 @@ func (a *App) updateNetwork(status network.Status, expected string) error {
 	if expected != "" && a.Config.Get().PeerListen != expected {
 		return nil
 	}
-	if a.ctx == nil || a.ctx.Err() != nil {
+	appCtx, stopping := a.shutdown.LifetimeContext()
+	if stopping || appCtx == nil || appCtx.Err() != nil {
 		return i18n.Err("err.app.node_stopping")
 	}
 	_, err := a.Config.Update(func(c config.Config) (config.Config, error) {
@@ -78,8 +79,8 @@ func (a *App) updateNetwork(status network.Status, expected string) error {
 		a.stopNetwork()
 	}
 	a.closePeerListener()
-	if a.ctx.Err() == nil {
-		a.runNetwork(a.ctx, status.Listen)
+	if appCtx.Err() == nil {
+		a.runNetwork(appCtx, status.Listen)
 	}
 	a.requestPeerSync()
 	a.notifyRefresh()

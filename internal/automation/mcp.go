@@ -235,10 +235,13 @@ func (h *MCPHost) SyncFromDaemon(ctx context.Context, callerID string) {
 				h.mu.Lock()
 				updated := make(map[string]Definition, len(defs))
 				for _, d := range defs {
-					if prev, exists := h.definitions[d.Name]; exists && d.normalize == nil {
-						// Keep local normalizer only when schema is identical; newer schemas validate on daemon.
-						if definitionDigest(prev) == definitionDigest(d) {
+					if prev, exists := h.definitions[d.Name]; exists {
+						if d.normalize == nil && definitionDigest(prev) == definitionDigest(d) {
+							// Keep local normalizer only when schema is identical; newer schemas validate on daemon.
 							d.normalize = prev.normalize
+						}
+						if d.TextProjector == nil {
+							d.TextProjector = prev.TextProjector
 						}
 					}
 					updated[d.Name] = d
@@ -384,6 +387,7 @@ func (h *MCPHost) addDefinition(d Definition) {
 	schema["properties"], schema["required"] = props, required
 
 	normalize := d.normalize
+	projector := d.TextProjector
 	h.Server.AddTool(&mcp.Tool{
 		Name:         d.Name,
 		Description:  d.Description,
@@ -396,20 +400,20 @@ func (h *MCPHost) addDefinition(d Definition) {
 			input = json.RawMessage("{}")
 		}
 		if err := checkJSON(input); err != nil {
-			return mcpResult(d.Name, Response{Version: APIVersion, Error: PublicError(err)}), nil
+			return mcpResultWithProjector(d.Name, Response{Version: APIVersion, Error: PublicError(err)}, projector), nil
 		}
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(input, &fields); err != nil {
-			return mcpResult(d.Name, Response{Version: APIVersion, Error: Fail("invalid_parameters", "Expected an argument object")}), nil
+			return mcpResultWithProjector(d.Name, Response{Version: APIVersion, Error: Fail("invalid_parameters", "Expected an argument object")}, projector), nil
 		}
 		id := ""
 		if d.Write {
 			if rawID, present := fields["operation_id"]; present {
 				if err := json.Unmarshal(rawID, &id); err != nil || id == "" {
-					return mcpResult(d.Name, Response{Version: APIVersion, Error: Fail("invalid_operation_id", "operation_id must be a valid non-empty identifier when provided")}), nil
+					return mcpResultWithProjector(d.Name, Response{Version: APIVersion, Error: Fail("invalid_operation_id", "operation_id must be a valid non-empty identifier when provided")}, projector), nil
 				}
 				if err := operations.CheckName(id, d.Name); err != nil {
-					return mcpResult(d.Name, Response{Version: APIVersion, Error: Fail("invalid_operation_id", "operation_id must match the required timestamped format when provided")}), nil
+					return mcpResultWithProjector(d.Name, Response{Version: APIVersion, Error: Fail("invalid_operation_id", "operation_id must match the required timestamped format when provided")}, projector), nil
 				}
 				delete(fields, "operation_id")
 			} else {
@@ -419,7 +423,7 @@ func (h *MCPHost) addDefinition(d Definition) {
 		arguments, _ := json.Marshal(fields)
 		if normalize != nil {
 			if _, err := normalize(arguments); err != nil {
-				return mcpResult(d.Name, Response{Version: APIVersion, ID: id, Error: PublicError(err)}), nil
+				return mcpResultWithProjector(d.Name, Response{Version: APIVersion, ID: id, Error: PublicError(err)}, projector), nil
 			}
 		}
 		callCtx := ctx
@@ -434,7 +438,7 @@ func (h *MCPHost) addDefinition(d Definition) {
 		} else if id != "" && response.ID == "" {
 			response.ID = id
 		}
-		return mcpResult(d.Name, response), nil
+		return mcpResultWithProjector(d.Name, response, projector), nil
 	})
 }
 
@@ -546,9 +550,19 @@ func fetchLivePrincipal(ctx context.Context, client Caller, callerID string) (Pr
 }
 
 func mcpResult(opName string, response Response) *mcp.CallToolResult {
+	return mcpResultWithProjector(opName, response, nil)
+}
+
+func mcpResultWithProjector(opName string, response Response, projector TextProjector) *mcp.CallToolResult {
+	text := ""
+	if projector != nil {
+		text = projector(opName, response)
+	} else {
+		text = formatMCPText(opName, response)
+	}
 	return &mcp.CallToolResult{
 		StructuredContent: response,
-		Content:           []mcp.Content{&mcp.TextContent{Text: formatMCPText(opName, response)}},
+		Content:           []mcp.Content{&mcp.TextContent{Text: text}},
 		IsError:           response.Error != nil,
 	}
 }

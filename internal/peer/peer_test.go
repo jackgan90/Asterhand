@@ -233,3 +233,57 @@ func TestPairedJSONHeaderGateBoundsWaitToClientTimeout(t *testing.T) {
 		t.Fatalf("concurrent callers stacked past single client timeout: took %v (timeout=250ms)", elapsed)
 	}
 }
+
+func TestManagerVerifyActive(t *testing.T) {
+	m := manager(t)
+	stored := model.Peer{
+		ID:       "node-remote-1",
+		PairID:   "pair-v1",
+		Name:     "Updated Remote Name",
+		Endpoint: "https://127.0.0.1:17499",
+		Chat:     true,
+	}
+	if err := m.Store.Put(store.BucketPeer, stored.ID, stored); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active matching peer returns latest persisted fields.
+	got, ok, err := m.VerifyActive(model.Peer{ID: stored.ID, PairID: stored.PairID, Name: "Stale Name"})
+	if err != nil || !ok || got.Name != stored.Name || got.Endpoint != stored.Endpoint {
+		t.Fatalf("VerifyActive(active) = (%+v, %v, %v)", got, ok, err)
+	}
+
+	// Empty ID or empty PairID is rejected without storage error.
+	for _, probe := range []model.Peer{{ID: "", PairID: "pair-v1"}, {ID: stored.ID, PairID: ""}} {
+		if _, ok, err := m.VerifyActive(probe); err != nil || ok {
+			t.Fatalf("VerifyActive(%+v) = (ok=%v, err=%v), want (false, nil)", probe, ok, err)
+		}
+	}
+
+	// Missing peer returns (zero, false, nil).
+	if _, ok, err := m.VerifyActive(model.Peer{ID: "missing-node", PairID: "pair-v1"}); err != nil || ok {
+		t.Fatalf("VerifyActive(missing) = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+
+	// Replaced PairID returns stored peer with ok=false, err=nil.
+	if cur, ok, err := m.VerifyActive(model.Peer{ID: stored.ID, PairID: "pair-old"}); err != nil || ok || cur.PairID != stored.PairID {
+		t.Fatalf("VerifyActive(replaced) = (%+v, %v, %v), want (current, false, nil)", cur, ok, err)
+	}
+
+	// Revoked peer returns stored peer with ok=false, err=nil.
+	stored.Revoked = true
+	if err := m.Store.Put(store.BucketPeer, stored.ID, stored); err != nil {
+		t.Fatal(err)
+	}
+	if cur, ok, err := m.VerifyActive(model.Peer{ID: stored.ID, PairID: stored.PairID}); err != nil || ok || !cur.Revoked {
+		t.Fatalf("VerifyActive(revoked) = (%+v, %v, %v), want (revoked, false, nil)", cur, ok, err)
+	}
+
+	// Storage error surfaces non-nil error.
+	if err := m.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := m.VerifyActive(model.Peer{ID: stored.ID, PairID: stored.PairID}); err == nil || ok {
+		t.Fatalf("VerifyActive(closed db) = (ok=%v, err=%v), want (false, non-nil)", ok, err)
+	}
+}

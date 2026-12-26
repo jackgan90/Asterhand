@@ -280,7 +280,7 @@ func TestWorkerBatchCloseAutomationEquivalence(t *testing.T) {
 	if sub.Error != nil || !sub.Receipt.Accepted {
 		t.Fatalf("batches_submit workers_close failed: %+v", sub)
 	}
-	await(t, "worker batch finished", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.runningBatches == 0 })
+	await(t, "worker batch finished", func() bool { return a.batches.Active() == 0 })
 	select {
 	case <-doneCh:
 	case <-time.After(time.Second):

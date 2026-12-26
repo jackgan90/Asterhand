@@ -113,7 +113,7 @@ func (s *Store) AddChatWatch(conversation, id string, value any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec("INSERT OR IGNORE INTO records(kind,id,body) SELECT 'chat-watch',?,? WHERE NOT EXISTS(SELECT 1 FROM chat_results WHERE conversation=? AND id=?)", id, body, conversation, id)
+	res, err := s.db.Exec("INSERT OR IGNORE INTO records(kind,id,body) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM chat_results WHERE conversation=? AND id=?)", BucketChatWatch, id, body, conversation, id)
 	if err != nil {
 		return err
 	}
@@ -127,6 +127,6 @@ func (s *Store) AddChatWatch(conversation, id string, value any) error {
 func (s *Store) RemoveChatWatch(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec("DELETE FROM records WHERE kind='chat-watch' AND id=?", id)
+	_, err := s.db.Exec("DELETE FROM records WHERE kind=? AND id=?", BucketChatWatch, id)
 	return err
 }

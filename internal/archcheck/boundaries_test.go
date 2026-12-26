@@ -113,6 +113,7 @@ var forbiddenDeps = []forbiddenDepRule{
 			"internal/workers",
 			"internal/harnesses",
 			"internal/contexts",
+			"internal/roles",
 			"cmd/asterhand-launcher",
 			"cmd/asterhand-cli",
 			"cmd/asterhand-mcp",
@@ -150,6 +151,18 @@ var forbiddenDeps = []forbiddenDepRule{
 		sources: []string{
 			"internal/automation",
 			"internal/launch",
+		},
+		forbiddenSubtrees: []string{
+			"internal/desktop",
+		},
+	},
+	{
+		name: "roles-domain-no-desktop-or-top-automation",
+		sources: []string{
+			"internal/roles",
+		},
+		forbiddenExact: []string{
+			"internal/automation",
 		},
 		forbiddenSubtrees: []string{
 			"internal/desktop",

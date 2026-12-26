@@ -9,8 +9,8 @@ import (
 // A nil slice is the desktop catalog, which already loads the whole list.
 func (s *Store) ChatOwners(ids []string) (map[string]string, error) {
 	owners := make(map[string]string)
-	query := "SELECT id,body FROM records WHERE kind='chat-peer-owner'"
-	var args []any
+	query := "SELECT id,body FROM records WHERE kind=?"
+	args := []any{BucketChatPeerOwner}
 	if ids != nil {
 		if len(ids) == 0 {
 			return owners, nil

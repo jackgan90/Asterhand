@@ -138,7 +138,7 @@ func (d *desktopInbox) discardApproval(p model.Peer, id string) {
 // Local updates and finished reads are published immediately, even if other
 // devices are offline. No ticking goroutine waits for a remote response.
 func (a *App) watchDesktopInbox(ctx context.Context) {
-	defer a.wg.Done()
+	defer a.shutdown.DoneTask()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var wg sync.WaitGroup
@@ -172,8 +172,11 @@ func (a *App) watchDesktopInbox(ctx context.Context) {
 				change = local.observe(response.Inbox)
 			}
 			var peers []model.Peer
-			if a.Config.Get().PeerListen != "" && a.Store.List("peer", &peers) != nil {
-				peers = nil
+			if a.Config.Get().PeerListen != "" {
+				var err error
+				if peers, err = a.Peers.List(); err != nil {
+					peers = nil
+				}
 			}
 			queries, removed := a.inbox.schedule(peers, time.Now(), maxTrayReads-active)
 			change.changed = change.changed || removed

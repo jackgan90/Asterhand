@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -23,19 +24,6 @@ type RoleState struct {
 
 // RoleLookup resolves a role ID on this node without acquiring conversation locks.
 type RoleLookup func(roleID string) RoleState
-
-// RoleDescriptorRuntime is an optional Runtime extension returning effective
-// configuration and capabilities for a specific role.
-type RoleDescriptorRuntime interface {
-	DescribeRole(roleID string) (Descriptor, error)
-}
-
-// RoleWorkspaceRuntime is an optional WorkspaceRuntime extension exposing
-// per-role isolated workspace services.
-type RoleWorkspaceRuntime interface {
-	WorkspaceForRole(roleID string) (*workspace.Service, error)
-	CurrentWorkspaceForRole(roleID string) *workspace.Service
-}
 
 type roleSlot struct {
 	roleID         string
@@ -252,8 +240,9 @@ func (s *Service) resolveTarget(action string, target Target) (Target, RoleState
 	if target.Node != s.catalog.nodeID {
 		return Target{}, RoleState{}, FailKey("wrong_target", "err.conv.wrong_node_target")
 	}
+	meta, _ := wire.LookupAction(action)
 	if target.Role == "" {
-		if action == "inbox" || action == "pending_approvals" {
+		if meta.AllowEmptyRole {
 			return target, RoleState{}, nil
 		}
 		return Target{}, RoleState{}, FailKey("wrong_target", "err.conv.wrong_node_target")
@@ -265,71 +254,26 @@ func (s *Service) resolveTarget(action string, target Target) (Target, RoleState
 	if !state.Exists {
 		return Target{}, state, FailKey("wrong_target", "err.conv.wrong_node_target")
 	}
-	if state.Deleting {
-		switch action {
-		case "history", "message", "results", "select", "list", "reconcile", "activities", "image_read", "file_read":
-			// Allow in-flight drain reads (e.g. replyBookmark) to finish before purge.
-		default:
-			return Target{}, state, FailKey("role_deleted", "err.conv.wrong_node_target")
-		}
+	if state.Deleting && !meta.AllowDuringRoleDelete {
+		// Only in-flight drain reads (e.g. replyBookmark) may finish before purge.
+		return Target{}, state, FailKey("role_deleted", "err.conv.wrong_node_target")
 	}
-	if state.Archived && actionMutatesRole(action) {
+	if state.Archived && wire.ActionMutatesRole(action) {
 		return Target{}, state, FailKey("role_archived", "err.conv.role_archived")
 	}
 	return target, state, nil
 }
 
-func actionMutatesRole(action string) bool {
-	switch action {
-	case "create", "prepare", "enqueue", "submit", "cancel", "approve_tool",
-		"image_generate", "image_upload", "image_draft", "image_discard", "file_upload", "file_sync":
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Service) describeRole(roleID string) (Descriptor, error) {
-	if roleID == "" {
-		roleID = DefaultRole
-	}
-	if rt, ok := s.runtime.(RoleDescriptorRuntime); ok {
-		return rt.DescribeRole(roleID)
-	}
-	return s.runtime.Describe()
+	return runtimeDescribeRole(s.runtime, roleID)
 }
 
 func (s *Service) workspaceForRole(roleID string) (*workspace.Service, error) {
-	if roleID == "" {
-		roleID = DefaultRole
-	}
-	if rt, ok := s.runtime.(RoleWorkspaceRuntime); ok {
-		return rt.WorkspaceForRole(roleID)
-	}
-	if roleID != DefaultRole {
-		return nil, FailKey("unsupported", "err.workspace.unsupported")
-	}
-	provider, ok := s.runtime.(WorkspaceRuntime)
-	if !ok {
-		return nil, FailKey("unsupported", "err.workspace.unsupported")
-	}
-	return provider.Workspace()
+	return runtimeWorkspaceForRole(s.runtime, roleID)
 }
 
 func (s *Service) currentWorkspaceForRole(roleID string) *workspace.Service {
-	if roleID == "" {
-		roleID = DefaultRole
-	}
-	if rt, ok := s.runtime.(RoleWorkspaceRuntime); ok {
-		return rt.CurrentWorkspaceForRole(roleID)
-	}
-	if roleID != DefaultRole {
-		return nil
-	}
-	if provider, ok := s.runtime.(interface{ CurrentWorkspace() *workspace.Service }); ok {
-		return provider.CurrentWorkspace()
-	}
-	return nil
+	return runtimeCurrentWorkspaceForRole(s.runtime, roleID)
 }
 
 func (s *Service) roleFault(roleID string) error {

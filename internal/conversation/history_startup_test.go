@@ -27,7 +27,7 @@ func TestDesktopHistoryReportsStartupAndPreservesBlockingReads(t *testing.T) {
 	s, _ := newFixtureService(t, r.fixtureRuntime)
 	s.runtime = r
 	id := createFixture(t, s)
-	read := Request{Target: s.Target(), Action: "history", Conversation: id, PollStartup: true}
+	read := Request{CallContext: CallContext{PollStartup: true}, Target: s.Target(), Action: "history", Conversation: id}
 	resp, err := s.Call(t.Context(), read)
 	if err == nil || PublicError(err).MessageKey != "err.conv.runtime.starting_draft_kept" || resp.Connection != "connecting" || resp.Page != nil {
 		t.Fatalf("cold history should report startup, got %+v %v", resp, err)

@@ -75,50 +75,50 @@ func (a *App) prepareNodeSettings(c config.Config, input nodeSettingsInput) (con
 
 func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	c := a.Config.Get()
-	if r.Method == "GET" {
+	if r.Method == http.MethodGet {
 		_, err := a.Config.Key()
 		c.WebSearch = config.WebSearchPolicy{}
 		c.LocalTools.WebSearch = config.WebSearchPolicy{}
-		send(w, 200, map[string]any{"config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil, "home": a.Config.Home, "providers": llm.Available(), "runtimes": executor.Available()})
+		send(w, http.StatusOK, map[string]any{"config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil, "home": a.Config.Home, "providers": llm.Available(), "runtimes": executor.Available()})
 		return
 	}
-	if r.Method != "POST" {
-		w.WriteHeader(405)
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	c = a.Config.Get()
 	before := c
 	var input nodeSettingsInput
 	if err := read(w, r, &input); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
 	identity, finish, beginErr := a.beginHumanSettings(input.Operation, input)
 	if beginErr != nil {
-		a.fail(w, r, 409, beginErr)
+		a.fail(w, r, http.StatusConflict, beginErr)
 		return
 	}
 	var rejected error
 	defer func() { finish(rejected) }()
 	reject := func(status int, err error) { rejected = err; a.fail(w, r, status, err) }
 	if err := validateNodeName(input.Name); err != nil {
-		reject(400, err)
+		reject(http.StatusBadRequest, err)
 		return
 	}
 	if input.Revision != "" && input.Revision != nodeSettingsRevision(c) {
-		reject(409, automation.Fail("conflict", "Node settings changed; retain the current form and reload its baseline"))
+		reject(http.StatusConflict, automation.Fail("conflict", "Node settings changed; retain the current form and reload its baseline"))
 		return
 	}
 	c, err := a.prepareNodeSettings(c, input)
 	if err != nil {
-		reject(400, err)
+		reject(http.StatusBadRequest, err)
 		return
 	}
 	release, guardErr := a.settingsAdmissionLocked(r.Context(), before, c, input.Key != "" || input.DeleteKey)
 	if guardErr != nil {
-		reject(409, guardErr)
+		reject(http.StatusConflict, guardErr)
 		return
 	}
 	defer release()
@@ -127,56 +127,44 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 			input.Key = ""
 		}
 		if err = a.Config.SetCredential(c.LLM.CredentialRef, input.Key); err != nil {
-			a.fail(w, r, 500, i18n.Err("err.app.credential_save_failed"))
+			a.fail(w, r, http.StatusInternalServerError, i18n.Err("err.app.credential_save_failed"))
 			return
 		}
 	}
 	diagnosticChanged := input.Key != "" || input.DeleteKey || executor.ExecutionIdentity(before) != executor.ExecutionIdentity(c)
-	if diagnosticChanged {
-		c.InvalidateModelDiagnostic()
-	}
-	applySettings := func(latest config.Config) (config.Config, error) {
-		next := c
-		next.ConfigVersion = latest.ConfigVersion
-		next.Roles = config.CloneRoles(latest.Roles)
-		next.RolesRevision = latest.RolesRevision
-		next.WebSearch = latest.EffectiveWebSearch()
-		next.LocalTools = config.LocalToolPolicy{}
-		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
-		return next, nil
-	}
-	if identity != nil {
-		c, err = a.Config.UpdateOperation(*identity, applySettings)
-	} else {
-		c, err = a.Config.Update(applySettings)
-	}
+	c, _, err = a.commitNodeConfigPatch(nodeConfigPatch{
+		Name:              c.Name,
+		NameDefault:       c.NameDefault,
+		LLM:               c.LLM,
+		AgentRuntime:      c.AgentRuntime,
+		Configured:        c.Configured,
+		DiagnosticChanged: diagnosticChanged,
+		Identity:          identity,
+	})
 	if err != nil {
-		a.fail(w, r, 500, err)
+		a.fail(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	if diagnosticChanged {
-		a.probeStatus, a.probeError, a.probeErrorKey, a.probeErrorArgs = string(c.DiagnosticStatus()), "", "", nil
-	}
 	a.requestPeerSync()
-	send(w, 200, map[string]any{"saved": true, "revision": nodeSettingsRevision(a.Config.Get()), "ready": c.ModelVerified, "capabilities": executor.ConfiguredCapabilities(a.Config, c).Localize(a.requestLocale(r)), "restart_required": a.peerListenRestartRequired(c.PeerListen)})
+	send(w, http.StatusOK, map[string]any{"saved": true, "revision": nodeSettingsRevision(a.Config.Get()), "ready": c.ModelVerified, "capabilities": executor.ConfiguredCapabilities(a.Config, c).Localize(a.requestLocale(r)), "restart_required": a.peerListenRestartRequired(c.PeerListen)})
 }
 
 func (a *App) probe(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "GET" {
-		send(w, 200, a.probeSnapshot(a.requestLocale(r)))
+	if r.Method == http.MethodGet {
+		send(w, http.StatusOK, a.probeSnapshot(a.requestLocale(r)))
 		return
 	}
-	if r.Method != "POST" {
-		w.WriteHeader(405)
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	if err := a.startProbe(nil, nil); err != nil {
-		status := 409
+		status := http.StatusConflict
 		if a.Stopping() {
-			status = 503
+			status = http.StatusServiceUnavailable
 		}
 		a.fail(w, r, status, err)
 		return
 	}
-	send(w, 202, map[string]string{"state": "running"})
+	send(w, http.StatusAccepted, map[string]string{"state": "running"})
 }

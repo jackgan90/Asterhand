@@ -22,18 +22,18 @@ func desktopErr(status int, key string) *quickinput.Error {
 func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
 	if r.URL.Path == "/api/desktop/capture" && r.Method == http.MethodGet {
-		send(w, 200, a.Input.CaptureStatus())
+		send(w, http.StatusOK, a.Input.CaptureStatus())
 		return
 	}
 	if r.URL.Path == "/api/desktop/settings" && r.Method == http.MethodGet {
-		send(w, 200, desktopView(a.Input.Status()).Localize(reqLocale))
+		send(w, http.StatusOK, desktopView(a.Input.Status()).Localize(reqLocale))
 		return
 	}
 	select {
 	case a.desktopRequests <- struct{}{}:
 		defer func() { <-a.desktopRequests }()
 	default:
-		a.fail(w, r, 429, i18n.Err("err.app.desktop_rate_limited"))
+		a.fail(w, r, http.StatusTooManyRequests, i18n.Err("err.app.desktop_rate_limited"))
 		return
 	}
 	if r.URL.Path == "/api/desktop/shortcut" {
@@ -45,7 +45,7 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(405)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	var result any
@@ -82,7 +82,7 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 		if err = readDesktop(w, r, &raw); err == nil {
 			input, decodeErr := automation.Decode[automation.HotkeyCheck](raw)
 			if decodeErr != nil {
-				err = desktopErr(400, "err.quickinput.hotkey_action")
+				err = desktopErr(http.StatusBadRequest, "err.quickinput.hotkey_action")
 				break
 			}
 			err = a.Input.CheckHotkey(input.TargetAction(), input.Binding)
@@ -104,14 +104,14 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/desktop/recording/start", "/api/desktop/recording/poll", "/api/desktop/recording/cancel":
 		result, err = a.desktopRecordingAPI(w, r)
 	default:
-		w.WriteHeader(404)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if err != nil {
 		a.sendDesktopError(w, reqLocale, err)
 		return
 	}
-	send(w, 200, result)
+	send(w, http.StatusOK, result)
 }
 
 func (a *App) desktopRecordingAPI(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -124,7 +124,7 @@ func (a *App) desktopRecordingAPI(w http.ResponseWriter, r *http.Request) (any, 
 		}
 		s, _ := a.authorize(r)
 		if len(input.Page) < 8 || len(input.Page) > 100 {
-			return nil, desktopErr(400, "err.app.invalid_page_id")
+			return nil, desktopErr(http.StatusBadRequest, "err.app.invalid_page_id")
 		}
 		return a.Input.StartRecording(s.csrf+":"+input.Page, s.expires)
 	}
@@ -155,15 +155,15 @@ type desktopToggleHandler[S localizableStatus[S]] struct {
 
 func serveDesktopToggleAPI[S localizableStatus[S]](a *App, w http.ResponseWriter, r *http.Request, reqLocale string, spec desktopToggleHandler[S]) {
 	if r.Method == http.MethodGet {
-		send(w, 200, spec.status().Localize(reqLocale))
+		send(w, http.StatusOK, spec.status().Localize(reqLocale))
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(405)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	sendErr := func(err error) {
-		status := 503
+		status := http.StatusServiceUnavailable
 		var inputError *quickinput.Error
 		if s, ok := spec.errStatus(err); ok {
 			status = s
@@ -201,7 +201,7 @@ func serveDesktopToggleAPI[S localizableStatus[S]](a *App, w http.ResponseWriter
 		sendErr(err)
 		return
 	}
-	send(w, 200, st.Localize(reqLocale))
+	send(w, http.StatusOK, st.Localize(reqLocale))
 }
 
 func (a *App) desktopShortcutAPI(w http.ResponseWriter, r *http.Request, reqLocale string) {
@@ -213,10 +213,10 @@ func (a *App) desktopShortcutAPI(w http.ResponseWriter, r *http.Request, reqLoca
 			return a.Shortcut.Set(ctx, launch.ShortcutChange{Operation: opID, Enabled: enabled, Authorize: authorize})
 		},
 		stoppingErr: func() error {
-			return launch.NewShortcutError(503, "node_stopping", "err.app.node_stopping", nil)
+			return launch.NewShortcutError(http.StatusServiceUnavailable, "node_stopping", "err.app.node_stopping", nil)
 		},
 		invalidErr: func() error {
-			return launch.NewShortcutError(400, "invalid_parameters", "err.launch.autostart_invalid_enabled", nil)
+			return launch.NewShortcutError(http.StatusBadRequest, "invalid_parameters", "err.launch.autostart_invalid_enabled", nil)
 		},
 		errStatus: func(err error) (int, bool) {
 			var se *launch.ShortcutError
@@ -237,10 +237,10 @@ func (a *App) desktopAutoStartAPI(w http.ResponseWriter, r *http.Request, reqLoc
 			return a.AutoStart.Set(ctx, launch.AutoStartChange{Operation: opID, Enabled: enabled, Authorize: authorize})
 		},
 		stoppingErr: func() error {
-			return launch.NewAutoStartError(503, "node_stopping", "err.app.node_stopping", nil)
+			return launch.NewAutoStartError(http.StatusServiceUnavailable, "node_stopping", "err.app.node_stopping", nil)
 		},
 		invalidErr: func() error {
-			return launch.NewAutoStartError(400, "invalid_parameters", "err.launch.autostart_invalid_enabled", nil)
+			return launch.NewAutoStartError(http.StatusBadRequest, "invalid_parameters", "err.launch.autostart_invalid_enabled", nil)
 		},
 		errStatus: func(err error) (int, bool) {
 			var ae *launch.AutoStartError
@@ -253,14 +253,14 @@ func (a *App) desktopAutoStartAPI(w http.ResponseWriter, r *http.Request, reqLoc
 }
 
 func (a *App) sendDesktopError(w http.ResponseWriter, reqLocale string, err error) {
-	status := 503
+	status := http.StatusServiceUnavailable
 	var inputError *quickinput.Error
 	var registrationError *quickinput.RegistrationError
 	if errors.As(err, &inputError) {
 		status = inputError.Status
 	}
 	if errors.As(err, &registrationError) && registrationError.Code == "conflict" {
-		status = 409
+		status = http.StatusConflict
 	}
 	payload := errorPayload(reqLocale, err)
 	payload["desktop"] = desktopView(a.Input.Status()).Localize(reqLocale)
@@ -272,10 +272,10 @@ func readDesktop(w http.ResponseWriter, r *http.Request, value any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil {
-		return &quickinput.Error{Status: 400, Message: err.Error()}
+		return &quickinput.Error{Status: http.StatusBadRequest, Message: err.Error()}
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
-		return desktopErr(400, "err.http.extra_body")
+		return desktopErr(http.StatusBadRequest, "err.http.extra_body")
 	}
 	return nil
 }

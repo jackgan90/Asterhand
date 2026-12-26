@@ -49,7 +49,7 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 	ctx := context.Background()
 	chosen := filepath.Join(t.TempDir(), "中文 script.ps1")
 	calls := 0
-	a.pickScript = func(context.Context) (string, error) { calls++; return chosen, nil }
+	a.picker.SetPicker(func(context.Context) (string, error) { calls++; return chosen, nil })
 	for _, check := range []struct {
 		method, body string
 		auth         bool
@@ -90,12 +90,12 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 func TestScriptPickerAPIRejectsOverlapAndCancelsWithRequest(t *testing.T) {
 	a, call, csrf := pickerSession(t)
 	entered, exited := make(chan struct{}), make(chan struct{})
-	a.pickScript = func(ctx context.Context) (string, error) {
+	a.picker.SetPicker(func(ctx context.Context) (string, error) {
 		close(entered)
 		<-ctx.Done()
 		close(exited)
 		return "", ctx.Err()
-	}
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -119,10 +119,7 @@ func TestScriptPickerAPIRejectsOverlapAndCancelsWithRequest(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("picker request did not finish")
 	}
-	a.mu.Lock()
-	busy := a.commandPicking
-	a.mu.Unlock()
-	if busy {
+	if a.picker.IsPicking() {
 		t.Fatal("picker gate not released")
 	}
 }

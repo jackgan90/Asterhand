@@ -206,20 +206,22 @@ func (a *App) writeLive(ctx context.Context, call automation.Call, name string, 
 	return automation.Outcome{Data: response, Summary: response, Accepted: true}, nil
 }
 func (a *App) registerLiveEditors(r *automation.Registry) {
-	automation.Register(r, automation.Definition{Name: "drafts_list", Description: "Find open editors by business target; each window has a distinct editor ID", Role: "read"}, nil, nil, func(ctx context.Context, c automation.Call, query liveList) (automation.Outcome, error) {
+	liveSchema := automation.Schema[liveSnapshot]()
+	writeSchema := resultObject("draft_id revision state", "", "", nil)
+	automation.Register(r, automation.Definition{Name: "drafts_list", Description: "Find open editors by business target; each window has a distinct editor ID", Role: "read", ScopeFamily: automation.ScopeNone, DataSchema: resultObject("next", "", "unavailable_windows", map[string]any{"items": arrayOf(liveSchema)})}, nil, nil, func(ctx context.Context, c automation.Call, query liveList) (automation.Outcome, error) {
 		return a.listLive(ctx, c.Principal, query)
 	})
-	automation.Register(r, automation.Definition{Name: "drafts_get", Description: "Read the current unsaved ordinary fields of an open editor", Role: "read", Large: true}, func(v automation.DraftGet) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v automation.DraftGet) (automation.Outcome, error) {
+	automation.Register(r, automation.Definition{Name: "drafts_get", Description: "Read the current unsaved ordinary fields of an open editor", Role: "read", Large: true, ScopeFamily: automation.ScopeNone, DataSchema: map[string]any{"anyOf": []any{liveSchema, fragmentResultSchema()}}}, func(v automation.DraftGet) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v automation.DraftGet) (automation.Outcome, error) {
 		s, e := a.liveGet(ctx, c.Principal, v.ID)
 		if e != nil {
 			return automation.Outcome{}, e
 		}
 		return automationObject(s, v.Format, v.Cursor, []string{v.ID, s.Revision})
 	})
-	automation.Register(r, automation.Definition{Name: "drafts_update", Description: "Apply edits in the original editor at the given revision", Role: "edit", Write: true}, func(v liveUpdate) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v liveUpdate) (automation.Outcome, error) {
+	automation.Register(r, automation.Definition{Name: "drafts_update", Description: "Apply edits in the original editor at the given revision", Role: "edit", Write: true, ScopeFamily: automation.ScopeNone, DataSchema: writeSchema}, func(v liveUpdate) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v liveUpdate) (automation.Outcome, error) {
 		return a.writeLive(ctx, c, "update", liveWrite{v.ID, v.Revision}, v.Content)
 	})
-	automation.Register(r, automation.Definition{Name: "drafts_commit", Description: "Save or send the specified live revision through its ordinary business action", Role: "edit", Write: true}, func(v liveWrite) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v liveWrite) (automation.Outcome, error) {
+	automation.Register(r, automation.Definition{Name: "drafts_commit", Description: "Save or send the specified live revision through its ordinary business action", Role: "edit", Write: true, ScopeFamily: automation.ScopeNone, DataSchema: writeSchema, Reconciler: a.reconcileDraftCommit}, func(v liveWrite) string { return v.ID }, nil, func(ctx context.Context, c automation.Call, v liveWrite) (automation.Outcome, error) {
 		return a.writeLive(ctx, c, "commit", v, nil)
 	})
 }

@@ -68,7 +68,7 @@ func project(group string, self, v model.GroupMember, old model.Peer) model.Peer
 
 func (m *Manager) group() (model.GroupState, error) {
 	var g model.GroupState
-	err := m.Store.Get("group", "current", &g)
+	err := m.Store.Get(store.BucketGroup, "current", &g)
 	if errors.Is(err, store.ErrNotFound) {
 		err = nil
 	}
@@ -77,7 +77,7 @@ func (m *Manager) group() (model.GroupState, error) {
 
 func (m *Manager) lastGeneration() (uint64, error) {
 	var seq model.GroupSequence
-	err := m.Store.Get("group-seq", "self", &seq)
+	err := m.Store.Get(store.BucketGroupSeq, "self", &seq)
 	if errors.Is(err, store.ErrNotFound) {
 		err = nil
 	}

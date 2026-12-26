@@ -14,6 +14,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 // The desktop and automation both edit an ordinary local draft. Selecting
@@ -80,7 +81,7 @@ func (a *App) desktopImageOwner(ctx context.Context, r conversation.Request) (st
 
 func (a *App) ownsPeerConversation(source, id string) bool {
 	var owner string
-	return id != "" && a.Store.Get("chat-peer-owner", id, &owner) == nil && owner == source
+	return id != "" && a.Store.Get(store.BucketChatPeerOwner, id, &owner) == nil && owner == source
 }
 
 func (a *App) editPeerDraft(ctx context.Context, p model.Peer, r conversation.Request) (conversation.Response, error) {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/prompt"
+	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 type chatRouter struct{ a *App }
@@ -157,16 +158,17 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 			if archived := a.archivedLocalWireRoles(); len(archived) > 0 {
 				result.HistoryTargets = []wire.NodeChoice{{Node: c.NodeID, Name: c.Name, Roles: archived}}
 			}
-			var peers []model.Peer
-			if c.PeerListen != "" && a.Store.List("peer", &peers) == nil {
-				for _, p := range peers {
-					if !p.Revoked && p.PairID != "" {
-						result.Nodes = append(result.Nodes, wire.NodeChoice{
-							Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120),
-							HistoryScope: model.Digest([]byte(p.PairID))[:16],
-						})
-						if hr := a.cachedPeerHistoryRoles(p); len(hr) > 0 {
-							result.HistoryTargets = append(result.HistoryTargets, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: hr})
+			if c.PeerListen != "" {
+				if peers, err := a.Peers.List(); err == nil {
+					for _, p := range peers {
+						if !p.Revoked && p.PairID != "" {
+							result.Nodes = append(result.Nodes, wire.NodeChoice{
+								Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120),
+								HistoryScope: model.Digest([]byte(p.PairID))[:16],
+							})
+							if hr := a.cachedPeerHistoryRoles(p); len(hr) > 0 {
+								result.HistoryTargets = append(result.HistoryTargets, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: hr})
+							}
 						}
 					}
 				}
@@ -182,7 +184,7 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 		return resp, conversation.FailKey("forbidden", "err.app.peer_listen_disabled")
 	}
 	localTransfer := r.Action == "file_sync" || r.Action == "file_cancel"
-	if !peerAction(r) && !outgoingImageDraft(r) && !localTransfer {
+	if !wire.AllowPeerRequest(r) && !outgoingImageDraft(r) && !localTransfer {
 		return resp, deniedChat()
 	}
 	p, err := a.Peers.Get(r.Target.Node)
@@ -205,21 +207,14 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 }
 
 func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Request) (conversation.Response, error) {
-	var resp conversation.Response
-	if err := a.Peers.CallChat(ctx, p, r, &resp); err != nil {
+	var wireResp wire.PeerResponse
+	if err := a.Peers.CallChat(ctx, p, r.ToPeerRequest(), &wireResp); err != nil {
 		return conversation.Response{Target: r.Target}, conversation.FailKey("unavailable", "quickinput.node.offline")
 	}
-	var current model.Peer
-	if resp.Target != r.Target || a.Store.Get("peer", p.ID, &current) != nil || current.Revoked || current.PairID != p.PairID {
+	resp := wireResp.ToResponse()
+	if _, active, err := a.Peers.VerifyActive(p); err != nil || !active || resp.Target != r.Target {
 		return conversation.Response{Target: r.Target}, deniedChat()
 	}
-	// Only the local service can provide a choice of destinations.
-	resp.Nodes = nil
-	resp.HistoryTargets = nil
-	resp.FormerSources = nil
-	resp.LastLocalRole = ""
-	resp.RoleSyncAlerts = nil
-	resp.PendingApprovals = nil
 	if r.Action != "inbox" {
 		resp.Inbox = nil
 	} else if resp.Inbox != nil {
@@ -238,7 +233,6 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 		}
 	}
 	a.observePeerImageReceipts(p, &resp)
-	resp.DraftImages, resp.DraftQuality, resp.GenerationEnabled = nil, "", false
 	if r.Action == "peer_hello" {
 		resp.DraftImages, resp.DraftQuality = a.Chat.DraftForSlot(outgoingImageOwner(p, r.Target.Role, ""), r.RestoreSlot)
 	}
@@ -254,44 +248,31 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 	return resp, nil
 }
 
-func peerAction(r conversation.Request) bool {
-	if r.ImageAppend != nil || r.JoinShared || r.RelationNode != "" || r.Membership != "" || r.RememberRole {
-		return false
-	}
-	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" ||
-		r.Transfer != nil && r.Action != "image_read" && r.Action != "file_read" {
-		return false
-	}
-	switch r.Action {
-	case "image_read", "file_read":
-		return conversation.ValidID(r.Conversation) && r.Transfer != nil
-	case "peer_hello", "list", "inbox", "mark_read", "connect", "connection", "prepare", "enqueue", "history", "select", "queue", "queue_item", "message", "reconcile", "results":
-		return true
-	case "cancel":
-		return r.Operation != ""
-	}
-	return false
-}
+func peerAction(r conversation.Request) bool { return wire.AllowPeerRequest(r) }
 
 func (a *App) checkChatTurn(source, grant string) (bool, bool) {
 	id, pair, ok := strings.Cut(source, ".")
-	var p model.Peer
-	if !ok || pair == "" || a.Config.Get().PeerListen == "" || a.Store.Get("peer", id, &p) != nil || p.PairID != pair || p.Revoked || !p.Chat {
+	if !ok || pair == "" || a.Config.Get().PeerListen == "" {
+		return false, false
+	}
+	p, active, err := a.Peers.VerifyActive(model.Peer{ID: id, PairID: pair})
+	if err != nil || !active || !p.Chat {
 		return false, false
 	}
 	return true, grant != "" && p.ExecutionGrant() == grant && p.Execute
 }
 
 func (a *App) receiveChat(w http.ResponseWriter, r *http.Request, p model.Peer) {
-	if r.Method != "POST" {
-		w.WriteHeader(405)
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var request conversation.Request
-	if err := read(w, r, &request); err != nil {
-		a.fail(w, r, 400, err)
+	var wireReq wire.PeerRequest
+	if err := read(w, r, &wireReq); err != nil {
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
+	request := wireReq.ToRequest()
 	resp, err := a.peerConversation(r.Context(), p, request)
 	if request.Target.Node != "" {
 		resp.Target = request.Target
@@ -301,7 +282,7 @@ func (a *App) receiveChat(w http.ResponseWriter, r *http.Request, p model.Peer) 
 	if err != nil {
 		resp.Error = conversation.PublicError(err)
 	}
-	send(w, 200, resp)
+	send(w, http.StatusOK, resp.ToPeerResponse().ToResponse())
 }
 
 func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation.Request) (conversation.Response, error) {
@@ -309,7 +290,7 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 	if err := r.Validate(); err != nil {
 		return empty, err
 	}
-	if !peerAction(r) || r.Target.Node != a.Chat.Target().Node || !p.Chat || p.Revoked || p.PairID == "" {
+	if !wire.AllowPeerRequest(r) || r.Target.Node != a.Chat.Target().Node || !p.Chat || p.Revoked || p.PairID == "" {
 		return empty, deniedChat()
 	}
 	source := p.ID + "." + p.PairID
@@ -332,7 +313,7 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 		// Scope idempotent creation to this pairing, including re-pairs of the same device.
 		r.Operation = model.Hash([]string{source, r.Operation})[:32]
 		id := conversation.ConversationID(r.Target, r.Operation)
-		if err := a.Store.Put("chat-peer-owner", id, source); err != nil {
+		if err := a.Store.Put(store.BucketChatPeerOwner, id, source); err != nil {
 			return empty, err
 		}
 	case "list":
@@ -359,17 +340,9 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 }
 
 func filterPeerChat(resp *conversation.Response, owns func(string) bool) {
-	resp.PendingApprovals = nil
-	resp.Nodes = nil
-	resp.HistoryTargets = nil
-	resp.FormerSources = nil
-	resp.LastLocalRole = ""
-	resp.RoleSyncAlerts = nil
-	resp.Prompt = prompt.Application{}
-	resp.ExecutionMode = ""
-	resp.GenerationEnabled = false
-	resp.DraftImages = nil
-	resp.DraftQuality = ""
+	// Project through the explicit cross-node allowlist so local-only directory,
+	// approval, draft, prompt, and execution fields can never leak.
+	*resp = resp.ToPeerResponse().ToResponse()
 	if !owns(resp.ActiveConversation) {
 		resp.ActiveConversation = ""
 		resp.Busy = false

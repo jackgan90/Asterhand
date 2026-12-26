@@ -24,6 +24,7 @@
     "internal/network",
     "internal/peer",
     "internal/quickinput",
+    "internal/roles",
     "internal/store",
     "internal/chatmedia",
     "internal/workers",

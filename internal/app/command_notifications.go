@@ -81,9 +81,7 @@ func (a *App) openNotification(ctx context.Context, card notifications.Card) str
 	}
 	var err error
 	if card.Count > 0 {
-		a.mu.Lock()
-		address := a.webAddress
-		a.mu.Unlock()
+		address := a.Address()
 		if address == "" {
 			return "err.app.web_not_ready"
 		}

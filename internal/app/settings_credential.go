@@ -30,8 +30,8 @@ func (a *App) settingsCredential(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	c := a.Config.Get()
 	release, guardErr := a.settingsAdmissionLocked(r.Context(), c, c, true)
 	if guardErr != nil {
@@ -51,7 +51,7 @@ func (a *App) settingsCredential(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	a.probeStatus, a.probeError, a.probeErrorKey, a.probeErrorArgs = string(updated.DiagnosticStatus()), "", "", nil
+	a.probes.Reset(string(updated.DiagnosticStatus()))
 	a.requestPeerSync()
 	a.notifyRefresh()
 	_, keyErr := a.Config.Key()

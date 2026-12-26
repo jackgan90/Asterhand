@@ -24,29 +24,7 @@ func (s *Service) SummarizeBackground(ctx context.Context, facts string) string 
 }
 
 func (s *Service) SummarizeBackgroundForRole(ctx context.Context, roleID, facts string) string {
-	if roleID == "" {
-		roleID = DefaultRole
-	}
-	if summarizer, ok := s.runtime.(interface {
-		SummarizeBackgroundForRole(context.Context, string, string) (string, error)
-	}); ok {
-		text, err := summarizer.SummarizeBackgroundForRole(ctx, roleID, facts)
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(text)
-	}
-	summarizer, ok := s.runtime.(interface {
-		SummarizeBackground(context.Context, string) (string, error)
-	})
-	if !ok {
-		return ""
-	}
-	text, err := summarizer.SummarizeBackground(ctx, facts)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(text)
+	return runtimeSummarizeBackground(s.runtime, ctx, roleID, facts)
 }
 
 // AppendResult is internal to the owner node. Clients only consume Results.

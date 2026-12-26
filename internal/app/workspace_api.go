@@ -18,14 +18,14 @@ func (a *App) workspacePolicyAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		files, err := a.Chat.Workspace()
 		if err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		send(w, 200, files.Status())
+		send(w, http.StatusOK, files.Status())
 		return
 	}
 	if r.Method != http.MethodPost {
-		w.WriteHeader(405)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	var input struct {
@@ -35,18 +35,18 @@ func (a *App) workspacePolicyAPI(w http.ResponseWriter, r *http.Request) {
 		RemoveRuleID  string `json:"remove_rule_id,omitempty"`
 	}
 	if err := read(w, r, &input); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	if input.Enabled == nil && (input.ExecutionMode != "" || input.RemoveRuleID != "") {
 		state, err := a.Chat.SetWorkspaceTrustPolicy(r.Context(), input.ExecutionMode, input.RemoveRuleID)
 		if err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		send(w, 200, state)
+		send(w, http.StatusOK, state)
 		return
 	}
 	enabled := false
@@ -55,10 +55,10 @@ func (a *App) workspacePolicyAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := a.Chat.SetWorkspacePolicy(r.Context(), enabled, input.Revision)
 	if err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	send(w, 200, state)
+	send(w, http.StatusOK, state)
 }
 
 type webSearchSettingsInput struct {

@@ -29,7 +29,8 @@ func (a *App) chatRequestForExistingConversation(action, convID string) (convers
 }
 
 func (a *App) registerChatImages(r *automation.Registry) {
-	automation.Register(r, automation.Definition{Name: "conversations_image_generate", Description: "Generate one image draft using the explicitly enabled local image service. Does not send it.", Role: "execute", Write: true, Batch: true},
+	imageSchema := automation.Schema[conversation.ImageResult]()
+	automation.Register(r, automation.Definition{Name: "conversations_image_generate", Description: "Generate one image draft using the explicitly enabled local image service. Does not send it.", Role: "execute", Write: true, Batch: true, ScopeFamily: automation.ScopeConversations, DataSchema: imageSchema},
 		func(v generateImageInput) string { return v.Conversation },
 		func(p automation.Principal, v generateImageInput) error {
 			return p.Require("conversations", v.Conversation)
@@ -58,7 +59,7 @@ func (a *App) registerChatImages(r *automation.Registry) {
 		if action == "image_upload" {
 			role, desc = "edit", "Stage one image chunk (up to 24576 decoded bytes). First chunk: name, data. Continue with returned id and next offset. Mark last chunk final."
 		}
-		automation.Register(r, automation.Definition{Name: "conversations_" + action, Description: desc, Role: role, Write: action == "image_upload", Batch: true},
+		automation.Register(r, automation.Definition{Name: "conversations_" + action, Description: desc, Role: role, Write: action == "image_upload", Batch: true, ScopeFamily: automation.ScopeConversations, DataSchema: imageSchema},
 			func(v chatImageInput) string { return v.Conversation },
 			func(p automation.Principal, v chatImageInput) error {
 				return p.Require("conversations", v.Conversation)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/i18n"
@@ -24,6 +25,30 @@ const (
 	ToolsetGeneral = core.ToolsetGeneral
 	ToolsetCollab  = core.ToolsetCollab
 )
+
+// Authoritative receipt scope families declared on each operation Definition so
+// receipt authorization never guesses families from operation name prefixes.
+const (
+	ScopeNode          = "node"
+	ScopeCommands      = "commands"
+	ScopeConversations = "conversations"
+	ScopeWorkspaces    = "workspaces"
+	ScopeWorkers       = "workers"
+	ScopeRoles         = "roles"
+	ScopeNodeChat      = "node_chat"
+	ScopeNone          = "none"
+)
+
+// TimeoutPolicy computes the dynamic HTTP write deadline for an operation from
+// its raw JSON arguments. Returning <= 0 uses the transport default write timeout.
+type TimeoutPolicy func(arguments json.RawMessage) time.Duration
+
+// Reconciler repairs a non-terminal durable receipt using positive domain evidence.
+type Reconciler func(context.Context, operations.Receipt) (operations.Receipt, error)
+
+// TextProjector renders a bounded, model-readable MCP content[].text projection
+// alongside StructuredContent (respecting the independent 48 KiB MCP text budget).
+type TextProjector func(opName string, response Response) string
 
 type (
 	Error          = core.Error
@@ -100,21 +125,26 @@ type Outcome struct {
 }
 
 type Definition struct {
-	Name         string         `json:"name"`
-	Description  string         `json:"description"`
-	Role         string         `json:"role"`
-	Toolset      string         `json:"toolset,omitempty"`
-	Write        bool           `json:"write"`
-	Batch        bool           `json:"batch"`
-	Control      bool           `json:"control,omitempty"`
-	Wait         bool           `json:"wait,omitempty"`
-	Large        bool           `json:"large,omitempty"`
-	Schema       map[string]any `json:"input_schema"`
-	OutputSchema map[string]any `json:"output_schema"`
-	normalize    func(json.RawMessage) (any, error)
-	target       func(any) string
-	access       func(Principal, any) error
-	invoke       func(context.Context, Call, any) (Outcome, error)
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Role          string         `json:"role"`
+	Toolset       string         `json:"toolset,omitempty"`
+	Write         bool           `json:"write"`
+	Batch         bool           `json:"batch"`
+	Control       bool           `json:"control,omitempty"`
+	Wait          bool           `json:"wait,omitempty"`
+	Large         bool           `json:"large,omitempty"`
+	Schema        map[string]any `json:"input_schema"`
+	OutputSchema  map[string]any `json:"output_schema"`
+	DataSchema    map[string]any `json:"-"`
+	ScopeFamily   string         `json:"-"`
+	TimeoutPolicy TimeoutPolicy  `json:"-"`
+	Reconciler    Reconciler     `json:"-"`
+	TextProjector TextProjector  `json:"-"`
+	normalize     func(json.RawMessage) (any, error)
+	target        func(any) string
+	access        func(Principal, any) error
+	invoke        func(context.Context, Call, any) (Outcome, error)
 }
 
 func (d Definition) EffectiveToolset() string {
@@ -122,4 +152,11 @@ func (d Definition) EffectiveToolset() string {
 		return ToolsetGeneral
 	}
 	return d.Toolset
+}
+
+func (d Definition) EffectiveScopeFamily() string {
+	if d.ScopeFamily == "" {
+		return ScopeNode
+	}
+	return d.ScopeFamily
 }

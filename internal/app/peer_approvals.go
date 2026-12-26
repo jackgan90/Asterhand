@@ -65,8 +65,8 @@ func permittedApprovalRequest(r conversation.Request) bool {
 }
 
 func (a *App) remoteApprovalHints(ctx context.Context) []wire.PendingApproval {
-	var peers []model.Peer
-	if err := a.Store.List("peer", &peers); err != nil || len(peers) == 0 {
+	peers, err := a.Peers.List()
+	if err != nil || len(peers) == 0 {
 		return nil
 	}
 	if a.Input != nil && a.Input.WatchingInbox() {
@@ -121,8 +121,7 @@ func (a *App) queryPeerApprovals(ctx context.Context, p model.Peer, r conversati
 		}
 		return nil, wire.FailKey("unavailable", "quickinput.node.offline")
 	}
-	var current model.Peer
-	if resp.Target != r.Target || a.Store.Get("peer", p.ID, &current) != nil || current.Revoked || current.PairID != p.PairID {
+	if _, active, err := a.Peers.VerifyActive(p); err != nil || !active || resp.Target != r.Target {
 		return nil, deniedChat()
 	}
 	if resp.Error != nil {

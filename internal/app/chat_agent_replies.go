@@ -10,7 +10,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/peer"
-	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
+	"github.com/jackgan90/Asterhand/internal/store"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -164,9 +164,9 @@ func (a *App) chatNodeSend(ctx context.Context, req workspace.PlatformRequest) (
 }
 
 func (a *App) startPeerReplies(ctx context.Context) {
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		retries := make(map[string]replyRetry)
 		timer := time.NewTicker(2 * time.Second)
 		defer timer.Stop()
@@ -177,7 +177,7 @@ func (a *App) startPeerReplies(ctx context.Context) {
 			case <-timer.C:
 			}
 			var links []replyBookmark
-			if a.Store.List("chat-reply", &links) != nil {
+			if a.Store.List(store.BucketChatReply, &links) != nil {
 				continue
 			}
 			peerEnabled := a.Config.Get().PeerListen != ""
@@ -277,69 +277,33 @@ func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOut
 		}
 		return replyOffline
 	}
-	if err := a.Store.Get("peer", destNode, &p); err != nil || p.Revoked || p.PairID != destPair {
+	current, active, err := a.Peers.VerifyActive(p)
+	if err != nil || !active {
 		return replyRetryLink
 	}
-	if batch.Next < link.Query.After {
-		return replyRetryLink
-	}
-	if !batch.Done && batch.Next == link.Query.After && (link.Query.Answered || batch.Answer == "") && len(batch.Results) == 0 {
-		return replyOK
-	}
-	nodeName := p.Name
+	nodeName := current.Name
 	if nodeName == "" {
 		nodeName = link.destNodeName()
 	}
-	roleName := a.peerRoleDisplayName(p, destRole)
+	roleName := a.peerRoleDisplayName(current, destRole)
 	if roleName == "" {
 		roleName = link.DestinationRoleName
 	}
-	header := formatRoleNodeHeader(roleName, destRole, nodeName)
-	var items []conversation.ResultMessage
-	save := func(id, text string) {
-		msg := header + "\n" + text
-		if len(msg) > conversation.MaxResultBytes {
-			msg = textcodec.ClampUTF8String(msg, conversation.MaxResultBytes-len("…")) + "…"
-		}
-		items = append(items, conversation.ResultMessage{ID: id, Conversation: link.Conversation, Turn: link.Turn, Kind: "peer", Text: msg})
-	}
-	if batch.TerminalReason == "role_deleted" {
-		notice := batch.Answer
-		if notice == "" {
-			notice = i18n.T(i18n.Effective(), "chat.peer.cancelled")
-		}
-		save(model.Hash([]string{link.ID, "role-deleted"})[:32], notice)
-		link.Query.Answered = true
-	} else if !link.Query.Answered && batch.Answer != "" {
-		save(link.ID, batch.Answer)
-		link.Query.Answered = true
-	}
-	for _, item := range batch.Results {
-		save(model.Hash([]string{link.ID, item.ID})[:32], item.Text)
-	}
-	var next any
-	if !batch.Done {
-		link.Query.After = batch.Next
-		next = link
-	}
-	if a.Chat.CommitPeerReply(link.Conversation, link.ID, next, items) != nil {
-		return replyRetryLink
-	}
-	return replyOK
+	return a.commitDelegationReplyBatch(link, batch, nodeName, roleName)
 }
 
 func (a *App) receivePeerReplies(w http.ResponseWriter, r *http.Request, p model.Peer) {
 	var q replyQuery
-	if r.Method != "POST" || read(w, r, &q) != nil || q.After < 0 || !conversation.ValidID(q.Operation) || !conversation.ValidID(q.Conversation) || (q.RoleID != "" && !wire.ValidRoleID(q.RoleID)) {
-		w.WriteHeader(400)
+	if r.Method != http.MethodPost || read(w, r, &q) != nil || q.After < 0 || !conversation.ValidID(q.Operation) || !conversation.ValidID(q.Conversation) || (q.RoleID != "" && !wire.ValidRoleID(q.RoleID)) {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	batch, err := a.peerReplies(r.Context(), p, q)
 	if err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	send(w, 200, batch)
+	send(w, http.StatusOK, batch)
 }
 
 func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (replyBatch, error) {
@@ -365,7 +329,7 @@ func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (repl
 			var deleted struct {
 				Source string `json:"source"`
 			}
-			if a.Store.Get("chat-peer-deleted", q.Conversation, &deleted) == nil && deleted.Source == p.ID+"."+p.PairID {
+			if a.Store.Get(store.BucketChatPeerDeleted, q.Conversation, &deleted) == nil && deleted.Source == p.ID+"."+p.PairID {
 				out.Answer = i18n.T(i18n.Effective(), "chat.peer.cancelled")
 				out.TerminalReason = "role_deleted"
 				out.Done = true
@@ -381,44 +345,9 @@ func (a *App) peerReplies(ctx context.Context, p model.Peer, q replyQuery) (repl
 	if turn.AuthorKind != "agent" {
 		return out, deniedChat()
 	}
-	switch turn.Run {
-	case "completed", "failed", "cancelled", "interrupted":
-	default:
-		return out, nil
-	}
-	if !q.Answered {
-		if turn.AssistantMessage != "" {
-			out.Answer, err = a.agentAnswer(ctx, p, target, q.Conversation, turn)
-			if err != nil {
-				return out, err
-			}
-		}
-		out.Answer = decorateDelegationAnswer(turn.Run, out.Answer)
-	}
-	// Snapshot references first. A completed action appends its reply before
-	// removing its reference, so it cannot fall between these two reads.
-	var active []chatWork
-	if err = a.Store.List("chat-watch", &active); err != nil {
-		return out, err
-	}
-	page, err := a.Chat.Results(q.Conversation, q.After, 0)
-	if err != nil {
-		return out, err
-	}
-	out.Next = page.Next
-	for _, m := range page.Items {
-		if m.Turn == turn.ID {
-			out.Results = append(out.Results, m)
-		}
-	}
-	out.Done = !page.HasMore
-	for _, w := range active {
-		if w.Conversation == q.Conversation && w.Turn == turn.ID {
-			out.Done = false
-			break
-		}
-	}
-	return out, nil
+	return a.collectDelegationReplyBatch(ctx, target, q, turn, func(ctx context.Context, req conversation.Request) (conversation.Response, error) {
+		return a.peerConversation(ctx, p, req)
+	})
 }
 
 func (a *App) agentAnswer(ctx context.Context, p model.Peer, target conversation.Target, id string, turn *conversation.Turn) (string, error) {

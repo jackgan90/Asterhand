@@ -14,17 +14,17 @@ import (
 
 func (a *App) groupAPI(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if path == "/api/group" && r.Method == "GET" {
+	if path == "/api/group" && r.Method == http.MethodGet {
 		view, err := a.Peers.View()
 		if err != nil {
-			a.fail(w, r, 500, err)
+			a.fail(w, r, http.StatusInternalServerError, err)
 			return
 		}
-		send(w, 200, view)
+		send(w, http.StatusOK, view)
 		return
 	}
-	if path == "/api/group" || r.Method != "POST" {
-		w.WriteHeader(405)
+	if path == "/api/group" || r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	switch path {
@@ -45,7 +45,7 @@ func (a *App) groupAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.ContentLength != 0 {
 		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, 400, err)
+			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -68,7 +68,7 @@ func (a *App) groupAPI(w http.ResponseWriter, r *http.Request) {
 		err = a.Peers.Remove(input.Group, "", "")
 	case "/api/group/remove":
 		if input.ID == "" {
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		err = a.Peers.Remove(input.Group, input.ID, input.Revision)
@@ -77,10 +77,10 @@ func (a *App) groupAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	send(w, 200, result)
+	send(w, http.StatusOK, result)
 }
 
 func (a *App) receiveGroup(w http.ResponseWriter, r *http.Request) {
@@ -90,32 +90,32 @@ func (a *App) receiveGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	client, err := peer.ClientIdentity(r.TLS)
 	if err != nil {
-		a.fail(w, r, 401, err)
+		a.fail(w, r, http.StatusUnauthorized, err)
 		return
 	}
 	client.Endpoint = r.Header.Get("X-Asterhand-Endpoint")
 	if client.Endpoint == "" {
-		w.WriteHeader(401)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	sourceOK := pairSourceMatches(r.RemoteAddr, client.Endpoint) && network.AllowsCandidate(r.Context(), a.PeerAddress(), client.Endpoint)
 	loopback := network.LoopbackListener(r.RemoteAddr)
 	path := r.URL.Path
 	if path != "/v4/group/sync" && !sourceOK {
-		w.WriteHeader(401)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if path == "/v4/group/discover" && r.Method == "GET" {
+	if path == "/v4/group/discover" && r.Method == http.MethodGet {
 		d, e := a.Peers.Summary()
 		if e != nil {
-			a.fail(w, r, 500, e)
+			a.fail(w, r, http.StatusInternalServerError, e)
 			return
 		}
-		send(w, 200, d)
+		send(w, http.StatusOK, d)
 		return
 	}
-	if r.Method != "POST" {
-		w.WriteHeader(405)
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
@@ -123,25 +123,25 @@ func (a *App) receiveGroup(w http.ResponseWriter, r *http.Request) {
 	if path == "/v4/group/sync" {
 		gen, parseErr := strconv.ParseUint(r.Header.Get("X-Asterhand-Generation"), 10, 64)
 		if parseErr != nil || gen == 0 {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		var in model.GroupState
 		if err = dec.Decode(&in); err != nil {
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		g, e := a.Peers.ReceiveSync(client, r.Header.Get("X-Asterhand-Group"), gen, sourceOK, loopback, in)
 		var gone *peer.Gone
 		if errors.As(e, &gone) {
-			send(w, 410, gone)
+			send(w, http.StatusGone, gone)
 			return
 		}
 		if e != nil {
-			a.fail(w, r, 401, e)
+			a.fail(w, r, http.StatusUnauthorized, e)
 			return
 		}
-		send(w, 200, g)
+		send(w, http.StatusOK, g)
 		return
 	}
 	if !strings.HasPrefix(path, "/v4/group/join/") {
@@ -150,12 +150,12 @@ func (a *App) receiveGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var msg peer.JoinMessage
 	if err = dec.Decode(&msg); err != nil {
-		w.WriteHeader(400)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if err = a.Peers.ReceiveJoin(client, strings.TrimPrefix(path, "/v4/group/join/"), msg, loopback); err != nil {
-		a.fail(w, r, 409, err)
+		a.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	send(w, 200, map[string]bool{"accepted": true})
+	send(w, http.StatusOK, map[string]bool{"accepted": true})
 }

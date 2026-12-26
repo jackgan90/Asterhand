@@ -42,6 +42,9 @@ func Register[T any](r *Registry, d Definition, target func(T) string, access fu
 	}
 	d.Schema = Schema[T]()
 	d.OutputSchema = Schema[Response]()
+	if d.DataSchema != nil {
+		d.OutputSchema["properties"].(map[string]any)["data"] = d.DataSchema
+	}
 	d.normalize = func(raw json.RawMessage) (any, error) { return Decode[T](raw) }
 	d.target = func(value any) string {
 		if target == nil {
@@ -82,8 +85,42 @@ func (r *Registry) DescribeData(name string, schema map[string]any) {
 	if !ok {
 		panic("schema for unknown operation: " + name)
 	}
+	d.DataSchema = schema
 	d.OutputSchema["properties"].(map[string]any)["data"] = schema
 	r.definitions[name] = d
+}
+
+// WriteTimeout resolves the dynamic HTTP write deadline for operation from its
+// registered Definition.TimeoutPolicy, falling back to defaultWriteTimeout.
+func (r *Registry) WriteTimeout(operation string, arguments json.RawMessage) time.Duration {
+	if r != nil {
+		if d, ok := r.definitions[operation]; ok {
+			if d.TimeoutPolicy != nil {
+				if dur := d.TimeoutPolicy(arguments); dur > 0 {
+					return dur
+				}
+			}
+			return defaultWriteTimeout
+		}
+	}
+	return operationWriteTimeout(operation, arguments)
+}
+
+// ReconcileReceipt repairs a non-terminal receipt by dispatching to the
+// operation's declarative Definition.Reconciler, falling back to r.Reconcile.
+func (r *Registry) ReconcileReceipt(ctx context.Context, receipt operations.Receipt) (operations.Receipt, error) {
+	if receipt.Terminal() {
+		return receipt, nil
+	}
+	if r != nil {
+		if d, ok := r.definitions[receipt.Name]; ok && d.Reconciler != nil {
+			return d.Reconciler(ctx, receipt)
+		}
+		if r.Reconcile != nil {
+			return r.Reconcile(receipt)
+		}
+	}
+	return receipt, nil
 }
 
 func (r *Registry) Dispatch(ctx context.Context, token string, request Request) Response {
@@ -181,8 +218,8 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		}
 		response.Receipt = &receipt
 		if !fresh {
-			if r.Reconcile != nil && !receipt.Terminal() {
-				receipt, err = r.Reconcile(receipt)
+			if !receipt.Terminal() {
+				receipt, err = r.ReconcileReceipt(r.Context, receipt)
 				if err != nil {
 					response.Error = PublicError(err)
 					return response

@@ -346,10 +346,10 @@ func TestDeleteRoleCombinedIntegrityWatchDelegationPeerReplyAndDrafts(t *testing
 	}
 	target := wire.Target{Node: a.Config.Get().NodeID, Role: other.ID}
 	convRes, err := a.Chat.Call(ctx, conversation.Request{
+		CallContext:     conversation.CallContext{Source: "peerA.pair1"},
 		Action:          "prepare",
 		Target:          target,
 		Operation:       model.ID(),
-		Source:          "peerA.pair1",
 		DelegationDepth: 1,
 		SourceRole:      config.DefaultRoleID,
 		DelegationID:    model.ID(),
@@ -371,19 +371,19 @@ func TestDeleteRoleCombinedIntegrityWatchDelegationPeerReplyAndDrafts(t *testing
 	}
 	pngBytes := testTinyPNG(t)
 	upRes, err := a.Chat.Call(ctx, conversation.Request{
-		Action:     "image_upload",
-		Target:     target,
-		ImageOwner: localImageOwner(other.ID),
-		Transfer:   &wire.ImageTransfer{Name: "draft.png", Data: base64.StdEncoding.EncodeToString(pngBytes), Final: true},
+		CallContext: conversation.CallContext{ImageOwner: localImageOwner(other.ID)},
+		Action:      "image_upload",
+		Target:      target,
+		Transfer:    &wire.ImageTransfer{Name: "draft.png", Data: base64.StdEncoding.EncodeToString(pngBytes), Final: true},
 	})
 	if err != nil || upRes.Media == nil || upRes.Media.ID == "" {
 		t.Fatalf("image_upload draft failed: %+v %v", upRes.Media, err)
 	}
 	if _, err := a.Chat.Call(ctx, conversation.Request{
-		Action:     "image_draft",
-		Target:     target,
-		ImageOwner: localImageOwner(other.ID),
-		ImageIDs:   []string{upRes.Media.ID},
+		CallContext: conversation.CallContext{ImageOwner: localImageOwner(other.ID)},
+		Action:      "image_draft",
+		Target:      target,
+		ImageIDs:    []string{upRes.Media.ID},
 	}); err != nil {
 		t.Fatalf("image_draft failed: %v", err)
 	}
@@ -391,10 +391,10 @@ func TestDeleteRoleCombinedIntegrityWatchDelegationPeerReplyAndDrafts(t *testing
 	// Also stage an automation-owner image draft for this role (R3-P2-3) to verify permanent delete purges non-desktop drafts too.
 	autoOwner := model.Hash([2]string{"auto-principal-1", convID})
 	autoUp, err := a.Chat.Call(ctx, conversation.Request{
-		Action:     "image_upload",
-		Target:     target,
-		ImageOwner: autoOwner,
-		Transfer:   &wire.ImageTransfer{Name: "auto.png", Data: base64.StdEncoding.EncodeToString(pngBytes), Final: true},
+		CallContext: conversation.CallContext{ImageOwner: autoOwner},
+		Action:      "image_upload",
+		Target:      target,
+		Transfer:    &wire.ImageTransfer{Name: "auto.png", Data: base64.StdEncoding.EncodeToString(pngBytes), Final: true},
 	})
 	if err != nil || autoUp.Media == nil || autoUp.Media.ID == "" {
 		t.Fatalf("automation image_upload failed: %+v %v", autoUp, err)
@@ -470,10 +470,10 @@ func TestCrossNodeDelegationDeleteNoticeAfterInitialAnswer(t *testing.T) {
 	}
 	targetB := conversation.Target{Node: right.app.Config.Get().NodeID, Role: roleB.ID}
 	createdB, err := right.app.Chat.Call(ctx, conversation.Request{
-		Action:    "create",
-		Target:    targetB,
-		Operation: model.ID(),
-		Source:    pOnRight.ID + "." + pOnRight.PairID,
+		CallContext: conversation.CallContext{Source: pOnRight.ID + "." + pOnRight.PairID},
+		Action:      "create",
+		Target:      targetB,
+		Operation:   model.ID(),
 	})
 	if err != nil {
 		t.Fatal(err)

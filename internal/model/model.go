@@ -13,6 +13,12 @@ func Now() string            { return time.Now().UTC().Format(time.RFC3339Nano) 
 func Digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func Hash(v any) string      { b, _ := json.Marshal(v); return Digest(b) }
 
+// ConversationMediaRefKey computes the canonical hashed storage key for a
+// conversation-scoped media reference, turn manifest, or remote cache entry.
+func ConversationMediaRefKey(convID, id string) string {
+	return Hash([2]string{convID, id})
+}
+
 type Peer struct {
 	GroupID      string `json:"group_id"`
 	PairID       string `json:"pair_id,omitempty"`

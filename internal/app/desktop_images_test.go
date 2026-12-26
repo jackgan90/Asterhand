@@ -18,8 +18,8 @@ func peerDesktopCopy(t *testing.T, a *App, target conversation.Target, slot stri
 	_, raw := stageChatImage(t, a, a.Chat.Target(), 1)
 	guard := &wire.ImageAppend{ID: model.ID(), Slot: slot, Scope: model.Digest([]byte(p.PairID))[:16], Quality: "auto"}
 	req := conversation.Request{Action: "image_upload", Target: target, ImageAppend: guard,
-		DesktopSession: model.ID(), DesktopActive: func() bool { return true },
-		Transfer: &conversation.ImageTransfer{Name: "image.png", Data: base64.StdEncoding.EncodeToString(raw[:wire.ImageChunk])}}
+		CallContext: conversation.CallContext{DesktopSession: model.ID(), DesktopActive: func() bool { return true }},
+		Transfer:    &conversation.ImageTransfer{Name: "image.png", Data: base64.StdEncoding.EncodeToString(raw[:wire.ImageChunk])}}
 	start := callChatForImage(t, a, target, req).Media
 	req.Transfer = &conversation.ImageTransfer{ID: start.ID, Offset: start.Next, Final: true,
 		Data: base64.StdEncoding.EncodeToString(raw[start.Next:])}

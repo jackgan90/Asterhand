@@ -139,7 +139,7 @@ func (t ImageTransfer) Valid(upload bool) bool {
 	return t.ID != "" && t.Name == "" && t.Data == "" && !t.Final && (t.Variant == "pixel" || t.Variant == "thumbnail" || t.Variant == "preview" || t.Variant == "original")
 }
 
-func (r Request) validateImages() error {
+func (r Request) validateImages(meta ActionMeta) error {
 	if r.ImageAppend != nil && !r.ImageAppend.valid(r) {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
@@ -153,26 +153,26 @@ func (r Request) validateImages() error {
 	} else if r.ImagePrompt != "" {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
-	upload := r.Action == "image_upload"
-	if r.Action == "file_upload" || r.Action == "file_read" || r.Action == "file_sync" || r.Action == "file_cancel" {
-		if r.Action == "file_upload" && r.Transfer != nil && r.Transfer.Size > MaxFileSize {
+	switch {
+	case meta.Transfer.IsFile():
+		if meta.Transfer == TransferFileUpload && r.Transfer != nil && r.Transfer.Size > MaxFileSize {
 			return FailKey("file_too_large", "err.chatfile.limit")
 		}
 		if r.Transfer == nil || !r.Transfer.validFileAction(r.Action) {
 			return FailKey("invalid_file", "err.chatfile.invalid")
 		}
-	} else if upload || r.Action == "image_read" {
-		if r.Transfer == nil || !r.Transfer.Valid(upload) {
+	case meta.Transfer.IsImage():
+		if r.Transfer == nil || !r.Transfer.Valid(meta.Transfer == TransferImageUpload) {
 			return FailKey("invalid_image", "err.chatimage.invalid")
 		}
-	} else if r.Transfer != nil {
+	case r.Transfer != nil:
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
-	if r.Action == "image_discard" && (len(r.ImageIDs) == 0 || r.Quality != "") {
+	if meta.RequiresImages && (len(r.ImageIDs) == 0 || r.Quality != "") {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	if len(r.ImageIDs) > 0 || r.Quality != "" {
-		if r.Action != "submit" && r.Action != "enqueue" && r.Action != "image_draft" && r.Action != "image_discard" || len(r.ImageIDs) > MaxImages || len(r.ImageIDs) == 0 || r.Quality != "" && r.Quality != "auto" && r.Quality != "low" && r.Quality != "high" {
+		if !meta.AllowsImages || (r.Quality != "" && !meta.AllowsQuality) || len(r.ImageIDs) > MaxImages || len(r.ImageIDs) == 0 || r.Quality != "" && r.Quality != "auto" && r.Quality != "low" && r.Quality != "high" {
 			return FailKey("invalid_image", "err.chatimage.limit")
 		}
 		for _, id := range r.ImageIDs {

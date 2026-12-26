@@ -95,7 +95,7 @@
 
 远程聊天原则上与本机聊天体验一致。两者共用输入控件、消息结构、会话服务、待发队列、渲染和历史恢复流程。新增能力时先在公共流程实现和测试，再检查跨节点传输与会话归属。网络状态、目标模型能力、本机审批及私有字段等差异在相应边界处理，并针对两种目标做回归验证。
 
-由本地节点按确定的 node_id 路由会话。B 为每次配对建立独立的会话归属，远端请求不能指定原生会话键，不返回其他对端、B 本机队列或草稿。聊天支持图文消息、会话内的工具调用展示和完成消息。停止只针对原操作的模型轮次。每个节点的助手可根据自身记忆处理对话，普通聊天禁止其他执行能力。CLI/MCP 和快捷输入共享授权。Agent 委派向对方开启或继续独立会话，持久保存原会话和远端引用，结果关联原轮次。
+由本地节点按确定的 node_id 路由会话。跨节点 `/v2/chat` 协议通过 `internal/conversation/wire` 的声明式动作元数据（`ActionMeta` / `AllowPeerRequest`）及显式跨节点白名单 DTO（`PeerRequest` / `PeerResponse`）在收发两端严格剥离进程内 `CallContext` 与本机专有字段，并由 `peer.Manager.VerifyActive` 在请求接入、审批及响应回达时统一复核当前活跃配对关系。B 为每次配对建立独立的会话归属，远端请求不能指定原生会话键，不返回其他对端、B 本机队列或草稿。聊天支持图文消息、会话内的工具调用展示和完成消息。停止只针对原操作的模型轮次。每个节点的助手可根据自身记忆处理对话，普通聊天禁止其他执行能力。CLI/MCP 和快捷输入共享授权。Agent 委派向对方开启或继续独立会话，持久保存原会话和远端引用，结果关联原轮次；角色目录投影独立归属 [role_directory.go](../../internal/app/role_directory.go)，同节点与跨节点委派回信共用批次抓取与去重落库骨架，同时保留远端 `PairID`、撤销与离线退避分类检查。
 
 远端沿用本机时间线。历史中的工具块保留原顺序，连续的纯工具消息合并为一组，展开后按实际调用次数显示各项状态。核对当前轮次时随响应返回同一轮的活动增量，按稳定调用 ID 与历史合并，保留分页游标。两端对历史、实时消息和工具活动执行同一套字段筛选。过滤后没有正文、可补读文本或工具的消息不显示。读取已有会话不重放工具。
 
@@ -172,7 +172,7 @@ Agent 委派在发出前保存原节点的会话、轮次和远端会话、操�
 - `history` 和 `results` 用 `conversation_version` 标记当前会话活动。可见窗口发现新版本时补读历史及当前轮次，后台结果仍按原序号核对。单节点 `inbox` 与 `pending_approvals` 支持 `Target{Node: X, Role: ""}` 聚合（返回 `resp.Target == r.Target` 且内层条目携带精确非空 `Target`）；桌面跨设备审批总览采用独立视图/动作在本地汇总已校验的各节点结果。进入对应话题后才经 `approval_details` 读取远程审批卡，`approve_tool` 严格绑定精确 `(Node, Role, Conversation, Operation, ApprovalID)` 在执行端处理，桌面提示省略命令与聊天内容。待审批入口可定位原会话，切换时保护用户输入，审批不要求加入。作出决定时按原审批 ID、原轮次、原操作与当前权限复查。
 - 托盘按本机当前轮次和后台缓存的有效远端审批提示决定是否显示“查看待审批”，打开菜单不发起网络请求。点击菜单项或审批通知时再次检查，已清空就不唤起窗口。聊天收到跳转请求后重读列表，单项直达话题，多项展开供选择。成功读到空列表时隐藏按钮并收起列表，保持当前话题和草稿。读取失败时重试，避免把错误显示为零条审批。
 
-下表定义产品语义，封闭请求、响应和错误的字段权威是 internal/conversation/wire/protocol.go，首版没有独立 HTTP 聊天路径。原生会话 ID 与生命周期留在适配器绑定中；消息 ID 作为不透明引用，首个适配器将服务分配的 turn ID 用作原生幂等 run ID。
+下表定义产品语义，封闭请求、响应、动作元数据与跨节点白名单 DTO 的字段权威分别是 [protocol.go](../../internal/conversation/wire/protocol.go)、[actions.go](../../internal/conversation/wire/actions.go) 与 [peer_dto.go](../../internal/conversation/wire/peer_dto.go)，首版没有独立 HTTP 聊天路径。原生会话 ID 与生命周期留在适配器绑定中；消息 ID 作为不透明引用，首个适配器将服务分配的 turn ID 用作原生幂等 run ID。
 
 | 操作 | 语义 |
 |---|---|
@@ -217,7 +217,7 @@ Agent 委派在发出前保存原节点的会话、轮次和远端会话、操�
 
 ## 历史、持久化和恢复
 
-会话列表和标题由同一个 `conversation.Service` 管理。[会话活动与列表快照](../../internal/conversation/conversation_activity.go)在同一把锁下读取排队状态和标题任务状态，供会话客户端与自动化列表共用。[标题文本处理](../../internal/conversation/title_text.go)仅清洗、截断并从消息页选取样本，不访问目录或启动任务。[旧会话回填](../../internal/conversation/title_backfill.go)按历史游标定位最早消息，[标题总结](../../internal/conversation/title.go)管理候选文本与后台总结。两类任务共用有界队列操作，分别维护并发名额，在写回前重新核对会话状态。
+会话列表、标题与媒体草稿由同一个 `conversation.Service` 通过内部正交协作者（`titleCoordinator` 与 `mediaDraftManager`）分别管理。[会话活动与列表快照](../../internal/conversation/conversation_activity.go)在同一把锁下读取排队状态和标题任务状态，供会话客户端与自动化列表共用。[标题文本处理](../../internal/conversation/title_text.go)仅清洗、截断并从消息页选取样本，不访问目录或启动任务。[旧会话回填](../../internal/conversation/title_backfill.go)按历史游标定位最早消息，[标题总结](../../internal/conversation/title.go)管理候选文本与后台总结。两类任务共用有界队列操作，分别维护并发名额，在写回前重新核对会话状态；会话媒体引用键由 `model.ConversationMediaRefKey` 统一构造。
 
 - 聊天正文、原生上下文和模型内部压缩由 harness 保存；目标节点上的稳定数据目录是唯一正文权威。agentd 不直接改写其数据库，也不通过监视内部文件重建另一份完整历史。
 - 打开会话恢复最近一页，默认最多 50 条可见消息，按字节预算提前截断页面并提供续页；向上翻页加载更早内容，不以“今天”作为默认过滤条件。会话列表也分页。

@@ -60,10 +60,13 @@ type workerListView struct {
 
 func (a *App) registerWorkerList(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_list",
-		Description: "List coding harness workers, optionally filtered by project workspace_root or workspace_id, with cursor pagination",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "workers_list",
+		Description:   "List coding harness workers, optionally filtered by project workspace_root or workspace_id, with cursor pagination",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerListView](),
+		TextProjector: automation.RichMCPText,
 	}, nil,
 		func(p automation.Principal, _ workerListInput) error { return scopeWorkers(p, "*") },
 		func(ctx context.Context, call automation.Call, v workerListInput) (automation.Outcome, error) {
@@ -89,10 +92,13 @@ func (a *App) registerWorkerList(r *automation.Registry) {
 
 func (a *App) registerWorkerGet(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_get",
-		Description: "Read a worker's metadata, persistent session binding, and recent turns",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "workers_get",
+		Description:   "Read a worker's metadata, persistent session binding, and recent turns",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerGetView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerGetInput) string { return v.WorkerID },
 		func(p automation.Principal, v workerGetInput) error { return scopeWorkers(p, v.WorkerID) },
 		func(ctx context.Context, call automation.Call, v workerGetInput) (automation.Outcome, error) {
@@ -113,10 +119,13 @@ func (a *App) registerWorkerGet(r *automation.Registry) {
 
 func (a *App) registerWorkerTurns(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_turns",
-		Description: "Page through all retained turns of a worker, newest first, with turn number, state, prompt preview, timing, and result size; filter=attention lists only turns that failed, were cancelled or interrupted, need reconciliation, are blocked, or are waiting",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "workers_turns",
+		Description:   "Page through all retained turns of a worker, newest first, with turn number, state, prompt preview, timing, and result size; filter=attention lists only turns that failed, were cancelled or interrupted, need reconciliation, are blocked, or are waiting",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerTurnsView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerTurnsInput) string { return v.WorkerID },
 		func(p automation.Principal, v workerTurnsInput) error { return scopeWorkers(p, v.WorkerID) },
 		func(ctx context.Context, call automation.Call, v workerTurnsInput) (automation.Outcome, error) {

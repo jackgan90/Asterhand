@@ -15,24 +15,19 @@ func (a *App) browseCommandScript(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	a.mu.Lock()
-	busy, stopping, lifetime := a.commandPicking, a.stopping, a.ctx
-	if !busy && !stopping {
-		a.commandPicking = true
-	}
-	a.mu.Unlock()
-	if busy || stopping {
+	lifetime, stopping := a.shutdown.LifetimeContext()
+	if stopping || !a.picker.TryAcquire() {
 		a.fail(w, r, http.StatusConflict, i18n.Err("err.app.picker_busy"))
 		return
 	}
-	defer func() { a.mu.Lock(); a.commandPicking = false; a.mu.Unlock() }()
+	defer a.picker.Release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if lifetime != nil {
 		stop := context.AfterFunc(lifetime, cancel)
 		defer stop()
 	}
-	choose := a.pickScript
+	choose := a.picker.Picker()
 	if choose == nil {
 		choose = quickinput.PickLocalCommandScript
 	}

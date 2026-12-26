@@ -9,7 +9,7 @@ func (s *Store) AddPeerReply(conversation, id string, value any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec("INSERT OR IGNORE INTO records(kind,id,body) SELECT 'chat-reply',?,? WHERE NOT EXISTS(SELECT 1 FROM chat_results WHERE conversation=? AND id=?)", id, body, conversation, id)
+	res, err := s.db.Exec("INSERT OR IGNORE INTO records(kind,id,body) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM chat_results WHERE conversation=? AND id=?)", BucketChatReply, id, body, conversation, id)
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func (s *Store) CommitPeerReply(conversation, roleID, id string, next any, resul
 	}
 	defer tx.Rollback()
 	var exists int
-	if err = tx.QueryRow("SELECT 1 FROM records WHERE kind='chat-reply' AND id=?", id).Scan(&exists); err != nil {
+	if err = tx.QueryRow("SELECT 1 FROM records WHERE kind=? AND id=?", BucketChatReply, id).Scan(&exists); err != nil {
 		return false, err
 	}
 	added := false
@@ -56,9 +56,9 @@ func (s *Store) CommitPeerReply(conversation, roleID, id string, next any, resul
 		added = added || ok
 	}
 	if next == nil {
-		_, err = tx.Exec("DELETE FROM records WHERE kind='chat-reply' AND id=?", id)
+		_, err = tx.Exec("DELETE FROM records WHERE kind=? AND id=?", BucketChatReply, id)
 	} else {
-		err = put(tx, "chat-reply", id, next)
+		err = put(tx, BucketChatReply, id, next)
 	}
 	if err != nil {
 		return false, err
@@ -76,7 +76,7 @@ func (s *Store) ConversationIDsForPeer(source string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT id FROM records WHERE kind='chat-peer-owner' AND body=?", body)
+	rows, err := s.db.Query("SELECT id FROM records WHERE kind=? AND body=?", BucketChatPeerOwner, body)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +95,6 @@ func (s *Store) ConversationIDsForPeer(source string) (map[string]bool, error) {
 func (s *Store) RemovePeerReply(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec("DELETE FROM records WHERE kind='chat-reply' AND id=?", id)
+	_, err := s.db.Exec("DELETE FROM records WHERE kind=? AND id=?", BucketChatReply, id)
 	return err
 }

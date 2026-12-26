@@ -32,7 +32,7 @@ func uploadDraft(t *testing.T, s *Service, owner string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return queueCallOK(t, s, Request{Action: "image_upload", ImageOwner: owner, Transfer: &ImageTransfer{
+	return queueCallOK(t, s, Request{CallContext: CallContext{ImageOwner: owner}, Action: "image_upload", Transfer: &ImageTransfer{
 		Name: "private.png", Data: base64.StdEncoding.EncodeToString(data), Final: true,
 	}}).Media.ID
 }
@@ -78,13 +78,13 @@ func TestReplacingDraftReleasesUploads(t *testing.T) {
 	batch := uploadDraft(t, s, "")
 	incomplete := queueCallOK(t, s, Request{Action: "image_upload", Transfer: &ImageTransfer{Name: "large.png", Data: "AQID"}}).Media.ID
 	queueCallOK(t, s, Request{Action: "image_discard", ImageIDs: []string{owned, keep, batch, incomplete}})
-	if _, err := s.media.Resolve("", []string{batch}); err == nil {
+	if _, err := s.mediaDrafts.store.Resolve("", []string{batch}); err == nil {
 		t.Fatal("failed batch still occupies a slot")
 	}
-	if _, err := s.media.Resolve(other, []string{owned}); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve(other, []string{owned}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.media.Resolve("", []string{keep}); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve("", []string{keep}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Call(t.Context(), Request{Target: s.Target(), Action: "image_upload", Transfer: &ImageTransfer{ID: incomplete, Offset: 3, Data: "AQID"}}); err == nil {
@@ -98,7 +98,7 @@ func TestImageDraftSlotsFollowTopicsAndReceipts(t *testing.T) {
 		a, b := uploadDraft(t, s, owner), uploadDraft(t, s, owner)
 		topic := model.ID()
 		for slot, id := range map[string]string{"": a, topic: b} {
-			queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, DraftSlot: slot, ImageIDs: []string{id}, Quality: "high"})
+			queueCallOK(t, s, Request{CallContext: CallContext{ImageOwner: owner}, Action: "image_draft", DraftSlot: slot, ImageIDs: []string{id}, Quality: "high"})
 		}
 		s.ClearSentImages(owner, []string{a})
 		if got, _ := s.ImageDraft(owner); len(got) != 0 {
@@ -107,11 +107,11 @@ func TestImageDraftSlotsFollowTopicsAndReceipts(t *testing.T) {
 		if got, q := s.DraftForSlot(owner, topic); len(got) != 1 || got[0].ID != b || q != "high" {
 			t.Fatal("late acknowledgement crossed topics", got)
 		}
-		if _, err := s.media.Resolve(owner, []string{b}); err != nil {
+		if _, err := s.mediaDrafts.store.Resolve(owner, []string{b}); err != nil {
 			t.Fatal("other draft lost its image", err)
 		}
-		queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, DraftSlot: topic})
-		if _, err := s.media.Resolve(owner, []string{b}); err == nil {
+		queueCallOK(t, s, Request{CallContext: CallContext{ImageOwner: owner}, Action: "image_draft", DraftSlot: topic})
+		if _, err := s.mediaDrafts.store.Resolve(owner, []string{b}); err == nil {
 			t.Fatal("cleared image stayed live")
 		}
 	}
@@ -148,8 +148,8 @@ func TestImageFailureEvictionReleasesOnlyUnreferencedOwnerUploads(t *testing.T) 
 	s, _ := imageService(t)
 	const owner = "peer-pair.thread"
 	discard, keep, other := uploadDraft(t, s, owner), uploadDraft(t, s, owner), uploadDraft(t, s, "other")
-	queueCallOK(t, s, Request{Action: "image_draft", ImageOwner: owner, ImageIDs: []string{keep}})
-	removed := &queuedOperation{request: Request{ImageOwner: owner, ImageIDs: []string{discard, keep, other}}}
+	queueCallOK(t, s, Request{CallContext: CallContext{ImageOwner: owner}, Action: "image_draft", ImageIDs: []string{keep}})
+	removed := &queuedOperation{request: Request{CallContext: CallContext{ImageOwner: owner}, ImageIDs: []string{discard, keep, other}}}
 	s.mu.Lock()
 	slot := s.slotLocked(DefaultRole)
 	slot.queueFailures = []*queuedOperation{removed}
@@ -163,13 +163,13 @@ func TestImageFailureEvictionReleasesOnlyUnreferencedOwnerUploads(t *testing.T) 
 	if !settled {
 		t.Fatal("failed item not retained")
 	}
-	if _, err := s.media.Resolve(owner, []string{discard}); err == nil {
+	if _, err := s.mediaDrafts.store.Resolve(owner, []string{discard}); err == nil {
 		t.Fatal("evicted image still staged")
 	}
-	if _, err := s.media.Resolve(owner, []string{keep}); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve(owner, []string{keep}); err != nil {
 		t.Fatal("draft reference lost")
 	}
-	if _, err := s.media.Resolve("other", []string{other}); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve("other", []string{other}); err != nil {
 		t.Fatal("unrelated owner image discarded")
 	}
 }

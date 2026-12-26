@@ -76,11 +76,11 @@ CLI/MCP 通过当前用户可读的节点登录文件派生专用于本机通道
 
 ## 操作定义与机器响应
 
-[Worker 公共操作入口](../../internal/app/automation_workers.go)统一注册操作并声明结果 schema。输入、响应视图和处理函数按[创建与控制](../../internal/app/automation_workers_lifecycle.go)、[列表与轮次](../../internal/app/automation_workers_query.go)、[等待](../../internal/app/automation_workers_wait.go)、[正文与日志](../../internal/app/automation_workers_output.go)及[轮内交互](../../internal/app/automation_workers_interaction.go)组织。各操作继续通过同一个 Registry 调用 Worker 服务，CLI 和 MCP 共用操作定义。
+[Worker 公共操作入口](../../internal/app/automation_workers.go)统一注册操作并声明结果 schema。输入、响应视图和处理函数按[创建与控制](../../internal/app/automation_workers_lifecycle.go)、[列表与轮次](../../internal/app/automation_workers_query.go)、[等待](../../internal/app/automation_workers_wait.go)、[正文与日志](../../internal/app/automation_workers_output.go)及[轮内交互](../../internal/app/automation_workers_interaction.go)组织。各操作继续通过同一个 Registry 调用 Worker 服务，CLI 和 MCP 共用操作定义；持续会话平台桥复用同一预算裁剪流程，并通过结构化 `workerHintFormatter` 回调直接生成对应工具调用提示，避免事后字符串改写。
 
-[MCP 文本入口](../../internal/automation/mcp_text.go)组装操作标识、收据、数据和后续提示，优先保留服务端给出的 `next_step`。[文本大小控制](../../internal/automation/mcp_text_budget.go)负责超出 48 KiB 时的降级和 UTF-8 边界。[Worker 提示](../../internal/automation/mcp_text_workers.go)根据操作与轮次状态说明下一步，正文或轮次页整体省略时提示从当前页重读。[模型目录文本](../../internal/automation/mcp_text_models.go)负责标注隐藏模型和精简列表。文本处理不改写结构化响应。
+[MCP 文本入口](../../internal/automation/mcp_text.go)通过 `Definition.TextProjector`（默认简洁投影，富文本操作显式声明 `automation.RichMCPText`）组装操作标识、收据、数据和后续提示，优先保留服务端给出的 `next_step`。[文本大小控制](../../internal/automation/mcp_text_budget.go)负责超出 48 KiB 时的降级和 UTF-8 边界，与 64 KiB/1 MiB/44 KiB 公共业务响应预算及 46 KiB Worker 等待视图预算三层独立。[Worker 提示](../../internal/automation/mcp_text_workers.go)根据操作与轮次状态说明下一步，正文或轮次页整体省略时提示从当前页重读。[模型目录文本](../../internal/automation/mcp_text_models.go)负责标注隐藏模型和精简列表。文本处理不改写结构化响应。
 
-每个操作定义稳定名称、输入/输出 schema、机器错误码、授权类别、是否写入、是否可批处理、目标能力、预算和状态查询方式。公共定义生成或校验 CLI 帮助与 MCP 工具描述；业务规则仍由领域代码执行。命令、脚本图、运行与日志的操作说明及字段 `description` 显式暴露标识符正则、数值区间、`start`/`end` 字段互斥规则、脚本扩展名与引号规则、并发槽位上限及 Windows 非脱离 Job 执行语义，同时保持硬性校验集中于领域服务，确保 CLI 与 MCP 返回一致的业务错误码和收据，且 `commands.validate` 对未保存候选保留空 `id`/`revision`。工具按明确动作暴露，不用接收自由字符串的万能 `execute` 工具替代类型化能力。
+每个操作在 `automation.Definition` 上声明式定义稳定名称、输入与 `DataSchema` 输出结构、授权类别、`ScopeFamily` 收据归属族、是否写入/批处理、动态 `TimeoutPolicy`（按请求参数如图片/附件数或 `image_read`/`file_read` 动作计算截止时间，由传输层 `Server.ServeHTTP -> Registry.WriteTimeout` 与客户端共享）、可选崩溃恢复 `Reconciler`（由 `Registry.ReconcileReceipt` 统一分发至各域恢复处理）与 `TextProjector`，使 `AutomationDefinitions()` 无需构造运行态即可完整声明全部 109 项元数据并由 [automation_coverage_test.go](../../internal/app/automation_coverage_test.go) 守卫一致性。公共定义生成或校验 CLI 帮助与 MCP 工具描述；业务规则仍由领域代码执行。命令、脚本图、运行与日志的操作说明及字段 `description` 显式暴露标识符正则、数值区间、`start`/`end` 字段互斥规则、脚本扩展名与引号规则、并发槽位上限及 Windows 非脱离 Job 执行语义，同时保持硬性校验集中于领域服务，确保 CLI 与 MCP 返回一致的业务错误码和收据，且 `commands.validate` 对未保存候选保留空 `id`/`revision`。工具按明确动作暴露，不用接收自由字符串的万能 `execute` 工具替代类型化能力。
 
 请求包含明确目标、业务参数；写入另带操作身份，对已有对象修改带预期修订。`node_id` 表示助手节点，图内步骤使用 `step_id`，避免复用内部日志协议的 `node_id` 含义。名称用于搜索和选择，正式修改及执行使用稳定 ID。
 
@@ -128,7 +128,7 @@ Web 批量删除是公共 `commands.delete` 的有界组合：同源适配 `POST
 
 查询明确返回详细记录/日志是否保留、保留截止或容量淘汰事实及 `log_complete`；缺失/过期与“成功但无输出”分开。删除命令清理配置和其可删除日志，但留下不含脚本内容的最小接纳/结果收据，旧请求不能复活被删除命令。安装升级保留可核对记录，回退遇到较新 schema 明确拒绝写入。
 
-日志公共服务在现有原始帧和解码上下文之上提供文本页，保留 stdout/stderr、步骤、时间、游标和编码。支持现有 UTF-8、GBK/GB18030、Big5、UTF-16 LE；跨帧、跨页、BOM、无换行和非法字节规则由一套用例固定。Go 与 UI 共用固定编码表及逐字节对照用例。公共日志保留块和流，UI 的行拼接只负责显示；文本分片额外限制 JSON 转义后大小，不能因控制字符膨胀超过响应预算。
+日志公共服务在现有原始帧和解码上下文之上经 [log_pager.go](../../internal/localcommands/log_pager.go)（`ReadDecodedLogPage` / `PaginateDecodedLogPage`）提供共享解码分页原语，供自动化 `logs_read` 与持续会话平台日志工具共同复用，同时保留各自游标签发、鉴权、初始读取位置与预算计算语义，保留 stdout/stderr、步骤、时间、游标和编码。支持现有 UTF-8、GBK/GB18030、Big5、UTF-16 LE；跨帧、跨页、BOM、无换行和非法字节规则由一套用例固定。Go 与 UI 共用固定编码表及逐字节对照用例。公共日志保留块和流，UI 的行拼接只负责显示；文本分片额外限制 JSON 转义后大小，不能因控制字符膨胀超过响应预算。
 
 ## 会话与普通设置
 

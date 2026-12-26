@@ -121,7 +121,6 @@ func (a *App) chatWorkerLogs(v workspace.PlatformArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	view := buildWorkerLogsViewBudgeted(turn, entries, more, backward, workspace.PlatformResultBytes-1024)
-	view.NextStep = chatWorkerHint(view.NextStep)
+	view := buildWorkerLogsViewBudgeted(turn, entries, more, backward, workspace.PlatformResultBytes-1024, &chatPlatformWorkerHints)
 	return view, nil
 }

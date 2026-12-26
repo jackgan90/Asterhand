@@ -9,7 +9,7 @@ import (
 // Web Coding Workers panel API backed by the same shared workers.Service used by CLI/MCP.
 func (a *App) workersAPI(w http.ResponseWriter, r *http.Request) {
 	if a.Workers == nil {
-		a.fail(w, r, 503, automation.Fail("unavailable", "Workers service is unavailable"))
+		a.fail(w, r, http.StatusServiceUnavailable, automation.Fail("unavailable", "Workers service is unavailable"))
 		return
 	}
 	var method string

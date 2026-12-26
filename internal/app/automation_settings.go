@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
@@ -30,11 +31,11 @@ func desktopError(err error) error {
 	var q *quickinput.Error
 	if errors.As(err, &q) {
 		switch q.Status {
-		case 400:
+		case http.StatusBadRequest:
 			e.Code = "invalid_parameters"
-		case 409:
+		case http.StatusConflict:
 			e.Code = "conflict"
-		case 503:
+		case http.StatusServiceUnavailable:
 			e.Code = "desktop_unavailable"
 		}
 	}
@@ -50,7 +51,9 @@ func desktopError(err error) error {
 
 func (a *App) registerAutomationSettings(r *automation.Registry) {
 	nodeAccess := func(p automation.Principal, v automation.Empty) error { return p.Require("node", r.Node) }
-	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read node, desktop input, screen capture preferences and shortcut status, desktop icon, and login auto-start settings. No credentials, trust settings or screen contents.", Role: "read"}, nil, nodeAccess,
+	nodeSettings := nodeSettingsResultSchema()
+	desktop, capture := automation.Schema[quickinput.Status](), automation.Schema[quickinput.CaptureStatus]()
+	automation.Register(r, automation.Definition{Name: "settings_get", Description: "Read node, desktop input, screen capture preferences and shortcut status, desktop icon, and login auto-start settings. No credentials, trust settings or screen contents.", Role: "read", ScopeFamily: automation.ScopeNode, DataSchema: settingsGetResultSchema()}, nil, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			return automation.Outcome{Data: map[string]any{
 				"node":             nodeSettingsView(a.Config.Get()),
@@ -61,16 +64,16 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 				"notifications":    a.notificationStatus(),
 			}}, nil
 		})
-	automation.Register(r, automation.Definition{Name: "settings_patch", Description: "Atomically update node, desktop or capture settings. Use the selected object's revision from settings_get (capture.desired.revision for screen capture). Changes never capture the screen.", Role: "edit", Write: true, Batch: true}, func(v automation.SettingsPatch) string { return r.Node }, func(p automation.Principal, v automation.SettingsPatch) error { return p.Require("node", r.Node) }, a.automationSettingsPatch)
-	automation.Register(r, automation.Definition{Name: "settings_desktop_shortcut", Description: "Create or remove this installed node's desktop shortcut icon on the current user's desktop", Role: "edit", Write: true, Batch: true}, func(v automation.DesktopShortcut) string { return r.Node }, func(p automation.Principal, v automation.DesktopShortcut) error { return p.Require("node", r.Node) },
+	automation.Register(r, automation.Definition{Name: "settings_patch", Description: "Atomically update node, desktop or capture settings. Use the selected object's revision from settings_get (capture.desired.revision for screen capture). Changes never capture the screen.", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNode, DataSchema: map[string]any{"anyOf": []any{nodeSettings, desktop, capture}}, Reconciler: a.reconcileSettingsPatch}, func(v automation.SettingsPatch) string { return r.Node }, func(p automation.Principal, v automation.SettingsPatch) error { return p.Require("node", r.Node) }, a.automationSettingsPatch)
+	automation.Register(r, automation.Definition{Name: "settings_desktop_shortcut", Description: "Create or remove this installed node's desktop shortcut icon on the current user's desktop", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNode, DataSchema: automation.Schema[launch.ShortcutStatus](), Reconciler: a.reconcileDesktopShortcut}, func(v automation.DesktopShortcut) string { return r.Node }, func(p automation.Principal, v automation.DesktopShortcut) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.DesktopShortcut) (automation.Outcome, error) {
 			return a.automationDesktopShortcut(ctx, r, call, v)
 		})
-	automation.Register(r, automation.Definition{Name: "settings_auto_start", Description: "Enable or disable automatic startup at user sign-in for this installed node", Role: "edit", Write: true, Batch: true}, func(v automation.AutoStart) string { return r.Node }, func(p automation.Principal, v automation.AutoStart) error { return p.Require("node", r.Node) },
+	automation.Register(r, automation.Definition{Name: "settings_auto_start", Description: "Enable or disable automatic startup at user sign-in for this installed node", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNode, DataSchema: automation.Schema[launch.AutoStartStatus](), Reconciler: a.reconcileAutoStart}, func(v automation.AutoStart) string { return r.Node }, func(p automation.Principal, v automation.AutoStart) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.AutoStart) (automation.Outcome, error) {
 			return a.automationAutoStart(ctx, r, call, v)
 		})
-	automation.Register(r, automation.Definition{Name: "settings_check_hotkey", Description: "Check shortcut availability for quick_input (default) or capture without saving or launching either action", Role: "edit", Write: true}, func(v automation.HotkeyCheck) string { return r.Node }, func(p automation.Principal, v automation.HotkeyCheck) error { return p.Require("node", r.Node) },
+	automation.Register(r, automation.Definition{Name: "settings_check_hotkey", Description: "Check shortcut availability for quick_input (default) or capture without saving or launching either action", Role: "edit", Write: true, ScopeFamily: automation.ScopeNode, DataSchema: map[string]any{"anyOf": []any{desktop, capture}}}, func(v automation.HotkeyCheck) string { return r.Node }, func(p automation.Principal, v automation.HotkeyCheck) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.HotkeyCheck) (automation.Outcome, error) {
 			if err := call.Check(); err != nil {
 				return automation.Outcome{}, err
@@ -82,7 +85,7 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 			}
 			return automation.Outcome{Data: result, Summary: map[string]bool{"available": err == nil}, Accepted: err == nil}, desktopError(err)
 		})
-	automation.Register(r, automation.Definition{Name: "desktop_retry", Description: "Explicitly retry the existing host and hotkey recovery, preserving saved settings and disabled state", Role: "edit", Write: true, Control: true}, func(v automation.Empty) string { return r.Node }, nodeAccess,
+	automation.Register(r, automation.Definition{Name: "desktop_retry", Description: "Explicitly retry the existing host and hotkey recovery, preserving saved settings and disabled state", Role: "edit", Write: true, Control: true, ScopeFamily: automation.ScopeNode, DataSchema: desktop}, func(v automation.Empty) string { return r.Node }, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			if err := call.Check(); err != nil {
 				return automation.Outcome{}, err
@@ -90,7 +93,7 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 			st, err := a.Input.Retry()
 			return automation.Outcome{Data: desktopView(st), Summary: map[string]string{"registration": st.Registration, "surface": st.Surface}, Accepted: err == nil}, desktopError(err)
 		})
-	automation.Register(r, automation.Definition{Name: "models_list", Description: "List models supported by the current provider and indicate whether its existing credential is configured", Role: "read"}, nil, nodeAccess,
+	automation.Register(r, automation.Definition{Name: "models_list", Description: "List models supported by the current provider and indicate whether its existing credential is configured", Role: "read", ScopeFamily: automation.ScopeNode, DataSchema: resultObject("selected revision", "configured", "", map[string]any{"provider": schemaObject()})}, nil, nodeAccess,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
 			c := a.Config.Get()
 			provider, err := llm.Resolve(c.LLM.Provider)
@@ -100,7 +103,7 @@ func (a *App) registerAutomationSettings(r *automation.Registry) {
 			_, credentialErr := a.Config.Key()
 			return automation.Outcome{Data: map[string]any{"provider": provider.Describe(), "configured": credentialErr == nil, "selected": c.LLM.Model, "revision": nodeSettingsRevision(c)}}, nil
 		})
-	automation.Register(r, automation.Definition{Name: "models_select", Description: "Select a supported model using the already configured provider credential", Role: "edit", Write: true, Batch: true}, func(v automation.ModelSelect) string { return r.Node }, func(p automation.Principal, v automation.ModelSelect) error { return p.Require("node", r.Node) },
+	automation.Register(r, automation.Definition{Name: "models_select", Description: "Select a supported model using the already configured provider credential", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNode, DataSchema: nodeSettings}, func(v automation.ModelSelect) string { return r.Node }, func(p automation.Principal, v automation.ModelSelect) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.ModelSelect) (automation.Outcome, error) {
 			return a.automationSettingsPatch(ctx, call, automation.SettingsPatch{Settings: "node", Revision: v.Revision, Model: &v.Model})
 		})
@@ -132,8 +135,8 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 	if v.Settings != "node" || v.Enabled != nil || v.Binding != nil || v.Theme != nil || v.Locale != nil || v.Reset {
 		return automation.Outcome{}, automation.Fail("invalid_parameters", "Select node, desktop or capture and supply only that object's fields")
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	before := a.Config.Get()
 	c := before
 	if nodeSettingsRevision(c) != v.Revision {
@@ -163,25 +166,16 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 		return automation.Outcome{}, err
 	}
 	changed := executor.ExecutionIdentity(before) != executor.ExecutionIdentity(c)
-	if changed {
-		c.InvalidateModelDiagnostic()
-	}
-	_, err = a.Config.UpdateOperation(call.Identity, func(latest config.Config) (config.Config, error) {
-		next := c
-		next.ConfigVersion = latest.ConfigVersion
-		next.Roles = config.CloneRoles(latest.Roles)
-		next.RolesRevision = latest.RolesRevision
-		next.WebSearch = latest.EffectiveWebSearch()
-		next.LocalTools = config.LocalToolPolicy{}
-		next.Endpoint, next.PeerListen = latest.Endpoint, latest.PeerListen
-		return next, nil
+	current, published, err := a.commitNodeConfigPatch(nodeConfigPatch{
+		Name:              c.Name,
+		NameDefault:       c.NameDefault,
+		LLM:               c.LLM,
+		AgentRuntime:      c.AgentRuntime,
+		Configured:        c.Configured,
+		DiagnosticChanged: changed,
+		Identity:          &call.Identity,
 	})
-	current := a.Config.Get()
-	published := current.Publication != nil && current.Publication.Identity == call.Identity
 	if published {
-		if changed {
-			a.probeStatus, a.probeError, a.probeErrorKey, a.probeErrorArgs = string(current.DiagnosticStatus()), "", "", nil
-		}
 		a.requestPeerSync()
 		a.notifyRefresh()
 	}
@@ -223,7 +217,7 @@ func (a *App) automationDesktopPatch(ctx context.Context, call automation.Call, 
 
 func (a *App) automationDesktopShortcut(ctx context.Context, r *automation.Registry, call automation.Call, v automation.DesktopShortcut) (automation.Outcome, error) {
 	if a.Stopping() || a.Shortcut == nil {
-		return automation.Outcome{}, shortcutAutomationError(launch.NewShortcutError(503, "desktop_unavailable", "err.app.node_stopping", nil))
+		return automation.Outcome{}, shortcutAutomationError(launch.NewShortcutError(http.StatusServiceUnavailable, "desktop_unavailable", "err.app.node_stopping", nil))
 	}
 	if err := call.Check(); err != nil {
 		return automation.Outcome{}, err
@@ -278,7 +272,7 @@ func shortcutAutomationError(err error) error {
 
 func (a *App) automationAutoStart(ctx context.Context, r *automation.Registry, call automation.Call, v automation.AutoStart) (automation.Outcome, error) {
 	if a.Stopping() || a.AutoStart == nil {
-		return automation.Outcome{}, autoStartAutomationError(launch.NewAutoStartError(503, "startup_unavailable", "err.app.node_stopping", nil))
+		return automation.Outcome{}, autoStartAutomationError(launch.NewAutoStartError(http.StatusServiceUnavailable, "startup_unavailable", "err.app.node_stopping", nil))
 	}
 	if err := call.Check(); err != nil {
 		return automation.Outcome{}, err
@@ -298,7 +292,7 @@ func (a *App) automationAutoStart(ctx context.Context, r *automation.Registry, c
 			return err
 		}
 		if a.Stopping() {
-			return launch.NewAutoStartError(503, "startup_unavailable", "err.app.node_stopping", nil)
+			return launch.NewAutoStartError(http.StatusServiceUnavailable, "startup_unavailable", "err.app.node_stopping", nil)
 		}
 		return nil
 	}

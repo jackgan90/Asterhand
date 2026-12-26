@@ -11,7 +11,7 @@ import (
 
 func (s *Store) AutomationState(identity operations.Identity) (operations.State, error) {
 	var value operations.State
-	err := s.Get("automation-state", identity.Key(), &value)
+	err := s.Get(BucketAutomationState, identity.Key(), &value)
 	if err == nil && value.Identity != identity {
 		err = operations.ErrConflict
 	}
@@ -36,7 +36,7 @@ func (s *Store) SaveAutomationState(value operations.State) error {
 	}
 	defer tx.Rollback()
 	var old []byte
-	err = tx.QueryRow("SELECT body FROM records WHERE kind='automation-state' AND id=?", value.Key()).Scan(&old)
+	err = tx.QueryRow("SELECT body FROM records WHERE kind=? AND id=?", BucketAutomationState, value.Key()).Scan(&old)
 	if err == nil {
 		var previous operations.State
 		if err = json.Unmarshal(old, &previous); err != nil {
@@ -46,11 +46,11 @@ func (s *Store) SaveAutomationState(value operations.State) error {
 			return operations.ErrConflict
 		}
 	} else if errors.Is(err, sql.ErrNoRows) {
-		if _, err = tx.Exec("DELETE FROM records WHERE kind='automation-state' AND json_extract(body,'$.complete')=1 AND json_extract(body,'$.updated_ms')<?", time.Now().Add(-operations.Retention).UnixMilli()); err != nil {
+		if _, err = tx.Exec("DELETE FROM records WHERE kind=? AND json_extract(body,'$.complete')=1 AND json_extract(body,'$.updated_ms')<?", BucketAutomationState, time.Now().Add(-operations.Retention).UnixMilli()); err != nil {
 			return err
 		}
 		var count int
-		if err = tx.QueryRow("SELECT COUNT(*) FROM records WHERE kind='automation-state'").Scan(&count); err != nil {
+		if err = tx.QueryRow("SELECT COUNT(*) FROM records WHERE kind=?", BucketAutomationState).Scan(&count); err != nil {
 			return err
 		}
 		if count >= operations.StateLimit {
@@ -59,7 +59,7 @@ func (s *Store) SaveAutomationState(value operations.State) error {
 	} else {
 		return err
 	}
-	_, err = tx.Exec("INSERT INTO records(kind,id,body) VALUES('automation-state',?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", value.Key(), b)
+	_, err = tx.Exec("INSERT INTO records(kind,id,body) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", BucketAutomationState, value.Key(), b)
 	if err != nil {
 		return err
 	}

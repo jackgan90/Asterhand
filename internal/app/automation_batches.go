@@ -27,9 +27,9 @@ type batchState struct {
 }
 
 func (a *App) registerAutomationBatches(r *automation.Registry) {
-	automation.Register(r, automation.Definition{Name: "batches_submit", Description: "Admit up to 32 fixed write items; up to four dispatch concurrently, with per-item receipts and no restart replay", Write: true}, nil, nil, a.automationBatchSubmit)
-	automation.Register(r, automation.Definition{Name: "batches_get", Description: "Read original per-item outcomes for a batch submitted via batches_submit; undispatched work is never resumed after a restart", Role: "read", Toolset: automation.ToolsetGeneral, Control: true}, nil, nil, a.automationBatchGet)
-	automation.Register(r, automation.Definition{Name: "read_many", Description: "Read up to 100 explicitly identified objects with bounded response pages and per-item errors", Role: "read"}, nil, nil, a.automationMultiRead)
+	automation.Register(r, automation.Definition{Name: "batches_submit", Description: "Admit up to 32 fixed write items; up to four dispatch concurrently, with per-item receipts and no restart replay", Write: true, ScopeFamily: automation.ScopeNone, DataSchema: resultObject("batch_id", "", "items", nil), Reconciler: a.reconcileAutomationStateOp}, nil, nil, a.automationBatchSubmit)
+	automation.Register(r, automation.Definition{Name: "batches_get", Description: "Read original per-item outcomes for a batch submitted via batches_submit; undispatched work is never resumed after a restart", Role: "read", Toolset: automation.ToolsetGeneral, Control: true, ScopeFamily: automation.ScopeNone, DataSchema: batchGetResultSchema()}, nil, nil, a.automationBatchGet)
+	automation.Register(r, automation.Definition{Name: "read_many", Description: "Read up to 100 explicitly identified objects with bounded response pages and per-item errors", Role: "read", ScopeFamily: automation.ScopeNone, DataSchema: readManyResultSchema()}, nil, nil, a.automationMultiRead)
 }
 
 func (a *App) automationBatchSubmit(ctx context.Context, call automation.Call, v automation.BatchSubmit) (automation.Outcome, error) {
@@ -53,30 +53,30 @@ func (a *App) automationBatchSubmit(ctx context.Context, call automation.Call, v
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	a.mu.Lock()
-	if a.stopping {
-		a.mu.Unlock()
+	var state operations.State
+	err = a.shutdown.Admit(func() error {
+		if err := call.Check(); err != nil {
+			return err
+		}
+		state = operations.State{Identity: call.Identity, Instance: r.Instance, Updated: time.Now().UnixMilli(), Data: compactResult(batch)}
+		if err := a.Store.SaveAutomationState(state); err != nil {
+			return err
+		}
+		a.shutdown.Add(1)
+		a.batches.Inc()
+		return nil
+	})
+	if err != nil {
 		release()
-		return automation.Outcome{}, automation.Fail("node_unavailable", "Node is stopping")
-	}
-	if err = call.Check(); err != nil {
-		a.mu.Unlock()
-		release()
+		if errors.Is(err, errNodeStopping) {
+			return automation.Outcome{}, automation.Fail("node_unavailable", "Node is stopping")
+		}
 		return automation.Outcome{}, err
 	}
-	state := operations.State{Identity: call.Identity, Instance: r.Instance, Updated: time.Now().UnixMilli(), Data: compactResult(batch)}
-	if err = a.Store.SaveAutomationState(state); err != nil {
-		a.mu.Unlock()
-		release()
-		return automation.Outcome{}, err
-	}
-	a.wg.Add(1)
-	a.runningBatches++
-	a.mu.Unlock()
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		defer release()
-		defer func() { a.mu.Lock(); a.runningBatches--; a.mu.Unlock() }()
+		defer a.batches.Dec()
 		a.dispatchBatch(ctx, call, v, &state, &batch)
 	}()
 	ref := map[string]any{"batch_id": call.Identity.ID, "items": len(batch.Items)}

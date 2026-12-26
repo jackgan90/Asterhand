@@ -26,13 +26,14 @@ func buildWorkerWaitView(
 	hasAfterSeq bool,
 	afterSeq int64,
 ) workerWaitView {
-	return buildWorkerWaitViewBudgeted(t, preview, origTrunc, expired, commentaries, verbose, hasAfterSeq, afterSeq, workerWaitMaxPayloadJSONBytes)
+	return buildWorkerWaitViewBudgeted(t, preview, origTrunc, expired, commentaries, verbose, hasAfterSeq, afterSeq, workerWaitMaxPayloadJSONBytes, nil)
 }
 
 func buildWorkerWaitViewBudgeted(
 	t workers.Turn, preview string, origTrunc, expired bool, commentaries []workers.CommentaryEntry,
-	verbose, hasAfterSeq bool, afterSeq int64, maxBytes int,
+	verbose, hasAfterSeq bool, afterSeq int64, maxBytes int, hints *workerHintFormatter,
 ) workerWaitView {
+	hints = resolveWorkerHints(hints)
 	var fullTurn *workers.Turn
 	if verbose {
 		cp := cloneWaitTurn(t)
@@ -64,7 +65,7 @@ func buildWorkerWaitViewBudgeted(
 		LatestCommentarySeq: t.LatestCommentarySeq,
 		PendingInteraction:  workers.CloneInteractionView(t.PendingInteraction),
 	}
-	return fitWorkerWaitViewBudget(t, base, preview, origTrunc, commentaries, hasAfterSeq, afterSeq, maxBytes)
+	return fitWorkerWaitViewBudget(t, base, preview, origTrunc, commentaries, hasAfterSeq, afterSeq, maxBytes, hints)
 }
 
 func fitWorkerWaitViewBudget(
@@ -76,6 +77,7 @@ func fitWorkerWaitViewBudget(
 	hasAfterSeq bool,
 	afterSeq int64,
 	maxBytes int,
+	hints *workerHintFormatter,
 ) workerWaitView {
 	// Fast path: full commentaries + full preview already fit within budget.
 	full := base
@@ -86,7 +88,7 @@ func fitWorkerWaitViewBudget(
 	} else if hasAfterSeq && t.LatestCommentarySeq > 0 && afterSeq >= t.LatestCommentarySeq {
 		full.DeliveredCommentarySeq = waitInt64Ptr(t.LatestCommentarySeq)
 	}
-	full = applyWaitViewAnswer(full, t, preview, origTrunc)
+	full = applyWaitViewAnswer(full, t, preview, origTrunc, hints)
 	if waitViewJSONSize(full) <= maxBytes {
 		return full
 	}
@@ -102,40 +104,40 @@ func fitWorkerWaitViewBudget(
 	} else if hasAfterSeq && t.LatestCommentarySeq > 0 && afterSeq >= t.LatestCommentarySeq {
 		cur.DeliveredCommentarySeq = waitInt64Ptr(t.LatestCommentarySeq)
 	}
-	cur = applyWaitViewAnswer(cur, t, "", hasAnswer)
+	cur = applyWaitViewAnswer(cur, t, "", hasAnswer, hints)
 	if waitViewJSONSize(cur) > maxBytes {
 		compactWaitViewBase(&cur, t, func(v workerWaitView) bool {
 			return waitViewJSONSize(v) <= maxBytes
-		}, true)
+		}, true, hints)
 	}
-	cur = fitWaitViewCommentaries(t, cur, commentaries, maxBytes)
-	cur = fitWaitViewAnswer(t, cur, preview, origTrunc, maxBytes)
+	cur = fitWaitViewCommentaries(t, cur, commentaries, maxBytes, hints)
+	cur = fitWaitViewAnswer(t, cur, preview, origTrunc, maxBytes, hints)
 	return cur
 }
 
-func fitWaitViewCommentaries(t workers.Turn, base workerWaitView, commentaries []workers.CommentaryEntry, maxBytes int) workerWaitView {
+func fitWaitViewCommentaries(t workers.Turn, base workerWaitView, commentaries []workers.CommentaryEntry, maxBytes int, hints *workerHintFormatter) workerWaitView {
 	if len(commentaries) == 0 {
 		return base
 	}
-	all := applyWaitViewCommentaries(base, t, commentaries, false, waitInt64Ptr(commentaries[len(commentaries)-1].Seq))
+	all := applyWaitViewCommentaries(base, t, commentaries, false, waitInt64Ptr(commentaries[len(commentaries)-1].Seq), hints)
 	if waitViewJSONSize(all) <= maxBytes {
 		return all
 	}
 	firstFits := func(v workerWaitView) bool {
-		cand := applyWaitViewCommentaries(v, t, commentaries[:1], len(commentaries) > 1, waitInt64Ptr(commentaries[0].Seq))
+		cand := applyWaitViewCommentaries(v, t, commentaries[:1], len(commentaries) > 1, waitInt64Ptr(commentaries[0].Seq), hints)
 		return waitViewJSONSize(cand) <= maxBytes
 	}
 	if !firstFits(base) {
 		// Compact secondary base metadata—and if still necessary, heavy
 		// PendingInteraction fields—so every page delivers at least one
 		// complete commentary and strictly advances delivered_commentary_seq.
-		compactWaitViewBase(&base, t, firstFits, true)
-		all = applyWaitViewCommentaries(base, t, commentaries, false, waitInt64Ptr(commentaries[len(commentaries)-1].Seq))
+		compactWaitViewBase(&base, t, firstFits, true, hints)
+		all = applyWaitViewCommentaries(base, t, commentaries, false, waitInt64Ptr(commentaries[len(commentaries)-1].Seq), hints)
 		if waitViewJSONSize(all) <= maxBytes {
 			return all
 		}
 	}
-	first := applyWaitViewCommentaries(base, t, commentaries[:1], len(commentaries) > 1, waitInt64Ptr(commentaries[0].Seq))
+	first := applyWaitViewCommentaries(base, t, commentaries[:1], len(commentaries) > 1, waitInt64Ptr(commentaries[0].Seq), hints)
 	if waitViewJSONSize(first) <= maxBytes {
 		if len(commentaries) == 1 {
 			return first
@@ -144,14 +146,14 @@ func fitWaitViewCommentaries(t workers.Turn, base workerWaitView, commentaries [
 		maxPrefix := len(commentaries) - 1
 		firstTooLarge := sort.Search(maxPrefix, func(i int) bool {
 			k := i + 1
-			cand := applyWaitViewCommentaries(base, t, commentaries[:k], true, waitInt64Ptr(commentaries[k-1].Seq))
+			cand := applyWaitViewCommentaries(base, t, commentaries[:k], true, waitInt64Ptr(commentaries[k-1].Seq), hints)
 			return waitViewJSONSize(cand) > maxBytes
 		})
 		if firstTooLarge <= 0 {
 			return first
 		}
 		k := firstTooLarge
-		return applyWaitViewCommentaries(base, t, commentaries[:k], true, waitInt64Ptr(commentaries[k-1].Seq))
+		return applyWaitViewCommentaries(base, t, commentaries[:k], true, waitInt64Ptr(commentaries[k-1].Seq), hints)
 	}
 
 	// Fallback when even the first commentary cannot fit in full alongside base
@@ -167,7 +169,7 @@ func fitWaitViewCommentaries(t workers.Turn, base workerWaitView, commentaries [
 		e := entry
 		e.Text = entry.Text[:ends[i]]
 		e.Truncated = true
-		cand := applyWaitViewCommentaries(base, t, []workers.CommentaryEntry{e}, true, resumeBefore)
+		cand := applyWaitViewCommentaries(base, t, []workers.CommentaryEntry{e}, true, resumeBefore, hints)
 		return waitViewJSONSize(cand) > maxBytes
 	})
 	if firstTooLarge == 0 {
@@ -176,14 +178,14 @@ func fitWaitViewCommentaries(t workers.Turn, base workerWaitView, commentaries [
 	e := entry
 	e.Text = entry.Text[:ends[firstTooLarge-1]]
 	e.Truncated = true
-	return applyWaitViewCommentaries(base, t, []workers.CommentaryEntry{e}, true, resumeBefore)
+	return applyWaitViewCommentaries(base, t, []workers.CommentaryEntry{e}, true, resumeBefore, hints)
 }
 
-func fitWaitViewAnswer(t workers.Turn, base workerWaitView, preview string, origTrunc bool, maxBytes int) workerWaitView {
+func fitWaitViewAnswer(t workers.Turn, base workerWaitView, preview string, origTrunc bool, maxBytes int, hints *workerHintFormatter) workerWaitView {
 	if preview == "" {
 		return base
 	}
-	full := applyWaitViewAnswer(base, t, preview, origTrunc)
+	full := applyWaitViewAnswer(base, t, preview, origTrunc, hints)
 	if waitViewJSONSize(full) <= maxBytes {
 		return full
 	}
@@ -192,18 +194,19 @@ func fitWaitViewAnswer(t workers.Turn, base workerWaitView, preview string, orig
 		return base
 	}
 	firstTooLarge := sort.Search(len(ends), func(i int) bool {
-		cand := applyWaitViewAnswer(base, t, preview[:ends[i]], true)
+		cand := applyWaitViewAnswer(base, t, preview[:ends[i]], true, hints)
 		return waitViewJSONSize(cand) > maxBytes
 	})
 	if firstTooLarge == 0 {
 		return base
 	}
-	return applyWaitViewAnswer(base, t, preview[:ends[firstTooLarge-1]], true)
+	return applyWaitViewAnswer(base, t, preview[:ends[firstTooLarge-1]], true, hints)
 }
 
-func compactWaitViewBase(view *workerWaitView, t workers.Turn, fits func(workerWaitView) bool, allowCompactInteraction bool) {
+func compactWaitViewBase(view *workerWaitView, t workers.Turn, fits func(workerWaitView) bool, allowCompactInteraction bool, hints *workerHintFormatter) {
+	h := resolveWorkerHints(hints)
 	check := func() bool {
-		view.NextStep = buildWaitViewNextStep(t, *view)
+		view.NextStep = buildWaitViewNextStep(t, *view, h)
 		return fits(*view)
 	}
 	if check() {
@@ -244,16 +247,19 @@ func compactWaitViewBase(view *workerWaitView, t workers.Turn, fits func(workerW
 		return
 	}
 	if allowCompactInteraction && view.PendingInteraction != nil {
-		compactWaitInteraction(view.PendingInteraction, view.WorkerID, view.TurnID, false)
+		interactionHint := fmt.Sprintf("Full interaction details omitted to fit response budget alongside commentaries; inspect full details in Asterhand desktop/Web UI, via %s, or via %s(worker_id=%q).",
+			h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d, wait_seconds=1", view.TurnID, t.LatestCommentarySeq)),
+			h.GetTool, view.WorkerID)
+		compactWaitInteractionWithHints(view.PendingInteraction, view.WorkerID, view.TurnID, false, h)
 		if view.PendingInteraction.DetailsTruncated && t.LatestCommentarySeq > 0 {
-			view.PendingInteraction.InspectHint = fmt.Sprintf("Full interaction details omitted to fit response budget alongside commentaries; inspect full details in Asterhand desktop/Web UI, via workers_wait(turn_id=%q, after_commentary_seq=%d, wait_seconds=1), or via workers_get(worker_id=%q).", view.TurnID, t.LatestCommentarySeq, view.WorkerID)
+			view.PendingInteraction.InspectHint = interactionHint
 		}
 		if check() {
 			return
 		}
-		compactWaitInteraction(view.PendingInteraction, view.WorkerID, view.TurnID, true)
+		compactWaitInteractionWithHints(view.PendingInteraction, view.WorkerID, view.TurnID, true, h)
 		if view.PendingInteraction.DetailsTruncated && t.LatestCommentarySeq > 0 {
-			view.PendingInteraction.InspectHint = fmt.Sprintf("Full interaction details omitted to fit response budget alongside commentaries; inspect full details in Asterhand desktop/Web UI, via workers_wait(turn_id=%q, after_commentary_seq=%d, wait_seconds=1), or via workers_get(worker_id=%q).", view.TurnID, t.LatestCommentarySeq, view.WorkerID)
+			view.PendingInteraction.InspectHint = interactionHint
 		}
 		if check() {
 			return
@@ -266,12 +272,12 @@ func compactWaitViewBase(view *workerWaitView, t workers.Turn, fits func(workerW
 		}
 	}
 	if !check() {
-		*view = minimalWorkerWaitView(t, *view)
+		*view = minimalWorkerWaitView(t, *view, h)
 		check()
 	}
 }
 
-func minimalWorkerWaitView(t workers.Turn, cur workerWaitView) workerWaitView {
+func minimalWorkerWaitView(t workers.Turn, cur workerWaitView, hints *workerHintFormatter) workerWaitView {
 	out := workerWaitView{
 		WorkerID:               cur.WorkerID,
 		TurnID:                 cur.TurnID,
@@ -291,22 +297,22 @@ func minimalWorkerWaitView(t workers.Turn, cur workerWaitView) workerWaitView {
 		LatestCommentarySeq:    cur.LatestCommentarySeq,
 		DeliveredCommentarySeq: cur.DeliveredCommentarySeq,
 		CommentariesTruncated:  cur.CommentariesTruncated,
-		PendingInteraction:     minimalInteractionSummary(cur.PendingInteraction, cur.TurnID),
+		PendingInteraction:     minimalInteractionSummaryWithHints(cur.PendingInteraction, cur.TurnID, hints),
 	}
-	out.NextStep = buildWaitViewNextStep(t, out)
+	out.NextStep = buildWaitViewNextStep(t, out, hints)
 	return out
 }
 
-func applyWaitViewCommentaries(base workerWaitView, t workers.Turn, entries []workers.CommentaryEntry, truncated bool, deliveredSeq *int64) workerWaitView {
+func applyWaitViewCommentaries(base workerWaitView, t workers.Turn, entries []workers.CommentaryEntry, truncated bool, deliveredSeq *int64, hints *workerHintFormatter) workerWaitView {
 	out := base
 	out.Commentaries = entries
 	out.CommentariesTruncated = truncated
 	out.DeliveredCommentarySeq = deliveredSeq
-	out.NextStep = buildWaitViewNextStep(t, out)
+	out.NextStep = buildWaitViewNextStep(t, out, hints)
 	return out
 }
 
-func applyWaitViewAnswer(base workerWaitView, t workers.Turn, preview string, truncated bool) workerWaitView {
+func applyWaitViewAnswer(base workerWaitView, t workers.Turn, preview string, truncated bool, hints *workerHintFormatter) workerWaitView {
 	out := base
 	out.Answer = preview
 	out.Truncated = truncated
@@ -315,32 +321,42 @@ func applyWaitViewAnswer(base workerWaitView, t workers.Turn, preview string, tr
 	} else {
 		out.NextCursor = ""
 	}
-	out.NextStep = buildWaitViewNextStep(t, out)
+	out.NextStep = buildWaitViewNextStep(t, out, hints)
 	return out
 }
 
-func buildWaitViewNextStep(t workers.Turn, view workerWaitView) string {
+func buildWaitViewNextStep(t workers.Turn, view workerWaitView, hints *workerHintFormatter) string {
+	h := resolveWorkerHints(hints)
 	hasMoreComments := view.CommentariesTruncated && view.DeliveredCommentarySeq != nil
 	switch t.State {
 	case workers.TurnRunning, workers.TurnPrepared:
 		if hasMoreComments {
-			return fmt.Sprintf("Turn is still %s with paginated commentary updates (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call workers_wait(turn_id=%q, after_commentary_seq=%d, wake_on_commentary=true) to read the remaining commentaries immediately.", t.State, *view.DeliveredCommentarySeq, t.LatestCommentarySeq, t.ID, *view.DeliveredCommentarySeq)
+			return fmt.Sprintf("Turn is still %s with paginated commentary updates (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call %s to read the remaining commentaries immediately.",
+				t.State, *view.DeliveredCommentarySeq, t.LatestCommentarySeq,
+				h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d, wake_on_commentary=true", t.ID, *view.DeliveredCommentarySeq)))
 		}
-		return workerWaitNextStep(t, view.Truncated, view.NextCursor, len(view.Commentaries))
+		return workerWaitNextStepFormatted(t, view.Truncated, view.NextCursor, len(view.Commentaries), false, h)
 	case workers.TurnCompleted:
 		if view.Expired {
 			if hasMoreComments {
-				return fmt.Sprintf("Turn completed (stored %d-byte answer has expired under retention or capacity limits) with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call workers_wait(turn_id=%q, after_commentary_seq=%d) to read the remaining commentaries.", t.ResultBytes, *view.DeliveredCommentarySeq, t.LatestCommentarySeq, t.ID, *view.DeliveredCommentarySeq)
+				return fmt.Sprintf("Turn completed (stored %d-byte answer has expired under retention or capacity limits) with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call %s to read the remaining commentaries.",
+					t.ResultBytes, *view.DeliveredCommentarySeq, t.LatestCommentarySeq,
+					h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d", t.ID, *view.DeliveredCommentarySeq)))
 			}
 			return fmt.Sprintf("Turn completed and previously produced %d bytes of answer text, but the stored body has expired under retention or capacity limits.", t.ResultBytes)
 		}
 		if hasMoreComments && view.Truncated {
-			return fmt.Sprintf("Turn completed with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d) and truncated preview. Call workers_wait(turn_id=%q, after_commentary_seq=%d) for remaining commentaries and workers_result(turn_id=%q, cursor=%q) for the rest of the answer.", *view.DeliveredCommentarySeq, t.LatestCommentarySeq, t.ID, *view.DeliveredCommentarySeq, t.ID, view.NextCursor)
+			return fmt.Sprintf("Turn completed with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d) and truncated preview. Call %s for remaining commentaries and %s for the rest of the answer.",
+				*view.DeliveredCommentarySeq, t.LatestCommentarySeq,
+				h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d", t.ID, *view.DeliveredCommentarySeq)),
+				h.ResultCall(t.ID, view.NextCursor))
 		}
 		if hasMoreComments {
-			return fmt.Sprintf("Turn completed with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call workers_wait(turn_id=%q, after_commentary_seq=%d) to read the remaining commentaries.", *view.DeliveredCommentarySeq, t.LatestCommentarySeq, t.ID, *view.DeliveredCommentarySeq)
+			return fmt.Sprintf("Turn completed with paginated commentaries (delivered_commentary_seq=%d, latest_commentary_seq=%d). Call %s to read the remaining commentaries.",
+				*view.DeliveredCommentarySeq, t.LatestCommentarySeq,
+				h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d", t.ID, *view.DeliveredCommentarySeq)))
 		}
-		step := workerWaitNextStep(t, view.Truncated, view.NextCursor, len(view.Commentaries))
+		step := workerWaitNextStepFormatted(t, view.Truncated, view.NextCursor, len(view.Commentaries), false, h)
 		if view.ResultTruncated {
 			note := "Note: the original final answer exceeded the 2 MiB storage cap and was truncated when saved."
 			if step == "" {
@@ -350,9 +366,11 @@ func buildWaitViewNextStep(t workers.Turn, view workerWaitView) string {
 		}
 		return step
 	default:
-		step := workerWaitNextStepWithExpiry(t, view.Truncated, view.NextCursor, len(view.Commentaries), view.Expired)
+		step := workerWaitNextStepFormatted(t, view.Truncated, view.NextCursor, len(view.Commentaries), view.Expired, h)
 		if hasMoreComments {
-			extra := fmt.Sprintf("More commentaries remain (delivered_commentary_seq=%d, latest_commentary_seq=%d); call workers_wait(turn_id=%q, after_commentary_seq=%d, wake_on_commentary=true) to continue reading immediately.", *view.DeliveredCommentarySeq, t.LatestCommentarySeq, t.ID, *view.DeliveredCommentarySeq)
+			extra := fmt.Sprintf("More commentaries remain (delivered_commentary_seq=%d, latest_commentary_seq=%d); call %s to continue reading immediately.",
+				*view.DeliveredCommentarySeq, t.LatestCommentarySeq,
+				h.WaitCall(fmt.Sprintf("turn_id=%q, after_commentary_seq=%d, wake_on_commentary=true", t.ID, *view.DeliveredCommentarySeq)))
 			if step == "" {
 				return extra
 			}
@@ -416,11 +434,16 @@ func cloneWaitVCS(v *workers.VCSSnapshot) *workers.VCSSnapshot {
 }
 
 func compactWaitInteraction(pi *workers.InteractionView, workerID, turnID string, dropQuestions bool) {
+	compactWaitInteractionWithHints(pi, workerID, turnID, dropQuestions, &automationWorkerHints)
+}
+
+func compactWaitInteractionWithHints(pi *workers.InteractionView, workerID, turnID string, dropQuestions bool, hints *workerHintFormatter) {
+	h := resolveWorkerHints(hints)
 	workers.CompactInteractionView(pi, workers.CompactInteractionOptions{
 		DropQuestions: dropQuestions,
 		TrimText:      truncateWaitText,
 		TruncatedHint: func(workers.InteractionView) string {
-			return fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via workers_get(worker_id=%q) for turn %q.", workerID, turnID)
+			return fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via %s(worker_id=%q) for turn %q.", h.GetTool, workerID, turnID)
 		},
 	})
 }

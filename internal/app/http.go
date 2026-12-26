@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/peer"
 	"github.com/jackgan90/Asterhand/web"
 )
@@ -84,10 +83,10 @@ func securityHeaders(w http.ResponseWriter) {
 func (a *App) local(w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w)
 	if r.Host != a.webAddress {
-		a.fail(w, r, 403, i18n.Err("err.http.invalid_host"))
+		a.fail(w, r, http.StatusForbidden, i18n.Err("err.http.invalid_host"))
 		return
 	}
-	if r.URL.Path == "/health" && r.Method == "GET" {
+	if r.URL.Path == "/health" && r.Method == http.MethodGet {
 		locale := i18n.Effective()
 		localeMode := "auto"
 		sysDetected := false
@@ -103,7 +102,7 @@ func (a *App) local(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_, sysDetected = i18n.ResolveLocale("auto")
 		}
-		send(w, 200, map[string]any{
+		send(w, http.StatusOK, map[string]any{
 			"node_id":                a.Config.Get().NodeID,
 			"pid":                    os.Getpid(),
 			"locale":                 locale,
@@ -121,8 +120,8 @@ func (a *App) local(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			w.WriteHeader(405)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".mjs") {
@@ -133,15 +132,15 @@ func (a *App) local(w http.ResponseWriter, r *http.Request) {
 	}
 	s, ok := a.authorize(r)
 	if !ok {
-		a.fail(w, r, 401, i18n.Err("err.http.login_link_required"))
+		a.fail(w, r, http.StatusUnauthorized, i18n.Err("err.http.login_link_required"))
 		return
 	}
-	if r.Method != "GET" && (r.Header.Get("Origin") != "http://"+a.webAddress || r.Header.Get("X-Asterhand-CSRF") != s.csrf) {
-		a.fail(w, r, 403, i18n.Err("err.http.origin_failed"))
+	if r.Method != http.MethodGet && (r.Header.Get("Origin") != "http://"+a.webAddress || r.Header.Get("X-Asterhand-CSRF") != s.csrf) {
+		a.fail(w, r, http.StatusForbidden, i18n.Err("err.http.origin_failed"))
 		return
 	}
 	if r.URL.Path == "/api/session" {
-		send(w, 200, map[string]string{"csrf": s.csrf})
+		send(w, http.StatusOK, map[string]string{"csrf": s.csrf})
 		return
 	}
 	if a.automationHumanAPI(w, r) {
@@ -150,48 +149,36 @@ func (a *App) local(w http.ResponseWriter, r *http.Request) {
 	a.api(w, r)
 }
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" || r.Header.Get("Origin") != "http://"+a.webAddress {
-		a.fail(w, r, 403, i18n.Err("err.http.local_login_required"))
+	if r.Method != http.MethodPost || r.Header.Get("Origin") != "http://"+a.webAddress {
+		a.fail(w, r, http.StatusForbidden, i18n.Err("err.http.local_login_required"))
 		return
 	}
 	var input struct {
 		Token string `json:"token"`
 	}
 	if err := read(w, r, &input); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(input.Token), []byte(a.loginToken)) != 1 {
-		a.fail(w, r, 401, i18n.Err("err.http.invalid_token"))
+		a.fail(w, r, http.StatusUnauthorized, i18n.Err("err.http.invalid_token"))
 		return
 	}
-	id := model.ID()
-	s := session{expires: time.Now().Add(12 * time.Hour), csrf: model.ID()}
-	a.mu.Lock()
-	for k, v := range a.sessions {
-		if time.Now().After(v.expires) {
-			delete(a.sessions, k)
-		}
-	}
-	a.sessions[id] = s
-	a.mu.Unlock()
+	id, s := a.sessions.Create(12 * time.Hour)
 	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
-	send(w, 200, map[string]string{"csrf": s.csrf})
+	send(w, http.StatusOK, map[string]string{"csrf": s.csrf})
 }
 func (a *App) authorize(r *http.Request) (session, bool) {
 	c, err := r.Cookie(a.sessionCookieName())
 	if err != nil {
 		return session{}, false
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s, ok := a.sessions[c.Value]
-	return s, ok && time.Now().Before(s.expires)
+	return a.sessions.Validate(c.Value)
 }
 func (a *App) tool(w http.ResponseWriter, r *http.Request) {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if r.Method != "POST" || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-		w.WriteHeader(403)
+	if r.Method != http.MethodPost || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	var call struct {
@@ -200,19 +187,13 @@ func (a *App) tool(w http.ResponseWriter, r *http.Request) {
 		Arguments   json.RawMessage `json:"arguments"`
 	}
 	if err := read(w, r, &call); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	token := bearer(r)
-	a.mu.Lock()
-	_, isProbe := a.probeTokens[token]
-	if isProbe && call.Tool == "asterhand_probe" {
-		a.probeTokens[token] = true
-		a.mu.Unlock()
-		send(w, 200, map[string]string{"status": "ready", "node_id": a.Config.Get().NodeID})
+	if call.Tool == "asterhand_probe" && a.probes.RecordProbeCall(bearer(r)) {
+		send(w, http.StatusOK, map[string]string{"status": "ready", "node_id": a.Config.Get().NodeID})
 		return
 	}
-	a.mu.Unlock()
 	w.WriteHeader(http.StatusForbidden)
 }
 func (a *App) remote(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +204,7 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := a.Peers.AuthenticateTLS(r)
 	if err != nil {
-		a.fail(w, r, 401, err)
+		a.fail(w, r, http.StatusUnauthorized, err)
 		return
 	}
 	if r.URL.Path == "/v2/chat/approvals" {
@@ -246,11 +227,11 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 		a.receiveChat(w, r, p)
 		return
 	}
-	if r.URL.Path == "/v1/info" && r.Method == "GET" {
+	if r.URL.Path == "/v1/info" && r.Method == http.MethodGet {
 		c := a.Config.Get()
 		roles, rolesRev := a.activeWireRoles()
 		historyRoles := a.peerArchivedHistoryRoles(p)
-		send(w, 200, peer.Info{
+		send(w, http.StatusOK, peer.Info{
 			NodeID: c.NodeID, Name: c.Name, Endpoint: c.Endpoint,
 			Protocol: peer.ProtocolVersion, Chat: p.Chat, Execute: p.Execute,
 			Roles: roles, HistoryRoles: historyRoles, RolesRevision: rolesRev,

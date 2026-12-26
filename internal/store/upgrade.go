@@ -13,6 +13,11 @@ import (
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
+type rawRecordRow struct {
+	id   string
+	body []byte
+}
+
 // Upgrade all earlier layouts before admitting clients. Existing DBs contain
 // conversations and operation receipts in the same tables as retired jobs.
 func upgrade(db *sql.DB, dbPath string) error {
@@ -157,10 +162,13 @@ func upgradeToV7(ctx context.Context, conn *sql.Conn, dbPath string) error {
 			object_hash TEXT NOT NULL DEFAULT '',
 			UNIQUE(kind,path_key)
 		);
-		DELETE FROM records WHERE kind='peer-info' AND (
-			NOT json_valid(CAST(body AS TEXT)) OR json_extract(CAST(body AS TEXT), '$.roles') IS NULL
-		);
 	`); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `
+		DELETE FROM records WHERE kind=? AND (
+			NOT json_valid(CAST(body AS TEXT)) OR json_extract(CAST(body AS TEXT), '$.roles') IS NULL
+		)`, BucketPeerInfo); err != nil {
 		return err
 	}
 	if err := migrateV7Records(ctx, conn); err != nil {
@@ -179,26 +187,37 @@ func upgradeToV7(ctx context.Context, conn *sql.Conn, dbPath string) error {
 }
 
 func migrateV7Records(ctx context.Context, conn *sql.Conn) error {
-	// 1. Backfill missing role_id -> "default" on chat-conversation, chat-turn, chat-intent, chat-watch.
-	for _, kind := range []string{"chat-conversation", "chat-turn", "chat-intent", "chat-watch"} {
-		rows, err := conn.QueryContext(ctx, "SELECT id,body FROM records WHERE kind=?", kind)
+	if err := backfillV7RecordRoles(ctx, conn); err != nil {
+		return err
+	}
+	return migrateV7ReplyBookmarks(ctx, conn)
+}
+
+func loadRecordRows(ctx context.Context, conn *sql.Conn, kind string) ([]rawRecordRow, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT id,body FROM records WHERE kind=?", kind)
+	if err != nil {
+		return nil, err
+	}
+	var list []rawRecordRow
+	for rows.Next() {
+		var it rawRecordRow
+		if err := rows.Scan(&it.id, &it.body); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list = append(list, it)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return list, rows.Err()
+}
+
+func backfillV7RecordRoles(ctx context.Context, conn *sql.Conn) error {
+	kinds := []string{BucketChatConversation, BucketChatTurn, BucketChatIntent, BucketChatWatch}
+	for _, kind := range kinds {
+		list, err := loadRecordRows(ctx, conn, kind)
 		if err != nil {
-			return err
-		}
-		type item struct {
-			id   string
-			body []byte
-		}
-		var list []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.body); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, it)
-		}
-		if err := rows.Close(); err != nil {
 			return err
 		}
 		for _, it := range list {
@@ -206,69 +225,55 @@ func migrateV7Records(ctx context.Context, conn *sql.Conn) error {
 			if json.Unmarshal(it.body, &doc) != nil || doc == nil {
 				continue
 			}
-			changed := false
-			switch kind {
-			case "chat-conversation":
-				if convMap, ok := doc["conversation"].(map[string]any); ok {
-					if ensureMapRole(convMap, "target") {
-						changed = true
-					}
-				} else if ensureMapRole(doc, "target") {
-					changed = true
-				}
-				if ensureMapRole(doc, "binding") {
-					changed = true
-				}
-			case "chat-turn":
-				if ensureMapRole(doc, "target") {
-					changed = true
-				}
-				if ensureMapRole(doc, "binding") {
-					changed = true
-				}
-			case "chat-intent":
-				if cur, _ := doc["role_id"].(string); cur == "" {
-					doc["role_id"] = "default"
-					changed = true
-				}
-			case "chat-watch":
-				// Add explicit role_id without touching legacy Target (command/worker ID).
-				if cur, _ := doc["role_id"].(string); cur == "" {
-					doc["role_id"] = "default"
-					changed = true
-				}
+			if !applyV7DefaultRole(kind, doc) {
+				continue
 			}
-			if changed {
-				updated, err := json.Marshal(doc)
-				if err != nil {
-					return err
-				}
-				if _, err := conn.ExecContext(ctx, "UPDATE records SET body=? WHERE kind=? AND id=?", updated, kind, it.id); err != nil {
-					return err
-				}
+			updated, err := json.Marshal(doc)
+			if err != nil {
+				return err
+			}
+			if _, err := conn.ExecContext(ctx, "UPDATE records SET body=? WHERE kind=? AND id=?", updated, kind, it.id); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
 
-	// 2. Migrate legacy chat-reply single-direction bookmarks to explicit two-endpoint format.
-	rows, err := conn.QueryContext(ctx, "SELECT id,body FROM records WHERE kind='chat-reply'")
-	if err != nil {
-		return err
-	}
-	type replyRow struct {
-		id   string
-		body []byte
-	}
-	var replies []replyRow
-	for rows.Next() {
-		var r replyRow
-		if err := rows.Scan(&r.id, &r.body); err != nil {
-			rows.Close()
-			return err
+func applyV7DefaultRole(kind string, doc map[string]any) bool {
+	changed := false
+	switch kind {
+	case BucketChatConversation:
+		if convMap, ok := doc["conversation"].(map[string]any); ok {
+			if ensureMapRole(convMap, "target") {
+				changed = true
+			}
+		} else if ensureMapRole(doc, "target") {
+			changed = true
 		}
-		replies = append(replies, r)
+		if ensureMapRole(doc, "binding") {
+			changed = true
+		}
+	case BucketChatTurn:
+		if ensureMapRole(doc, "target") {
+			changed = true
+		}
+		if ensureMapRole(doc, "binding") {
+			changed = true
+		}
+	case BucketChatIntent, BucketChatWatch:
+		// Add explicit role_id without touching legacy chat-watch Target (command/worker ID).
+		if cur, _ := doc["role_id"].(string); cur == "" {
+			doc["role_id"] = "default"
+			changed = true
+		}
 	}
-	if err := rows.Close(); err != nil {
+	return changed
+}
+
+func migrateV7ReplyBookmarks(ctx context.Context, conn *sql.Conn) error {
+	replies, err := loadRecordRows(ctx, conn, BucketChatReply)
+	if err != nil {
 		return err
 	}
 	for _, r := range replies {
@@ -276,58 +281,65 @@ func migrateV7Records(ctx context.Context, conn *sql.Conn) error {
 		if json.Unmarshal(r.body, &doc) != nil || doc == nil {
 			continue
 		}
-		if _, already := doc["transport_kind"]; already {
+		migrated, ok := buildV7ReplyBookmark(r.id, doc)
+		if !ok {
 			continue
-		}
-		node, _ := doc["Node"].(string)
-		pair, _ := doc["Pair"].(string)
-		name, _ := doc["Name"].(string)
-		conv, _ := doc["Conversation"].(string)
-		turn, _ := doc["Turn"].(string)
-		id, _ := doc["ID"].(string)
-		if id == "" {
-			id = r.id
-		}
-		var destConv, destOp string
-		var answered bool
-		var after int64
-		if q, ok := doc["Query"].(map[string]any); ok {
-			destConv, _ = q["conversation_id"].(string)
-			destOp, _ = q["operation_id"].(string)
-			answered, _ = q["answered"].(bool)
-			if f, ok := q["after"].(float64); ok {
-				after = int64(f)
-			}
-		}
-		migrated := map[string]any{
-			"ID":           id,
-			"Node":         node,
-			"Pair":         pair,
-			"Name":         name,
-			"Conversation": conv,
-			"Turn":         turn,
-			"Query": map[string]any{
-				"conversation_id": destConv,
-				"operation_id":    destOp,
-				"answered":        answered,
-				"after":           after,
-			},
-			"source_role_id":        "default",
-			"destination_node_id":   node,
-			"destination_role_id":   "default",
-			"destination_node_name": name,
-			"transport_kind":        "peer",
-			"pair_binding":          pair,
 		}
 		updated, err := json.Marshal(migrated)
 		if err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, "UPDATE records SET body=? WHERE kind='chat-reply' AND id=?", updated, r.id); err != nil {
+		if _, err := conn.ExecContext(ctx, "UPDATE records SET body=? WHERE kind=? AND id=?", updated, BucketChatReply, r.id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func buildV7ReplyBookmark(recordID string, doc map[string]any) (map[string]any, bool) {
+	if _, already := doc["transport_kind"]; already {
+		return nil, false
+	}
+	node, _ := doc["Node"].(string)
+	pair, _ := doc["Pair"].(string)
+	name, _ := doc["Name"].(string)
+	conv, _ := doc["Conversation"].(string)
+	turn, _ := doc["Turn"].(string)
+	id, _ := doc["ID"].(string)
+	if id == "" {
+		id = recordID
+	}
+	var destConv, destOp string
+	var answered bool
+	var after int64
+	if q, ok := doc["Query"].(map[string]any); ok {
+		destConv, _ = q["conversation_id"].(string)
+		destOp, _ = q["operation_id"].(string)
+		answered, _ = q["answered"].(bool)
+		if f, ok := q["after"].(float64); ok {
+			after = int64(f)
+		}
+	}
+	return map[string]any{
+		"ID":           id,
+		"Node":         node,
+		"Pair":         pair,
+		"Name":         name,
+		"Conversation": conv,
+		"Turn":         turn,
+		"Query": map[string]any{
+			"conversation_id": destConv,
+			"operation_id":    destOp,
+			"answered":        answered,
+			"after":           after,
+		},
+		"source_role_id":        "default",
+		"destination_node_id":   node,
+		"destination_role_id":   "default",
+		"destination_node_name": name,
+		"transport_kind":        "peer",
+		"pair_binding":          pair,
+	}, true
 }
 
 func ensureMapRole(parent map[string]any, key string) bool {
@@ -366,7 +378,7 @@ func retiredBatch(body []byte, id string) bool {
 }
 
 func retireTaskBatches(ctx context.Context, conn *sql.Conn) error {
-	rows, err := conn.QueryContext(ctx, "SELECT id,body FROM records WHERE kind='automation-state'")
+	rows, err := conn.QueryContext(ctx, "SELECT id,body FROM records WHERE kind=?", BucketAutomationState)
 	if err != nil {
 		return err
 	}
@@ -386,7 +398,7 @@ func retireTaskBatches(ctx context.Context, conn *sql.Conn) error {
 		return err
 	}
 	for _, id := range ids {
-		if _, err = conn.ExecContext(ctx, "DELETE FROM records WHERE kind='automation-state' AND id=?", id); err != nil {
+		if _, err = conn.ExecContext(ctx, "DELETE FROM records WHERE kind=? AND id=?", BucketAutomationState, id); err != nil {
 			return err
 		}
 		if _, err = conn.ExecContext(ctx, `DELETE FROM operations WHERE identity=? AND CASE WHEN json_valid(CAST(body AS TEXT)) THEN
@@ -399,9 +411,20 @@ func retireTaskBatches(ctx context.Context, conn *sql.Conn) error {
 }
 
 func upgradeToV8(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, `
- DELETE FROM records WHERE kind IN ('peer','peer-info','pair-finalizing','group');
- DELETE FROM records WHERE kind='chat-reply' AND json_extract(CAST(body AS TEXT),'$.transport_kind') IS NOT 'local';
- PRAGMA user_version=8;`)
+	if _, err := conn.ExecContext(
+		ctx,
+		`DELETE FROM records WHERE kind IN (?,?,'pair-finalizing',?)`,
+		BucketPeer, BucketPeerInfo, BucketGroup,
+	); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(
+		ctx,
+		`DELETE FROM records WHERE kind=? AND json_extract(CAST(body AS TEXT),'$.transport_kind') IS NOT 'local'`,
+		BucketChatReply,
+	); err != nil {
+		return err
+	}
+	_, err := conn.ExecContext(ctx, `PRAGMA user_version=8`)
 	return err
 }

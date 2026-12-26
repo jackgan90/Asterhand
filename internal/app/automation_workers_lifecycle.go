@@ -50,11 +50,15 @@ type workerResolveInput struct {
 
 func (a *App) registerWorkerCreate(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_create",
-		Description: "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), memory_mode (default or disabled), and context_source (none, caller_session, or worker)",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
+		Name:          "workers_create",
+		Description:   "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), memory_mode (default or disabled), and context_source (none, caller_session, or worker)",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.Worker](),
+		Reconciler:    a.reconcileWorkerOp,
+		TextProjector: automation.RichMCPText,
 	}, func(v workerCreateInput) string { return v.HarnessID },
 		func(p automation.Principal, v workerCreateInput) error { return scopeWorkers(p, v.HarnessID) },
 		func(ctx context.Context, call automation.Call, v workerCreateInput) (automation.Outcome, error) {
@@ -99,11 +103,15 @@ func (a *App) registerWorkerCreate(r *automation.Registry) {
 
 func (a *App) registerWorkerSend(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_send",
-		Description: "Dispatch a new turn to an existing worker (optional per-turn model and reasoning_effort override) and return turn_id immediately; follow up with workers_wait(turn_id). At most one active workspace_write turn is allowed per physical worktree (concurrent writes return worktree_busy); read_only turns may run concurrently",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
+		Name:          "workers_send",
+		Description:   "Dispatch a new turn to an existing worker (optional per-turn model and reasoning_effort override) and return turn_id immediately; follow up with workers_wait(turn_id). At most one active workspace_write turn is allowed per physical worktree (concurrent writes return worktree_busy); read_only turns may run concurrently",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.Turn](),
+		Reconciler:    a.reconcileWorkerOp,
+		TextProjector: automation.RichMCPText,
 	}, func(v workerSendInput) string { return v.WorkerID },
 		func(p automation.Principal, v workerSendInput) error { return scopeWorkers(p, v.WorkerID) },
 		func(ctx context.Context, call automation.Call, v workerSendInput) (automation.Outcome, error) {
@@ -151,12 +159,15 @@ func (a *App) registerWorkerSend(r *automation.Registry) {
 
 func (a *App) registerWorkerCancel(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_cancel",
-		Description: "Cancel a specific active worker turn by explicit turn_id",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
-		Control:     true,
+		Name:          "workers_cancel",
+		Description:   "Cancel a specific active worker turn by explicit turn_id",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		Control:       true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.Turn](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerCancelInput) string { return v.TurnID },
 		func(p automation.Principal, v workerCancelInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerCancelInput) (automation.Outcome, error) {
@@ -177,12 +188,15 @@ func (a *App) registerWorkerCancel(r *automation.Registry) {
 
 func (a *App) registerWorkerClose(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_close",
-		Description: "Close and archive an idle worker and release its resident process",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
-		Batch:       true,
+		Name:          "workers_close",
+		Description:   "Close and archive an idle worker and release its resident process",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		Batch:         true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.Worker](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerCloseInput) string { return v.WorkerID },
 		func(p automation.Principal, v workerCloseInput) error { return scopeWorkers(p, v.WorkerID) },
 		func(ctx context.Context, call automation.Call, v workerCloseInput) (automation.Outcome, error) {
@@ -204,12 +218,15 @@ func (a *App) registerWorkerClose(r *automation.Registry) {
 
 func (a *App) registerWorkerResolve(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_resolve",
-		Description: "Explicitly resolve a reconciliation_required turn with an audit reason without faking success",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
-		Control:     true,
+		Name:          "workers_resolve",
+		Description:   "Explicitly resolve a reconciliation_required turn with an audit reason without faking success",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		Control:       true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.Turn](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerResolveInput) string { return v.TurnID },
 		func(p automation.Principal, v workerResolveInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerResolveInput) (automation.Outcome, error) {

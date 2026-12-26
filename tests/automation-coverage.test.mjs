@@ -27,7 +27,10 @@ test('every UI endpoint and closed native action has an explicit coverage classi
   for(const classification of Object.values(manifest.web_endpoints))assert.ok(known.has(classification));
   for(const [file,mapping] of Object.entries(manifest.native_actions)){
     const source=await text(file);
-    const actions=new Set([...source.matchAll(/case ((?:"[^"\n]+"\s*,?\s*)+):/g)].flatMap(m=>[...m[1].matchAll(/"([^"]+)"/g)].map(x=>x[1])));
+    const registryMatch=source.match(/var\s+actionRegistry\s*=\s*map\[string\]ActionMeta\{([\s\S]*?)\n\}/);
+    const actions=registryMatch
+      ? new Set([...registryMatch[1].matchAll(/\n\t"([^"]+)":\s*\{/g)].map(m=>m[1]))
+      : new Set([...source.matchAll(/case ((?:"[^"\n]+"\s*,?\s*)+):/g)].flatMap(m=>[...m[1].matchAll(/"([^"]+)"/g)].map(x=>x[1])));
     assert.deepEqual([...actions].sort(),Object.keys(mapping).sort(),file);
     for(const classification of Object.values(mapping))assert.ok(known.has(classification));
   }

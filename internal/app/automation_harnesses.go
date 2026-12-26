@@ -35,10 +35,13 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 	}
 
 	automation.Register(r, automation.Definition{
-		Name:        "harnesses_list",
-		Description: "List known local coding harnesses, detection status, versions, capabilities, and collaboration readiness (non-secret view)",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "harnesses_list",
+		Description:   "List known local coding harnesses, detection status, versions, capabilities, and collaboration readiness (non-secret view)",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    resultObject("revision", "", "", map[string]any{"items": arrayOf(automation.Schema[harnesses.HarnessView]())}),
+		TextProjector: automation.RichMCPText,
 	}, func(v harnessesListInput) string { return "*" },
 		func(p automation.Principal, v harnessesListInput) error { return scopeHarnesses(p, "*") },
 		func(ctx context.Context, call automation.Call, v harnessesListInput) (automation.Outcome, error) {
@@ -60,10 +63,13 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 		})
 
 	automation.Register(r, automation.Definition{
-		Name:        "harnesses_get",
-		Description: "Inspect non-secret discovery status, version, capabilities, and policy state for a single local coding harness",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "harnesses_get",
+		Description:   "Inspect non-secret discovery status, version, capabilities, and policy state for a single local coding harness",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[harnesses.HarnessView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v harnessesGetInput) string { return strings.TrimSpace(v.HarnessID) },
 		func(p automation.Principal, v harnessesGetInput) error {
 			return scopeHarnesses(p, strings.TrimSpace(v.HarnessID))
@@ -84,10 +90,13 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 		})
 
 	automation.Register(r, automation.Definition{
-		Name:        "harnesses_models",
-		Description: "Discover native models, defaults, and supported reasoning_effort levels for a supported worker harness using read-only, non-credential probing",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "harnesses_models",
+		Description:   "Discover native models, defaults, and supported reasoning_effort levels for a supported worker harness using read-only, non-credential probing",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.HarnessModelCatalog](),
+		TextProjector: automation.RichMCPText,
 	}, func(v harnessesModelsInput) string { return strings.TrimSpace(v.HarnessID) },
 		func(p automation.Principal, v harnessesModelsInput) error {
 			return scopeHarnesses(p, strings.TrimSpace(v.HarnessID))
@@ -110,12 +119,4 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 			}
 			return automation.Outcome{Data: cat}, nil
 		})
-}
-
-func describeHarnessAutomationResults(r *automation.Registry) {
-	r.DescribeData("harnesses_list", resultObject("revision", "", "", map[string]any{
-		"items": arrayOf(automation.Schema[harnesses.HarnessView]()),
-	}))
-	r.DescribeData("harnesses_get", automation.Schema[harnesses.HarnessView]())
-	r.DescribeData("harnesses_models", automation.Schema[workers.HarnessModelCatalog]())
 }

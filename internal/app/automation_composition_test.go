@@ -25,7 +25,7 @@ func TestBatchKeepsFixedIdentitiesAndNeverReplays(t *testing.T) {
 	if reply.Error != nil || reply.Receipt == nil || !reply.Receipt.Accepted {
 		t.Fatal(reply)
 	}
-	await(t, "batch finished", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.runningBatches == 0 })
+	await(t, "batch finished", func() bool { return a.batches.Active() == 0 })
 	catalog, _ := a.Commands.Snapshot()
 	if len(catalog.Commands) != 8 {
 		t.Fatal("lost batch item", len(catalog.Commands))
@@ -145,7 +145,7 @@ func TestMultiReadStopsCleanlyWithNextCursorWhenBudgetExpires(t *testing.T) {
 	}}
 	type pageResult struct {
 		Items []struct {
-			Index    int                `json:"index"`
+			Index    int                 `json:"index"`
 			Response automation.Response `json:"response"`
 		} `json:"items"`
 		Next string `json:"next"`
@@ -234,7 +234,7 @@ func TestDiagnosticAdmissionSurvivesLostJournalFinish(t *testing.T) {
 	if err := a.startProbe(&identity, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	await(t, "diagnostic finished", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.probeRunning })
+	await(t, "diagnostic finished", func() bool { return !a.probes.IsRunning() })
 	reply := testAutomationCall(a, token, "diagnostics_run", id, args)
 	if reply.Error != nil || !reply.Receipt.Accepted || f.probes.Load() != 1 {
 		t.Fatal(reply, f.probes.Load())

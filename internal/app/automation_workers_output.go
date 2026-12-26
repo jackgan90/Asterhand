@@ -40,10 +40,13 @@ type workerLogsView struct {
 
 func (a *App) registerWorkerResult(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_result",
-		Description: "Read paginated final review/output text for a completed worker turn, or retained partial output (marked partial=true, answer_available=false) for an incomplete/non-success turn; pass part=\"prompt\" to read the caller's original prompt for the turn instead",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "workers_result",
+		Description:   "Read paginated final review/output text for a completed worker turn, or retained partial output (marked partial=true, answer_available=false) for an incomplete/non-success turn; pass part=\"prompt\" to read the caller's original prompt for the turn instead",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workers.ResultPage](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerResultInput) string { return v.TurnID },
 		func(p automation.Principal, v workerResultInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerResultInput) (automation.Outcome, error) {
@@ -80,10 +83,13 @@ func (a *App) registerWorkerResult(r *automation.Registry) {
 
 func (a *App) registerWorkerLogs(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_logs",
-		Description: "Read bounded structured progress and tool activity logs for a worker turn",
-		Role:        "read",
-		Toolset:     automation.ToolsetCollab,
+		Name:          "workers_logs",
+		Description:   "Read bounded structured progress and tool activity logs for a worker turn",
+		Role:          "read",
+		Toolset:       automation.ToolsetCollab,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerLogsView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerLogsInput) string { return v.TurnID },
 		func(p automation.Principal, v workerLogsInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerLogsInput) (automation.Outcome, error) {

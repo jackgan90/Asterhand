@@ -105,13 +105,10 @@ func (a *App) commandCall(ctx context.Context, request commandswire.Request) com
 	if err := request.Validate(); err != nil {
 		return localcommands.Failure(err)
 	}
-	a.mu.Lock()
-	stopping := a.stopping
-	address := a.webAddress
-	a.mu.Unlock()
-	if stopping {
+	if a.Stopping() {
 		return localcommands.Failure(i18n.Err("err.app.node_stopping"))
 	}
+	address := a.Address()
 	switch request.Action {
 	case "list":
 		return a.Commands.List(request)

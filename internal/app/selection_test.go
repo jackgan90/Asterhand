@@ -39,18 +39,14 @@ func TestSettingsSelectionRejectsBeforeWritingAndInvalidatesProbe(t *testing.T) 
 	if save(before, "hermes-not-installed", "") != 400 {
 		t.Fatal("unknown runtime accepted")
 	}
-	n.app.mu.Lock()
-	n.app.probeRunning = true
-	n.app.mu.Unlock()
+	n.app.probes.setRunningForTest(true)
 	if save(before, "openclaw", "synthetic-during-probe") != 409 {
 		t.Fatal("changed credentials during probe")
 	}
 	if _, err := n.cfg.Key(); err == nil {
 		t.Fatal("probe conflict persisted credential")
 	}
-	n.app.mu.Lock()
-	n.app.probeRunning = false
-	n.app.mu.Unlock()
+	n.app.probes.setRunningForTest(false)
 	if save(before, "openclaw", "synthetic-valid") != 200 {
 		t.Fatal("valid selection rejected")
 	}

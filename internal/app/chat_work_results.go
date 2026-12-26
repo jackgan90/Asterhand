@@ -13,6 +13,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/operations"
+	"github.com/jackgan90/Asterhand/internal/store"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
@@ -35,9 +36,9 @@ func (b *chatPlatformBridge) RecentChatResults(id string) ([]string, error) {
 // The owner polls just its unresolved references, including references from
 // before a restart. No notification preference or connected client is needed.
 func (a *App) startChatResults(ctx context.Context) {
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		var wg sync.WaitGroup
@@ -46,7 +47,7 @@ func (a *App) startChatResults(ctx context.Context) {
 		slots := make(chan struct{}, 2)
 		for {
 			var watches []chatWork
-			if err := a.Store.List("chat-watch", &watches); err == nil {
+			if err := a.Store.List(store.BucketChatWatch, &watches); err == nil {
 				for _, w := range watches {
 					if ctx.Err() != nil {
 						return
@@ -92,7 +93,7 @@ func (a *App) chatWorkFinished(w *chatWork) *chatWorkFacts {
 	}
 	// A launch or publication may have finished after the list snapshot.
 	// Never recreate a removed watch or summarize an already published result.
-	if err := a.Store.Get("chat-watch", w.ID, w); err != nil {
+	if err := a.Store.Get(store.BucketChatWatch, w.ID, w); err != nil {
 		return nil
 	}
 	if w.Execution == "" && w.Text == "" {
@@ -103,7 +104,7 @@ func (a *App) chatWorkFinished(w *chatWork) *chatWorkFacts {
 		if !ok {
 			return &chatWorkFacts{state: "unknown"}
 		}
-		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err != nil || !updated {
+		if updated, err := a.Store.UpdateIfPresent(store.BucketChatWatch, w.ID, w); err != nil || !updated {
 			return nil
 		}
 	}
@@ -190,10 +191,10 @@ func (a *App) unreadableWorkerResult(w *chatWork, facts *chatWorkFacts, now time
 	if w.ResultAttempts < 3 {
 		w.ResultAttempts++
 		w.RetryAfter = now.Add(time.Second << w.ResultAttempts).UnixMilli()
-		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err == nil && updated {
+		if updated, err := a.Store.UpdateIfPresent(store.BucketChatWatch, w.ID, w); err == nil && updated {
 			return nil
 		}
-		if err := a.Store.Get("chat-watch", w.ID, &chatWork{}); err != nil {
+		if err := a.Store.Get(store.BucketChatWatch, w.ID, &chatWork{}); err != nil {
 			return nil
 		}
 	}
@@ -252,7 +253,7 @@ func (a *App) reportChatWork(ctx context.Context, w chatWork, facts chatWorkFact
 		}
 		// Freeze model output before publication, ONLY if the watch still exists
 		// (a deleted role/conversation must never have its watch recreated).
-		if updated, err := a.Store.UpdateIfPresent("chat-watch", w.ID, w); err != nil || !updated {
+		if updated, err := a.Store.UpdateIfPresent(store.BucketChatWatch, w.ID, w); err != nil || !updated {
 			return
 		}
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/notifications"
 	"github.com/jackgan90/Asterhand/internal/peer"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
+	"github.com/jackgan90/Asterhand/internal/roles"
 	"github.com/jackgan90/Asterhand/internal/store"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
@@ -44,6 +45,7 @@ type App struct {
 	Config             *config.Manager
 	Store              *store.Store
 	Peers              *peer.Manager
+	Roles              *roles.Service
 	diagnosticExecutor executor.Executor
 	Input              *quickinput.Controller
 	inbox              desktopInbox
@@ -57,46 +59,34 @@ type App struct {
 	Notifications      *notifications.Service
 	Harnesses          *harnesses.Service
 	Workers            *workers.Service
-	pickScript         func(context.Context) (string, error)
-	commandPicking     bool
 	desktopRequests    chan struct{}
 	loginToken         string
-	mu                 sync.Mutex
-	sessions           map[string]session
-	probeTokens        map[string]bool
-	probeRunning       bool
-	runningBatches     int
-	probeStatus        string
-	probeError         string
-	probeErrorKey      string
-	probeErrorArgs     map[string]string
 	webAddress         string
-	peerListenMu       sync.Mutex
-	peerListenTarget   string
-	peerAddress        string
-	peerListenState    string
-	peerListenErr      string
-	peerServer         *http.Server
-	peerClosed         bool
-	peerListenFunc     func(ctx context.Context, network, address string) (net.Listener, error)
-	peerRetryBase      time.Duration
-	peerRetryMax       time.Duration
-	wg                 sync.WaitGroup
-	cancel             context.CancelFunc
-	done               <-chan struct{}
-	ctx                context.Context
-	peerSync           chan struct{}
-	refreshMu          sync.Mutex
-	refreshCh          chan struct{}
-	workersCh          chan struct{}
-	requests           requestGate
-	stopping           bool
-	closeOnce          sync.Once
-	closeErr           error
+
+	shutdown   shutdownCoordinator
+	sessions   webSessionStore
+	probes     probeCoordinator
+	picker     commandPickerState
+	batches    batchTracker
+	settingsMu sync.Mutex
+
+	peerListenMu     sync.Mutex
+	peerListenTarget string
+	peerAddress      string
+	peerListenState  string
+	peerListenErr    string
+	peerServer       *http.Server
+	peerClosed       bool
+	peerListenFunc   func(ctx context.Context, network, address string) (net.Listener, error)
+	peerRetryBase    time.Duration
+	peerRetryMax     time.Duration
+	peerSync         chan struct{}
+	refreshMu        sync.Mutex
+	refreshCh        chan struct{}
+	workersCh        chan struct{}
 
 	webSearchMu sync.Mutex
 	chatRuntime *executor.ConversationRuntime
-	roleSync    *executor.RoleMetadataCoordinator
 }
 
 func New(c *config.Manager, x executor.Executor) (*App, error) {
@@ -120,7 +110,15 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		}
 		x = &executor.Selected{Config: c}
 	}
-	a := &App{Config: c, Store: s, Peers: p, sessions: map[string]session{}, probeTokens: map[string]bool{}, probeStatus: "not_run", peerSync: make(chan struct{}, 1), refreshCh: make(chan struct{}), workersCh: make(chan struct{})}
+	a := &App{
+		Config:    c,
+		Store:     s,
+		Peers:     p,
+		peerSync:  make(chan struct{}, 1),
+		refreshCh: make(chan struct{}),
+		workersCh: make(chan struct{}),
+	}
+	a.probes.Reset("not_run")
 	p.Ready = func() bool {
 		_, _, state, _ := a.peerListenSnapshot()
 		return state == peerListenStateListening
@@ -164,20 +162,8 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.updateDesktopAppearance(preferences)
 	a.chatRuntime = executor.NewConversationRuntime(c)
 	a.Chat = conversation.New(c.Get().NodeID, s, a.chatRuntime)
+	a.initRolesService()
 	a.Chat.SetRoleLookup(a.LookupRoleState)
-	a.roleSync = executor.NewRoleMetadataCoordinator(
-		c,
-		s,
-		executor.NewOpenClawMetadataAdapter(a.chatRuntime),
-		a.Chat.RoleBusy,
-		func(string) {
-			_ = a.chatRuntime.SyncRolePrompts()
-			a.requestPeerSync()
-			if a.Input != nil {
-				a.Input.ChatChanged("")
-			}
-		},
-	)
 	a.Chat.EnableImages(filepath.Join(c.Home, "conversations", "images"))
 	a.chatRuntime.OpenAttachment = a.Chat.OpenAttachment
 	if os.Getenv("ASTERHAND_IMAGE_GENERATOR") == "sd-webui" {
@@ -220,9 +206,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	return a, nil
 }
 func (a *App) Start(ctx context.Context) (string, error) {
-	ctx, a.cancel = context.WithCancel(ctx)
-	a.done = ctx.Done()
-	a.ctx = ctx
+	ctx = a.shutdown.Begin(ctx)
 	c := a.Config.Get()
 	host, _, err := net.SplitHostPort(c.WebListen)
 	if err != nil {
@@ -242,7 +226,7 @@ func (a *App) Start(ctx context.Context) (string, error) {
 	a.Chat.Start()
 	a.startChatResults(ctx)
 	a.startPeerReplies(ctx)
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go a.watchDesktopInbox(ctx)
 	if err = a.startAutomation(ctx); err != nil {
 		web.Close()
@@ -252,14 +236,14 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		a.Harnesses.ReconcileManagedOnStartup()
 	}
 	a.runNetwork(ctx, c.PeerListen)
-	localServer := &http.Server{Handler: a.requests.wrap(a.local), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024}
+	localServer := &http.Server{Handler: a.shutdown.WrapHTTP(a.local), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024}
 	for _, run := range []func(){func() { localServer.Serve(web) }, func() { a.peerSyncLoop(ctx) }} {
-		a.wg.Add(1)
-		go func(fn func()) { defer a.wg.Done(); fn() }(run)
+		a.shutdown.Add(1)
+		go func(fn func()) { defer a.shutdown.DoneTask(); fn() }(run)
 	}
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		<-ctx.Done()
 		a.RequestStop(true)
 		localServer.Close()
@@ -276,13 +260,12 @@ func (a *App) Close() error {
 	if a.Editors != nil {
 		a.Editors.Close()
 	}
-	a.closeOnce.Do(func() {
+	return a.shutdown.CloseOnce(func() error {
 		if a.chatRuntime != nil {
 			a.chatRuntime.BeginPlatformShutdown()
 		}
 		a.RequestStop(true)
-		a.requests.wg.Wait()
-		a.wg.Wait()
+		a.shutdown.WaitAll()
 		chatErr := a.Chat.Close()
 		commandCtx, commandCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		commandErr := a.Commands.Close(commandCtx)
@@ -303,12 +286,11 @@ func (a *App) Close() error {
 			workerErr = a.Workers.Close(workerCtx)
 			workerCancel()
 		}
-		a.closeErr = errors.Join(chatErr, commandErr, workerErr, logErr, a.closeStoreAfterPlatformDrain())
+		return errors.Join(chatErr, commandErr, workerErr, logErr, a.closeStoreAfterPlatformDrain())
 	})
-	return a.closeErr
 }
 func (a *App) Address() string       { return a.webAddress }
-func (a *App) Done() <-chan struct{} { return a.done }
+func (a *App) Done() <-chan struct{} { return a.shutdown.Done() }
 
 func (a *App) shortcutStatus() launch.ShortcutStatus {
 	if a == nil || a.Shortcut == nil {

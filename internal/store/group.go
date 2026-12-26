@@ -25,20 +25,20 @@ func (s *Store) SaveGroupAndPeers(final model.GroupState, self string, project f
 	defer tx.Rollback()
 	me := final.Members[self]
 	if me.Status == model.Active {
-		if err = put(tx, "group", "current", final); err != nil {
+		if err = put(tx, BucketGroup, "current", final); err != nil {
 			return nil, err
 		}
 		var seq model.GroupSequence
-		if err = get(tx, "group-seq", "self", &seq); err != nil && !errors.Is(err, ErrNotFound) {
+		if err = get(tx, BucketGroupSeq, "self", &seq); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
 		if me.Generation > seq.LastGeneration {
 			seq.LastGeneration = me.Generation
-			if err = put(tx, "group-seq", "self", seq); err != nil {
+			if err = put(tx, BucketGroupSeq, "self", seq); err != nil {
 				return nil, err
 			}
 		}
-	} else if err = deleteRecord(tx, "group", "current"); err != nil {
+	} else if err = deleteRecord(tx, BucketGroup, "current"); err != nil {
 		return nil, err
 	}
 	var invalid []model.Peer
@@ -47,7 +47,7 @@ func (s *Store) SaveGroupAndPeers(final model.GroupState, self string, project f
 			continue
 		}
 		var old model.Peer
-		if err = get(tx, "peer", id, &old); err != nil && !errors.Is(err, ErrNotFound) {
+		if err = get(tx, BucketPeer, id, &old); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
 		next := project(old, member)
@@ -56,11 +56,11 @@ func (s *Store) SaveGroupAndPeers(final model.GroupState, self string, project f
 		}
 		if old.ID != "" && !old.Revoked && (next.Revoked || old.PairID != next.PairID) {
 			invalid = append(invalid, old)
-			if err = deleteRecord(tx, "peer-info", id); err != nil {
+			if err = deleteRecord(tx, BucketPeerInfo, id); err != nil {
 				return nil, err
 			}
 		}
-		if err = put(tx, "peer", id, next); err != nil {
+		if err = put(tx, BucketPeer, id, next); err != nil {
 			return nil, err
 		}
 	}

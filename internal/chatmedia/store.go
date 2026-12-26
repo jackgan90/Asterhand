@@ -433,10 +433,10 @@ func (s *Store) Resolve(owner string, ids []string) ([]File, error) {
 }
 
 func (s *Store) ref(conv, id string) string {
-	return filepath.Join(s.root, "refs", model.Hash([2]string{conv, id}))
+	return filepath.Join(s.root, "refs", model.ConversationMediaRefKey(conv, id))
 }
 func (s *Store) manifest(conv, turn string) string {
-	return filepath.Join(s.root, "turns", model.Hash([2]string{conv, turn}))
+	return filepath.Join(s.root, "turns", model.ConversationMediaRefKey(conv, turn))
 }
 func (s *Store) object(hash string) string { return filepath.Join(s.root, "objects", hash) }
 
@@ -555,7 +555,7 @@ func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn
 type Import func(context.Context, string) ([]byte, error)
 
 func (s *Store) remote(ctx context.Context, conv, id string, fetch Import) (File, error) {
-	key := model.Hash([2]string{conv, id})
+	key := model.ConversationMediaRefKey(conv, id)
 	path := filepath.Join(s.root, "cache", key+".raw")
 	defer os.Remove(path)
 	data, err := fetch(ctx, id)

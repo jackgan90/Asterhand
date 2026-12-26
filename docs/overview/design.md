@@ -22,7 +22,8 @@ A 的界面或助手 → A 的会话客户端 → 同组节点的双向 TLS 信�
 
 | 组件 | 职责 |
 |---|---|
-| Asterhand 核心服务 | 节点身份、设备确认、会话路由、后台结果与权限校验 |
+| Asterhand 核心装配根（`internal/app`） | 装配核心服务与正交子组件（停机准入协调器 `shutdownCoordinator`、Web 会话池 `webSessionStore`、诊断协调器 `probeCoordinator`、命令选择器与批处理跟踪器），承担节点身份、HTTP/Peer 路由、公共自动化适配与权限边界 |
+| 多角色领域服务（`internal/roles`） | 独立的单节点多角色 CRUD、归档/恢复、L1 静态配置门禁协调、宿主↔运行时元数据漂移对账、快捷输入默认角色记忆及可恢复硬删除状态机（零 UI/Web/desktop/顶层 automation 依赖） |
 | Windows 启动器（AsterhandLauncher.exe） | 读取当前安装记录，串行启动或复用节点，确认健康后打开 Web 并退出 |
 | 节点内置托盘 | 当前用户桌面的状态、Web 与日志入口，和节点同生命周期的停止操作 |
 | 本机快捷输入 | 主进程控制器持有本地快捷键配置和原生内存草稿，托盘线程注册热键；独立非提权 UI 进程内的 STA 承载 WebView2 文本浮层，通过有界 IPC 同步；见[宿主隔离 ADR](../installation/adr/007-quick-input-process-isolation.md) |
@@ -37,7 +38,7 @@ A 的界面或助手 → A 的会话客户端 → 同组节点的双向 TLS 信�
 
 Go 是核心服务语言，运行节点使用预编译程序，无需安装 Go。SQLite 使用纯 Go 驱动 modernc.org/sqlite 1.61.0，Go 1.27.3，Web 为原生 ES module；Windows 10+ x64 为安装器门槛，实际测试 OS 见平台矩阵。进程和路径行为使用窄 OS adapter。
 
-Windows 桌面图标、原 start.ps1 和可选登录后启动共享固定启动器。托盘直接属于节点进程，桌面图标的创建选择不影响它。正常退出先停止接收新请求，再取消本机执行并等待持久化与进程清理；远端已启动的后台工作继续。实现和支持边界见 [安装设计](../installation/design.md) 与 [桌面入口决策](../installation/adr/004-desktop-launcher-and-tray.md)。
+Windows 桌面图标、原 start.ps1 和可选登录后启动共享固定启动器。托盘直接属于节点进程，桌面图标的创建选择不影响它。正常退出由独立停机准入协调器（`shutdownCoordinator`）在统一原子锁序下先依次核验活跃工作及命令、聊天与 Worker 的 `BeginStop` 停机准入链，待全部子系统同意停机后才置 `stopping` 并调用 `requests.stop()` 停止接收新请求，随后取消本机执行并等待持久化与进程清理；远端已启动的后台工作继续。实现和支持边界见 [安装设计](../installation/design.md) 与 [桌面入口决策](../installation/adr/004-desktop-launcher-and-tray.md)。
 
 全局快捷输入默认 Ctrl+Alt+J，通过现有 Web 独立设置，只保存到本机节点数据目录。浮层使用随包资源和受限原生桥，草稿与待发正文保留在进程内存，已接收的聊天正文由会话运行时持久保存。从桌面呼出空白快捷输入时默认定位上次选中的本机活跃角色（`last_local_role_id`，缺失或归档时回退 `default`），`@` 统一按 `角色名(节点名)` 选择本机或同组节点的活跃角色，继续对话沿用原目标。会话列表聚合双向与同节点委派话题，已读和审批独立。`/` 单行输入进入本地命令搜索，由用户确认后独立启动预注册脚本，不经过模型。面板初始化、注册冲突与渲染故障独立降级，节点服务继续；线程和恢复契约见 [快捷输入宿主决策](../installation/adr/006-global-hotkey-input-surface.md)，命令启动边界见[本地命令决策](../executors/adr/002-local-command-launch-boundary.md)。
 

@@ -7,7 +7,7 @@ import (
 )
 
 func (a *App) workersInteractionsAPI(w http.ResponseWriter, r *http.Request) {
-	send(w, 200, map[string]any{
+	send(w, http.StatusOK, map[string]any{
 		"items": a.Workers.ListHumanInteractions(),
 	})
 }
@@ -21,7 +21,7 @@ func (a *App) workersDecideAPI(w http.ResponseWriter, r *http.Request) {
 		Answers   map[string][]string `json:"answers,omitempty"`
 	}
 	if err := read(w, r, &in); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
 	view, err := a.Workers.DecideInteractionHuman(in.RequestID, workers.InteractionDecision{
@@ -31,10 +31,10 @@ func (a *App) workersDecideAPI(w http.ResponseWriter, r *http.Request) {
 		Answers:  in.Answers,
 	})
 	if err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	send(w, 200, map[string]any{
+	send(w, http.StatusOK, map[string]any{
 		"resolved":     view,
 		"interactions": a.Workers.ListAllPendingInteractions(),
 	})
@@ -46,14 +46,14 @@ func (a *App) workersAutoApproveAPI(w http.ResponseWriter, r *http.Request) {
 		Enabled  bool   `json:"enabled"`
 	}
 	if err := read(w, r, &in); err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
 	wk, err := a.Workers.SetSessionAutoApproveHuman(in.WorkerID, in.Enabled)
 	if err != nil {
-		a.fail(w, r, 400, err)
+		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
 	a.notifyWorkers()
-	send(w, 200, map[string]any{"worker": wk})
+	send(w, http.StatusOK, map[string]any{"worker": wk})
 }

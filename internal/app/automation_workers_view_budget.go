@@ -103,10 +103,11 @@ func minimalTurnSummary(t workers.Turn) workers.Turn {
 	}
 }
 
-func minimalInteractionSummary(pi *workers.InteractionView, turnID string) *workers.InteractionView {
+func minimalInteractionSummaryWithHints(pi *workers.InteractionView, turnID string, hints *workerHintFormatter) *workers.InteractionView {
 	if pi == nil {
 		return nil
 	}
+	h := resolveWorkerHints(hints)
 	return &workers.InteractionView{
 		RequestID:        pi.RequestID,
 		Kind:             pi.Kind,
@@ -115,7 +116,7 @@ func minimalInteractionSummary(pi *workers.InteractionView, turnID string) *work
 		VisibleToHuman:   pi.VisibleToHuman,
 		ClaimedByCaller:  pi.ClaimedByCaller,
 		DetailsTruncated: true,
-		InspectHint:      fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via workers_wait(turn_id=%q, wait_seconds=1).", turnID),
+		InspectHint:      fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via %s.", h.WaitCall(fmt.Sprintf("turn_id=%q, wait_seconds=1", turnID))),
 	}
 }
 
@@ -360,10 +361,11 @@ func buildWorkerListView(items []workers.Worker, dbHasMore bool, binding any, re
 }
 
 func buildWorkerLogsView(t workers.Turn, entries []workers.LogEntry, dbHasMore bool, backward bool) workerLogsView {
-	return buildWorkerLogsViewBudgeted(t, entries, dbHasMore, backward, workerViewMaxPayloadJSONBytes)
+	return buildWorkerLogsViewBudgeted(t, entries, dbHasMore, backward, workerViewMaxPayloadJSONBytes, nil)
 }
 
-func buildWorkerLogsViewBudgeted(t workers.Turn, entries []workers.LogEntry, dbHasMore, backward bool, maxBytes int) workerLogsView {
+func buildWorkerLogsViewBudgeted(t workers.Turn, entries []workers.LogEntry, dbHasMore, backward bool, maxBytes int, hints *workerHintFormatter) workerLogsView {
+	h := resolveWorkerHints(hints)
 	finalize := func(slice []workers.LogEntry, hasMore, truncated bool) workerLogsView {
 		v := workerLogsView{
 			TurnID:    t.ID,
@@ -377,11 +379,15 @@ func buildWorkerLogsViewBudgeted(t workers.Turn, entries []workers.LogEntry, dbH
 			if backward {
 				firstSeq := slice[0].Seq
 				v.EarlierBeforeSeq = firstSeq
-				v.NextStep = fmt.Sprintf("Earlier logs exist before seq %d; call workers_logs(turn_id=%q, tail=true, before_seq=%d) to page backward, or workers_logs(turn_id=%q, after_seq=0) to read forward from the start.", firstSeq, t.ID, firstSeq, t.ID)
+				v.NextStep = fmt.Sprintf("Earlier logs exist before seq %d; call %s to page backward, or %s to read forward from the start.",
+					firstSeq,
+					h.LogsCall(t.ID, fmt.Sprintf("before_seq=%d", firstSeq), true),
+					h.LogsCall(t.ID, "after_seq=0", false))
 			} else {
 				lastSeq := slice[len(slice)-1].Seq
 				v.NextAfterSeq = lastSeq
-				v.NextStep = fmt.Sprintf("More logs are available; call workers_logs(turn_id=%q, after_seq=%d) to read the next page.", t.ID, lastSeq)
+				v.NextStep = fmt.Sprintf("More logs are available; call %s to read the next page.",
+					h.LogsCall(t.ID, fmt.Sprintf("after_seq=%d", lastSeq), false))
 			}
 		}
 		return v

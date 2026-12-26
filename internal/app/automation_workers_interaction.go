@@ -44,12 +44,15 @@ type workerReplyView struct {
 
 func (a *App) registerWorkerSteer(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_steer",
-		Description: "Send guidance to an actively running worker with supports_steer=true (Codex turn/steer RPC; Antigravity ACP concurrent session/prompt; Claude Code stream-json stdin at the next tool boundary); never cancels or restarts turns on unsupported harnesses",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
-		Control:     true,
+		Name:          "workers_steer",
+		Description:   "Send guidance to an actively running worker with supports_steer=true (Codex turn/steer RPC; Antigravity ACP concurrent session/prompt; Claude Code stream-json stdin at the next tool boundary); never cancels or restarts turns on unsupported harnesses",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		Control:       true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerSteerView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerSteerInput) string { return v.TurnID },
 		func(p automation.Principal, v workerSteerInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerSteerInput) (automation.Outcome, error) {
@@ -86,12 +89,15 @@ func (a *App) registerWorkerSteer(r *automation.Registry) {
 
 func (a *App) registerWorkerReply(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name:        "workers_reply",
-		Description: "Answer a worker turn's waiting_input business question, defer human escalation (defer_seconds=30..300) while verifying code, or escalate to human UI with an optional verification note (cannot approve waiting_approval)",
-		Role:        "execute",
-		Toolset:     automation.ToolsetCollab,
-		Write:       true,
-		Control:     true,
+		Name:          "workers_reply",
+		Description:   "Answer a worker turn's waiting_input business question, defer human escalation (defer_seconds=30..300) while verifying code, or escalate to human UI with an optional verification note (cannot approve waiting_approval)",
+		Role:          "execute",
+		Toolset:       automation.ToolsetCollab,
+		Write:         true,
+		Control:       true,
+		ScopeFamily:   automation.ScopeWorkers,
+		DataSchema:    automation.Schema[workerReplyView](),
+		TextProjector: automation.RichMCPText,
 	}, func(v workerReplyInput) string { return v.TurnID },
 		func(p automation.Principal, v workerReplyInput) error { return scopeWorkers(p, v.TurnID) },
 		func(ctx context.Context, call automation.Call, v workerReplyInput) (automation.Outcome, error) {

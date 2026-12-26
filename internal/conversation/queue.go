@@ -97,11 +97,7 @@ func (s *Service) queueCall(request Request, roleState RoleState, response Respo
 }
 
 func (s *Service) queueImages(r Request) []Image {
-	if s.media == nil || len(r.ImageIDs) == 0 {
-		return nil
-	}
-	files, _ := s.media.Resolve(r.ImageOwner, r.ImageIDs)
-	return imagesOf(files)
+	return s.mediaDrafts.queueImages(r)
 }
 
 func (s *Service) queuedTurn(roleID, conversationID, operation string) (Turn, string, bool, bool) {
@@ -223,7 +219,7 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.checkImages(request, descriptor); err != nil {
+	if err = s.mediaDrafts.checkImages(request, descriptor); err != nil {
 		return nil, err
 	}
 	if !descriptor.CanSend {
@@ -278,11 +274,11 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 	}
 	s.catalog.people.remember(turn)
 	if needsCreation {
-		slot.queue = append(slot.queue, &queuedOperation{request: Request{Target: request.Target, Source: request.Source}, item: QueueItem{Operation: model.ID(), Conversation: request.Conversation, Kind: "create", State: "queued"}})
+		slot.queue = append(slot.queue, &queuedOperation{request: Request{CallContext: CallContext{Source: request.Source}, Target: request.Target}, item: QueueItem{Operation: model.ID(), Conversation: request.Conversation, Kind: "create", State: "queued"}})
 	}
 	slot.queue = append(slot.queue, &queuedOperation{request: request, turn: turn, item: QueueItem{Operation: request.Operation, Conversation: request.Conversation, Kind: "send", State: "queued"}})
 	if len(request.ImageIDs) > 0 {
-		s.syncImageRefsLocked()
+		s.mediaDrafts.syncImageRefsLocked()
 	}
 	s.wakeSlotLocked(slot)
 	return &turn, nil

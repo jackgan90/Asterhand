@@ -107,7 +107,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 		for time.Now().Before(deadline) {
 			if runtime.summaryCalls.Load() >= 1 {
 				service.mu.Lock()
-				inFlight := service.titleInFlight[conv.ID]
+				inFlight := service.titles.summaryInFlight[conv.ID]
 				service.mu.Unlock()
 				if !inFlight {
 					break
@@ -132,7 +132,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 			records.Close()
 			t.Fatal(err)
 		}
-		service.enqueueOrStartSummaryLocked(runtime, titleSummaryJob{
+		service.titles.enqueueOrStartSummaryLocked(runtime, titleSummaryJob{
 			convID:    conv.ID,
 			operation: model.ID(),
 			binding:   item.Binding,
@@ -153,7 +153,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 		time.Sleep(2 * time.Millisecond)
 
 		service.mu.Lock()
-		stillInFlight := service.titleInFlight[conv.ID]
+		stillInFlight := service.titles.summaryInFlight[conv.ID]
 		service.mu.Unlock()
 		cur := queueCallOK(t, service, Request{Action: "select", Conversation: conv.ID}).Conversation
 		close(gate)
@@ -188,7 +188,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 		for time.Now().Before(deadline) {
 			if runtime.historyCalls.Load() >= 2 {
 				service.mu.Lock()
-				inFlight := service.titleBackfillInFlight[cid]
+				inFlight := service.titles.backfillInFlight[cid]
 				service.mu.Unlock()
 				if !inFlight {
 					break
@@ -213,7 +213,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 			records.Close()
 			t.Fatal(err)
 		}
-		service.enqueueOrStartBackfillLocked(titleBackfillJob{
+		service.titles.enqueueOrStartBackfillLocked(titleBackfillJob{
 			convID:      cid,
 			binding:     item.Binding,
 			initialPage: runtime.historyByOffset[0],
@@ -234,7 +234,7 @@ func TestTitleJobReleaseDoesNotClearSubsequentInFlightForSameConversation(t *tes
 		time.Sleep(2 * time.Millisecond)
 
 		service.mu.Lock()
-		stillInFlight := service.titleBackfillInFlight[cid]
+		stillInFlight := service.titles.backfillInFlight[cid]
 		service.mu.Unlock()
 		cur := queueCallOK(t, service, Request{Action: "select", Conversation: cid}).Conversation
 		close(gate)

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/conversation"
 )
 
 type conversationResultsInput struct {
@@ -14,7 +15,12 @@ type conversationResultsInput struct {
 
 func (a *App) registerChatResults(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
-		Name: "conversation_results", Description: "Read background completion messages for this conversation without starting a model turn", Role: "read",
+		Name:          "conversation_results",
+		Description:   "Read background completion messages for this conversation without starting a model turn",
+		Role:          "read",
+		ScopeFamily:   automation.ScopeConversations,
+		DataSchema:    automation.Schema[conversation.ResultPage](),
+		TextProjector: automation.RichMCPText,
 	}, func(v conversationResultsInput) string { return v.Conversation }, func(p automation.Principal, v conversationResultsInput) error {
 		return p.Require("conversations", v.Conversation)
 	}, func(ctx context.Context, call automation.Call, v conversationResultsInput) (automation.Outcome, error) {

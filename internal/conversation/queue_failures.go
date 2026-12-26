@@ -33,7 +33,7 @@ func (s *Service) settleQueueFailureLocked(slot *roleSlot, entry *queuedOperatio
 		slot.queueFailures = append(slot.queueFailures, item)
 		if item.imagesRevoked && len(item.request.ImageIDs) > 0 {
 			// Revocation may have run while dispatch still held the original.
-			s.syncOwnerImagesLocked(item.request.ImageOwner, item.request.ImageIDs...)
+			s.mediaDrafts.syncOwnerImagesLocked(item.request.ImageOwner, item.request.ImageIDs...)
 		}
 	}
 	remaining := slot.queue[:0]
@@ -55,7 +55,7 @@ func (s *Service) settleQueueFailureLocked(slot *roleSlot, entry *queuedOperatio
 		clear(slot.queueFailures[:excess])
 		slot.queueFailures = slot.queueFailures[excess:]
 		for owner, ids := range discard {
-			s.syncOwnerImagesLocked(owner, ids...)
+			s.mediaDrafts.syncOwnerImagesLocked(owner, ids...)
 		}
 	}
 	slot.queuePaused = ""

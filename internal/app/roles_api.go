@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -286,8 +285,8 @@ func (a *App) handleRoleWorkspacePermission(w http.ResponseWriter, r *http.Reque
 		a.sendRoleError(w, r, conversation.FailKey("unsupported", "err.workspace.unsupported"))
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	if del, ok := a.getRoleDeleteRecord(roleID); ok && del.State != "" {
 		a.sendRoleError(w, r, conversation.FailKey("role_deleted", "err.conv.wrong_node_target"))
 		return
@@ -357,30 +356,6 @@ func (a *App) handleRoleMetadataSyncResolve(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	send(w, http.StatusOK, map[string]any{"metadata_sync": rec, "role": a.enrichRoleView(view)})
-}
-
-func (a *App) ResolveRoleMetadataDrift(ctx context.Context, req executor.ReconcileRequest) (executor.RoleSyncRecord, RoleView, error) {
-	if a.roleSync == nil {
-		return executor.RoleSyncRecord{}, RoleView{}, conversation.FailKey("unsupported", "err.conv.capability_unsupported")
-	}
-	rec, err := a.roleSync.ReconcileRoleMetadata(ctx, req)
-	if err != nil {
-		return rec, RoleView{}, err
-	}
-	if a.chatRuntime != nil {
-		_ = a.chatRuntime.SyncRolePrompts()
-	}
-	if req.Op == executor.ReconcileAdoptBackend {
-		a.requestPeerSync()
-	}
-	if a.Input != nil {
-		a.Input.ChatChanged("")
-	}
-	view, vErr := a.GetRole(ctx, req.RoleID, false)
-	if vErr != nil {
-		return rec, RoleView{}, vErr
-	}
-	return rec, view, nil
 }
 
 func (a *App) uiPrefLastLocalRoleAPI(w http.ResponseWriter, r *http.Request) {

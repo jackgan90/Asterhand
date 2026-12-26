@@ -383,10 +383,10 @@ func TestReconcileFindsQueuedTurnBeforePromotion(t *testing.T) {
 
 	// Cancelling the queued turn from the owning source returns not_ready rather
 	// than err.conv.op_wrong_conversation; another peer source is denied.
-	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation, Source: "peer-a.pair-1"}); PublicError(err).Code != "not_ready" || PublicError(err).MessageKey != "err.conv.nothing_to_stop" {
+	if _, err := s.Call(context.Background(), Request{CallContext: CallContext{Source: "peer-a.pair-1"}, Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation}); PublicError(err).Code != "not_ready" || PublicError(err).MessageKey != "err.conv.nothing_to_stop" {
 		t.Fatalf("expected not_ready/err.conv.nothing_to_stop on queued cancel, got %v", err)
 	}
-	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation, Source: "peer-b.pair-2"}); PublicError(err).Code != "forbidden" || PublicError(err).MessageKey != "err.peer.chat_denied" {
+	if _, err := s.Call(context.Background(), Request{CallContext: CallContext{Source: "peer-b.pair-2"}, Target: s.Target(), Action: "cancel", Conversation: id, Operation: second.Operation}); PublicError(err).Code != "forbidden" || PublicError(err).MessageKey != "err.peer.chat_denied" {
 		t.Fatalf("expected forbidden/err.peer.chat_denied for foreign queued cancel, got %v", err)
 	}
 
@@ -395,7 +395,7 @@ func TestReconcileFindsQueuedTurnBeforePromotion(t *testing.T) {
 	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "reconcile", Conversation: otherID, Operation: second.Operation}); PublicError(err).MessageKey != "err.conv.op_wrong_conversation" {
 		t.Fatalf("expected err.conv.op_wrong_conversation for wrong conversation, got %v", err)
 	}
-	if _, err := s.Call(context.Background(), Request{Target: s.Target(), Action: "cancel", Conversation: otherID, Operation: second.Operation, Source: "peer-a.pair-1"}); PublicError(err).MessageKey != "err.conv.op_wrong_conversation" {
+	if _, err := s.Call(context.Background(), Request{CallContext: CallContext{Source: "peer-a.pair-1"}, Target: s.Target(), Action: "cancel", Conversation: otherID, Operation: second.Operation}); PublicError(err).MessageKey != "err.conv.op_wrong_conversation" {
 		t.Fatalf("expected err.conv.op_wrong_conversation for wrong conversation cancel, got %v", err)
 	}
 	close(r.dispatchGate)

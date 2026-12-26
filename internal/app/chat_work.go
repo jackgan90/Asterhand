@@ -93,7 +93,7 @@ func (a *App) linkChatWork(w *chatWork, execution string) {
 	}
 	defer a.chatLaunching.Delete(w.ID)
 	w.Execution, w.Receipt = execution, nil
-	_, _ = a.Store.UpdateIfPresent("chat-watch", w.ID, w)
+	_, _ = a.Store.UpdateIfPresent(store.BucketChatWatch, w.ID, w)
 }
 
 func (a *App) rejectChatWork(w *chatWork) {

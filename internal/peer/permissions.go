@@ -5,6 +5,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/store"
 )
 
 type Access struct{ Chat, Execute, Approve bool }
@@ -12,7 +13,7 @@ type Access struct{ Chat, Execute, Approve bool }
 func (m *Manager) SetPermissions(id, revision string, access Access) error {
 	m.groupMu.Lock()
 	var previous model.Peer
-	err := m.Store.Modify("peer", id, func(raw []byte) (any, error) {
+	err := m.Store.Modify(store.BucketPeer, id, func(raw []byte) (any, error) {
 		if err := json.Unmarshal(raw, &previous); err != nil {
 			return nil, err
 		}

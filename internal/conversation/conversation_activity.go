@@ -32,14 +32,7 @@ type listViewSnapshot struct {
 }
 
 func (s *Service) hasTitleJobLocked(convID string) bool {
-	if s.titleInFlight[convID] || s.titleBackfillInFlight[convID] {
-		return true
-	}
-	if _, ok := s.titleSummaryQueued[convID]; ok {
-		return true
-	}
-	_, ok := s.titleBackfillQueued[convID]
-	return ok
+	return s.titles.hasPendingJobLocked(convID)
 }
 
 func (s *Service) conversationSnapshot(convID string) (Conversation, error) {
@@ -60,18 +53,7 @@ func (s *Service) listSnapshotLocked() listViewSnapshot {
 		queuedPreview: map[string]string{},
 		titlePending:  map[string]bool{},
 	}
-	for id := range s.titleInFlight {
-		snap.titlePending[id] = true
-	}
-	for id := range s.titleSummaryQueued {
-		snap.titlePending[id] = true
-	}
-	for id := range s.titleBackfillInFlight {
-		snap.titlePending[id] = true
-	}
-	for id := range s.titleBackfillQueued {
-		snap.titlePending[id] = true
-	}
+	s.titles.markPendingLocked(snap.titlePending)
 	for _, slot := range s.slots {
 		if slot.active != nil && slot.active.Turn.Delivery != "rejected" {
 			snap.queuedSend[slot.active.Turn.Conversation] = true

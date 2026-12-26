@@ -6,29 +6,61 @@ import (
 	"strings"
 )
 
+// FormatMCPText renders the default MCP content[].text projection for opName
+// while respecting the 48 KiB single-message text budget.
+func FormatMCPText(opName string, response Response) string {
+	return formatMCPText(opName, response)
+}
+
+// RichMCPText is a declarative TextProjector that always renders bounded,
+// model-readable JSON/hints alongside StructuredContent within maxMCPTextBytes.
+func RichMCPText(opName string, response Response) string {
+	if response.Error != nil {
+		return formatErrorMCPText(response)
+	}
+	return formatRichMCPText(opName, response)
+}
+
+// SimpleMCPText is a declarative TextProjector that renders only errors or
+// compact terminal receipt state text.
+func SimpleMCPText(_ string, response Response) string {
+	if response.Error != nil {
+		return formatErrorMCPText(response)
+	}
+	if response.Receipt != nil {
+		return response.Receipt.State
+	}
+	return "Completed"
+}
+
+func formatErrorMCPText(response Response) string {
+	var b strings.Builder
+	b.WriteString(response.Error.Code)
+	b.WriteString(": ")
+	b.WriteString(response.Error.Message)
+	if response.ID != "" {
+		b.WriteString(" (operation_id=")
+		b.WriteString(response.ID)
+		b.WriteString(")")
+	}
+	return clampUTF8(b.String(), maxMCPTextBytes)
+}
+
 // formatMCPText builds a bounded, model-readable text projection alongside
 // StructuredContent so clients that only forward content[].text to the LLM
 // still receive operation IDs, receipts, worker/turn identifiers, review text,
 // and next-step continuation guidance.
 func formatMCPText(opName string, response Response) string {
 	if response.Error != nil {
-		var b strings.Builder
-		b.WriteString(response.Error.Code)
-		b.WriteString(": ")
-		b.WriteString(response.Error.Message)
-		if response.ID != "" {
-			b.WriteString(" (operation_id=")
-			b.WriteString(response.ID)
-			b.WriteString(")")
-		}
-		return clampUTF8(b.String(), maxMCPTextBytes)
+		return formatErrorMCPText(response)
 	}
 	if !needsRichMCPText(opName) {
-		if response.Receipt != nil {
-			return response.Receipt.State
-		}
-		return "Completed"
+		return SimpleMCPText(opName, response)
 	}
+	return formatRichMCPText(opName, response)
+}
+
+func formatRichMCPText(opName string, response Response) string {
 	payload := map[string]any{"operation": opName}
 	if response.ID != "" {
 		payload["operation_id"] = response.ID

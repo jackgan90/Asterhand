@@ -370,3 +370,70 @@ func TestWebRoleWorkspacePermissionToggleSucceeds(t *testing.T) {
 		t.Fatalf("R3-P3-1: no-op PATCH unexpectedly bumped Revision from %q to %q", defBefore.Revision, defAfter.Revision)
 	}
 }
+
+func TestWebRolePatchValidationOrderHTTP(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("role API tests require Windows")
+	}
+	a := newRoleTestApp(t)
+	cookie, csrf := loginRoleAPIApp(t, a)
+	ctx := context.Background()
+
+	activeRole, err := a.CreateRole(ctx, CreateRoleInput{Name: "HTTP Active Role"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toDelete, err := a.CreateRole(ctx, CreateRoleInput{Name: "HTTP Deleted Role"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := a.SetRoleArchived(ctx, toDelete.ID, true, toDelete.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DeleteRole(ctx, archived.ID, archived.Revision); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		roleID     string
+		revision   string
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "deleted_role_invalid_name_returns_404_role_deleted",
+			roleID:     archived.ID,
+			revision:   archived.Revision,
+			wantStatus: http.StatusNotFound,
+			wantCode:   "role_deleted",
+		},
+		{
+			name:       "active_role_invalid_name_returns_400_invalid_request",
+			roleID:     activeRole.ID,
+			revision:   activeRole.Revision,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_request",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doRoleAPI(t, a, cookie, csrf, http.MethodPatch, "/api/roles/"+tc.roleID, map[string]any{
+				"expected_revision": tc.revision,
+				"name":              "   ",
+			})
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("PATCH /api/roles/%s status = %d, want %d (body=%s)", tc.roleID, rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Code != tc.wantCode {
+				t.Fatalf("PATCH /api/roles/%s code = %q, want %q", tc.roleID, body.Code, tc.wantCode)
+			}
+		})
+	}
+}

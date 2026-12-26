@@ -18,12 +18,17 @@ type titleBackfillJob struct {
 	startOffset int
 }
 
-func (s *Service) backfillHistoryConversation(item conversationRecord, page Page, startOffset int) Conversation {
+func (t *titleCoordinator) backfillHistoryConversation(item conversationRecord, page Page, startOffset int) Conversation {
 	if len(page.Messages) == 0 && !page.HasMore {
-		if snap, err := s.conversationSnapshot(item.Conversation.ID); err == nil {
-			return snap
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		current, err := t.catalog.conversation(item.Conversation.ID)
+		if err != nil {
+			return item.Conversation
 		}
-		return item.Conversation
+		out := current.Conversation
+		out.TitlePending = t.hasPendingJobLocked(out.ID)
+		return out
 	}
 	fb := ""
 	var earliestAnchor historyAnchor
@@ -37,12 +42,12 @@ func (s *Service) backfillHistoryConversation(item conversationRecord, page Page
 			fb = FallbackTitle(raw)
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if earliestAnchor.userText != "" {
-		s.cacheEarliestHistoryAnchorLocked(item.Conversation.ID, earliestAnchor)
+		t.cacheEarliestHistoryAnchorLocked(item.Conversation.ID, earliestAnchor)
 	}
-	current, err := s.catalog.conversation(item.Conversation.ID)
+	current, err := t.catalog.conversation(item.Conversation.ID)
 	if err != nil {
 		return item.Conversation
 	}
@@ -59,14 +64,14 @@ func (s *Service) backfillHistoryConversation(item conversationRecord, page Page
 			changed = true
 		} else if page.HasMore {
 			if changed {
-				_ = s.catalog.saveConversation(current)
+				_ = t.catalog.saveConversation(current)
 				changed = false
 			}
 			effectiveOffset := startOffset
 			if page.Reset {
 				effectiveOffset = 0
 			}
-			s.enqueueOrStartBackfillLocked(titleBackfillJob{
+			t.enqueueOrStartBackfillLocked(titleBackfillJob{
 				convID:      current.Conversation.ID,
 				binding:     current.Binding,
 				initialPage: page,
@@ -75,86 +80,86 @@ func (s *Service) backfillHistoryConversation(item conversationRecord, page Page
 		}
 	}
 	if changed {
-		_ = s.catalog.saveConversation(current)
+		_ = t.catalog.saveConversation(current)
 	}
 	out := current.Conversation
-	out.TitlePending = s.hasTitleJobLocked(out.ID)
+	out.TitlePending = t.hasPendingJobLocked(out.ID)
 	return out
 }
 
-func (s *Service) enqueueOrStartBackfillLocked(job titleBackfillJob) {
+func (t *titleCoordinator) enqueueOrStartBackfillLocked(job titleBackfillJob) {
 	convID := job.convID
-	if s.stopping || s.ctx.Err() != nil || s.titleBackfillInFlight[convID] || s.titleBackfillDone[convID] {
+	if t.isStopping() || t.ctx.Err() != nil || t.backfillInFlight[convID] || t.backfillDone[convID] {
 		return
 	}
-	current, err := s.catalog.conversation(convID)
+	current, err := t.catalog.conversation(convID)
 	if err != nil || current.Conversation.Title != "" {
 		return
 	}
 	job.binding = current.Binding
-	if s.configuring || len(s.titleBackfillInFlight) >= maxConcurrentBackfills {
-		upsertBoundedJob(&s.titleBackfillQueue, s.titleBackfillQueued, convID, job, func(j titleBackfillJob) string { return j.convID })
+	if t.isConfiguring() || len(t.backfillInFlight) >= maxConcurrentBackfills {
+		upsertBoundedJob(&t.backfillQueue, t.backfillQueued, convID, job, func(j titleBackfillJob) string { return j.convID })
 		return
 	}
-	s.startBackfillLocked(job)
+	t.startBackfillLocked(job)
 }
 
-func (s *Service) startBackfillLocked(job titleBackfillJob) {
-	s.titleBackfillInFlight[job.convID] = true
-	s.wg.Add(1)
-	go s.runLegacyTitleBackfill(job)
+func (t *titleCoordinator) startBackfillLocked(job titleBackfillJob) {
+	t.backfillInFlight[job.convID] = true
+	t.wg.Add(1)
+	go t.runLegacyBackfill(job)
 }
 
-func (s *Service) drainNextBackfillLocked() {
-	for len(s.titleBackfillQueue) > 0 && len(s.titleBackfillInFlight) < maxConcurrentBackfills {
-		if s.stopping || s.configuring || s.ctx.Err() != nil {
+func (t *titleCoordinator) drainNextBackfillLocked() {
+	for len(t.backfillQueue) > 0 && len(t.backfillInFlight) < maxConcurrentBackfills {
+		if t.isStopping() || t.isConfiguring() || t.ctx.Err() != nil {
 			return
 		}
-		job := popBoundedJob(&s.titleBackfillQueue, s.titleBackfillQueued, func(j titleBackfillJob) string { return j.convID })
-		if s.titleBackfillInFlight[job.convID] || s.titleBackfillDone[job.convID] {
+		job := popBoundedJob(&t.backfillQueue, t.backfillQueued, func(j titleBackfillJob) string { return j.convID })
+		if t.backfillInFlight[job.convID] || t.backfillDone[job.convID] {
 			continue
 		}
-		current, err := s.catalog.conversation(job.convID)
+		current, err := t.catalog.conversation(job.convID)
 		if err != nil || current.Conversation.Title != "" {
 			continue
 		}
 		job.binding = current.Binding
-		s.startBackfillLocked(job)
+		t.startBackfillLocked(job)
 	}
 }
 
-func (s *Service) runLegacyTitleBackfill(job titleBackfillJob) {
+func (t *titleCoordinator) runLegacyBackfill(job titleBackfillJob) {
 	released := false
 	defer func() {
 		if !released {
-			s.mu.Lock()
-			if s.titleBackfillInFlight[job.convID] {
-				delete(s.titleBackfillInFlight, job.convID)
-				s.drainNextBackfillLocked()
+			t.mu.Lock()
+			if t.backfillInFlight[job.convID] {
+				delete(t.backfillInFlight, job.convID)
+				t.drainNextBackfillLocked()
 			}
-			s.mu.Unlock()
+			t.mu.Unlock()
 		}
-		s.wg.Done()
+		t.wg.Done()
 	}()
-	backfillCtx, cancel := context.WithTimeout(s.ctx, legacyBackfillTimeout)
+	backfillCtx, cancel := context.WithTimeout(t.ctx, legacyBackfillTimeout)
 	defer cancel()
-	fb, anchor, completed, sawMessages := s.scanEarliestHistoryTitle(backfillCtx, job.binding, job.initialPage, job.startOffset)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	fb, anchor, completed, sawMessages := t.scanEarliestHistoryTitle(backfillCtx, job.binding, job.initialPage, job.startOffset)
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	defer func() {
 		if !released {
-			delete(s.titleBackfillInFlight, job.convID)
+			delete(t.backfillInFlight, job.convID)
 			released = true
-			s.drainNextBackfillLocked()
+			t.drainNextBackfillLocked()
 		}
 	}()
-	if s.stopping || s.ctx.Err() != nil {
+	if t.isStopping() || t.ctx.Err() != nil {
 		return
 	}
 	if completed && anchor.userText != "" {
-		s.cacheEarliestHistoryAnchorLocked(job.convID, anchor)
+		t.cacheEarliestHistoryAnchorLocked(job.convID, anchor)
 	}
-	latest, err := s.catalog.conversation(job.convID)
+	latest, err := t.catalog.conversation(job.convID)
 	if err != nil {
 		return
 	}
@@ -170,15 +175,15 @@ func (s *Service) runLegacyTitleBackfill(job titleBackfillJob) {
 		changed = true
 	}
 	if changed {
-		_ = s.catalog.saveConversation(latest)
+		_ = t.catalog.saveConversation(latest)
 	}
 	if completed || latest.Conversation.Title != "" {
-		capMapSize(s.titleBackfillDone, maxAttemptedTitleOps)
-		s.titleBackfillDone[job.convID] = true
+		capMapSize(t.backfillDone, maxAttemptedTitleOps)
+		t.backfillDone[job.convID] = true
 	}
 }
 
-func (s *Service) scanEarliestHistoryTitle(ctx context.Context, binding Binding, initialPage Page, startOffset int) (string, historyAnchor, bool, bool) {
+func (t *titleCoordinator) scanEarliestHistoryTitle(ctx context.Context, binding Binding, initialPage Page, startOffset int) (string, historyAnchor, bool, bool) {
 	earliestAnchor := firstUserAnchorFromPage(initialPage)
 	earliestAny := firstVisibleTextFromPage(initialPage)
 	sawMessages := len(initialPage.Messages) > 0
@@ -194,7 +199,7 @@ func (s *Service) scanEarliestHistoryTitle(ctx context.Context, binding Binding,
 			return "", historyAnchor{}, false, sawMessages
 		}
 		prevOffset = nextOffset
-		older, err := s.runtime.History(ctx, binding, nextOffset, cursor)
+		older, err := t.runtime().History(ctx, binding, nextOffset, cursor)
 		if err != nil {
 			scanFailed = true
 			break

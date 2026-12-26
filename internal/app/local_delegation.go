@@ -2,252 +2,15 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/conversation"
-	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/peer"
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
+	"github.com/jackgan90/Asterhand/internal/store"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
-
-func sanitizeDisplaySegment(s string, maxBytes int) string {
-	var b strings.Builder
-	b.Grow(min(len(s), maxBytes))
-	for _, r := range s {
-		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0x200E || r == 0x200F || r == 0x061C {
-			continue
-		}
-		if maxBytes > 0 && b.Len()+utf8.RuneLen(r) > maxBytes {
-			break
-		}
-		b.WriteRune(r)
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// formatRoleNodeHeader formats a reply attribution header in the unified
-// "@角色名(节点名)" style shared across local and remote delegation mirrors.
-func formatRoleNodeHeader(roleName, roleID, nodeName string) string {
-	rn := sanitizeDisplaySegment(roleName, 120)
-	if rn == "" {
-		if roleID == "" || roleID == config.DefaultRoleID {
-			rn = i18n.T(i18n.Effective(), "chat.role.default_name")
-		} else {
-			rn = roleID
-		}
-	}
-	nn := sanitizeDisplaySegment(nodeName, 80)
-	if nn == "" {
-		return "@" + rn
-	}
-	return "@" + rn + "(" + nn + ")"
-}
-
-// activeWireRoles projects all local active roles into the closed wire catalog
-// bounded by peer.MaxInfoRolesBytes (16 KiB).
-func (a *App) activeWireRoles() (wire.Roles, string) {
-	c := a.Config.Get()
-	active := c.ActiveRoles()
-	roles := make(wire.Roles, 0, len(active))
-	for _, r := range active {
-		if len(roles) >= peer.MaxInfoRoles {
-			break
-		}
-		name := sanitizeDisplaySegment(r.Name, 120)
-		if r.ID == config.DefaultRoleID && r.NameDefault {
-			name = ""
-		}
-		roles = append(roles, wire.RoleChoice{
-			Role:        r.ID,
-			Name:        name,
-			Description: sanitizeDisplaySegment(r.Description, 240),
-			Default:     r.ID == config.DefaultRoleID,
-		})
-	}
-	if len(roles) == 0 {
-		roles = wire.PublishedRoles()
-	}
-	if raw, err := json.Marshal(roles); err != nil || len(raw) > peer.MaxInfoRolesBytes {
-		for i := range roles {
-			roles[i].Description = ""
-		}
-	}
-	return roles, model.Hash(roles)[:16]
-}
-
-// archivedLocalWireRoles returns archived local roles for read-only history
-// discovery (never entering active @ / new-chat pickers).
-func (a *App) archivedLocalWireRoles() wire.Roles {
-	c := a.Config.Get()
-	var archived wire.Roles
-	for _, r := range c.Roles {
-		if !r.Archived || r.ID == config.DefaultRoleID {
-			continue
-		}
-		archived = append(archived, wire.RoleChoice{
-			Role: r.ID,
-			Name: sanitizeDisplaySegment(r.Name, 120),
-		})
-	}
-	return archived
-}
-
-// localRoleSyncAlerts returns lightweight plain-text metadata drift alerts for
-// local roles so Quick-Input can display a non-intrusive drift banner.
-func (a *App) localRoleSyncAlerts() []wire.RoleSyncAlert {
-	if a.roleSync == nil {
-		return nil
-	}
-	c := a.Config.Get()
-	locale := i18n.Effective()
-	var alerts []wire.RoleSyncAlert
-	for _, r := range c.Roles {
-		if r.Archived {
-			continue
-		}
-		rec, ok := a.roleSync.GetSyncRecord(r.ID)
-		if !ok {
-			continue
-		}
-		switch string(rec.Status) {
-		case "backend_changed", "conflict", "unparseable":
-			backendName := ""
-			if rec.ObservedBackend.Kind == "literal" {
-				backendName = sanitizeDisplaySegment(rec.ObservedBackend.Value, 120)
-			}
-			alerts = append(alerts, wire.RoleSyncAlert{
-				RoleID:      r.ID,
-				RoleName:    sanitizeDisplaySegment(config.EffectiveRoleDisplayName(r, locale), 120),
-				Status:      string(rec.Status),
-				BackendName: backendName,
-			})
-		}
-	}
-	return alerts
-}
-
-func (a *App) cachedPeerRoles(p model.Peer) wire.Roles {
-	if observed, ok := a.Peers.CachedInfo(p); ok && len(observed.Info.Roles) > 0 {
-		return append(wire.Roles(nil), observed.Info.Roles...)
-	}
-	return wire.PublishedRoles()
-}
-
-func (a *App) cachedPeerHistoryRoles(p model.Peer) wire.Roles {
-	if observed, ok := a.Peers.CachedInfo(p); ok && len(observed.Info.HistoryRoles) > 0 {
-		return append(wire.Roles(nil), observed.Info.HistoryRoles...)
-	}
-	return nil
-}
-
-// peerArchivedHistoryRoles returns archived non-default roles on this node for
-// which the authenticated peer p actually owns at least one historical
-// conversation, allowing p to rediscover read-only history after archiving
-// without disclosing unrelated archived roles.
-func (a *App) peerArchivedHistoryRoles(p model.Peer) wire.Roles {
-	if a.Store == nil || p.Revoked || p.PairID == "" || !p.Chat {
-		return nil
-	}
-	source := p.ID + "." + p.PairID
-	owners, err := a.Store.ChatOwners(nil)
-	if err != nil || len(owners) == 0 {
-		return nil
-	}
-	c := a.Config.Get()
-	archivedByID := make(map[string]config.RoleConfig)
-	for _, r := range c.Roles {
-		if r.Archived && r.ID != config.DefaultRoleID {
-			archivedByID[r.ID] = r
-		}
-	}
-	if len(archivedByID) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool)
-	for convID, owner := range owners {
-		if owner != source || convID == "" {
-			continue
-		}
-		if roleID, ok := a.conversationRoleID(convID); ok {
-			if _, archived := archivedByID[roleID]; archived {
-				seen[roleID] = true
-			}
-		}
-	}
-	var out wire.Roles
-	for _, r := range c.Roles {
-		if !seen[r.ID] {
-			continue
-		}
-		name := sanitizeDisplaySegment(r.Name, 120)
-		if name == "" {
-			name = r.ID
-		}
-		candidate := append(out, wire.RoleChoice{Role: r.ID, Name: name})
-		if raw, err := json.Marshal(candidate); err != nil || len(raw) > peer.MaxInfoHistoryRolesBytes {
-			break
-		}
-		out = candidate
-		if len(out) >= peer.MaxInfoHistoryRoles {
-			break
-		}
-	}
-	return out
-}
-
-func (a *App) conversationRoleID(conversationID string) (string, bool) {
-	if conversationID == "" || a.Store == nil {
-		return "", false
-	}
-	var meta struct {
-		Conversation struct {
-			Target struct {
-				Role string `json:"role_id"`
-			} `json:"target"`
-		} `json:"conversation"`
-		Target struct {
-			Role string `json:"role_id"`
-		} `json:"target"`
-	}
-	if err := a.Store.Get("chat-conversation", conversationID, &meta); err != nil {
-		return "", false
-	}
-	roleID := meta.Conversation.Target.Role
-	if roleID == "" {
-		roleID = meta.Target.Role
-	}
-	if roleID == "" {
-		roleID = conversation.DefaultRole
-	}
-	return roleID, true
-}
-
-func (a *App) localRoleDisplayName(roleID string) string {
-	c := a.Config.Get()
-	if role, ok := c.Role(roleID); ok {
-		if role.ID == config.DefaultRoleID && role.NameDefault {
-			return ""
-		}
-		return role.Name
-	}
-	return ""
-}
-
-func (a *App) peerRoleDisplayName(p model.Peer, roleID string) string {
-	for _, r := range a.cachedPeerRoles(p) {
-		if r.Role == roleID {
-			return r.Name
-		}
-	}
-	return ""
-}
 
 // chatLocalNodeSend implements same-node role-to-role single-hop delegation
 // independent of PeerListen. Self-delegation and archived/missing targets fail.
@@ -267,11 +30,13 @@ func (a *App) chatLocalNodeSend(ctx context.Context, req workspace.PlatformReque
 	if remoteConv == "" {
 		prepareOp := model.Hash([]string{"local-delegation-create", localNode, targetRoleID, op})[:32]
 		prepared, err := a.Chat.Call(ctx, conversation.Request{
+			CallContext: conversation.CallContext{
+				AuthSource: req.Source,
+				AuthGrant:  req.Grant,
+			},
 			Action:          "prepare",
 			Target:          target,
 			Operation:       prepareOp,
-			AuthSource:      req.Source,
-			AuthGrant:       req.Grant,
 			DelegationDepth: 1,
 			SourceRole:      sourceRoleID,
 			DelegationID:    req.Conversation,
@@ -307,13 +72,15 @@ func (a *App) chatLocalNodeSend(ctx context.Context, req workspace.PlatformReque
 		return nil, err
 	}
 	message := conversation.Request{
+		CallContext: conversation.CallContext{
+			AuthSource: req.Source,
+			AuthGrant:  req.Grant,
+		},
 		Action:          "enqueue",
 		Target:          target,
 		Conversation:    remoteConv,
 		Operation:       op,
 		Text:            body,
-		AuthSource:      req.Source,
-		AuthGrant:       req.Grant,
 		DelegationDepth: 1,
 		SourceRole:      sourceRoleID,
 		DelegationID:    req.Conversation,
@@ -337,29 +104,17 @@ func (a *App) chatLocalNodeSend(ctx context.Context, req workspace.PlatformReque
 	}, nil
 }
 
-func (a *App) fetchLocalReplies(ctx context.Context, link replyBookmark) replyOutcome {
-	destRole := link.destRole()
-	q := link.Query
-	q.RoleID = destRole
-	batch, err := a.localReplies(ctx, q)
-	if err != nil {
-		return replyRetryLink
-	}
+// commitDelegationReplyBatch validates and persists a fetched reply batch into
+// the caller's conversation result stream (shared by local and peer delegation
+// while callers retain their own transport, PairID, revocation, and offline checks).
+func (a *App) commitDelegationReplyBatch(link replyBookmark, batch replyBatch, nodeName, roleName string) replyOutcome {
 	if batch.Next < link.Query.After {
 		return replyRetryLink
 	}
 	if !batch.Done && batch.Next == link.Query.After && (link.Query.Answered || batch.Answer == "") && len(batch.Results) == 0 {
 		return replyOK
 	}
-	nodeName := a.Config.Get().Name
-	if nodeName == "" {
-		nodeName = link.destNodeName()
-	}
-	roleName := a.localRoleDisplayName(destRole)
-	if roleName == "" {
-		roleName = link.DestinationRoleName
-	}
-	header := formatRoleNodeHeader(roleName, destRole, nodeName)
+	header := formatRoleNodeHeader(roleName, link.destRole(), nodeName)
 	var items []conversation.ResultMessage
 	save := func(id, text string) {
 		msg := header + "\n" + text
@@ -368,7 +123,14 @@ func (a *App) fetchLocalReplies(ctx context.Context, link replyBookmark) replyOu
 		}
 		items = append(items, conversation.ResultMessage{ID: id, Conversation: link.Conversation, Turn: link.Turn, Kind: "peer", Text: msg})
 	}
-	if !link.Query.Answered && batch.Answer != "" {
+	if batch.TerminalReason == "role_deleted" {
+		notice := batch.Answer
+		if notice == "" {
+			notice = i18n.T(i18n.Effective(), "chat.peer.cancelled")
+		}
+		save(model.Hash([]string{link.ID, "role-deleted"})[:32], notice)
+		link.Query.Answered = true
+	} else if !link.Query.Answered && batch.Answer != "" {
 		save(link.ID, batch.Answer)
 		link.Query.Answered = true
 	}
@@ -384,6 +146,77 @@ func (a *App) fetchLocalReplies(ctx context.Context, link replyBookmark) replyOu
 		return replyRetryLink
 	}
 	return replyOK
+}
+
+// collectDelegationReplyBatch extracts the terminal assistant answer and any
+// new background results for a delegated turn after the caller has authorized
+// and fetched the queue item.
+func (a *App) collectDelegationReplyBatch(
+	ctx context.Context,
+	target conversation.Target,
+	q replyQuery,
+	turn *conversation.Turn,
+	call func(context.Context, conversation.Request) (conversation.Response, error),
+) (replyBatch, error) {
+	out := replyBatch{Next: q.After}
+	switch turn.Run {
+	case "completed", "failed", "cancelled", "interrupted":
+	default:
+		return out, nil
+	}
+	if !q.Answered {
+		if turn.AssistantMessage != "" {
+			var err error
+			out.Answer, err = extractAgentAnswer(ctx, target, q.Conversation, turn, call)
+			if err != nil {
+				return out, err
+			}
+		}
+		out.Answer = decorateDelegationAnswer(turn.Run, out.Answer)
+	}
+	// Snapshot references first. A completed action appends its reply before
+	// removing its reference, so it cannot fall between these two reads.
+	var active []chatWork
+	if err := a.Store.List(store.BucketChatWatch, &active); err != nil {
+		return out, err
+	}
+	page, err := a.Chat.Results(q.Conversation, q.After, 0)
+	if err != nil {
+		return out, err
+	}
+	out.Next = page.Next
+	for _, m := range page.Items {
+		if m.Turn == turn.ID {
+			out.Results = append(out.Results, m)
+		}
+	}
+	out.Done = !page.HasMore
+	for _, w := range active {
+		if w.Conversation == q.Conversation && w.Turn == turn.ID {
+			out.Done = false
+			break
+		}
+	}
+	return out, nil
+}
+
+func (a *App) fetchLocalReplies(ctx context.Context, link replyBookmark) replyOutcome {
+	destRole := link.destRole()
+	q := link.Query
+	q.RoleID = destRole
+	batch, err := a.localReplies(ctx, q)
+	if err != nil {
+		return replyRetryLink
+	}
+	nodeName := a.Config.Get().Name
+	if nodeName == "" {
+		nodeName = link.destNodeName()
+	}
+	roleName := a.localRoleDisplayName(destRole)
+	if roleName == "" {
+		roleName = link.DestinationRoleName
+	}
+	return a.commitDelegationReplyBatch(link, batch, nodeName, roleName)
 }
 
 func (a *App) localReplies(ctx context.Context, q replyQuery) (replyBatch, error) {
@@ -415,43 +248,7 @@ func (a *App) localReplies(ctx context.Context, q replyQuery) (replyBatch, error
 	if response.QueueItem == nil || response.QueueItem.Turn == nil {
 		return out, nil
 	}
-	turn := response.QueueItem.Turn
-	switch turn.Run {
-	case "completed", "failed", "cancelled", "interrupted":
-	default:
-		return out, nil
-	}
-	if !q.Answered {
-		if turn.AssistantMessage != "" {
-			out.Answer, err = a.localAgentAnswer(ctx, target, q.Conversation, turn)
-			if err != nil {
-				return out, err
-			}
-		}
-		out.Answer = decorateDelegationAnswer(turn.Run, out.Answer)
-	}
-	var active []chatWork
-	if err = a.Store.List("chat-watch", &active); err != nil {
-		return out, err
-	}
-	page, err := a.Chat.Results(q.Conversation, q.After, 0)
-	if err != nil {
-		return out, err
-	}
-	out.Next = page.Next
-	for _, m := range page.Items {
-		if m.Turn == turn.ID {
-			out.Results = append(out.Results, m)
-		}
-	}
-	out.Done = !page.HasMore
-	for _, w := range active {
-		if w.Conversation == q.Conversation && w.Turn == turn.ID {
-			out.Done = false
-			break
-		}
-	}
-	return out, nil
+	return a.collectDelegationReplyBatch(ctx, target, q, response.QueueItem.Turn, a.Chat.Call)
 }
 
 func decorateDelegationAnswer(run, answer string) string {
@@ -471,12 +268,6 @@ func decorateDelegationAnswer(run, answer string) string {
 		return i18n.T(i18n.Effective(), "chat.peer.no_answer")
 	}
 	return answer
-}
-
-func (a *App) localAgentAnswer(ctx context.Context, target conversation.Target, id string, turn *conversation.Turn) (string, error) {
-	return extractAgentAnswer(ctx, target, id, turn, func(ctx context.Context, req conversation.Request) (conversation.Response, error) {
-		return a.Chat.Call(ctx, req)
-	})
 }
 
 func extractAgentAnswer(ctx context.Context, target conversation.Target, id string, turn *conversation.Turn, call func(context.Context, conversation.Request) (conversation.Response, error)) (string, error) {

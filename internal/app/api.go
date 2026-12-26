@@ -75,13 +75,13 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	reqLocale := a.requestLocale(r)
 	switch r.URL.Path {
 	case "/api/info":
-		send(w, 200, a.infoFor(reqLocale))
+		send(w, http.StatusOK, a.infoFor(reqLocale))
 	case "/api/stop":
-		if r.Method != "POST" {
-			w.WriteHeader(405)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		send(w, 202, map[string]bool{"stopping": true})
+		send(w, http.StatusAccepted, map[string]bool{"stopping": true})
 		time.AfterFunc(100*time.Millisecond, func() { a.RequestStop(true) })
 	case "/api/settings":
 		a.settings(w, r)
@@ -96,8 +96,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case "/api/peers":
 		a.peersAPI(w, r)
 	case "/api/network/switch":
-		if r.Method != "POST" {
-			w.WriteHeader(405)
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		a.networkSwitch(w, r)

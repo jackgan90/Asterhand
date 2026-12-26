@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/conversation"
@@ -57,10 +58,11 @@ type prepareNodeInput struct {
 const uploadFileHelp = "Stage a file locally. Start with name, size and data. Continue with id, next offset and data. Use final for the last chunk. Query progress with id alone. Use a distinct operation ID per chunk."
 
 func (a *App) registerConversationFiles(r *automation.Registry) {
+	mediaSchema := automation.Schema[conversation.ImageResult]()
 	for _, d := range []automation.Definition{
-		{Name: "conversations_file_upload", Description: uploadFileHelp, Role: "edit", Write: true, Batch: true},
-		{Name: "conversations_file_discard", Description: "Discard an unreferenced upload by ID, including an unfinished file.", Role: "edit", Write: true, Batch: true},
-		{Name: "conversations_file_read", Description: "Download a conversation file by ID and byte offset. Decode data as base64 and continue from next until done.", Role: "read", Large: true},
+		{Name: "conversations_file_upload", Description: uploadFileHelp, Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeConversations, DataSchema: mediaSchema, TextProjector: automation.RichMCPText},
+		{Name: "conversations_file_discard", Description: "Discard an unreferenced upload by ID, including an unfinished file.", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeConversations, DataSchema: mediaSchema, TextProjector: automation.RichMCPText},
+		{Name: "conversations_file_read", Description: "Download a conversation file by ID and byte offset. Decode data as base64 and continue from next until done.", Role: "read", Large: true, ScopeFamily: automation.ScopeConversations, DataSchema: mediaSchema, TextProjector: automation.RichMCPText},
 	} {
 		action := d.Name[len("conversations_"):]
 		automation.Register(r, d, func(v chatFileInput) string { return v.Conversation },
@@ -76,7 +78,16 @@ func (a *App) registerConversationFiles(r *automation.Registry) {
 }
 
 func (a *App) registerNodeFiles(r *automation.Registry, access func(automation.Principal, string, string) error) {
-	automation.Register(r, automation.Definition{Name: "node_chat_prepare", Description: "Prepare a paired conversation for attachments without sending a message. Reuse the returned conversation_id.", Role: "execute", Write: true},
+	mediaSchema := automation.Schema[conversation.ImageResult]()
+	automation.Register(r, automation.Definition{
+		Name:          "node_chat_prepare",
+		Description:   "Prepare a paired conversation for attachments without sending a message. Reuse the returned conversation_id.",
+		Role:          "execute",
+		Write:         true,
+		ScopeFamily:   automation.ScopeNodeChat,
+		DataSchema:    automation.Schema[nodeChatReceipt](),
+		TextProjector: automation.RichMCPText,
+	},
 		func(v prepareNodeInput) string { return v.Target },
 		func(p automation.Principal, v prepareNodeInput) error { return access(p, v.Target, "") },
 		func(ctx context.Context, call automation.Call, v prepareNodeInput) (automation.Outcome, error) {
@@ -95,10 +106,10 @@ func (a *App) registerNodeFiles(r *automation.Registry, access func(automation.P
 			return automation.Outcome{Data: ref, Summary: ref, Accepted: err == nil, Unknown: uncertainNodeChat(err)}, chatError(err)
 		})
 	for _, d := range []automation.Definition{
-		{Name: "node_chat_file_upload", Description: uploadFileHelp, Role: "edit", Write: true, Batch: true},
-		{Name: "node_chat_file_sync", Description: "Transfer up to 2 MiB from this caller's upload to the paired conversation. Supply id and previous next offset until done. Then use the local ID with node_chat_send.", Role: "execute", Write: true},
-		{Name: "node_chat_file_cancel", Description: "Cancel a peer transfer by local ID. Keep the local upload available for retry.", Role: "execute", Write: true},
-		{Name: "node_chat_file_discard", Description: "Release the local staged file by ID. Cancel any partial peer transfer first.", Role: "edit", Write: true, Batch: true},
+		{Name: "node_chat_file_upload", Description: uploadFileHelp, Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNodeChat, DataSchema: mediaSchema, TextProjector: automation.RichMCPText},
+		{Name: "node_chat_file_sync", Description: "Transfer up to 2 MiB from this caller's upload to the paired conversation. Supply id and previous next offset until done. Then use the local ID with node_chat_send.", Role: "execute", Write: true, ScopeFamily: automation.ScopeNodeChat, DataSchema: mediaSchema, TimeoutPolicy: automation.FixedChatTimeoutPolicy("node_chat_file_sync", 15*time.Second), TextProjector: automation.RichMCPText},
+		{Name: "node_chat_file_cancel", Description: "Cancel a peer transfer by local ID. Keep the local upload available for retry.", Role: "execute", Write: true, ScopeFamily: automation.ScopeNodeChat, DataSchema: mediaSchema, TimeoutPolicy: automation.FixedChatTimeoutPolicy("node_chat_file_cancel", 15*time.Second), TextProjector: automation.RichMCPText},
+		{Name: "node_chat_file_discard", Description: "Release the local staged file by ID. Cancel any partial peer transfer first.", Role: "edit", Write: true, Batch: true, ScopeFamily: automation.ScopeNodeChat, DataSchema: mediaSchema, TextProjector: automation.RichMCPText},
 	} {
 		action := d.Name[len("node_chat_"):]
 		automation.Register(r, d, func(v nodeFileInput) string { return v.Target },

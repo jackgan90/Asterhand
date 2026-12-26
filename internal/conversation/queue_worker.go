@@ -52,7 +52,7 @@ func (s *Service) nextQueued(slot *roleSlot) *queuedOperation {
 			slot.queue[0] = nil
 			slot.queue = slot.queue[1:]
 			if len(entry.request.ImageIDs) > 0 {
-				s.syncImageRefsLocked()
+				s.mediaDrafts.syncImageRefsLocked()
 			}
 			if slot.queuePaused == "unknown" {
 				slot.queuePaused = ""
@@ -87,11 +87,7 @@ func (s *Service) executeQueued(slot *roleSlot, entry *queuedOperation) {
 		_, err = s.finishCreation(ctx, item)
 	}
 	if err == nil && entry.item.Kind == "send" {
-		if preparer, ok := s.runtime.(interface {
-			Prepare(context.Context, Binding) error
-		}); ok {
-			err = preparer.Prepare(ctx, item.Binding)
-		}
+		err = runtimePrepareSend(s.runtime, ctx, item.Binding)
 	}
 	s.mu.Lock()
 	if s.stopping || len(slot.queue) == 0 || slot.queue[0] != entry {
@@ -139,7 +135,7 @@ func (s *Service) executeQueued(slot *roleSlot, entry *queuedOperation) {
 		slot.queue[0] = nil
 		slot.queue = slot.queue[1:]
 		if len(entry.request.ImageIDs) > 0 {
-			s.syncImageRefsLocked()
+			s.mediaDrafts.syncImageRefsLocked()
 		}
 	} else if turn != nil && turn.Delivery == "unknown" {
 		entry.item.State = "unknown"

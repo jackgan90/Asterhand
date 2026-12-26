@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -32,25 +33,90 @@ type pendingOpCandidate struct {
 	allowFallback bool
 }
 
-// TitleSummarizer is an optional runtime capability that generates a short topic title
-// outside the conversation transcript and node generation slot.
-type TitleSummarizer interface {
-	SummarizeTitle(context.Context, TitleInput) (string, error)
+// titleCoordinator owns the two-stage title summary and legacy history backfill
+// schedulers. It shares Service's mu, wg, ctx, and catalog so admission,
+// configuration switches, and shutdown remain strictly atomic.
+type titleCoordinator struct {
+	mu               *sync.Mutex
+	wg               *sync.WaitGroup
+	ctx              context.Context
+	catalog          *catalog
+	runtime          func() Runtime
+	isStopping       func() bool
+	isConfiguring    func() bool
+	imageTitle       func(Request) string
+	firstUserText    map[string]pendingOpCandidate
+	earliestHistory  map[string]historyAnchor
+	summaryInFlight  map[string]bool
+	attemptedOp      map[string]string
+	summaryQueue     []titleSummaryJob
+	summaryQueued    map[string]int
+	backfillInFlight map[string]bool
+	backfillDone     map[string]bool
+	backfillQueue    []titleBackfillJob
+	backfillQueued   map[string]int
 }
 
-func (s *Service) isFirstMessageCandidateLocked(item conversationRecord, currentOp string) bool {
+func newTitleCoordinator(s *Service) *titleCoordinator {
+	return &titleCoordinator{
+		mu:               &s.mu,
+		wg:               &s.wg,
+		ctx:              s.ctx,
+		catalog:          &s.catalog,
+		runtime:          func() Runtime { return s.runtime },
+		isStopping:       func() bool { return s.stopping },
+		isConfiguring:    func() bool { return s.configuring },
+		imageTitle:       func(r Request) string { return s.mediaDrafts.imageTitle(r) },
+		firstUserText:    map[string]pendingOpCandidate{},
+		earliestHistory:  map[string]historyAnchor{},
+		summaryInFlight:  map[string]bool{},
+		attemptedOp:      map[string]string{},
+		summaryQueued:    map[string]int{},
+		backfillInFlight: map[string]bool{},
+		backfillDone:     map[string]bool{},
+		backfillQueued:   map[string]int{},
+	}
+}
+
+func (t *titleCoordinator) hasPendingJobLocked(convID string) bool {
+	if t.summaryInFlight[convID] || t.backfillInFlight[convID] {
+		return true
+	}
+	if _, ok := t.summaryQueued[convID]; ok {
+		return true
+	}
+	_, ok := t.backfillQueued[convID]
+	return ok
+}
+
+func (t *titleCoordinator) markPendingLocked(dst map[string]bool) {
+	for id := range t.summaryInFlight {
+		dst[id] = true
+	}
+	for id := range t.summaryQueued {
+		dst[id] = true
+	}
+	for id := range t.backfillInFlight {
+		dst[id] = true
+	}
+	for id := range t.backfillQueued {
+		dst[id] = true
+	}
+}
+
+func (t *titleCoordinator) isFirstMessageCandidateLocked(item conversationRecord, currentOp string) bool {
 	if item.Conversation.Title != "" || item.HasActivity {
 		return false
 	}
 	convID := item.Conversation.ID
-	if s.titleBackfillInFlight[convID] {
+	if t.backfillInFlight[convID] {
 		return false
 	}
-	if _, queued := s.titleBackfillQueued[convID]; queued {
+	if _, queued := t.backfillQueued[convID]; queued {
 		return false
 	}
 	if item.LatestOperation != "" && item.LatestOperation != currentOp {
-		prev, err := s.catalog.turn(item.LatestOperation)
+		prev, err := t.catalog.turn(item.LatestOperation)
 		if err != nil || prev.Turn.Delivery != "rejected" {
 			return false
 		}
@@ -95,51 +161,51 @@ func popBoundedJob[T any](queue *[]T, index map[string]int, keyOf func(T) string
 	return job
 }
 
-func (s *Service) cachePendingOpTextLocked(request Request, allowFallback bool) {
+func (t *titleCoordinator) cachePendingOpTextLocked(request Request, allowFallback bool) {
 	operation := request.Operation
 	clipped := clipSummaryText(request.Text, maxSummaryInputRunes)
 	if operation == "" || clipped == "" && len(request.ImageIDs) == 0 {
 		return
 	}
-	if _, exists := s.firstUserText[operation]; exists {
+	if _, exists := t.firstUserText[operation]; exists {
 		return
 	}
-	capMapSize(s.firstUserText, maxCachedTitleTexts)
+	capMapSize(t.firstUserText, maxCachedTitleTexts)
 	candidate := pendingOpCandidate{text: clipped, allowFallback: allowFallback}
 	if allowFallback {
-		candidate.localFallback = clipSummaryText(s.imageTitle(request), maxSummaryInputRunes)
+		candidate.localFallback = clipSummaryText(t.imageTitle(request), maxSummaryInputRunes)
 	}
-	s.firstUserText[operation] = candidate
+	t.firstUserText[operation] = candidate
 }
 
-func (s *Service) peekPendingOpCandidateLocked(operation string) pendingOpCandidate {
-	return s.firstUserText[operation]
+func (t *titleCoordinator) peekPendingOpCandidateLocked(operation string) pendingOpCandidate {
+	return t.firstUserText[operation]
 }
 
-func (s *Service) dropPendingOpTextLocked(operation string) {
-	delete(s.firstUserText, operation)
+func (t *titleCoordinator) dropPendingOpTextLocked(operation string) {
+	delete(t.firstUserText, operation)
 }
 
-func (s *Service) cacheEarliestHistoryAnchorLocked(convID string, anchor historyAnchor) {
+func (t *titleCoordinator) cacheEarliestHistoryAnchorLocked(convID string, anchor historyAnchor) {
 	anchor.userText = clipSummaryText(anchor.userText, maxSummaryInputRunes)
 	if convID == "" || anchor.userText == "" {
 		return
 	}
-	if existing, exists := s.earliestHistoryUser[convID]; exists && existing.messageID != "" {
+	if existing, exists := t.earliestHistory[convID]; exists && existing.messageID != "" {
 		return
 	}
-	capMapSize(s.earliestHistoryUser, maxCachedTitleTexts)
-	s.earliestHistoryUser[convID] = anchor
+	capMapSize(t.earliestHistory, maxCachedTitleTexts)
+	t.earliestHistory[convID] = anchor
 }
 
-func (s *Service) maybeStartTitleSummary(convID, operation string, binding Binding, candidate pendingOpCandidate) {
-	summarizer, ok := s.runtime.(TitleSummarizer)
+func (t *titleCoordinator) maybeStartSummary(convID, operation string, binding Binding, candidate pendingOpCandidate) {
+	summarizer, ok := asTitleSummarizer(t.runtime())
 	if !ok {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	item, err := s.catalog.conversation(convID)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	item, err := t.catalog.conversation(convID)
 	if err != nil || item.Conversation.TitleSource == TitleSourceGenerated {
 		return
 	}
@@ -150,67 +216,67 @@ func (s *Service) maybeStartTitleSummary(convID, operation string, binding Bindi
 		fallbackUserText: clipSummaryText(candidate.text, maxSummaryInputRunes),
 		allowFallback:    candidate.allowFallback,
 	}
-	s.enqueueOrStartSummaryLocked(summarizer, job)
+	t.enqueueOrStartSummaryLocked(summarizer, job)
 }
 
-func (s *Service) enqueueOrStartSummaryLocked(summarizer TitleSummarizer, job titleSummaryJob) {
+func (t *titleCoordinator) enqueueOrStartSummaryLocked(summarizer TitleSummarizer, job titleSummaryJob) {
 	convID := job.convID
-	if s.stopping || s.ctx.Err() != nil || s.titleInFlight[convID] || s.titleAttemptedOp[convID] == job.operation {
+	if t.isStopping() || t.ctx.Err() != nil || t.summaryInFlight[convID] || t.attemptedOp[convID] == job.operation {
 		return
 	}
-	item, err := s.catalog.conversation(convID)
+	item, err := t.catalog.conversation(convID)
 	if err != nil || item.Conversation.TitleSource == TitleSourceGenerated {
 		return
 	}
-	if len(s.titleInFlight) >= maxConcurrentTitles {
-		upsertBoundedJob(&s.titleSummaryQueue, s.titleSummaryQueued, convID, job, func(j titleSummaryJob) string { return j.convID })
+	if len(t.summaryInFlight) >= maxConcurrentTitles {
+		upsertBoundedJob(&t.summaryQueue, t.summaryQueued, convID, job, func(j titleSummaryJob) string { return j.convID })
 		return
 	}
-	s.startTitleSummaryLocked(summarizer, job)
+	t.startSummaryLocked(summarizer, job)
 }
 
-func (s *Service) startTitleSummaryLocked(summarizer TitleSummarizer, job titleSummaryJob) {
-	capMapSize(s.titleAttemptedOp, maxAttemptedTitleOps)
-	s.titleInFlight[job.convID] = true
-	s.titleAttemptedOp[job.convID] = job.operation
-	earliestUser := s.earliestHistoryUser[job.convID]
-	s.wg.Add(1)
-	go s.runTitleSummary(summarizer, job, earliestUser)
+func (t *titleCoordinator) startSummaryLocked(summarizer TitleSummarizer, job titleSummaryJob) {
+	capMapSize(t.attemptedOp, maxAttemptedTitleOps)
+	t.summaryInFlight[job.convID] = true
+	t.attemptedOp[job.convID] = job.operation
+	earliestUser := t.earliestHistory[job.convID]
+	t.wg.Add(1)
+	go t.runSummary(summarizer, job, earliestUser)
 }
 
-func (s *Service) drainNextSummaryLocked(summarizer TitleSummarizer) {
-	for len(s.titleSummaryQueue) > 0 && len(s.titleInFlight) < maxConcurrentTitles {
-		if s.stopping || s.ctx.Err() != nil {
+func (t *titleCoordinator) drainNextSummaryLocked(summarizer TitleSummarizer) {
+	for len(t.summaryQueue) > 0 && len(t.summaryInFlight) < maxConcurrentTitles {
+		if t.isStopping() || t.ctx.Err() != nil {
 			return
 		}
-		job := popBoundedJob(&s.titleSummaryQueue, s.titleSummaryQueued, func(j titleSummaryJob) string { return j.convID })
-		if s.titleInFlight[job.convID] || s.titleAttemptedOp[job.convID] == job.operation {
+		job := popBoundedJob(&t.summaryQueue, t.summaryQueued, func(j titleSummaryJob) string { return j.convID })
+		if t.summaryInFlight[job.convID] || t.attemptedOp[job.convID] == job.operation {
 			continue
 		}
-		item, err := s.catalog.conversation(job.convID)
+		item, err := t.catalog.conversation(job.convID)
 		if err != nil || item.Conversation.TitleSource == TitleSourceGenerated {
 			continue
 		}
-		s.startTitleSummaryLocked(summarizer, job)
+		t.startSummaryLocked(summarizer, job)
 	}
 }
 
-func (s *Service) runTitleSummary(summarizer TitleSummarizer, job titleSummaryJob, cachedAnchor historyAnchor) {
+func (t *titleCoordinator) runSummary(summarizer TitleSummarizer, job titleSummaryJob, cachedAnchor historyAnchor) {
 	released := false
 	defer func() {
 		if !released {
-			s.mu.Lock()
-			if s.titleInFlight[job.convID] {
-				delete(s.titleInFlight, job.convID)
-				s.drainNextSummaryLocked(summarizer)
+			t.mu.Lock()
+			if t.summaryInFlight[job.convID] {
+				delete(t.summaryInFlight, job.convID)
+				t.drainNextSummaryLocked(summarizer)
 			}
-			s.mu.Unlock()
+			t.mu.Unlock()
 		}
-		s.wg.Done()
+		t.wg.Done()
 	}()
-	titleCtx, cancel := context.WithTimeout(s.ctx, titleSummaryTimeout)
+	titleCtx, cancel := context.WithTimeout(t.ctx, titleSummaryTimeout)
 	defer cancel()
-	input, readyForSummary := s.buildTitleSummaryInput(titleCtx, job, cachedAnchor)
+	input, readyForSummary := t.buildSummaryInput(titleCtx, job, cachedAnchor)
 	if input.RoleID == "" {
 		input.RoleID = job.binding.Role
 		if input.RoleID == "" {
@@ -218,41 +284,41 @@ func (s *Service) runTitleSummary(summarizer TitleSummarizer, job titleSummaryJo
 		}
 	}
 	if !readyForSummary || (input.UserText == "" && input.AssistantText == "") {
-		s.mu.Lock()
-		if !readyForSummary && s.titleAttemptedOp[job.convID] == job.operation {
-			delete(s.titleAttemptedOp, job.convID)
+		t.mu.Lock()
+		if !readyForSummary && t.attemptedOp[job.convID] == job.operation {
+			delete(t.attemptedOp, job.convID)
 		}
-		delete(s.titleInFlight, job.convID)
+		delete(t.summaryInFlight, job.convID)
 		released = true
-		s.drainNextSummaryLocked(summarizer)
-		s.mu.Unlock()
+		t.drainNextSummaryLocked(summarizer)
+		t.mu.Unlock()
 		return
 	}
 	clean := ""
 	if raw, err := summarizer.SummarizeTitle(titleCtx, input); err == nil {
 		clean = SanitizeTitle(raw)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	defer func() {
 		if !released {
-			delete(s.titleInFlight, job.convID)
+			delete(t.summaryInFlight, job.convID)
 			released = true
-			s.drainNextSummaryLocked(summarizer)
+			t.drainNextSummaryLocked(summarizer)
 		}
 	}()
-	if s.stopping || s.ctx.Err() != nil {
+	if t.isStopping() || t.ctx.Err() != nil {
 		return
 	}
-	latest, err := s.catalog.conversation(job.convID)
+	latest, err := t.catalog.conversation(job.convID)
 	if err != nil || latest.Conversation.TitleSource == TitleSourceGenerated {
 		return
 	}
 	if clean != "" {
 		latest.Conversation.Title = clean
 		latest.Conversation.TitleSource = TitleSourceGenerated
-		if s.catalog.saveConversation(latest) == nil {
-			delete(s.earliestHistoryUser, job.convID)
+		if t.catalog.saveConversation(latest) == nil {
+			delete(t.earliestHistory, job.convID)
 		}
 		return
 	}
@@ -260,13 +326,13 @@ func (s *Service) runTitleSummary(summarizer TitleSummarizer, job titleSummaryJo
 		if fb := FallbackTitle(input.UserText); fb != "" {
 			latest.Conversation.Title = fb
 			latest.Conversation.TitleSource = TitleSourceFallback
-			_ = s.catalog.saveConversation(latest)
+			_ = t.catalog.saveConversation(latest)
 		}
 	}
 }
 
-func (s *Service) buildTitleSummaryInput(ctx context.Context, job titleSummaryJob, cachedAnchor historyAnchor) (TitleInput, bool) {
-	page, histErr := s.runtime.History(ctx, job.binding, 0, "")
+func (t *titleCoordinator) buildSummaryInput(ctx context.Context, job titleSummaryJob, cachedAnchor historyAnchor) (TitleInput, bool) {
+	page, histErr := t.runtime().History(ctx, job.binding, 0, "")
 	if histErr != nil {
 		if cachedAnchor.userText != "" {
 			return TitleInput{UserText: cachedAnchor.userText}, true
@@ -280,13 +346,13 @@ func (s *Service) buildTitleSummaryInput(ctx context.Context, job titleSummaryJo
 	sample := extractTitleSampleWithMeta(page)
 	if !page.HasMore {
 		if sample.input.UserText != "" {
-			s.mu.Lock()
-			s.cacheEarliestHistoryAnchorLocked(job.convID, historyAnchor{
+			t.mu.Lock()
+			t.cacheEarliestHistoryAnchorLocked(job.convID, historyAnchor{
 				userText:  sample.input.UserText,
 				messageID: sample.userMessageID,
 				turnID:    sample.turnID,
 			})
-			s.mu.Unlock()
+			t.mu.Unlock()
 			return sample.input, true
 		}
 		if cachedAnchor.userText != "" {
@@ -300,15 +366,15 @@ func (s *Service) buildTitleSummaryInput(ctx context.Context, job titleSummaryJo
 
 	anchor := cachedAnchor
 	if anchor.userText == "" {
-		_, scanned, ok, _ := s.scanEarliestHistoryTitle(ctx, job.binding, page, 0)
+		_, scanned, ok, _ := t.scanEarliestHistoryTitle(ctx, job.binding, page, 0)
 		if !ok {
 			return TitleInput{}, false
 		}
 		if scanned.userText != "" {
 			anchor = scanned
-			s.mu.Lock()
-			s.cacheEarliestHistoryAnchorLocked(job.convID, anchor)
-			s.mu.Unlock()
+			t.mu.Lock()
+			t.cacheEarliestHistoryAnchorLocked(job.convID, anchor)
+			t.mu.Unlock()
 		}
 	}
 	if anchor.userText == "" {

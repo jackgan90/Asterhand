@@ -49,7 +49,7 @@ func (a *App) peerRetryBounds() (time.Duration, time.Duration) {
 func (a *App) newPeerServer(remote net.Listener) (*http.Server, net.Listener) {
 	// net/http also uses the shortest header/read/write timeout for TLS.
 	srv := &http.Server{
-		Handler:           a.requests.wrap(a.remote),
+		Handler:           a.shutdown.WrapHTTP(a.remote),
 		ReadHeaderTimeout: peer.TLSHandshakeTimeout,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -102,9 +102,9 @@ func (a *App) startPeerListener(ctx context.Context, configured string) {
 		"addr": target,
 		"err":  err.Error(),
 	}))
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		a.peerListenRetryLoop(ctx, target)
 	}()
 }
@@ -154,9 +154,9 @@ func (a *App) attachPeerListener(ctx context.Context, remote net.Listener, inlin
 		return serve()
 	}
 
-	a.wg.Add(1)
+	a.shutdown.Add(1)
 	go func() {
-		defer a.wg.Done()
+		defer a.shutdown.DoneTask()
 		if serve() {
 			a.peerListenRetryLoop(ctx, target)
 		}
@@ -282,14 +282,14 @@ func (a *App) peerNetworkWarningKey(endpoint, configured string) string {
 func (a *App) checkPeerListenerReady() (int, error) {
 	c := a.Config.Get()
 	if a.peerListenRestartRequired(c.PeerListen) {
-		return 409, i18n.Err("err.app.listen_pending_restart")
+		return http.StatusConflict, i18n.Err("err.app.listen_pending_restart")
 	}
 	_, _, state, _ := a.peerListenSnapshot()
 	switch state {
 	case peerListenStateDisabled:
-		return 409, i18n.Err("err.app.peer_listen_disabled")
+		return http.StatusConflict, i18n.Err("err.app.peer_listen_disabled")
 	case peerListenStateDegraded:
-		return 503, i18n.Err("err.app.peer_listen_unavailable")
+		return http.StatusServiceUnavailable, i18n.Err("err.app.peer_listen_unavailable")
 	default:
 		return 0, nil
 	}

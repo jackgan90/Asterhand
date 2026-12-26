@@ -56,7 +56,7 @@ func TestConfirmedExitClosesBothListeners(t *testing.T) {
 func TestCloseWaitsForAdmittedHandlersBeforeClosingStore(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
 	entered, release, written := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	handler := n.app.requests.wrap(func(http.ResponseWriter, *http.Request) {
+	handler := n.app.shutdown.WrapHTTP(func(http.ResponseWriter, *http.Request) {
 		close(entered)
 		<-release
 		written <- n.app.Store.Put("lifecycle-test", "late", map[string]string{"value": "committed"})
@@ -67,7 +67,7 @@ func TestCloseWaitsForAdmittedHandlersBeforeClosingStore(t *testing.T) {
 		t.Fatal("idle exit refused")
 	}
 	denied := httptest.NewRecorder()
-	n.app.requests.wrap(func(http.ResponseWriter, *http.Request) { t.Error("late handler admitted") })(denied, httptest.NewRequest("GET", "/health", nil))
+	n.app.shutdown.WrapHTTP(func(http.ResponseWriter, *http.Request) { t.Error("late handler admitted") })(denied, httptest.NewRequest("GET", "/health", nil))
 	if denied.Code != http.StatusServiceUnavailable {
 		t.Fatal("late request did not get 503", denied.Code)
 	}
@@ -97,15 +97,11 @@ func TestCloseWaitsForAdmittedHandlersBeforeClosingStore(t *testing.T) {
 
 func TestProbeCountsAsBusyAndCannotBeginAfterStop(t *testing.T) {
 	n := newNode(t, &fakeExecutor{})
-	n.app.mu.Lock()
-	n.app.probeRunning = true
-	n.app.mu.Unlock()
+	n.app.probes.setRunningForTest(true)
 	if n.app.RequestStop(false) {
 		t.Fatal("probe was treated as idle")
 	}
-	n.app.mu.Lock()
-	n.app.probeRunning = false
-	n.app.mu.Unlock()
+	n.app.probes.setRunningForTest(false)
 	if !n.app.RequestStop(false) {
 		t.Fatal("idle stop refused")
 	}

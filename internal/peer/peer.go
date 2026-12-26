@@ -102,12 +102,34 @@ func endpoint(raw string) error {
 
 func (m *Manager) Get(id string) (model.Peer, error) {
 	var p model.Peer
-	err := m.Store.Get("peer", id, &p)
+	err := m.Store.Get(store.BucketPeer, id, &p)
 	return p, err
 }
+
+// VerifyActive reloads p from the store and reports whether the same pairing
+// relationship is still active (exists, not revoked, non-empty matching PairID).
+// A missing, revoked, or replaced pairing returns (current, false, nil); only
+// unexpected storage errors return a non-nil error.
+func (m *Manager) VerifyActive(p model.Peer) (model.Peer, bool, error) {
+	if p.ID == "" || p.PairID == "" {
+		return model.Peer{}, false, nil
+	}
+	current, err := m.Get(p.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return model.Peer{}, false, nil
+	}
+	if err != nil {
+		return model.Peer{}, false, err
+	}
+	if current.Revoked || current.PairID != p.PairID {
+		return current, false, nil
+	}
+	return current, true, nil
+}
+
 func (m *Manager) List() ([]model.Peer, error) {
 	var peers []model.Peer
-	err := m.Store.List("peer", &peers)
+	err := m.Store.List(store.BucketPeer, &peers)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +299,7 @@ func (m *Manager) WithApprovalAccess(authenticated model.Peer, fn func(model.Pee
 	m.groupMu.Lock()
 	defer m.groupMu.Unlock()
 	var p model.Peer
-	if err := m.Store.Get("peer", authenticated.ID, &p); err != nil {
+	if err := m.Store.Get(store.BucketPeer, authenticated.ID, &p); err != nil {
 		return err
 	}
 	if p.Revoked || p.PairID == "" || p.PairID != authenticated.PairID ||

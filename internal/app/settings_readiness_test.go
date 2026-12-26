@@ -55,9 +55,7 @@ func TestExecutionSettingsInvalidateAndClearStaleProbe(t *testing.T) {
 	for _, kind := range []string{"model", "credential-ref", "key", "delete-key"} {
 		t.Run(kind, func(t *testing.T) {
 			n := newNode(t, &fakeExecutor{})
-			n.app.mu.Lock()
-			n.app.probeStatus = "passed"
-			n.app.mu.Unlock()
+			n.app.probes.setStatusForTest("passed", "")
 			response := saveNodeSettings(t, n, func(v map[string]any) {
 				switch kind {
 				case "model":
@@ -111,10 +109,7 @@ func TestMetadataSaveKeepsFailedProbeDiagnostic(t *testing.T) {
 	if err := n.cfg.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	n.app.mu.Lock()
-	n.app.probeStatus = "failed"
-	n.app.probeError = "synthetic failure"
-	n.app.mu.Unlock()
+	n.app.probes.setStatusForTest("failed", "synthetic failure")
 	response := saveNodeSettings(t, n, func(v map[string]any) { v["name"] = "rename while unready" })
 	if response.Code != 200 {
 		t.Fatal(response.Body.String())

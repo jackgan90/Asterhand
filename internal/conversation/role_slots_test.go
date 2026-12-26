@@ -116,7 +116,7 @@ func (r *multiRoleFixtureRuntime) Message(_ context.Context, _ Binding, id strin
 }
 
 func (r *multiRoleFixtureRuntime) Cancel(_ context.Context, _ Binding, _ string) error { return nil }
-func (r *multiRoleFixtureRuntime) Close() error                                       { return nil }
+func (r *multiRoleFixtureRuntime) Close() error                                        { return nil }
 
 func TestMultiRoleConcurrentSlotsAndCrossRoleIsolation(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "multi.db"))
@@ -433,17 +433,17 @@ func TestArchivedRoleReadOnlyAndProjectedIndependently(t *testing.T) {
 	if err := db.Put("chat-peer-owner", c.Conversation.ID, remoteSource); err != nil {
 		t.Fatal(err)
 	}
-	resArch, err := svc.Call(ctx, Request{Action: "results", Target: target, Conversation: c.Conversation.ID, Source: remoteSource})
+	resArch, err := svc.Call(ctx, Request{CallContext: CallContext{Source: remoteSource}, Action: "results", Target: target, Conversation: c.Conversation.ID})
 	if err != nil {
 		t.Fatalf("remote results while archived: %v", err)
 	}
 	// R3-P2-2: ReceivePeerImage MUST reject archived roles before staging bytes.
-	svc.media = chatmedia.Open(t.TempDir())
+	svc.mediaDrafts.store = chatmedia.Open(t.TempDir())
 	if _, err := svc.ReceivePeerImage(ctx, remoteSource, c.Conversation.ID, model.ID(), "pic.png", "deadbeef", 4, bytes.NewReader([]byte{1, 2, 3, 4})); PublicError(err).Code != "role_archived" {
 		t.Fatalf("expected role_archived rejecting peer image before staging, got %v", err)
 	}
 	archived = false
-	resActive, err := svc.Call(ctx, Request{Action: "results", Target: target, Conversation: c.Conversation.ID, Source: remoteSource})
+	resActive, err := svc.Call(ctx, Request{CallContext: CallContext{Source: remoteSource}, Action: "results", Target: target, Conversation: c.Conversation.ID})
 	if err != nil {
 		t.Fatalf("remote results after unarchive: %v", err)
 	}
@@ -492,7 +492,7 @@ func TestReceivePeerImageRevokedMidStreamDropsTempFile(t *testing.T) {
 	svc := New(nodeID, db, rt)
 	defer svc.Close()
 	mediaRoot := t.TempDir()
-	svc.media = chatmedia.Open(mediaRoot)
+	svc.mediaDrafts.store = chatmedia.Open(mediaRoot)
 	svc.SetRoleLookup(func(id string) RoleState {
 		if id == DefaultRole {
 			return RoleState{Exists: true, Revision: "v1"}

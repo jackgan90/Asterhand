@@ -20,26 +20,62 @@ const (
 	defaultWriteTimeout  = 45 * time.Second
 )
 
+// MediaSendTimeoutPolicy scales write deadlines dynamically with the number of
+// staged images or files attached to a send request, matching desktop chat budgets.
+func MediaSendTimeoutPolicy(arguments json.RawMessage) time.Duration {
+	var payload struct {
+		ImageIDs      []string `json:"image_ids"`
+		AttachmentIDs []string `json:"attachment_ids"`
+	}
+	if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && len(payload.ImageIDs)+len(payload.AttachmentIDs) > 0 {
+		return wire.ChatTimeout("enqueue", len(payload.ImageIDs)+len(payload.AttachmentIDs)) + 15*time.Second
+	}
+	return defaultWriteTimeout
+}
+
+// FixedChatTimeoutPolicy aligns an operation's write deadline with a fixed
+// chat wire timeout plus optional transport headroom.
+func FixedChatTimeoutPolicy(action string, extra time.Duration) TimeoutPolicy {
+	return func(json.RawMessage) time.Duration {
+		return wire.ChatTimeout(action, 0) + extra
+	}
+}
+
+// NodeChatReadTimeoutPolicy extends write deadlines dynamically when a paired
+// read action streams image or file attachment data.
+func NodeChatReadTimeoutPolicy(arguments json.RawMessage) time.Duration {
+	var payload struct {
+		Action string `json:"action"`
+	}
+	if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && (payload.Action == "image_read" || payload.Action == "file_read") {
+		return wire.ChatTimeout(payload.Action, 0)
+	}
+	return defaultWriteTimeout
+}
+
+// defaultTimeoutPolicies serves remote CLI/MCP clients (which have no server
+// Registry instance) and mirrors the declarative Definition.TimeoutPolicy entries
+// registered on the server.
+var defaultTimeoutPolicies = map[string]TimeoutPolicy{
+	"node_chat_send":        MediaSendTimeoutPolicy,
+	"conversations_send":    MediaSendTimeoutPolicy,
+	"node_chat_file_sync":   FixedChatTimeoutPolicy("node_chat_file_sync", 15*time.Second),
+	"node_chat_file_cancel": FixedChatTimeoutPolicy("node_chat_file_cancel", 15*time.Second),
+	"node_chat_read":        NodeChatReadTimeoutPolicy,
+}
+
+// DefaultTimeoutPolicy returns the client-side dynamic timeout policy for
+// operation, or nil when the operation uses the default transport deadline.
+func DefaultTimeoutPolicy(operation string) TimeoutPolicy {
+	return defaultTimeoutPolicies[operation]
+}
+
 // operationWriteTimeout aligns long-running media operations with the desktop
 // chat transport budget while keeping default control/read deadlines tight.
 func operationWriteTimeout(operation string, arguments json.RawMessage) time.Duration {
-	switch operation {
-	case "node_chat_send", "conversations_send":
-		var payload struct {
-			ImageIDs      []string `json:"image_ids"`
-			AttachmentIDs []string `json:"attachment_ids"`
-		}
-		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && len(payload.ImageIDs)+len(payload.AttachmentIDs) > 0 {
-			return wire.ChatTimeout("enqueue", len(payload.ImageIDs)+len(payload.AttachmentIDs)) + 15*time.Second
-		}
-	case "node_chat_file_sync", "node_chat_file_cancel":
-		return wire.ChatTimeout(operation, 0) + 15*time.Second
-	case "node_chat_read":
-		var payload struct {
-			Action string `json:"action"`
-		}
-		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && (payload.Action == "image_read" || payload.Action == "file_read") {
-			return wire.ChatTimeout(payload.Action, 0)
+	if policy := defaultTimeoutPolicies[operation]; policy != nil {
+		if d := policy(arguments); d > 0 {
+			return d
 		}
 	}
 	return defaultWriteTimeout
@@ -128,7 +164,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		_ = json.NewEncoder(w).Encode(Response{Version: APIVersion, Error: PublicError(err)})
 		return
 	}
-	if deadline := operationWriteTimeout(request.Operation, request.Arguments); deadline > defaultWriteTimeout {
+	if deadline := s.Registry.WriteTimeout(request.Operation, request.Arguments); deadline > defaultWriteTimeout {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deadline))
 	}
 	_ = json.NewEncoder(w).Encode(s.Registry.Dispatch(req.Context(), token, request))

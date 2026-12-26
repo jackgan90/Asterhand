@@ -83,24 +83,25 @@ func (s *Service) RevokeRole(roleID string) {
 	}
 }
 
-// PurgeRoleDrafts discards all composer image draft slots, failed-queue image
-// references, and unpinned automation/peer staging drafts owned by a permanently
-// deleted non-default role (never called on archive so drafts survive restore).
-func (s *Service) PurgeRoleDrafts(roleID string) {
-	if roleID == "" || roleID == DefaultRole {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	owner := "local-role:" + roleID
-	var removed []string
-	for key, draft := range s.imageDrafts {
-		if key != owner && !strings.HasPrefix(key, owner+"\x00") {
-			continue
+func (s *Service) collectSlotImageRefsLocked(live map[string]bool) {
+	for _, slot := range s.slots {
+		for _, id := range slot.dispatchImages {
+			live[id] = true
 		}
-		removed = append(removed, imageIDs(draft.images)...)
-		delete(s.imageDrafts, key)
+		for _, entries := range [][]*queuedOperation{slot.queue, slot.queueFailures} {
+			for _, entry := range entries {
+				if entry.imagesRevoked {
+					continue
+				}
+				for _, id := range entry.request.ImageIDs {
+					live[id] = true
+				}
+			}
+		}
 	}
+}
+
+func (s *Service) revokeRoleQueueMediaLocked(roleID string) {
 	if slot := s.existingSlotLocked(roleID); slot != nil {
 		for _, entry := range slot.queueFailures {
 			entry.imagesRevoked = true
@@ -110,30 +111,36 @@ func (s *Service) PurgeRoleDrafts(roleID string) {
 			entry.imagesRevoked = true
 		}
 	}
-	s.syncOwnerImagesLocked(owner, removed...)
-	if s.media != nil {
-		live := make(map[string]bool)
-		for _, draft := range s.imageDrafts {
-			for _, v := range draft.images {
-				live[v.ID] = true
-			}
+}
+
+// PurgeRoleDrafts discards all composer image draft slots, failed-queue image
+// references, and unpinned automation/peer staging drafts owned by a permanently
+// deleted non-default role (never called on archive so drafts survive restore).
+func (s *Service) PurgeRoleDrafts(roleID string) {
+	s.mediaDrafts.purgeRoleDrafts(roleID)
+}
+
+func (m *mediaDraftManager) purgeRoleDrafts(roleID string) {
+	if roleID == "" || roleID == DefaultRole {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owner := "local-role:" + roleID
+	var removed []string
+	for key, draft := range m.drafts {
+		if key != owner && !strings.HasPrefix(key, owner+"\x00") {
+			continue
 		}
-		for _, slot := range s.slots {
-			for _, id := range slot.dispatchImages {
-				live[id] = true
-			}
-			for _, entries := range [][]*queuedOperation{slot.queue, slot.queueFailures} {
-				for _, entry := range entries {
-					if entry.imagesRevoked {
-						continue
-					}
-					for _, id := range entry.request.ImageIDs {
-						live[id] = true
-					}
-				}
-			}
-		}
-		s.media.PurgeRoleDrafts(roleID, live)
+		removed = append(removed, imageIDs(draft.images)...)
+		delete(m.drafts, key)
+	}
+	if m.revokeRoleQueueMedia != nil {
+		m.revokeRoleQueueMedia(roleID)
+	}
+	m.syncOwnerImagesLocked(owner, removed...)
+	if m.store != nil {
+		m.store.PurgeRoleDrafts(roleID, m.liveImageIDsLocked())
 	}
 }
 

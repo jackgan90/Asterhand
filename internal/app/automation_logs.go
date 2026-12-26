@@ -3,32 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
-	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
-type logPosition struct {
-	Offset   string                                `json:"offset"`
-	Fragment int                                   `json:"fragment,omitempty"`
-	Before   bool                                  `json:"before,omitempty"`
-	Until    string                                `json:"until,omitempty"` // chat continuation of a backward page
-	Pending  map[string]localcommands.DecoderState `json:"pending,omitempty"`
-}
-
-type publicLogChunk struct {
-	Step   string    `json:"step_id"`
-	Stream string    `json:"stream"`
-	Time   time.Time `json:"time,omitempty"`
-	Text   string    `json:"text,omitempty"`
-	Raw    []byte    `json:"raw,omitempty"`
-	Final  bool      `json:"final,omitempty"`
-}
+type logPosition = localcommands.LogCursorPosition
+type publicLogChunk = localcommands.DecodedLogChunk
 
 type publicLogPage struct {
 	Run      localcommands.RunSummary `json:"run"`
@@ -41,10 +23,24 @@ type publicLogPage struct {
 }
 
 func (a *App) registerAutomationLogs(r *automation.Registry) {
-	automation.Register(r, automation.Definition{Name: "runs_list", Description: "Page retained run summaries, including expired logs and deleted commands", Role: "read"}, func(v automation.RunList) string { return v.CommandID }, func(p automation.Principal, v automation.RunList) error { return p.Require("commands", v.CommandID) }, a.automationRunList)
+	automation.Register(r, automation.Definition{
+		Name:        "runs_list",
+		Description: "Page retained run summaries, including expired logs and deleted commands",
+		Role:        "read",
+		ScopeFamily: automation.ScopeCommands,
+		DataSchema:  resultObject("next", "", "", map[string]any{"items": arrayOf(automation.Schema[localcommands.RunSummary]())}),
+	}, func(v automation.RunList) string { return v.CommandID }, func(p automation.Principal, v automation.RunList) error { return p.Require("commands", v.CommandID) }, a.automationRunList)
+	logPageSchema := automation.Schema[publicLogPage]()
 	for _, name := range []string{"logs_read", "logs_tail", "logs_wait"} {
 		op := name
-		automation.Register(r, automation.Definition{Name: name, Description: "Read bounded raw or decoded graph logs with independent cursors; waits never stop execution", Role: "read", Wait: name == "logs_wait"}, func(v automation.LogRead) string { return v.CommandID }, func(p automation.Principal, v automation.LogRead) error { return p.Require("commands", v.CommandID) }, func(ctx context.Context, call automation.Call, v automation.LogRead) (automation.Outcome, error) {
+		automation.Register(r, automation.Definition{
+			Name:        name,
+			Description: "Read bounded raw or decoded graph logs with independent cursors; waits never stop execution",
+			Role:        "read",
+			Wait:        name == "logs_wait",
+			ScopeFamily: automation.ScopeCommands,
+			DataSchema:  logPageSchema,
+		}, func(v automation.LogRead) string { return v.CommandID }, func(p automation.Principal, v automation.LogRead) error { return p.Require("commands", v.CommandID) }, func(ctx context.Context, call automation.Call, v automation.LogRead) (automation.Outcome, error) {
 			return a.automationLogs(ctx, call, v, op)
 		})
 	}
@@ -100,14 +96,8 @@ func (a *App) automationLogs(ctx context.Context, call automation.Call, v automa
 	if p.Pending == nil {
 		p.Pending = map[string]localcommands.DecoderState{}
 	}
-	if len(p.Pending) > 128 || p.Fragment < 0 || p.Fragment > 3*16*1024 {
-		return automation.Outcome{}, automation.Fail("invalid_cursor", "Log position exceeds limits")
-	}
-	for k, s := range p.Pending {
-		parts := strings.Split(k, ":")
-		if len(parts) != 2 || len(parts[0]) > 64 || (parts[1] != "stdout" && parts[1] != "stderr") || len(s.Pending) > 3 {
-			return automation.Outcome{}, automation.Fail("invalid_cursor", "Invalid decoder checkpoint")
-		}
+	if _, _, err := localcommands.ValidateLogPosition(p, false); err != nil {
+		return automation.Outcome{}, commandError(err)
 	}
 	duration, err := boundedWait(v.Seconds)
 	if err != nil {
@@ -139,10 +129,6 @@ func (a *App) automationLogs(ctx context.Context, call automation.Call, v automa
 }
 
 func (a *App) readAutomationLog(v automation.LogRead, encoding string, binding any, p logPosition) (publicLogPage, error) {
-	pos, err := strconv.ParseInt(p.Offset, 10, 64)
-	if err != nil || pos < -1 {
-		return publicLogPage{}, automation.Fail("invalid_cursor", "Invalid byte offset")
-	}
 	meta, err := a.Commands.RunDetails(v.CommandID, v.RunID)
 	if err != nil {
 		return publicLogPage{}, err
@@ -150,97 +136,40 @@ func (a *App) readAutomationLog(v automation.LogRead, encoding string, binding a
 	if meta.Details != "retained" {
 		return publicLogPage{}, automation.Fail("record_expired", "Detailed logs are no longer retained: "+meta.Details)
 	}
-	page, err := a.Commands.LogPage(v.CommandID, v.RunID, v.StepID, pos, p.Before)
+	decoded, err := a.Commands.ReadDecodedLogPage(localcommands.MergedLogPageRequest{
+		CommandID:         v.CommandID,
+		RunID:             v.RunID,
+		StepID:            v.StepID,
+		Stream:            v.Stream,
+		Format:            v.Format,
+		Encoding:          encoding,
+		Position:          p,
+		MaxChunks:         1,
+		MaxChunkTextBytes: 16 * 1024,
+		MaxChunkJSONBytes: 24 * 1024,
+	})
 	if err != nil {
 		return publicLogPage{}, err
 	}
-	result := publicLogPage{Run: meta, Chunks: []publicLogChunk{}, Encoding: encoding}
-	if page.Run != nil {
-		result.Run.Phase = page.Run.Phase
-		result.Run.Result = page.Run.Result
-		result.Run.LogComplete = page.Run.LogComplete
-		result.Run.Ended = page.Run.Ended
+	result := publicLogPage{
+		Run:      meta,
+		Chunks:   decoded.Chunks,
+		AtEnd:    decoded.AtEnd,
+		Finished: decoded.Finished,
+		Encoding: decoded.Encoding,
 	}
-	if page.Start > 0 {
-		result.Previous = a.logCursor(binding, logPosition{Offset: strconv.FormatInt(page.Start, 10), Before: true})
+	if result.Chunks == nil {
+		result.Chunks = []publicLogChunk{}
 	}
-	for _, seed := range page.Context[encoding] {
-		p.Pending[seed.NodeID+":"+seed.Stream] = localcommands.DecoderState{Pending: seed.Data, IgnoreBOM: seed.IgnoreBOM}
+	if decoded.Run != nil {
+		result.Run.Phase = decoded.Run.Phase
+		result.Run.Result = decoded.Run.Result
+		result.Run.LogComplete = decoded.Run.LogComplete
+		result.Run.Ended = decoded.Run.Ended
 	}
-	p.Before = false
-	for i, chunk := range page.Chunks {
-		if v.Stream != "" && v.Stream != chunk.Stream {
-			p.Offset = strconv.FormatInt(chunk.End, 10)
-			continue
-		}
-		out := publicLogChunk{Step: chunk.NodeID, Stream: chunk.Stream, Time: chunk.Time}
-		key := chunk.NodeID + ":" + chunk.Stream
-		if v.Format == "raw" {
-			out.Raw = chunk.Data
-			p.Fragment = 0
-		} else {
-			text, state, err := localcommands.DecodeLogText(encoding, p.Pending[key], chunk.Data, false)
-			if err != nil {
-				return result, err
-			}
-			if p.Fragment > len(text) || p.Fragment > 0 && p.Fragment < len(text) && !utf8.RuneStart(text[p.Fragment]) {
-				return result, automation.Fail("invalid_cursor", "Invalid text fragment")
-			}
-			part := textcodec.ClampUTF8String(text[p.Fragment:], 16*1024)
-			for {
-				b, _ := json.Marshal(part)
-				if len(b) <= 24*1024 {
-					break
-				}
-				part = textcodec.ClampUTF8String(part, len(part)/2)
-			}
-			n := len(part)
-			out.Text = part
-			if p.Fragment+n < len(text) {
-				p.Offset = strconv.FormatInt(chunk.Start, 10)
-				p.Fragment += n
-				result.Chunks = append(result.Chunks, out)
-				result.Next = a.logCursor(binding, p)
-				return result, nil
-			}
-			p.Fragment = 0
-			if len(state.Pending) > 0 {
-				p.Pending[key] = state
-			} else {
-				delete(p.Pending, key)
-			}
-		}
-		p.Offset = strconv.FormatInt(chunk.End, 10)
-		result.Chunks = append(result.Chunks, out)
-		if i < len(page.Chunks)-1 {
-			result.Next = a.logCursor(binding, p)
-			return result, nil
-		}
+	if decoded.Previous != nil {
+		result.Previous = a.logCursor(binding, *decoded.Previous)
 	}
-	p.Offset = strconv.FormatInt(page.Next, 10)
-	result.AtEnd = page.End
-	if page.End && page.Run != nil && page.Run.Phase == "finished" {
-		if v.Format == "text" {
-			for key, state := range p.Pending {
-				if len(state.Pending) == 0 {
-					continue
-				}
-				parts := strings.Split(key, ":")
-				if v.Stream != "" && parts[1] != v.Stream {
-					continue
-				}
-				text, _, err := localcommands.DecodeLogText(encoding, state, nil, true)
-				if err != nil {
-					return result, err
-				}
-				if text != "" {
-					result.Chunks = append(result.Chunks, publicLogChunk{Step: parts[0], Stream: parts[1], Text: text, Final: true})
-				}
-			}
-		}
-		p.Pending = nil
-		result.Finished = true
-	}
-	result.Next = a.logCursor(binding, p)
+	result.Next = a.logCursor(binding, decoded.Next)
 	return result, nil
 }

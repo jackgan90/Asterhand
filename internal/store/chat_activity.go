@@ -46,10 +46,10 @@ func noteChatActivity(db execer, conversation, roleID string, a ChatEvent) error
 	_, err = db.Exec(`INSERT INTO chat_notice(conversation,reader,role_id,seq,at,kind)
 		SELECT conversation,reader,role_id,seq,at,kind FROM chat_activity CROSS JOIN (
 			SELECT ? AS reader WHERE ? UNION ALL
-			SELECT body FROM records WHERE ? AND kind='chat-peer-owner' AND id=?
+			SELECT body FROM records WHERE ? AND kind=? AND id=?
 		) WHERE conversation=?
 		ON CONFLICT(conversation,reader) DO UPDATE SET role_id=excluded.role_id,seq=excluded.seq,at=excluded.at,kind=excluded.kind`,
-		chatReader(""), a.Local, a.Peer, conversation, conversation)
+		chatReader(""), a.Local, a.Peer, BucketChatPeerOwner, conversation, conversation)
 	return err
 }
 
@@ -66,7 +66,7 @@ func (s *Store) SaveChatTurn(operation, conversation, roleID string, turn any, e
 		return err
 	}
 	defer tx.Rollback()
-	if err := put(tx, "chat-turn", operation, turn); err != nil {
+	if err := put(tx, BucketChatTurn, operation, turn); err != nil {
 		return err
 	}
 	for _, event := range events {
@@ -145,11 +145,13 @@ func (s *Store) MarkChatRead(source, roleID, conversation string, seq int64) err
 	}
 	query := `INSERT INTO chat_notice(conversation,reader,role_id,seq,at,kind,read_seq)
 		SELECT conversation,?1,role_id,0,0,'',?2 FROM chat_activity WHERE conversation=?3 AND role_id=?4 AND seq>=?2`
+	args := []any{chatReader(source), seq, conversation, roleID}
 	if source != "" {
-		query += ` AND EXISTS (SELECT 1 FROM records WHERE kind='chat-peer-owner' AND id=?3 AND body=?1)`
+		query += ` AND EXISTS (SELECT 1 FROM records WHERE kind=?5 AND id=?3 AND body=?1)`
+		args = append(args, BucketChatPeerOwner)
 	}
 	query += ` ON CONFLICT(conversation,reader) DO UPDATE SET role_id=excluded.role_id, read_seq=max(read_seq,excluded.read_seq)`
-	res, err := s.db.Exec(query, chatReader(source), seq, conversation, roleID)
+	res, err := s.db.Exec(query, args...)
 	if err != nil {
 		return err
 	}

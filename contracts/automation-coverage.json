@@ -396,7 +396,7 @@
       "stop_all": "commands",
       "tail_log": "commands"
     },
-    "internal/conversation/wire/protocol.go": {
+    "internal/conversation/wire/actions.go": {
       "cancel": "chat",
       "connect": "chat",
       "connection": "chat",

@@ -145,8 +145,7 @@ func (a *App) sendPeerFileRange(ctx context.Context, p model.Peer, h peerFileHea
 	if err := a.Peers.SendChatFile(ctx, p, h, src, size, &reply); err != nil {
 		return wire.ImageResult{}, fileTransferFailed()
 	}
-	current, err := a.Peers.Get(p.ID)
-	if err != nil || current.Revoked || current.PairID != p.PairID || a.Config.Get().PeerListen == "" {
+	if _, active, err := a.Peers.VerifyActive(p); err != nil || !active || a.Config.Get().PeerListen == "" {
 		return wire.ImageResult{}, deniedChat()
 	}
 	if reply.Error != nil {

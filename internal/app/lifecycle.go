@@ -40,40 +40,32 @@ func (g *requestGate) stop() {
 // caller first passes false, then asks the user and retries with true if busy.
 // Web, signals and session shutdown already convey the user's intent to stop.
 func (a *App) RequestStop(confirmed bool) bool {
-	a.mu.Lock()
-	if a.stopping {
-		a.mu.Unlock()
-		return true
-	}
 	workersStop := func() bool {
 		if a.Workers == nil {
 			return true
 		}
 		return a.Workers.BeginStop(confirmed, func() bool { return true })
 	}
-	if (!confirmed && (a.probeRunning || a.runningBatches > 0)) || !a.Commands.BeginStop(confirmed, func() bool { return a.Chat.BeginStop(confirmed, workersStop) }) {
-		a.mu.Unlock()
-		return false
-	}
-	a.stopping = true
-	a.requests.stop()
-	cancel := a.cancel
-	a.mu.Unlock()
-	if a.Notifications != nil {
-		a.Notifications.Stop()
-	}
-	a.Commands.BeginShutdown()
-	if a.Input != nil {
-		a.Input.BeginStop()
-	}
-	if cancel != nil {
-		cancel()
-	}
-	return true
+	return a.shutdown.RequestStop(
+		confirmed,
+		func() bool { return a.probes.IsRunning() || a.batches.Active() > 0 },
+		func() bool {
+			return a.Commands.BeginStop(confirmed, func() bool {
+				return a.Chat.BeginStop(confirmed, workersStop)
+			})
+		},
+		func() {
+			if a.Notifications != nil {
+				a.Notifications.Stop()
+			}
+			a.Commands.BeginShutdown()
+			if a.Input != nil {
+				a.Input.BeginStop()
+			}
+		},
+	)
 }
 
 func (a *App) Stopping() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.stopping
+	return a.shutdown.Stopping()
 }

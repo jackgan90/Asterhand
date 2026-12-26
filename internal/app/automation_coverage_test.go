@@ -60,6 +60,26 @@ func TestAutomationCoverage(t *testing.T) {
 		if !ok || len(data) == 0 {
 			t.Errorf("%s lacks an explicit result schema", d.Name)
 		}
+		if d.ScopeFamily == "" {
+			t.Errorf("%s lacks an explicit declarative ScopeFamily", d.Name)
+		}
+		if (automation.DefaultTimeoutPolicy(d.Name) != nil) != (d.TimeoutPolicy != nil) {
+			t.Errorf("%s client/server TimeoutPolicy registration mismatch", d.Name)
+		}
+	}
+	reconcilable := map[string]bool{
+		"node_chat_send": true, "roles_create": true, "drafts_commit": true, "settings_patch": true,
+		"workspace_files_mutate": true, "workspace_versions_restore": true, "workspace_operations_resolve": true,
+		"conversations_create": true, "conversations_send": true, "workers_create": true, "workers_send": true,
+		"diagnostics_run": true, "batches_submit": true, "settings_desktop_shortcut": true, "settings_auto_start": true,
+	}
+	for _, d := range AutomationDefinitions() {
+		if reconcilable[d.Name] && d.Reconciler == nil {
+			t.Errorf("%s missing declarative Reconciler", d.Name)
+		}
+		if !reconcilable[d.Name] && d.Reconciler != nil {
+			t.Errorf("%s unexpectedly registered a Reconciler", d.Name)
+		}
 	}
 	for name := range names {
 		t.Errorf("coverage advertises missing operation %s", name)

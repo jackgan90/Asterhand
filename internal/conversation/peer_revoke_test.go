@@ -21,20 +21,20 @@ func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 	pending.ImageIDs = []string{uploadDraft(t, s, owner)}
 	old := uploadDraft(t, s, owner)
 	pinned := uploadDraft(t, s, owner)
-	files, err := s.media.Resolve(owner, []string{pinned})
+	files, err := s.mediaDrafts.store.Resolve(owner, []string{pinned})
 	if err != nil {
 		t.Fatal(err)
 	}
 	turn := model.ID()
-	if err := s.media.Pin(conv, turn, files); err != nil {
+	if err := s.mediaDrafts.store.Pin(conv, turn, files); err != nil {
 		t.Fatal(err)
 	}
 	other := uploadDraft(t, s, "another")
 	s.mu.Lock()
 	slot := s.slotLocked(DefaultRole)
 	slot.queueFailures = []*queuedOperation{
-		{request: Request{Source: source, ImageOwner: owner, ImageIDs: []string{old, pinned}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
-		{request: Request{Source: "A.other", ImageOwner: "another", ImageIDs: []string{other}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
+		{request: Request{CallContext: CallContext{Source: source, ImageOwner: owner}, ImageIDs: []string{old, pinned}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
+		{request: Request{CallContext: CallContext{Source: "A.other", ImageOwner: "another"}, ImageIDs: []string{other}}, item: QueueItem{Kind: "send", State: "failed", Conversation: conv}},
 	}
 	s.mu.Unlock()
 	queued := queueCallOK(t, s, pending)
@@ -55,7 +55,7 @@ func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 		return false
 	})
 	for _, id := range []string{old, pending.ImageIDs[0]} {
-		if _, err := s.media.Resolve(owner, []string{id}); err == nil {
+		if _, err := s.mediaDrafts.store.Resolve(owner, []string{id}); err == nil {
 			t.Fatal("revocation retained unpinned image")
 		}
 	}
@@ -63,10 +63,10 @@ func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 	if err := s.catalog.store.Get("chat-intent", pending.Operation, &intent); err != nil || intent.Digest != requestDigest(pending) || intent.Turn.ID != queued.Turn.ID || intent.Turn.Delivery != "rejected" {
 		t.Fatalf("lost intent: %+v %v", intent, err)
 	}
-	if history := s.media.History(conv, turn); len(history) != 1 || history[0].ID != pinned {
+	if history := s.mediaDrafts.store.History(conv, turn); len(history) != 1 || history[0].ID != pinned {
 		t.Fatal("archive lost")
 	}
-	if _, err := s.media.Resolve("another", []string{other}); err != nil {
+	if _, err := s.mediaDrafts.store.Resolve("another", []string{other}); err != nil {
 		t.Fatal("other pairing lost its image")
 	}
 }
@@ -76,8 +76,9 @@ func TestPeerRevokeIsScopedToActiveAndQueuedSource(t *testing.T) {
 	rt.dispatchGate = make(chan struct{})
 	delegationID := model.ID()
 	target := queueCallOK(t, s, Request{
-		Action: "prepare", Operation: model.ID(),
-		Source: "A.pair", DelegationDepth: 1, SourceRole: DefaultRole, DelegationID: delegationID,
+		CallContext: CallContext{Source: "A.pair"},
+		Action:      "prepare", Operation: model.ID(),
+		DelegationDepth: 1, SourceRole: DefaultRole, DelegationID: delegationID,
 	}).Conversation
 	first := queuedRequest(target.ID, "one")
 	first.Source, first.Grant, first.DelegationDepth, first.SourceRole, first.DelegationID = "A.pair", "first", 1, DefaultRole, delegationID

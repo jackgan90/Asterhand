@@ -169,7 +169,6 @@ func TestHarnessesModelsCLIMCPParityOverBudgetAndHotSync(t *testing.T) {
 	reg.Authorize = func(string) (automation.Principal, error) { return principal, nil }
 	app := &App{Harnesses: hs, Workers: wsSvc}
 	app.registerAutomationHarnesses(reg)
-	describeHarnessAutomationResults(reg)
 
 	// 1. Direct CLI-equivalent Dispatch vs MCP structuredContent & text projection
 	cliResp := reg.Dispatch(context.Background(), "tok", automation.Request{

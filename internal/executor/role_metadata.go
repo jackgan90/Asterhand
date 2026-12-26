@@ -174,13 +174,13 @@ func (a *OpenClawMetadataAdapter) PushRoleMetadata(ctx context.Context, roleID s
 // RoleMetadataCoordinator serializes host <-> runtime metadata reconciliation
 // per role and maintains durable SQLite role-sync records.
 type RoleMetadataCoordinator struct {
-	config         *config.Manager
-	store          *store.Store
-	adapter        RoleMetadataAdapter
-	isRoleBusy     func(roleID string) bool
-	onHostUpdated  func(roleID string)
-	mu             sync.Mutex
-	roleLocks      map[string]*sync.Mutex
+	config        *config.Manager
+	store         *store.Store
+	adapter       RoleMetadataAdapter
+	isRoleBusy    func(roleID string) bool
+	onHostUpdated func(roleID string)
+	mu            sync.Mutex
+	roleLocks     map[string]*sync.Mutex
 }
 
 func NewRoleMetadataCoordinator(
@@ -228,7 +228,7 @@ func hostNameTarget(role config.RoleConfig) NameTarget {
 
 func (c *RoleMetadataCoordinator) loadRecord(roleID string) (RoleSyncRecord, bool, error) {
 	var rec RoleSyncRecord
-	err := c.store.Get("role-sync", roleID, &rec)
+	err := c.store.Get(store.BucketRoleSync, roleID, &rec)
 	if errors.Is(err, store.ErrNotFound) {
 		return RoleSyncRecord{
 			RoleID:     roleID,
@@ -261,7 +261,7 @@ func (c *RoleMetadataCoordinator) saveRecord(rec RoleSyncRecord) (RoleSyncRecord
 	}
 	rec.SyncRevision = model.ID()
 	rec.UpdatedAt = time.Now().UTC()
-	if err := c.store.Put("role-sync", rec.RoleID, rec); err != nil {
+	if err := c.store.Put(store.BucketRoleSync, rec.RoleID, rec); err != nil {
 		return RoleSyncRecord{}, err
 	}
 	return rec, nil

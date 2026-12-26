@@ -30,12 +30,20 @@ type InputImage struct {
 	Decode func(context.Context, PixelConsumer) error
 }
 
+// InputFile gives an adapter display metadata, never a path or a byte reader.
+type InputFile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+
 type Submission struct {
 	Source, Grant   string
 	DelegationDepth uint8
 	OriginKind      string
 	SourceRole      string
 	Images          []InputImage
+	Files           []InputFile
 	Quality         string
 	ID              string
 	Text            string

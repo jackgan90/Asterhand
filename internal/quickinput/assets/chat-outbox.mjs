@@ -51,7 +51,7 @@ export class ChatOutbox {
   fail(operation, dispatched, error) {
     const entry = this.entries.get(operation);
     if (!entry || entry.delivery === 'accepted' || entry.delivery === 'rejected') return entry?.delivery;
-    if (!dispatched || error.notDispatched || ['model_no_vision','image_transfer_failed'].includes(error.code) && !error.response?.turn) {
+    if (!dispatched || error.notDispatched || ['model_no_vision','image_transfer_failed','file_transfer_failed'].includes(error.code) && !error.response?.turn) {
       this.entries.delete(operation);
       return 'rejected';
     }
@@ -131,7 +131,8 @@ export class ChatOutbox {
     const previews = entries.filter(entry => (entry.text || entry.images?.length) && !messages.some(message => this.matches(entry, message)))
       .map(entry => decorate({id: 'pending-' + entry.operation, role: 'user', timestamp: entry.timestamp,
         pending_local:entry.pendingLocal, ...entry.author,
-        blocks: [...(entry.images ?? []).map(image => ({type:'image',image})), {type: 'text', text: entry.text}]}, entry));
+        blocks: [...(entry.images ?? []).map(image => ({type:image.kind==='file'?'file':'image',image})),
+          {type: 'text', text: entry.text}]}, entry));
     const live = result.findIndex(message => message.transient);
     result.splice(live < 0 ? result.length : live, 0, ...previews);
     // Display rows share the existing 200-row limit, including local previews.

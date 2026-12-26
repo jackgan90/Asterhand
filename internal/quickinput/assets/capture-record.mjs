@@ -3,7 +3,7 @@ import {Playback, clock} from './capture-playback.mjs';
 
 const get = id => document.getElementById('record-' + id);
 const live = state => state === 'recording' || state === 'paused';
-const preview = state => state === 'preview' || state === 'saving';
+const preview = state => state === 'preview' || state === 'saving' || state === 'sending';
 const paths = {
   back: 'M20 12H4M11 5 4 12 11 19',
   cursor: 'M5 3 20 13 13 14 10 21Z',
@@ -18,13 +18,14 @@ const paths = {
   restart: 'M4 10a8 8 0 1 1 1 7M4 4V10H10',
   close: 'M5 5 19 19M5 19 19 5',
   copy: 'M8 8H20V21H8ZM4 16V4H15',
+  send: 'M21 3 3 10 11 13 14 21ZM11 13 21 3',
   save: 'M12 3V15M6 9 12 15 18 9M4 15V20H20V15',
 };
 const titles = {
   pause: 'quickinput.record.pause', resume: 'quickinput.record.resume', stop: 'quickinput.record.stop',
   restart: 'quickinput.record.restart', discard: 'quickinput.record.discard', copy: 'quickinput.record.copy',
   save: 'quickinput.record.save', mute: 'quickinput.record.mute', unmute: 'quickinput.record.unmute',
-  play: 'quickinput.record.play', halt: 'quickinput.record.halt',
+  play: 'quickinput.record.play', halt: 'quickinput.record.halt', send: 'quickinput.record.send',
 };
 const toolKeys = {pause: 'Space', resume: 'Space', stop: 'Enter', discard: 'Esc',
   copy: 'Ctrl+C', save: 'Ctrl+S', play: 'Space', halt: 'Space'};
@@ -207,6 +208,7 @@ export class Recorder {
   restore(code) {
     this.dispose();
     this.pending = this.confirm = this.notice = null;
+    this.sendBlocked = false;
     this.state = 'setup';
     this.controls.hidden = this.preview.hidden = this.dialog.hidden = true;
     this.root.hidden = this.root.inert = false;
@@ -256,6 +258,8 @@ export class Recorder {
     if (state === 'preview') {
       this.player.open(message, this.spec);
       this.notice = code ? errorKey(code) : null;
+      // A later copy or cancelled Save As must not allow a duplicate delivery.
+      if (message.sendBlocked) this.sendBlocked = true;
     }
     this.state = state;
     // Both copy and Save As report "saving". Keep the chosen action until preview returns.
@@ -286,7 +290,10 @@ export class Recorder {
         confirm === 'restart' ? 'quickinput.record.restart_title' : 'quickinput.record.discard_title');
     }
     if (review) {
-      this.preview.inert = Boolean(confirm || pending || state === 'saving');
+      this.preview.inert = Boolean(confirm || pending || state !== 'preview');
+      const send = this.preview.querySelector('[data-rec=send]');
+      send.disabled = Boolean(this.sendBlocked);
+      send.title = t(this.sendBlocked ? 'quickinput.record.error.send_unknown' : titles.send);
       get('save-error').textContent = state === 'saving' && pending === 'save'
         ? t('quickinput.record.saving') : t(this.notice);
       return;
@@ -343,7 +350,8 @@ export class Recorder {
       return;
     }
     if (review) {
-      if (key !== 'save' && key !== 'copy') return this.player.action(key);
+      if (key === 'send' && this.sendBlocked) return;
+      if (key !== 'save' && key !== 'copy' && key !== 'send') return this.player.action(key);
       this.player.pause();
       this.notice = null;
     } else if (key !== 'stop' && key !== (this.state === 'paused' ? 'resume' : 'pause')) return;
@@ -380,7 +388,7 @@ export class Recorder {
       if (this.state === 'preview' && key.toLowerCase() === 'c') this.action('copy');
     } else if (live(this.state)) {
       this.action(key === 'Enter' ? 'stop' : this.state === 'paused' ? 'resume' : 'pause');
-    } else if (this.state === 'preview' && key === ' ') this.player.action('play');
+    } else if (this.state === 'preview' && key === ' ') this.action('play');
   }
 
   dispose() {

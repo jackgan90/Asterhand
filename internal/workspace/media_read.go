@@ -29,7 +29,7 @@ func (s *Service) NativeReadMedia(ctx context.Context, req bridgeRequest) (media
 	if err != nil {
 		return mediaReadResult{}, err
 	}
-	defer s.closeCancellableRead(c.entry)
+	defer s.closeCancellableCall(c.entry)
 	return s.readMedia(ctx, c, access, MaxImageBytes)
 }
 

@@ -329,6 +329,7 @@ func buildDescriptorTable() map[string]ToolDescriptor {
 	}
 
 	registerMediaDescriptors(register)
+	register(attachmentDescriptor())
 	registerPlatformDescriptors(register)
 	registerDirectoryDescriptors(register)
 	registerMemoryAndProgressDescriptors(register)

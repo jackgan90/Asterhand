@@ -27,14 +27,17 @@ func fitChatText(name string, payload, data map[string]any) string {
 	case "conversation_results":
 		out = sequencePrefix(page)
 		payload["next_step"] = "Resume after the last returned sequence."
-	case "node_chat_read":
+	case "node_chat_read", "messages_list":
 		switch {
 		case page["page"] != nil:
 			history, _ := page["page"].(map[string]any)
 			h := pickFields(history, "cursor", "next_offset", "has_more", "reset")
-			h["messages"] = chatReferences(history["messages"], "id", "role", "turn_id")
+			h["messages"] = messageReferences(history["messages"])
 			out["page"] = h
 			payload["next_step"] = "Read omitted text with node_chat_read action=message and each message_id before advancing the history page."
+			if name == "messages_list" {
+				payload["next_step"] = "Read omitted text with messages_get before advancing the history page."
+			}
 		case page["results"] != nil:
 			results, _ := page["results"].(map[string]any)
 			out["results"] = sequencePrefix(results)
@@ -82,6 +85,44 @@ func pickFields(v map[string]any, keys ...string) map[string]any {
 		}
 	}
 	return out
+}
+
+func fileDownloadSummary(name string, data map[string]any) (map[string]any, bool) {
+	fields := []string{"id", "next", "done", "image"}
+	switch name {
+	case "conversations_file_read":
+		return pickFields(data, fields...), true
+	case "node_chat_read":
+		if media, ok := toStringMap(data["media"]); ok {
+			if meta, ok := toStringMap(media["image"]); ok && meta["kind"] == "file" {
+				out := pickFields(data, "target_node_id", "conversation_id")
+				out["media"] = pickFields(media, fields...)
+				return out, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func messageReferences(messages any) []map[string]any {
+	items, _ := messages.([]any)
+	refs := chatReferences(messages, "id", "role", "turn_id")
+	for i, raw := range items {
+		item, _ := raw.(map[string]any)
+		blocks, _ := item["blocks"].([]any)
+		var ids []string
+		for _, rawBlock := range blocks {
+			block, _ := rawBlock.(map[string]any)
+			file, _ := block["image"].(map[string]any)
+			if id, ok := file["id"].(string); ok && block["type"] == "file" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			refs[i]["file_ids"] = ids
+		}
+	}
+	return refs
 }
 
 func chatReferences(data any, fields ...string) []map[string]any {

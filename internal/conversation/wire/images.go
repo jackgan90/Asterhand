@@ -21,8 +21,11 @@ func ChatTimeout(action string, images int) time.Duration {
 	return 95 * time.Second
 }
 
-// Image is display metadata. Neither paths nor provider-specific locators cross IPC.
+// Image is the ordered attachment descriptor. Existing images omit Kind.
+// Neither paths nor provider-specific locators cross IPC.
 type Image struct {
+	Kind    string `json:"kind,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
 	HDR     bool   `json:"hdr,omitempty"`
 	Texture string `json:"texture,omitempty"`
 	Mips    int    `json:"mips,omitempty"`
@@ -38,6 +41,8 @@ type Image struct {
 }
 
 type ImageTransfer struct {
+	Size     int    `json:"size,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
 	Mip      int    `json:"mip,omitempty"`
 	Layer    int    `json:"layer,omitempty"`
 	Slice    int    `json:"slice,omitempty"`
@@ -91,6 +96,9 @@ func (a ImageAppend) valid(r Request) bool {
 }
 
 func (t ImageTransfer) Valid(upload bool) bool {
+	if t.Size != 0 || t.SHA256 != "" || strings.HasPrefix(t.ID, "file_") {
+		return false
+	}
 	if t.Offset < 0 || t.Offset > 128<<20 || len(t.Name) > 200 || (t.ID != "" && !ValidID(t.ID)) {
 		return false
 	}
@@ -146,7 +154,14 @@ func (r Request) validateImages() error {
 		return FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	upload := r.Action == "image_upload"
-	if upload || r.Action == "image_read" {
+	if r.Action == "file_upload" || r.Action == "file_read" || r.Action == "file_sync" || r.Action == "file_cancel" {
+		if r.Action == "file_upload" && r.Transfer != nil && r.Transfer.Size > MaxFileSize {
+			return FailKey("file_too_large", "err.chatfile.limit")
+		}
+		if r.Transfer == nil || !r.Transfer.validFileAction(r.Action) {
+			return FailKey("invalid_file", "err.chatfile.invalid")
+		}
+	} else if upload || r.Action == "image_read" {
 		if r.Transfer == nil || !r.Transfer.Valid(upload) {
 			return FailKey("invalid_image", "err.chatimage.invalid")
 		}

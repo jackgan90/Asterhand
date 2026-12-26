@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
@@ -169,6 +170,7 @@ type peerClients struct {
 	key             [3]string
 	regular, upload *http.Client
 	last            time.Time
+	fileRange       atomic.Int64
 
 	// Coalesce cold TLS/HTTP2 handshakes (including reconnects after peer
 	// restart) without blocking HTTP/1.1 peers on slow response bodies: hold a
@@ -326,6 +328,42 @@ func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path st
 // SendChatImage streams one immutable file on the existing authenticated
 // transport. The JSON metadata line is bounded separately from the raw bytes.
 func (m *Manager) SendChatImage(ctx context.Context, p model.Peer, metadata any, src io.Reader, size int, output any) error {
+	return m.sendAttachment(ctx, p, "/v2/chat/images", metadata, src, size, output)
+}
+
+// NextFileRange starts conservatively on an unmeasured connection. Replacing
+// a pairing, endpoint or TLS certificate also resets the estimate.
+func (m *Manager) NextFileRange(p model.Peer) int {
+	c, err := m.clientsFor(p)
+	if err == nil {
+		if n := c.fileRange.Load(); n > 0 {
+			return int(n)
+		}
+	}
+	return 64 << 10
+}
+
+// Aim for a progress update every few seconds even over a slow relay.
+// On timeout the next retry can make progress with a smaller block.
+func nextFileRange(size int, elapsed time.Duration, failed bool) int {
+	const minimum = 16 << 10
+	if failed {
+		return minimum
+	}
+	bytes := int64(size) * int64(4*time.Second) / int64(max(elapsed, time.Millisecond))
+	return int(max(minimum, min(bytes, wire.PeerFileChunk)))
+}
+
+// SendChatFile sends one bounded range. The upload deadline applies to this
+// range only, so a progressing transfer has no whole-file time limit.
+func (m *Manager) SendChatFile(ctx context.Context, p model.Peer, metadata any, src io.Reader, size int, output any) error {
+	if size < 0 || size > wire.PeerFileChunk {
+		return i18n.Err("err.chatfile.limit")
+	}
+	return m.sendAttachment(ctx, p, "/v2/chat/files", metadata, src, size, output)
+}
+
+func (m *Manager) sendAttachment(ctx context.Context, p model.Peer, path string, metadata any, src io.Reader, size int, output any) error {
 	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, p.Endpoint) {
 		return i18n.Err("err.peer.invalid_node_identity")
 	}
@@ -339,7 +377,12 @@ func (m *Manager) SendChatImage(ctx context.Context, p model.Peer, metadata any,
 	}
 	header = append(header, '\n')
 	body := io.MultiReader(bytes.NewReader(header), src)
-	return call(ctx, c.upload, p, http.MethodPost, "/v2/chat/images", body, int64(len(header)+size), output)
+	start := time.Now()
+	err = call(ctx, c.upload, p, http.MethodPost, path, body, int64(len(header)+size), output)
+	if path == "/v2/chat/files" && size > 0 {
+		c.fileRange.Store(int64(nextFileRange(size, time.Since(start), err != nil)))
+	}
+	return err
 }
 
 type responseError struct{ error }

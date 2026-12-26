@@ -186,7 +186,8 @@ func authorizeReceipt(r *automation.Registry, p automation.Principal, rec operat
 	}
 	family := "node"
 	switch {
-	case rec.Name == "node_chat_send", rec.Name == "node_chat_stop", rec.Name == "node_chat_image_upload":
+	case rec.Name == "node_chat_send", rec.Name == "node_chat_stop", rec.Name == "node_chat_image_upload",
+		rec.Name == "node_chat_prepare", strings.HasPrefix(rec.Name, "node_chat_file_"):
 		var ref nodeChatReceipt
 		_ = json.Unmarshal(rec.Result, &ref)
 		if rec.ConversationScope != "" {

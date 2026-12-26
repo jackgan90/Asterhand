@@ -100,7 +100,7 @@ func previewStream(path string, start, length int64) *comRef {
 func (r *recordingSession) canRead(s *nativeSurface, method, uri string) bool {
 	return method == "GET" && !s.closing && !s.capture.closed && s.capture.record == r &&
 		r.result.url != "" && uri == r.result.url && r.ctx.Err() == nil &&
-		(r.phase == "preview" || r.phase == "copying" || r.phase == "saving")
+		(r.phase == "preview" || r.phase == "copying" || r.phase == "saving" || r.phase == "sending")
 }
 
 func (r *recordingSession) previewRequest(s *nativeSurface, req, args *comRef, method, uri string) bool {

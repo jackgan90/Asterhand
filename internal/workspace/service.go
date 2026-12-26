@@ -36,6 +36,7 @@ type call struct {
 type Service struct {
 	turnPolicy                          func(string, string) (bool, bool)
 	platformBridge                      PlatformBridge
+	attachmentSource                    AttachmentSource
 	platformClosed                      bool
 	platformShutdown                    bool
 	platformPreparing, platformInflight int
@@ -142,12 +143,12 @@ func Open(root, journal, id string) (*Service, error) {
 			}
 			continue
 		}
-		readOnly := isRestartSafeReadTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
-		if op.State == "started" || op.State == "unknown" && readOnly {
+		restartSafe := isRestartSafeTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
+		if op.State == "started" || op.State == "unknown" && restartSafe {
 			op.State = "unknown"
 			op.Phase = PhaseTerminal
 			op.WaitReason = ""
-			if readOnly {
+			if restartSafe {
 				op.State, op.Detail = "cancelled", "runtime_stopped"
 				op.Finished = time.Now().UTC()
 			}
@@ -155,7 +156,7 @@ func Open(root, journal, id string) (*Service, error) {
 				op.Detail = "runtime_stopped"
 				op.Finished = time.Now().UTC()
 			}
-			if readOnly || isPlatformTool(op.Tool) {
+			if restartSafe || isPlatformTool(op.Tool) {
 				if updated, err := s.persist(op); err == nil {
 					data = updated
 				}
@@ -216,6 +217,9 @@ func (s *Service) Status() Status {
 	}
 	if platformSupported() {
 		caps = append(caps, SemanticWebSearch, SemanticWebFetch, SemanticPDFRead, SemanticImageRead)
+		if s.attachmentSource != nil {
+			caps = append(caps, SemanticAttachmentMaterialize)
+		}
 		limits["web_calls"] = MaxWebCalls
 		limits["platform_calls"] = MaxPlatformCalls
 		if s.platformBridge != nil {

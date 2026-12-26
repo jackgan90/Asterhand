@@ -195,7 +195,7 @@ export class Playback {
   }
 
   open(message, options) {
-    if (this.info) return; // An interrupted save or copy keeps the playhead and decoders.
+    if (this.info) return; // Keep the playhead and decoders when returning to the same take.
     const {format, fps} = options;
     this.info = {format, fps, elapsed: message.elapsed || 0, bytes: message.size};
     this.describe();

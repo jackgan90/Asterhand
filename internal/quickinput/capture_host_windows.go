@@ -40,6 +40,7 @@ type captureJob struct {
 	awaitingActivation bool
 	incoming           captureStream
 	sending            captureStream
+	recordToken        string
 	next               int
 	exporting          bool
 }
@@ -183,6 +184,8 @@ func (h *captureHost) command(p capturePacket) {
 		h.finish("")
 	case "screen", "start":
 		h.open(nil)
+	case "record_result":
+		h.recordResult(j, p)
 	case "reveal_recording":
 		if s := j.screen; s != nil && (j.mode == "start" || j.mode == "screen") {
 			_ = s.dispatch(j.ctx, func() {
@@ -259,6 +262,12 @@ func (h *captureHost) event(e captureEvent) {
 		}
 	case "record_failed":
 		h.finish(e.code)
+	case "record_offer":
+		if (j.mode == "screen" || j.mode == "start") && j.screen != nil && j.recordToken == "" &&
+			e.offer != nil && e.offer.ID == j.id && e.offer.Op == e.action && e.offer.Valid(true) {
+			j.recordToken = e.offer.Token
+			h.send(*e.offer)
+		}
 	case "cancel":
 		h.finish("")
 	case "prepared":

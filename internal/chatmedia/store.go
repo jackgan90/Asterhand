@@ -33,6 +33,7 @@ type upload struct {
 	revoked     bool
 	expires     time.Time
 	file        File
+	original    *fileProgress
 }
 
 type Store struct {
@@ -176,8 +177,8 @@ func (s *Store) DiscardIncoming(ownerPrefix string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, u := range s.drafts {
-		if strings.HasPrefix(u.owner, ownerPrefix) && !u.pinned && !u.inspecting && !s.live[id] {
-			s.drop(id)
+		if strings.HasPrefix(u.owner, ownerPrefix) && !u.pinned && !s.live[id] {
+			s.abandon(id, u)
 		}
 	}
 }
@@ -228,9 +229,19 @@ func (s *Store) UpdateOwnerReferences(owner string, live map[string]bool, discar
 	s.live = live
 	for _, id := range discard {
 		u := s.drafts[id]
-		if u != nil && u.owner == owner && !u.pinned && !u.inspecting && !live[id] {
-			s.drop(id)
+		if u != nil && u.owner == owner && !u.pinned && !live[id] {
+			s.abandon(id, u)
 		}
+	}
+}
+
+// The writer releases its reservation after finishing the current chunk.
+// Never let a concurrent cancellation publish a partially received file.
+func (s *Store) abandon(id string, u *upload) {
+	if !u.inspecting {
+		s.drop(id)
+	} else if u.original != nil {
+		u.revoked = true
 	}
 }
 
@@ -270,7 +281,7 @@ const (
 
 func (s *Store) pendingUsageLocked() (count, size int) {
 	for _, d := range s.drafts {
-		if !d.pinned {
+		if !d.pinned && d.original == nil {
 			count++
 			size += max(d.offset, d.file.Image.Size)
 		}
@@ -308,7 +319,7 @@ func (s *Store) appendData(ctx context.Context, owner, roleID string, t wire.Ima
 		s.drafts[id] = &upload{owner: owner, roleID: roleID, name: name, tempPath: s.pending(id), expires: time.Now().Add(20 * time.Minute)}
 	}
 	u := s.drafts[id]
-	if u == nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting || u.revoked {
+	if u == nil || u.original != nil || u.owner != owner || u.offset != t.Offset || u.file.Hash != "" || u.inspecting || u.revoked {
 		s.mu.Unlock()
 		return r, invalid()
 	}
@@ -395,14 +406,24 @@ func (s *Store) Resolve(owner string, ids []string) ([]File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result []File
-	total := 0
+	var imageBytes, fileBytes int64
 	for _, id := range ids {
 		d := s.drafts[id]
-		if d == nil || d.owner != owner || d.file.Hash == "" {
+		if d == nil || d.owner != owner || d.file.Hash == "" || d.revoked || (!s.live[id] && time.Now().After(d.expires)) {
+			if strings.HasPrefix(id, "file_") {
+				return nil, invalidFile()
+			}
 			return nil, invalid()
 		}
-		total += d.file.Image.Size
-		if total > MaxTotal {
+		if d.original != nil {
+			fileBytes += int64(d.file.Image.Size)
+		} else {
+			imageBytes += int64(d.file.Image.Size)
+		}
+		if fileBytes > wire.MaxFileTotal {
+			return nil, fileLimit()
+		}
+		if imageBytes > MaxTotal {
 			return nil, limit()
 		}
 		d.expires = time.Now().Add(24 * time.Hour)
@@ -428,17 +449,13 @@ func (s *Store) persist(conv string, f *File) error {
 	path := s.object(f.Hash)
 	s.objectMu.Lock()
 	defer s.objectMu.Unlock()
-	linkErr := os.Link(f.Path, path)
-	if linkErr != nil && !os.IsExist(linkErr) {
-		data, e := os.ReadFile(f.Path)
-		if e != nil || model.Digest(data) != f.Hash || os.WriteFile(path, data, 0600) != nil {
-			return invalid()
-		}
+	if err := s.archiveObject(*f, path); err != nil {
+		return err
 	}
 	f.Path = path
 	b, _ := json.Marshal(stored{f.Image, f.Hash})
 	refPath := s.ref(conv, f.Image.ID)
-	if err := os.WriteFile(refPath, b, 0600); err != nil {
+	if err := s.publishMetadata(refPath, b); err != nil {
 		return invalid()
 	}
 	if s.onPersist != nil && conv != "" {
@@ -458,7 +475,7 @@ func (s *Store) Pin(conv, turn string, files []File) error {
 		refs = append(refs, f.Image)
 	}
 	b, _ := json.Marshal(refs)
-	if os.WriteFile(s.manifest(conv, turn), b, 0600) != nil {
+	if s.publishMetadata(s.manifest(conv, turn), b) != nil {
 		return invalid()
 	}
 	s.mu.Lock()
@@ -488,6 +505,9 @@ func (s *Store) file(owner, conv, id string) (File, error) {
 		if err == nil && json.Unmarshal(b, &v) == nil && len(v.Hash) == 64 && wire.ValidID(v.Hash) {
 			return File{v.Image, v.Hash, s.object(v.Hash)}, nil
 		}
+		if strings.HasPrefix(id, "file_") {
+			return File{}, invalidFile()
+		}
 	}
 	files, err := s.Resolve(owner, []string{id})
 	if err != nil {
@@ -500,6 +520,9 @@ func (s *Store) Decode(ctx context.Context, f File, fn func(image.Image) error) 
 	return s.decodeView(ctx, f, wire.ImageTransfer{}, func(src image.Image) error { return fn(render(src, 0)) })
 }
 func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn func(image.Image) error) error {
+	if f.Image.Kind == "file" {
+		return invalidFile()
+	}
 	job, err := s.acquire(ctx)
 	if err != nil {
 		return err
@@ -552,19 +575,25 @@ func (s *Store) remote(ctx context.Context, conv, id string, fetch Import) (File
 }
 
 func (s *Store) Read(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import) (wire.ImageResult, error) {
+	if t.Variant == "file" {
+		return s.readFile(ctx, owner, conv, t, wire.FileChunk)
+	}
 	return s.read(ctx, owner, conv, t, fetch, wire.ImageChunk)
 }
 
 // ReadPeerRange is used after the receiver has verified ownership. The
 // sender splits the result into ordinary desktop or automation frames.
 func (s *Store) ReadPeerRange(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import) (wire.ImageResult, error) {
+	if t.Variant == "file" {
+		return s.readFile(ctx, owner, conv, t, wire.PeerImageRange)
+	}
 	return s.read(ctx, owner, conv, t, fetch, wire.PeerImageRange)
 }
 
 func (s *Store) read(ctx context.Context, owner, conv string, t wire.ImageTransfer, fetch Import, size int) (wire.ImageResult, error) {
 	s.once.Do(s.initDirs)
 	var out wire.ImageResult
-	if !t.Valid(false) {
+	if !t.Valid(false) || strings.HasPrefix(t.ID, "file_") {
 		return out, invalid()
 	}
 	f, err := s.file(owner, conv, t.ID)
@@ -582,6 +611,9 @@ func (s *Store) read(ctx context.Context, owner, conv string, t wire.ImageTransf
 	}
 	if err != nil {
 		return out, err
+	}
+	if f.Image.Kind == "file" {
+		return out, invalidFile()
 	}
 	if t.Variant == "pixel" {
 		err = s.decodeView(ctx, f, t, func(src image.Image) error {

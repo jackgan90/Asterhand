@@ -285,7 +285,7 @@ func (s *Service) CancelCall(id, reason string) error {
 		s.records[id] = publicOperation(c.op)
 	}
 	s.mu.Unlock()
-	if isNonBlockingReadTool(e.tool) {
+	if isCancellableBridgeTool(e.tool) {
 		s.sched.waitDrained(id)
 	} else if s.exec != nil {
 		s.exec.CancelForegroundCall(id, reason)
@@ -338,8 +338,8 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		return op, err
 	}
 	e := c.entry
-	readOnly := isRestartSafeReadTool(e.tool)
-	if readOnly || e.plan.Platform {
+	restartSafe := isRestartSafeTool(e.tool)
+	if restartSafe || e.plan.Platform {
 		if ending := e.readEnding; ending != nil {
 			s.mu.Unlock()
 			<-ending
@@ -380,13 +380,19 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 		s.mu.Lock()
 		observeAndFinalizeCall(c, violation, state, detail)
 		s.mu.Unlock()
-	} else if readOnly {
+	} else if restartSafe {
 		s.mu.Lock()
 		s.sched.mu.Lock()
-		reason := e.cancelReason
+		reason, published := e.cancelReason, e.attachmentPublished
 		s.sched.mu.Unlock()
-		if reason != "" {
+		if published {
+			// A cancellation can race a completed atomic publish. Record the
+			// observed outcome rather than the adapter's last response.
+			state, detail = "completed", ""
+		} else if reason != "" {
 			state, detail = "cancelled", reason
+		} else if e.tool == materializeAttachmentTool && state == "completed" {
+			state, detail = "failed", "attachment_unavailable"
 		} else if state == "unknown" {
 			state = "failed"
 		}
@@ -408,7 +414,7 @@ func (s *Service) End(id, state, detail string) (Operation, error) {
 	var rawBytes []byte
 	if !c.ephemeral {
 		rawBytes, persistErr = s.persist(c.op)
-		if persistErr != nil && !readOnly && !e.plan.Platform {
+		if persistErr != nil && !restartSafe && !e.plan.Platform {
 			c.op.State = "unknown"
 		}
 	}
@@ -557,7 +563,7 @@ func (s *Service) closeOtherModifyingAdmissionsLocked(exceptID string) {
 func (s *Service) RuntimeStopped() error {
 	s.mu.Lock()
 	readIDs := s.closeAdmissionsLocked("runtime_stopped", func(e *schedEntry) bool {
-		return isRestartSafeReadTool(e.tool)
+		return isRestartSafeTool(e.tool)
 	})
 	s.mu.Unlock()
 	var execStopErr error
@@ -575,7 +581,7 @@ func (s *Service) RuntimeStopped() error {
 		if !e.granted {
 			ungranted = append(ungranted, id)
 		} else {
-			if !isRestartSafeReadTool(e.tool) && !e.plan.Platform {
+			if !isRestartSafeTool(e.tool) && !e.plan.Platform {
 				e.inflight = 0
 			}
 			e.admissionClosed = true
@@ -640,14 +646,14 @@ func (s *Service) finishInterruptedRecords() {
 	s.mu.Lock()
 	var pending []Operation
 	for _, op := range s.records {
-		readOnly := isRestartSafeReadTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
-		if op.State == "unknown" && !readOnly && requiresWorkspaceReconciliation(op.Tool) {
+		restartSafe := isRestartSafeTool(op.Tool) || isRestartSafePlatformTool(op.Tool)
+		if op.State == "unknown" && !restartSafe && requiresWorkspaceReconciliation(op.Tool) {
 			s.blocked = true
 			continue
 		}
-		if op.State == "started" || op.State == "unknown" && readOnly {
+		if op.State == "started" || op.State == "unknown" && restartSafe {
 			op.State = "unknown"
-			if readOnly {
+			if restartSafe {
 				op.State = "cancelled"
 			} else if requiresWorkspaceReconciliation(op.Tool) {
 				s.blocked = true

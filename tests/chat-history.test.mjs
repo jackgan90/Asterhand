@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {historyPage, historyCursor, visibleHistory, fragmentBytes, byteSize} from '../internal/executor/chatbridge/projection.mjs';
 import {readHistoryPage} from '../internal/executor/chatbridge/history.mjs';
+import {fileMessage, validFiles} from '../internal/executor/chatbridge/files.mjs';
 import {messageSelection, selectedMessageText} from '../internal/executor/chatbridge/timeline.mjs';
 import {summarizeToolCall, validateToolDisplaySpec} from '../internal/executor/chatbridge/tool-display.mjs';
 
@@ -9,6 +10,53 @@ const native = (id, content, role = 'assistant', run = 'run-0000000000001') => (
   __openclaw: {id, runId: run}});
 const head = {sessionId: 'session', deltaCursor: 'stable', messages: [native('last-message-0001', 'last')], hasMore: true, nextOffset: 50};
 const older = {sessionId: 'session', messages: [native('first-message-001', 'hello', 'user')], hasMore: false};
+
+test('file-only and mixed history uses the native turn, never IDs from free text', () => {
+  const turn = 'turn-test-0000000001';
+  const files = [{id:'file_1234567890abcdef',name:'录屏.mp4',size:87_000_000}];
+  assert.ok(validFiles(files, 3));
+  assert.ok(!validFiles(files, 4));
+  assert.ok(!validFiles([{...files[0],name:'../bad'}], 0));
+  const user = native('native-file-row-01', fileMessage(turn, files, ''), 'user', turn);
+  assert.deepEqual(historyPage({messages:[user]}).messages[0].blocks,[{type:'file'}]);
+  const text = '正文\n保留原来的换行';
+  user.content = fileMessage(turn, files, text);
+  user.__openclaw.media = [{kind:'image'}];
+  const mixed = historyPage({messages:[user]}).messages[0];
+  assert.deepEqual(mixed.blocks.map(b=>b.type),['image','file','text']);
+  assert.equal(mixed.blocks.at(-1).text,text);
+  assert.equal(selectedMessageText(user,{}),text);
+  user.__openclaw.runId = 'other-turn-00000001';
+  assert.equal(selectedMessageText(user,{}),user.content);
+  user.__openclaw.runId = turn;
+  user.role = 'assistant';
+  assert.equal(selectedMessageText(user,{}),user.content);
+});
+
+test('attachment-heavy history keeps native pagination after expanding escaped filenames', async () => {
+  const files = Array.from({length:4},(_,index)=>({id:'file_1234567890abcdef'+index,name:'&'.repeat(200),size:17}));
+  const rows = Array.from({length:32},(_,i)=>{
+    const turn = 'turn-test-00000000'+i;
+    return native('native-file-row-'+i,fileMessage(turn,files,'正文'),'user',turn);
+  });
+  const read = async ({offset,limit=50}) => {
+    const end = rows.length-offset;
+    const messages = rows.slice(Math.max(0,end-limit),end);
+    return {sessionId:'file-list',messages,nextOffset:offset+messages.length,hasMore:end>limit};
+  };
+  let offset=0, cursor='', seen=[];
+  for (;;) {
+    const page = await readHistoryPage(read,async value=>value,offset,cursor);
+    assert.ok(page.messages.length>0 && page.messages.length<=6);
+    assert.ok(!page.reset);
+    seen.unshift(...page.messages.map(m=>m.id));
+    if (!page.has_more) break;
+    assert.ok(page.next_offset>offset);
+    offset=page.next_offset;
+    cursor=page.cursor;
+  }
+  assert.deepEqual(seen,rows.map(r=>r.__openclaw.id));
+});
 
 test('an unchanged offset page without deltaCursor advances to the earliest message', async () => {
   const requests = [];

@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 
@@ -59,6 +60,27 @@ func (s *Service) EnableImages(root string) {
 	}
 }
 
+// OpenAttachment is a runtime callback. Role and conversation come from the
+// admitted turn, never from the file name, message body or model parameters.
+func (s *Service) OpenAttachment(ctx context.Context, roleID, conv, id string) (string, string, int64, io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", 0, nil, err
+	}
+	if s.media == nil || !ValidID(conv) || roleID == "" {
+		return "", "", 0, nil, FailKey("invalid_file", "err.chatfile.invalid")
+	}
+	target := Target{Node: s.catalog.nodeID, Role: roleID}
+	item, err := s.catalog.conversationForTarget(conv, target)
+	if err != nil || item.Binding.Key != conv {
+		return "", "", 0, nil, FailKey("invalid_file", "err.chatfile.invalid")
+	}
+	if role := s.roleState(roleID); !role.Exists || role.Archived || role.Deleting || role.Deleted {
+		return "", "", 0, nil, FailKey("invalid_file", "err.chatfile.invalid")
+	}
+	im, src, err := s.media.OpenArchivedFile(conv, id)
+	return im.Name, im.SHA256, int64(im.Size), src, err
+}
+
 // DeleteMediaGCItem executes one durable physical media GC task serialized
 // against same-hash writes in chatmedia.Store.
 func (s *Service) DeleteMediaGCItem(kind, pathKey, objectHash string, canDeleteObject func(string) (bool, error)) error {
@@ -80,13 +102,15 @@ func (s *Service) checkImages(r Request, d Descriptor) error {
 	if len(r.ImageIDs) == 0 {
 		return nil
 	}
-	if err := CheckImageInput(d.Capabilities); err != nil {
-		return err
-	}
 	if s.media == nil {
 		return FailKey("unsupported", "err.chatimage.invalid")
 	}
-	_, err := s.media.Resolve(r.ImageOwner, r.ImageIDs)
+	files, err := s.media.Resolve(r.ImageOwner, r.ImageIDs)
+	for _, file := range files {
+		if file.Image.Kind != "file" {
+			return CheckImageInput(d.Capabilities)
+		}
+	}
 	return err
 }
 
@@ -101,12 +125,16 @@ func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
 	}
 	var v ImageResult
 	var err error
-	if r.Action == "image_upload" {
+	if r.Action == "image_upload" || r.Action == "file_upload" {
 		roleID := target.Role
 		if roleID == "" {
 			roleID = DefaultRole
 		}
-		v, err = s.media.UploadForRole(ctx, r.ImageOwner, roleID, *r.Transfer)
+		if r.Action == "file_upload" {
+			v, err = s.media.UploadFile(ctx, r.ImageOwner, roleID, *r.Transfer)
+		} else {
+			v, err = s.media.UploadForRole(ctx, r.ImageOwner, roleID, *r.Transfer)
+		}
 		if err == nil && v.ID != "" {
 			if st := s.roleState(roleID); st.Deleted || st.Deleting || !st.Exists || st.Archived {
 				s.DiscardPeerUploads(r.ImageOwner, []string{v.ID})
@@ -119,7 +147,7 @@ func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
 				return result, FailKey("role_archived", "err.conv.role_archived")
 			}
 		}
-	} else if r.Action == "image_read" {
+	} else if r.Action == "image_read" || r.Action == "file_read" {
 		var fetch chatmedia.Import
 		if r.Conversation != "" {
 			if !ValidID(r.Conversation) {
@@ -129,7 +157,7 @@ func (s *Service) transfer(ctx context.Context, r Request) (Response, error) {
 			if e != nil {
 				return result, e
 			}
-			if reader, ok := s.runtime.(ImageReader); ok {
+			if reader, ok := s.runtime.(ImageReader); ok && r.Action == "image_read" {
 				fetch = func(ctx context.Context, id string) ([]byte, error) { return reader.ReadImage(ctx, item.Binding, id) }
 			}
 		}
@@ -259,10 +287,21 @@ func (s *Service) submitToRuntime(ctx context.Context, record *turnRecord, r Req
 		ID: record.RuntimeRequest, Text: r.Text, StartedAt: record.Turn.StartedAt, Quality: r.Quality}
 	if len(r.ImageIDs) > 0 {
 		files, err := s.media.Resolve(r.ImageOwner, r.ImageIDs)
-		if err != nil || s.media.Pin(r.Conversation, sub.ID, files) != nil {
-			return Receipt{}, FailKey("rejected", "err.chatimage.invalid")
+		if err == nil {
+			err = s.media.Pin(r.Conversation, sub.ID, files)
+		}
+		if err != nil {
+			// Nothing has reached the runtime. Keep the specific validation
+			// error (e.g. a changed file digest) while rejecting this attempt.
+			failure := PublicError(err)
+			failure.Code = "rejected"
+			return Receipt{}, failure
 		}
 		for _, file := range files {
+			if im := file.Image; im.Kind == "file" {
+				sub.Files = append(sub.Files, InputFile{ID: im.ID, Name: im.Name, Size: im.Size})
+				continue
+			}
 			file := file
 			sub.Images = append(sub.Images, InputImage{Image: file.Image, Decode: func(ctx context.Context, fn PixelConsumer) error { return s.media.Decode(ctx, file, fn) }})
 		}
@@ -289,11 +328,29 @@ func (s *Service) decorateImages(conv string, p *Page) {
 		if m.Role != "user" || m.Turn == "" {
 			continue
 		}
-		// Preserve the native message and its text even if a runtime omitted media.
-		if !slices.ContainsFunc(m.Blocks, func(b Block) bool { return b.Type == "image" }) {
+		if !slices.ContainsFunc(m.Blocks, func(b Block) bool { return b.Type == "image" || b.Type == "file" }) {
 			continue
 		}
 		images := s.media.History(conv, m.Turn)
+		if slices.ContainsFunc(images, func(im Image) bool { return im.Kind == "file" }) {
+			// Native runtimes only have image placeholders. The pinned manifest
+			// is authoritative for attachment order and all download IDs.
+			blocks := make([]Block, 0, len(images)+len(m.Blocks))
+			for j := range images {
+				kind := "image"
+				if images[j].Kind == "file" {
+					kind = "file"
+				}
+				blocks = append(blocks, Block{Type: kind, Image: &images[j]})
+			}
+			for _, b := range m.Blocks {
+				if b.Type != "image" && b.Type != "file" {
+					blocks = append(blocks, b)
+				}
+			}
+			m.Blocks = blocks
+			continue
+		}
 		j := 0
 		for k := range m.Blocks {
 			b := &m.Blocks[k]

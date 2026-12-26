@@ -267,8 +267,11 @@ func (s *Service) Call(ctx context.Context, request Request) (response Response,
 	if request.Action == "image_generate" {
 		return s.generate(ctx, request)
 	}
-	if request.Action == "image_upload" || request.Action == "image_read" || request.Action == "image_draft" || request.Action == "image_discard" {
+	switch request.Action {
+	case "file_upload", "file_read", "image_upload", "image_read", "image_draft", "image_discard":
 		return s.transfer(ctx, request)
+	case "file_sync", "file_cancel":
+		return response, FailKey("unsupported", "err.conv.unsupported_action")
 	}
 	defer func() {
 		if projectionErr := s.catalog.annotateReply(request, &response); projectionErr != nil && err == nil {

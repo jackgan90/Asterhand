@@ -82,6 +82,14 @@ func (a *App) readPeerImage(ctx context.Context, p model.Peer, r conversation.Re
 	view := *r.Transfer
 	offset := view.Offset
 	view.Offset = 0
+	chunk := wire.ImageChunk
+	invalid := func() error {
+		return conversation.FailKey("invalid_image", "err.chatimage.invalid")
+	}
+	if r.Action == "file_read" {
+		chunk = wire.FileChunk
+		invalid = func() error { return conversation.FailKey("invalid_file", "err.chatfile.invalid") }
+	}
 	key := peerReadKey{p.ID, p.PairID, p.Revision, r.Target.Role, r.ImageOwner, r.Conversation, view}
 	buf, epoch := a.peerMedia.take(key, offset)
 	if len(buf.bytes) == 0 {
@@ -90,17 +98,24 @@ func (a *App) readPeerImage(ctx context.Context, p model.Peer, r conversation.Re
 			return out, err
 		}
 		v := reply.Media
-		if v == nil || v.ID != view.ID || v.Image == nil || v.Image.ID != v.ID || v.Next <= offset || v.Next > 128<<20 ||
+		if v == nil || v.ID != view.ID || v.Image == nil || v.Image.ID != v.ID || v.Next < offset ||
 			v.Next-offset > wire.PeerImageRange || len(v.Data) > base64.StdEncoding.EncodedLen(wire.PeerImageRange) {
-			return out, conversation.FailKey("invalid_image", "err.chatimage.invalid")
+			return out, invalid()
+		}
+		if r.Action == "file_read" {
+			if !validPeerFile(*v.Image) || v.Next > v.Image.Size || v.Done != (v.Next == v.Image.Size) || v.Next == offset && !v.Done {
+				return out, invalid()
+			}
+		} else if v.Next == offset || v.Next > 128<<20 || v.Image.Kind == "file" {
+			return out, invalid()
 		}
 		raw, err := base64.StdEncoding.DecodeString(v.Data)
 		if err != nil || len(raw) != v.Next-offset {
-			return out, conversation.FailKey("invalid_image", "err.chatimage.invalid")
+			return out, invalid()
 		}
 		buf = peerReadRange{offset, raw, *v.Image, v.Done, time.Now().Add(15 * time.Second)}
 	}
-	n := min(len(buf.bytes), wire.ImageChunk)
+	n := min(len(buf.bytes), chunk)
 	out.Media = &wire.ImageResult{ID: view.ID, Image: &buf.meta, Data: base64.StdEncoding.EncodeToString(buf.bytes[:n]),
 		Next: offset + n, Done: n == len(buf.bytes) && buf.final}
 	if n < len(buf.bytes) {

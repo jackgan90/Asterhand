@@ -2,7 +2,11 @@
 
 package quickinput
 
-import "context"
+import (
+	"context"
+
+	"github.com/jackgan90/Asterhand/internal/i18n"
+)
 
 // The capture STA owns the current session and page state. Background work
 // holds an immutable plan and a context bound to this one edit, not the HWND.
@@ -17,11 +21,12 @@ type recordingSession struct {
 	pendingStop    bool
 	copied         bool
 	confirming     bool
+	sendBlocked    bool
 	displayChanged bool
 }
 
 func (c *captureSurface) recordReply(s *nativeSurface, state, code string) {
-	if c.closed || s.capture != c || s.closing {
+	if c.closed || s.capture != c || s.closing || (state == "closeRequested" && c.record != nil && c.record.phase == "sending") {
 		return
 	}
 	reply := map[string]any{"kind": "record", "generation": s.epoch, "state": state}
@@ -32,6 +37,7 @@ func (c *captureSurface) recordReply(s *nativeSurface, state, code string) {
 		r := c.record
 		reply["src"], reply["elapsed"], reply["size"] = r.result.url, r.result.elapsed, r.result.size
 		reply["copied"] = r.copied
+		reply["sendBlocked"] = r.sendBlocked
 	}
 	if state == "devices" {
 		names := func(devs []recordingEndpoint) []string {
@@ -75,6 +81,10 @@ func recordingError(code string) string {
 	case "space":
 		return "quickinput.record.error.space"
 	default:
+		// Delivery errors already use the shared chat or recording catalog.
+		if i18n.HasKey(code) {
+			return code
+		}
 		return "quickinput.record.error.internal"
 	}
 }
@@ -145,7 +155,7 @@ func (c *captureSurface) recordCommand(s *nativeSurface, m capturePageMessage) {
 		}
 		return
 	}
-	if r.ctx.Err() != nil {
+	if r.ctx.Err() != nil || r.phase == "sending" {
 		return
 	}
 	switch m.Action {
@@ -173,6 +183,10 @@ func (c *captureSurface) recordCommand(s *nativeSurface, m capturePageMessage) {
 	case "resize":
 		if r.phase == "preview" {
 			s.startSizing(m.Edge)
+		}
+	case "send":
+		if r.phase == "preview" && !r.confirming && !r.sendBlocked {
+			c.offerRecording(s, r)
 		}
 	case "save", "copy":
 		if r.phase == "preview" {

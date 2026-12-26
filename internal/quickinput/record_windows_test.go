@@ -211,10 +211,20 @@ func TestRecordPreviewNativeStream(t *testing.T) {
 		t.Fatal(hr)
 	}
 	defer oleDLL.NewProc("CoUninitialize").Call()
-	path := filepath.Join(t.TempDir(), "录像.mp4")
+	home := filepath.Join(t.TempDir(), "录像")
+	dir := filepath.Join(home, recordingCache, "take-1234")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "recording.mp4")
 	if err := os.WriteFile(path, []byte("abcdefghijklm"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	source, _, err := openRecordingSource(home, "take-1234", "mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
 	stream := previewStream(path, 4, 5)
 	if stream == nil {
 		t.Fatal("no region")
@@ -222,7 +232,7 @@ func TestRecordPreviewNativeStream(t *testing.T) {
 	defer stream.release()
 	var read uint32
 	buf := make([]byte, 32)
-	err := stream.call(3, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&read)))
+	err = stream.call(3, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unsafe.Pointer(&read)))
 	if err != nil || string(buf[:read]) != "efghi" {
 		t.Fatal(err, read, string(buf))
 	}

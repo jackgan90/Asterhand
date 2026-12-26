@@ -80,7 +80,8 @@ func TestNativePeerMemoryAcrossChats(t *testing.T) {
 		for _, tool := range req.Tools {
 			names = append(names, tool.Function.Name)
 		}
-		if !slices.Contains(names, step.Name) || slices.Contains(names, "exec_command") || slices.Contains(names, "node_chat_send") || slices.Contains(names, "coding_worker_send") {
+		if !slices.Contains(names, step.Name) || slices.Contains(names, "exec_command") || slices.Contains(names, "materialize_attachment") ||
+			slices.Contains(names, "node_chat_send") || slices.Contains(names, "coding_worker_send") {
 			t.Errorf("chat-only schema: %v", names)
 		}
 		if i == 1 && !strings.Contains(string(requests[1]), "favorite instrument is a celesta") {

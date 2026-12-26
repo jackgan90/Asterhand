@@ -18,13 +18,14 @@ type ConversationList struct {
 	IncludeEmpty bool   `json:"include_empty,omitempty" description:"Include empty conversations that have no accepted or queued messages (default false)"`
 }
 type ConversationSend struct {
-	JoinShared bool     `json:"join_shared,omitempty" description:"Required for each send into a received shared conversation. Its origin can read the message and reply."`
-	ImageIDs   []string `json:"image_ids,omitempty" description:"Up to four ordered image IDs from conversations_image_upload"`
-	Quality    string   `json:"quality,omitempty" description:"auto, low or high"`
-	ID         string   `json:"conversation_id"`
-	Role       string   `json:"role_id,omitempty"`
-	Text       string   `json:"text"`
-	Mode       string   `json:"mode,omitempty" description:"message (default) or quoted_command, matching the UI's Send as text action"`
+	AttachmentIDs []string `json:"attachment_ids,omitempty" description:"Up to four ordered IDs from conversations_file_upload or conversations_image_upload. Do not combine with image_ids."`
+	JoinShared    bool     `json:"join_shared,omitempty" description:"Required for each send into a received shared conversation. Its origin can read the message and reply."`
+	ImageIDs      []string `json:"image_ids,omitempty" description:"Up to four ordered image IDs from conversations_image_upload"`
+	Quality       string   `json:"quality,omitempty" description:"auto, low or high"`
+	ID            string   `json:"conversation_id"`
+	Role          string   `json:"role_id,omitempty"`
+	Text          string   `json:"text,omitempty" description:"Required unless attachments are supplied."`
+	Mode          string   `json:"mode,omitempty" description:"message (default) or quoted_command, matching the UI's Send as text action"`
 }
 type TurnInput struct {
 	Conversation string `json:"conversation_id"`

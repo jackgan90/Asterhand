@@ -64,7 +64,7 @@ func isRestartSafePlatformTool(tool string) bool {
 }
 
 func requiresWorkspaceReconciliation(tool string) bool {
-	return !isRestartSafeReadTool(tool) && !isPlatformTool(tool)
+	return !isRestartSafeTool(tool) && !isPlatformTool(tool)
 }
 
 func platformFieldValid(field platformField, value any) bool {

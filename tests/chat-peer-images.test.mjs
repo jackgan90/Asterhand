@@ -1,108 +1,143 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {harness, target, flush, A, B} from './chat-ui-fixture.mjs';
-import {setLocale} from '../internal/quickinput/assets/i18n.mjs';
+import {target, flush, A, B} from './chat-ui-fixture.mjs';
+import {imageHarness, peer, image, file, byClass} from './chat-attachments-fixture.mjs';
 
-const peer = {node_id:'paired-image-node-0001',role_id:'default',history_scope:'abcdef0123456789'};
-const image = id => ({id, name:id+'.png', size:1, width:1, height:1});
-const file = name => new File([Uint8Array.of(42)],name+'.png',{type:'image/png'});
-const byClass = (root, name) => root.children.flatMap(n =>
-  n.className===name ? [n] : byClass(n,name));
+test('local explicit originals, clipboard files and dropped files send without a vision model',async t=>{
+  const h=imageHarness(t),get=id=>h.elements.get(id);
+  await h.open();
+  await get('file-add').fire('click');
+  assert.equal(get('file-picker').clicked,true);
+  get('file-picker').files=[file('as-file')];
+  await get('file-picker').fire('change');
+  await flush();
+  await h.paste([new File(['clip'],'demo.mp4')]);
+  await document.fire('drop',{preventDefault(){},dataTransfer:{files:[new File([],'empty.log')]}});
+  await flush();
+  assert.equal(get('image-quality').hidden,true);
+  assert.equal(get('image-draft-count').textContent,'3 / 4');
+  assert.equal(byClass(get('image-draft'),'file-card').length,3);
+  assert.deepEqual(h.calls('file_upload').map(r=>r.transfer.name),['as-file.png','demo.mp4','empty.log']);
+  assert.equal(h.calls('image_read').length,0);
+  assert.equal(h.calls('file_sync').length,0);
+  await h.editor.submit();
+  assert.equal(h.calls('enqueue')[0].text,'');
+  assert.deepEqual(h.calls('enqueue')[0].image_ids,['file_local_1','file_local_2','file_local_3']);
+  assert.equal(h.calls('file_sync').length,0);
+  assert.equal(get('image-draft').hidden,true);
+});
 
-// Keep the real conversation client, queue, draft controls, renderer and viewer.
-// Only browser APIs absent from the text-only fixture are simulated here.
-function imageHarness(t) {
-  setLocale('zh-CN');
-  const saved = ['Option','Image','IntersectionObserver'].map(name=>[name,globalThis[name]]);
-  const h = harness(true, (elements, Node) => {
-    class ImageNode extends Node {
-      get isConnected() { return Boolean(this.parent); }
-      querySelector(tag) { return this.children.find(n=>n.tagName===tag); }
-      async decode() {}
-      add(item) { this.append(item); }
-      close() { this.open=false; }
-      showModal() { this.open=true; }
-      click() { this.clicked=true; }
-    }
-    globalThis.Option=globalThis.Image=ImageNode;
-    window.ResizeObserver=class { observe() {} disconnect() {} };
-    document.body=new Node();
-    elements.set('resize-grips',new Node());
-    document.body.append(elements.get('resize-grips'));
-    globalThis.IntersectionObserver=class {
-      constructor(update) { this.update=update; }
-      observe(target) { queueMicrotask(()=>this.update([{isIntersecting:true,target}])); }
-      unobserve() {}
-      disconnect() {}
-    };
-    for (const id of ['input','image-add','image-picker','image-draft','image-quality','image-draft-count',
-      'image-generate','image-channel','image-viewer','image-stage','image-full','image-caption','image-zoom',
-      'image-feedback','image-copy','image-save','image-views','image-attach-view','image-prev','image-next',
-      'image-fit','image-close','image-rotate','image-pin','image-edit','image-forward',
-      'capture-start','capture-menu','capture-options','capture-hide','capture-take','capture-picker','capture-assistant',
-      'capture-topic','capture-notice','capture-accept','capture-more','capture-cancel']) elements.set(id,new ImageNode());
-    elements.get('capture-menu').hidden=true;
-    elements.get('image-draft').append(elements.get('image-draft-count'),elements.get('image-quality'));
-    document.createElement=tag=>new ImageNode(tag);
-    document.querySelectorAll=selector=>selector==='img[data-thumbnail-failed]' ?
-      ['chat-messages','image-draft'].flatMap(id=>byClass(elements.get(id),'image-tile')
-        .map(tile=>tile.querySelector('img')).filter(img=>img.dataset.thumbnailFailed)) : [];
-    const root=new Node();
-    document.addEventListener=root.addEventListener.bind(root);
-    document.removeEventListener=root.removeEventListener.bind(root);
-    document.fire=root.fire.bind(root);
-  });
-  t.after(()=>{
-    h.close();
-    for(const [name,value] of saved) {
-      if(value===undefined) delete globalThis[name];
-      else globalThis[name]=value;
-    }
-  });
-  h.setRunning(false);
-  const post=h.editor.post.bind(h.editor);
-  h.capture=[];
-  h.editor.post=(kind,value)=>kind==='capture'?h.capture.push(value.capture):post(kind,value);
-  h.editor.liveState=h.editor.snapshot;
-  h.receive=packet=>h.bridge.emit({kind:'capture',capture:packet});
-  h.override('image_draft',r=>r.image_append ? {
-    draft_images:[...r.image_append.previous,...r.image_ids].map(image),draft_quality:r.image_append.quality,
-  }:{});
-  h.override('hello',()=>({nodes:[target,peer],generation_enabled:true}));
-  h.override('peer_hello',r=>({target:r.target,generation_enabled:true,capabilities:{image_input:true}}));
-  h.override('history',r=>({target:r.target,page:{messages:[]}}));
-  let n=0;
-  h.override('image_upload',r=>{
-    const id='staged-'+(++n);
-    return {target:r.target,media:{id,next:1,image:image(id)}};
-  });
-  h.override('image_read',r=>({target:r.target,media:{id:r.transfer.id,next:1,data:'Kg==',done:true}}));
-  h.switchNode=async to=>{
-    await h.choose(to.node_id);
-    await flush();
+test('peer file cancellation and an interrupted transfer leave one resumable draft and never queue a partial send',async t=>{
+  const h=imageHarness(t), get=id=>h.elements.get(id);
+  await h.open();
+  h.override('peer_hello',()=>({target:peer,capabilities:{image_input:false}}));
+  await h.switchNode(peer);
+  const id='file_local_1';
+  h.setDraft('my draft');
+  await h.paste([new File(['clip'],'demo.mp4')]);
+  assert.equal(h.calls('file_sync').length,0);
+  h.hold('file_sync');
+  const first=h.editor.submit();
+  await flush();
+  assert.equal(h.calls('file_sync')[0].conversation_id,B);
+  assert.equal(h.calls('file_sync')[0].transfer.id,id);
+  const progress=get('file-transfers').children[0];
+  progress.children.at(-1).onclick();
+  await first;
+  assert.equal(get('file-transfers').children.length,0);
+  assert.equal(h.editor.snapshot().text,'my draft');
+  const second=h.editor.submit();
+  await flush();
+  assert.equal(h.calls('file_sync').length,2,'retry must not wait for the cancelled range');
+  h.reply('file_sync',{media:{id,next:2,done:false}});
+  await flush();
+  assert.equal(h.calls('file_sync').length,2,'late reply must not start more ranges');
+  h.reply('file_sync',{error:{code:'file_transfer_failed',message:'connection lost'}});
+  await second;
+  assert.equal(h.calls('enqueue').length,0);
+  assert.equal(get('image-draft-count').textContent,'1 / 4');
+  assert.equal(h.editor.snapshot().text,'my draft');
+  const third=h.editor.submit();
+  await flush();
+  h.reply('file_sync',{media:{id,next:3,done:false}});
+  await flush();
+  assert.equal(h.calls('file_sync').at(-1).transfer.offset,3);
+  assert.equal(get('file-transfers').children[0].children[3].textContent,'75%');
+  h.reply('file_sync',{media:{id,next:4,done:true}});
+  await third;
+  assert.equal(h.calls('enqueue').length,1);
+  assert.equal(h.calls('enqueue')[0].conversation_id,B);
+  assert.equal(h.calls('enqueue')[0].text,'my draft');
+  assert.deepEqual(h.calls('enqueue')[0].image_ids,[id]);
+  assert.equal(get('image-draft').hidden,true);
+});
+
+test('an edit during prepare or sync keeps the new text, precludes further peer writes and preserves mixed order',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  await h.switchNode(peer);
+  await h.paste([new File(['clip'],'demo.mp4'),file('picture'),new File(['log'],'test.log')]);
+  h.hold('prepare');
+  const stale=h.editor.submit();
+  await flush();
+  h.setDraft('new draft');
+  h.reply('prepare');
+  await stale;
+  assert.equal(h.calls('file_sync').length,0);
+  h.hold('file_sync');
+  const changed=h.editor.submit();
+  await flush();
+  h.setDraft('newer draft');
+  h.reply('file_sync',{media:{id:'file_local_1',next:2,done:false}});
+  await changed;
+  assert.equal(h.calls('file_sync').length,1);
+  assert.equal(h.calls('enqueue').length,0);
+  assert.equal(h.editor.snapshot().text,'newer draft');
+  assert.deepEqual(h.calls('image_draft').at(-1).image_ids,['file_local_1','staged-1','file_local_2']);
+  await h.switchNode(target);
+  await h.openPeerHistory();
+  assert.equal(h.elements.get('image-draft').hidden,true);
+});
+
+test('failed peer file is cancelled before removing its draft and other images are retained',async t=>{
+  const h=imageHarness(t);
+  await h.open();
+  await h.switchNode(peer);
+  await h.paste([new File(['test'],'archive.zip'),file('picture')]);
+  assert.equal(h.elements.get('image-quality').hidden,false);
+  assert.equal(h.calls('image_read').length,1);
+  h.override('file_sync',()=>({error:{code:'file_transfer_failed',message:'connection lost'}}));
+  await h.editor.submit();
+  const draft=h.elements.get('image-draft');
+  const removal=draft.children[0].children.at(-1);
+  await removal.onclick();
+  await flush();
+  assert.deepEqual(h.calls('file_cancel')[0].transfer,{id:'file_local_1'});
+  assert.deepEqual(h.calls('image_draft').at(-1).image_ids,['staged-1']);
+  assert.equal(h.calls('enqueue').length,0);
+});
+
+test('peer history file cards save the selected original with no image thumbnail read',async t=>{
+  const h=imageHarness(t),raw=[];
+  const attachment={id:'file_history',kind:'file',format:'file',size:1,name:'log.txt'};
+  h.override('history',r=>({target:r.target,page:{messages:[
+    {id:'persisted',role:'user',blocks:[{type:'file',image:attachment}]},
+  ]}}));
+  h.override('file_read',()=>({media:{id:attachment.id,next:1,done:true,data:'Kg=='}}));
+  window.showSaveFilePicker=async ({suggestedName})=>{
+    assert.equal(suggestedName,attachment.name);
+    return {createWritable:()=>({async write(data){raw.push(...data);},async close(){}})};
   };
-  h.openPeerHistory=async ()=>{
-    await h.elements.get('chat-history').fire('click');
-    await flush();
-    const role=h.elements.get('chat-role');
-    role.value=peer.node_id;
-    await role.fire('change');
-    await flush();
-    await h.elements.get('chat-conversations').children[0].fire('click');
-    await flush();
-    assert.equal(h.panel.liveTarget().conversation_id,A);
-    assert.equal(h.panel.liveTarget().remote,true);
-  };
-  h.paste=async files=>{
-    let prevented=false;
-    await h.elements.get('input').fire('paste',{clipboardData:{files},
-      preventDefault(){prevented=true;},stopImmediatePropagation(){}});
-    assert.equal(prevented,true);
-    await flush();
-  };
-  h.calls=action=>h.requests.filter(r=>r.action===action);
-  return h;
-}
+  await h.open();
+  await h.openPeerHistory();
+  const [card]=byClass(h.elements.get('chat-messages'),'file-card');
+  assert.ok(card.textContent.includes(attachment.name));
+  await card.children[1].onclick();
+  assert.equal(h.calls('file_read')[0].conversation_id,A);
+  assert.equal(h.calls('file_read')[0].target.node_id,peer.node_id);
+  assert.equal(h.calls('image_read').length,0);
+  assert.deepEqual(raw,[42]);
+});
 
 test('a capture appends once at the end of the original compact draft after confirmation',async t=>{
   const h=imageHarness(t);

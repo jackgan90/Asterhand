@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {failure} from './gateway.mjs';
+import {fileBody, nativeTurn} from './files.mjs';
 import {combineDisplayRows, contentSections, textSegmentID, toolBlock, toolResults} from './timeline.mjs';
 
 export const HISTORY_MAX_CHARS = 1000;
@@ -71,12 +72,13 @@ export async function visibleHistory(history, readMessage) {
 
 export function visibleMessage(native, budget = 8192, results = new Map()) {
   if (!['user', 'assistant'].includes(native?.role) || !native.__openclaw?.id) return null;
-  const original = textOf(native);
+  const body = textOf(native);
+  const files = fileBody(native, body);
+  const original = files ?? body;
   let text = textPrefix(original, Math.max(0, budget - 256));
   const message = {id: native.__openclaw.id, role: native.role, blocks: [{type: 'text', text}],
     truncated: native.__openclaw.truncated === true || text.length < original.length};
-  const inputIdentity = native.idempotencyKey ?? native.__openclaw.idempotencyKey;
-  const turn = native.__openclaw.runId ?? (typeof inputIdentity === 'string' && inputIdentity.endsWith(':user') ? inputIdentity.slice(0, -5) : '');
+  const turn = nativeTurn(native);
   if (turn) message.turn_id = turn;
   if (native.timestamp != null) {
     const date = new Date(native.timestamp);
@@ -85,7 +87,8 @@ export function visibleMessage(native, budget = 8192, results = new Map()) {
   const sections = contentSections(native);
   if (native.role === 'user') {
     const media = native.__openclaw.media;
-    if (message.truncated && Array.isArray(media)) message.blocks[0].truncated = true;
+    if (message.truncated && (Array.isArray(media) || files !== null)) message.blocks[0].truncated = true;
+    if (files !== null) message.blocks.unshift({type: 'file'});
     if (Array.isArray(media)) {
       const images = media.filter(v => v?.kind === 'image').slice(0,4);
       if (images.length) message.blocks.unshift(...images.map(() => ({type: 'image'})));
@@ -99,7 +102,7 @@ export function visibleMessage(native, budget = 8192, results = new Map()) {
     delete message.truncated;
     return message;
   }
-  if (!original.trim()) {
+  if (!original.trim() && !(files !== null && message.truncated)) {
     if (message.blocks.length === 1) return null;
     message.blocks.pop();
     return message;
@@ -161,7 +164,10 @@ export function messageFragment(native, id, offset) {
   return fragmentBytes(messageBytes(native), id, offset);
 }
 
-export const messageBytes = native => encoder.encode(textOf(native));
+export const messageBytes = native => {
+  const text = textOf(native);
+  return encoder.encode(fileBody(native, text) ?? text);
+};
 
 export function fragmentBytes(bytes, id, offset) {
   if (!Number.isInteger(offset) || offset < 0 || offset > bytes.length || offset < bytes.length && (bytes[offset] & 0xc0) === 0x80) {

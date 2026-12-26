@@ -17,23 +17,24 @@ import (
 )
 
 type chatCommand struct {
+	Files            []conversation.InputFile      `json:"files,omitempty"`
 	Attachments      []clawAttachment              `json:"attachments,omitempty"`
 	Prompt           *prompt.Application           `json:"prompt,omitempty"`
 	RolePrompts      map[string]prompt.Application `json:"role_prompts,omitempty"`
 	PromptInstance   string                        `json:"prompt_instance,omitempty"`
-	ID               string               `json:"id"`
-	Action           string               `json:"action"`
-	Binding          conversation.Binding `json:"binding"`
-	Run              string               `json:"run,omitempty"`
-	Text             string               `json:"text,omitempty"`
-	Message          string               `json:"message,omitempty"`
-	Offset           int                  `json:"offset,omitempty"`
-	Cursor           string               `json:"cursor,omitempty"`
-	Started          int64                `json:"started,omitempty"`
-	Entry            string               `json:"entry,omitempty"`
-	Port             int                  `json:"port,omitempty"`
-	Token            string               `json:"token,omitempty"`
-	StartupTimeoutMS int64                `json:"startup_timeout_ms,omitempty"`
+	ID               string                        `json:"id"`
+	Action           string                        `json:"action"`
+	Binding          conversation.Binding          `json:"binding"`
+	Run              string                        `json:"run,omitempty"`
+	Text             string                        `json:"text,omitempty"`
+	Message          string                        `json:"message,omitempty"`
+	Offset           int                           `json:"offset,omitempty"`
+	Cursor           string                        `json:"cursor,omitempty"`
+	Started          int64                         `json:"started,omitempty"`
+	Entry            string                        `json:"entry,omitempty"`
+	Port             int                           `json:"port,omitempty"`
+	Token            string                        `json:"token,omitempty"`
+	StartupTimeoutMS int64                         `json:"startup_timeout_ms,omitempty"`
 }
 
 type chatResult struct {

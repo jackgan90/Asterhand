@@ -150,7 +150,8 @@ export function conversationClient(bridge, editor, onEnvelope, onReceipt, onDeni
     // must not replace the foreground turn or connection state.
     if (!capacityError(response.error) && !['directory', 'pending_approvals', 'approval_details', 'inbox', 'mark_read'].includes(entry.action)) {
       if (envelope.clear_image_ids?.length || envelope.clear_sequence !== undefined) onReceipt?.(envelope);
-      if (!entry.action.startsWith('image_') && response.connection === undefined && !['connect', 'connection', 'activities', 'approve_tool', 'results'].includes(entry.action)) onEnvelope(envelope);
+      const media = entry.action.startsWith('image_') || entry.action.startsWith('file_');
+      if (!media && response.connection === undefined && !['connect', 'connection', 'activities', 'approve_tool', 'results'].includes(entry.action)) onEnvelope(envelope);
     }
     pending.delete(message.id);
     clearTimeout(entry.timer);

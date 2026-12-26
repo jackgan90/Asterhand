@@ -49,6 +49,14 @@ func formatMCPText(opName string, response Response) string {
 		payload["data"] = response.Data
 	}
 	dataMap, hasMap := toStringMap(response.Data)
+	if hasMap {
+		// The binary result belongs in structuredContent, not a second copy
+		// of the Base64 payload in a model's text context.
+		if summary, ok := fileDownloadSummary(opName, dataMap); ok {
+			payload["data"] = summary
+			payload["next_step"] = "Decode the file bytes in structuredContent before continuing from next."
+		}
+	}
 	if opName == "harnesses_models" && hasMap {
 		annotated := annotateHarnessesModelsHiddenTags(dataMap)
 		dataMap = annotated
@@ -86,6 +94,9 @@ func formatMCPText(opName string, response Response) string {
 }
 
 func needsRichMCPText(opName string) bool {
+	if strings.HasPrefix(opName, "conversations_file_") || opName == "messages_list" || opName == "conversations_send" || opName == "conversations_create" {
+		return true
+	}
 	if strings.HasPrefix(opName, "node_chat_") || opName == "conversation_results" {
 		return true
 	}

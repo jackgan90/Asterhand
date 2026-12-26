@@ -20,7 +20,7 @@ test('platform arguments match the shared normalized digest vectors', async t =>
 });
 
 test('all platform tools have closed schemas and valid display parameters', () => {
-  assert.equal(allowedTools.length, 25);
+  assert.equal(allowedTools.length, 26);
   assert.equal(platformTools.length, 10);
   for (const tool of createPlatformTools(null,null)) {
     assert.equal(platformToolSpec(tool.name).parameters.additionalProperties, false);

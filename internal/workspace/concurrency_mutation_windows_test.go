@@ -127,9 +127,7 @@ func runLifecycleAndQuotaMutations(t *testing.T) {
 
 	t.Run("mutation_06_non_atomic_quota", func(t *testing.T) {
 		s, scope := testTurnService(t)
-		fill := filepath.Join(s.root, "fill.bin")
-		_ = os.WriteFile(fill, nil, 0600)
-		_ = os.Truncate(fill, MaxWorkspaceBytes-20<<20)
+		createQuotaFixture(t, filepath.Join(s.root, "fill.bin"), MaxWorkspaceBytes-(20<<20))
 		twelveMiB := int64(12 << 20)
 		s.sched.setFaultsForTest(&mutationFaultHooks{nonAtomicQuotaCheck: true})
 		_, e1 := s.Begin(Begin{ID: "q6-a", Scope: scope, Tool: "write_file", Targets: []Target{{Path: "1.txt"}}, NewBytes: twelveMiB, Fingerprint: "1"})

@@ -7,6 +7,7 @@ import {PromptMonitor} from './prompt-state.mjs';
 import {StreamState, byteSize, fragmentBytes, inputReceipt, observation, visibleHistory, visibleBodyState, HISTORY_MAX_CHARS, FULL_MESSAGE_MAX_CHARS} from './projection.mjs';
 import {readHistoryPage} from './history.mjs';
 import {messageSelection, selectedMessageText} from './timeline.mjs';
+import {fileMessage, validFiles} from './files.mjs';
 
 const streams = new StreamState();
 const connection = new ConnectionState();
@@ -41,10 +42,12 @@ async function create(binding) {
 
 async function submit(command) {
   const attachments = command.attachments ?? [];
+  const files = command.files ?? [];
   command.text ??= '';
   if (!Array.isArray(attachments) || attachments.length > 4 || attachments.some(a =>
     !['image/png','image/jpeg'].includes(a?.mimeType) || typeof a.content !== 'string' || !a.content) ||
-    !validID(command.run) || typeof command.text !== 'string' || (!command.text.trim() && !attachments.length) ||
+    !validFiles(files, attachments.length) || !validID(command.run) ||
+    typeof command.text !== 'string' || (!command.text.trim() && !attachments.length && !files.length) ||
     Buffer.byteLength(command.text) > 16000 || command.text.includes('\r') || command.text.trimStart().startsWith('/')) {
     throw failure('rejected', 'err.chatbridge.invalid_or_admin_cmd', 'Chat text is invalid or contains an admin command. Draft preserved.');
   }
@@ -53,7 +56,7 @@ async function submit(command) {
   catch { throw failure('rejected', 'err.chatbridge.preflight_failed', 'Pre-send session verification failed. Draft preserved; refresh to verify binding.'); }
   promptMonitor.begin(command.run, command.binding.session, command.binding.role_id || 'default');
   const result = await gateway.rpc('chat.send', {
-    sessionKey: sessionKey(command.binding), sessionId: command.binding.session, message: command.text,
+    sessionKey: sessionKey(command.binding), sessionId: command.binding.session, message: fileMessage(command.run, files, command.text),
     ...(attachments.length ? {attachments} : {}),
     idempotencyKey: command.run, deliver: false, timeoutMs: 600000,
     expectedLeafEntryId: history.sessionInfo?.activeLeafEntryId ?? null,

@@ -35,6 +35,7 @@ func TestDescriptorRegistryAndValidation(t *testing.T) {
 	want := []string{
 		"read_file", "write_file", "edit_file", "apply_file_patch", "list_dir",
 		"search_files", "memory_search", "memory_get", "progress_card", "exec_command", "process_control", "web_search", "web_fetch", "read_pdf", "read_image",
+		"materialize_attachment",
 		"local_commands_list", "local_command_run", "local_command_run_status",
 		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
 		"nodes_list", "node_chat_send",
@@ -141,6 +142,8 @@ func makePairInput(root, tool, variant string) DescriptorInput {
 		return DescriptorInput{WorkspaceRoot: root, PlatformAction: defaultPlatformAction(tool, nil)}
 	}
 	switch tool {
+	case "materialize_attachment":
+		return DescriptorInput{WorkspaceRoot: root, Path: "file_fixture_0001"}
 	case "read_image":
 		in := makePairInput(root, "read_file", variant)
 		in.Targets = []Target{{Path: "fixtures/image.png"}, {Path: in.Path}}
@@ -214,18 +217,21 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 		}
 	}
 	tools := AssistantToolNames()
-	if len(tools) != 25 {
-		t.Fatalf("expected 25 tools in the ordered pair matrix, got %d", len(tools))
+	if len(tools) != 26 {
+		t.Fatalf("expected 26 tools in the ordered pair matrix, got %d", len(tools))
 	}
 	isWriter := func(name string) bool {
 		return name == "write_file" || name == "edit_file" || name == "apply_file_patch"
 	}
 
 	// 1. Disjoint scopes: every pair should be non-conflicting EXCEPT memory_search vs memory_search (index X),
-	// progress_card vs progress_card, and foreground exec_command (FS subtree X + memory_sources X vs FS/memory tools).
+	// progress_card vs progress_card, and tools holding the entire workspace.
+	wholeWorkspace := func(name string) bool {
+		return name == "exec_command" || name == "materialize_attachment"
+	}
 	fsOrMem := func(name string) bool {
 		switch name {
-		case "read_file", "read_pdf", "read_image", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "memory_search", "memory_get", "exec_command":
+		case "read_file", "read_pdf", "read_image", "write_file", "edit_file", "apply_file_patch", "list_dir", "search_files", "memory_search", "memory_get", "exec_command", "materialize_attachment":
 			return true
 		}
 		return false
@@ -245,8 +251,8 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 			got := plansConflict(pA, pB)
 			want := (tA == "memory_search" && tB == "memory_search") ||
 				(tA == "progress_card" && tB == "progress_card") ||
-				(tA == "exec_command" && fsOrMem(tB)) ||
-				(tB == "exec_command" && fsOrMem(tA))
+				(wholeWorkspace(tA) && fsOrMem(tB)) ||
+				(wholeWorkspace(tB) && fsOrMem(tA))
 			if got != want {
 				t.Fatalf("disjoint (%s, %s): conflict=%v, want %v (claimsA=%+v claimsB=%+v)", tA, tB, got, want, pA.Claims, pB.Claims)
 			}
@@ -274,8 +280,8 @@ func TestOrderedToolPairMatrix(t *testing.T) {
 			got := plansConflict(pA, pB)
 			want := (tA == "memory_search" && tB == "memory_search") ||
 				(tA == "progress_card" && tB == "progress_card") ||
-				(tA == "exec_command" && fsOrMem(tB)) ||
-				(tB == "exec_command" && fsOrMem(tA)) ||
+				(wholeWorkspace(tA) && fsOrMem(tB)) ||
+				(wholeWorkspace(tB) && fsOrMem(tA)) ||
 				(fsScoped(tA) && fsScoped(tB) && (isWriter(tA) || isWriter(tB)))
 			if got != want {
 				t.Fatalf("same-scope (%s, %s): conflict=%v, want %v", tA, tB, got, want)

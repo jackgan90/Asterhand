@@ -1,6 +1,6 @@
 # 开发路线图
 
-[Windows 本地录屏](features/screen-recording/plan.md)的前两阶段覆盖独立录制引擎、取景控制、MP4/GIF 预览和本地保存。通用文件发送与模型视频输入留待本地录屏验收后另行安排。
+[Windows 本地录屏](features/screen-recording/plan.md)的前两阶段覆盖独立录制引擎、取景控制、MP4/GIF 预览和本地保存。预览直发复用[通用文件附件](features/chat-file-attachments/plan.md)，模型视频输入另行评估。
 
 [停止回复与旧会话恢复](features/chat-cancel-recovery/plan.md)按原轮次识别处理前取消，升级后自动释放被旧状态占用的角色，并限制超时停止次数。
 
@@ -166,6 +166,10 @@
 - 根据实际需求扩展工具和模型/运行时适配器。具体 coding harness、自动调度、全网会话同步等见 [后续方向](../overview/future.md)。
 
 这些条目需要分别确定范围与授权。新增功能先建立语义明确的功能计划，再同步领域文档、实现和验证方法。用户验收、本地提交、推送与发布各自确认，不以路线图状态替代授权。
+
+## 通用聊天文件
+
+[聊天文件附件](features/chat-file-attachments/plan.md)覆盖本机与配对目标的原件传输、下载与授权助手按需提取工作副本。
 
 ## 本机聊天图片
 

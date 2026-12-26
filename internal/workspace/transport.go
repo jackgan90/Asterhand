@@ -278,6 +278,8 @@ func (t *Transport) callOnService(ctx context.Context, s *Service, req bridgeReq
 		return s.NativeReadMedia(ctx, req)
 	case "media/read_pdf":
 		return s.NativeReadPDF(ctx, req)
+	case "attachment/materialize":
+		return s.materializeAttachment(ctx, req)
 	case "stat":
 		if req.ID == "" {
 			if !req.Bootstrap {

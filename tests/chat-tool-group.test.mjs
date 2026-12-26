@@ -12,6 +12,16 @@ const toolOnlyMsg = (msgId, ...tools) => ({
   blocks: tools.map(tool => ({type: 'tool', tool})),
 });
 
+test('attachment copy has localized progress and completion labels', t => {
+  t.after(() => setLocale('zh-CN'));
+  setLocale('zh-CN');
+  assert.equal(formatGroupSummary([toolRow('a', 'materialize_attachment', 'started')]), '正在将附件复制到工作区…');
+  assert.equal(formatGroupSummary([toolRow('a', 'materialize_attachment')]), '已将附件复制到工作区');
+  setLocale('en-US');
+  assert.equal(formatGroupSummary([toolRow('a', 'materialize_attachment', 'started')]), 'Copying attachment to workspace…');
+  assert.equal(formatGroupSummary([toolRow('a', 'materialize_attachment')]), 'Copied attachment to workspace');
+});
+
 test('consecutive tool-only messages merge into one collapsed group with category summary and toggle expand/collapse', t => {
   rendererDocument(t);
   setLocale('zh-CN');

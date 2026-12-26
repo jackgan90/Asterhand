@@ -1,6 +1,6 @@
 # 安装与环境设计
 
-[本地录屏](../development/features/screen-recording/plan.md)复用截图宿主负责取景与窗口，选区和选项经严格校验交给同版本原生进程。按活动录制时间生成视频与重采样后的音频，写入会话私有暂存文件，结束后由用户确认另存。应用构建和分发包含录制程序，保留 Go 主程序关闭 CGO 的构建方式。
+[本地录屏](../development/features/screen-recording/plan.md)复用截图宿主负责取景与窗口，选区和选项经严格校验交给同版本原生进程。按活动录制时间生成视频与重采样后的音频，写入会话私有暂存文件，结束后由用户选择另存、复制或确认发送原件。应用构建和分发包含录制程序，保留 Go 主程序关闭 CGO 的构建方式。
 
 [录屏宿主设计](screen-recording.md)定义 WGC、D3D11、Media Foundation 及独立 GIF 编码的分工、磁盘空间保护、私有预览和复制文件寿命。详见[独立录制进程决策](adr/015-local-screen-recorder.md)。DXGI 对照实验和 FFmpeg 验证工具不进入安装包。
 

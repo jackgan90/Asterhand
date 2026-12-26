@@ -273,11 +273,6 @@ func startNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint strin
 
 func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint, modelID string, vision bool) (*chatProcess, *workspace.Service) {
 	t.Helper()
-	for _, name := range []string{"state", "workspace", "bridge", "userprofile", "appdata", "localappdata", "temp"} {
-		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	files, err := workspace.Open(filepath.Join(root, "workspace"), filepath.Join(root, "versions"), "fixture-workspace")
 	if err != nil {
 		t.Fatal(err)
@@ -286,15 +281,29 @@ func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint,
 		t.Fatal(err)
 	}
 	files.SetHomeRoot(filepath.Join(root, "state"))
-	files.SetBundledNodeDir(filepath.Dir(node))
-	if err = seedNativeWorkspace(files, entry, "fixture-policy"); err != nil {
-		t.Fatal(err)
-	}
 	access, err := workspace.Serve(files)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return launchNativeWorkspaceFixture(t, root, node, entry, endpoint, modelID, vision, files, access), files
+}
+
+// Both the standalone workspace and the role-bound conversation fixture run
+// the same Gateway and plugin bundle against an isolated model endpoint.
+func launchNativeWorkspaceFixture(t *testing.T, root, node, entry, endpoint, modelID string, vision bool, files *workspace.Service, access *workspace.Transport) *chatProcess {
+	t.Helper()
 	t.Cleanup(func() { access.Close(); files.RuntimeStopped() })
+	for _, name := range []string{"state", "workspace", "bridge", "userprofile", "appdata", "localappdata", "temp"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files.SetBundledNodeDir(filepath.Dir(node))
+	policy := files.Status().Policy
+	err := seedNativeWorkspace(files, entry, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entries, _ := chatBridgeFiles.ReadDir("chatbridge")
 	for _, file := range entries {
 		data, _ := chatBridgeFiles.ReadFile("chatbridge/" + file.Name())
@@ -314,7 +323,7 @@ func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint,
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	c := config.Config{LocalTools: config.LocalToolPolicy{Enabled: true, Revision: "fixture-policy"}}
+	c := config.Config{LocalTools: config.LocalToolPolicy{Enabled: true, Revision: policy}}
 	c.LLM.Model = modelID
 	plan, enabled := prepareConversationPrompt(c, root)
 	if !enabled {
@@ -368,5 +377,5 @@ func startNativeWorkspaceModelFixture(t *testing.T, root, node, entry, endpoint,
 		}
 		t.Fatal(err)
 	}
-	return process, files
+	return process
 }

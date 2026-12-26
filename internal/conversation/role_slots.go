@@ -267,7 +267,7 @@ func (s *Service) resolveTarget(action string, target Target) (Target, RoleState
 	}
 	if state.Deleting {
 		switch action {
-		case "history", "message", "results", "select", "list", "reconcile", "activities", "image_read":
+		case "history", "message", "results", "select", "list", "reconcile", "activities", "image_read", "file_read":
 			// Allow in-flight drain reads (e.g. replyBookmark) to finish before purge.
 		default:
 			return Target{}, state, FailKey("role_deleted", "err.conv.wrong_node_target")
@@ -282,7 +282,7 @@ func (s *Service) resolveTarget(action string, target Target) (Target, RoleState
 func actionMutatesRole(action string) bool {
 	switch action {
 	case "create", "prepare", "enqueue", "submit", "cancel", "approve_tool",
-		"image_generate", "image_upload", "image_draft", "image_discard":
+		"image_generate", "image_upload", "image_draft", "image_discard", "file_upload", "file_sync":
 		return true
 	default:
 		return false

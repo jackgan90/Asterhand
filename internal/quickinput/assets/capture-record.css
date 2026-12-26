@@ -183,7 +183,7 @@
 #record-playback [data-rec=mute], #record-playback [data-rec=unmute] { margin-left: auto; }
 #record-speed { margin-left: 6px; }
 #record-preview footer { padding-top: 8px; border-top: 1px solid var(--line); }
-#record-preview footer [data-rec=copy] { border-color: var(--line); padding-inline: 10px; }
+#record-preview footer :is([data-rec=copy], [data-rec=send]) { border-color: var(--line); padding-inline: 10px; }
 #record-save-error { font-size: 12px; }
 #record-save-error:empty { display: none; }
 #record-confirm { z-index: 2; justify-content: center; }
@@ -224,6 +224,9 @@
   #record-playback .rec-line { gap: 3px; }
   #record-clock { font-size: 12px; }
   #record-speed { margin-left: 2px; }
+}
+@media (max-width: 520px) {
+  #record-preview footer [data-rec=copy] span { display: none; }
 }
 @media (max-width: 410px) {
   #record-controls, #record-bar { gap: 2px; }

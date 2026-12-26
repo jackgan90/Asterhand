@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileClient, createTracker, callScope, normalizeReadFileArgs, toolsForTurn} from '../internal/executor/workspaceplugin/files.mjs';
 import {createBatchCoordinator} from '../internal/executor/workspaceplugin/batch.mjs';
+import {createAttachmentTool} from '../internal/executor/workspaceplugin/attachment.mjs';
+import {summarizeToolCall, validateToolDisplaySpec} from '../internal/executor/chatbridge/tool-display.mjs';
 import {createExecTools} from '../internal/executor/workspaceplugin/exec.mjs';
 import {memoryFiles} from '../internal/executor/workspaceplugin/memory.mjs';
 import {turnPrompt} from '../internal/executor/workspaceplugin/turn-prompt.mjs';
@@ -30,11 +32,66 @@ test('chat tools depend on the current grant and delegation depth', () => {
   assert.deepEqual(toolsForTurn({...direct, execute: false}), ['memory_search', 'memory_get', 'read_file', 'write_file', 'edit_file']);
   const delegated = toolsForTurn({...direct, delegation_depth: 1});
   assert.ok(delegated.includes('exec_command'));
+  for (const policy of [direct, {chat: true}]) assert.ok(toolsForTurn(policy).includes('materialize_attachment'));
   for (const name of ['nodes_list', 'node_chat_send']) {
     assert.equal(delegated.includes(name), false);
     assert.ok(toolsForTurn(direct).includes(name));
     assert.ok(toolsForTurn({chat: true}).includes(name));
   }
+});
+
+test('the attachment tool accepts only an archived file ID and never interprets it as a filesystem path', () => {
+  const tool = createAttachmentTool(null, null);
+  assert.equal(tool.name, 'materialize_attachment');
+  assert.deepEqual(tool.parameters.required, ['attachment_id']);
+  assert.deepEqual(Object.keys(tool.parameters.properties), ['attachment_id']);
+  assert.equal(tool.parameters.additionalProperties, false);
+  assert.deepEqual(validateToolDisplaySpec(tool), {ok: true, errors: []});
+  const params = {attachment_id: 'file_X-123456789'};
+  const rejectPath = () => assert.fail('attachment ID passed to a path resolver');
+  assert.deepEqual(callScope(tool.name, params, rejectPath), {
+    path: params.attachment_id, targets: [], new_bytes: 0, progress: [],
+  });
+  for (const invalid of [
+    {}, {attachment_id: ['file_X-123456789']}, {attachment_id: 'image_1234567890'},
+    {attachment_id: 'file_short'}, {attachment_id: 'file_' + 'x'.repeat(124)},
+    {attachment_id: 'file_../../other/file'}, {...params, conversation: 'other'}, {...params, path: 'target'},
+  ]) {
+    assert.throws(() => callScope(tool.name, invalid, rejectPath), {code: 'invalid_request'});
+    assert.equal(summarizeToolCall(tool.name, invalid), '');
+  }
+});
+
+test('materialization sends only the sealed call identity and returns only workspace metadata', async () => {
+  const params = {attachment_id: 'file_aB_1234-56789'};
+  const expected = {path: 'attachments/' + params.attachment_id + '/中文 (1).zip', size: 52, sha256: 'a'.repeat(64)};
+  const context = {sessionKey: 'agent:main:asterhand:conv-zip', runId: 'run-zip'};
+  const requests = [];
+  const signal = new AbortController().signal;
+  const client = {
+    createBridge: () => ({}),
+    async request(action, payload, timeout, requestSignal) {
+      requests.push({action, payload});
+      if (action === 'acquire') return {granted: true};
+      if (action === 'attachment/materialize') {
+        assert.equal(requestSignal, signal);
+        return {...expected, source: 'private-archive', data: 'private-data'};
+      }
+    },
+  };
+  const coordinator = createBatchCoordinator(client).forContext(context);
+  const tool = createAttachmentTool(client, coordinator);
+  const event = {toolName: tool.name, toolCallId: 'call-zip', params};
+  assert.equal(await coordinator.beforeToolCall(event, context), undefined);
+  const result = await tool.execute(event.toolCallId, params, signal);
+  assert.deepEqual(requests.map(item => item.action), ['register', 'seal', 'acquire', 'attachment/materialize', 'end']);
+  const [sealed] = requests[1].payload.items;
+  assert.equal(sealed.path, params.attachment_id);
+  assert.deepEqual(sealed.targets, []);
+  assert.deepEqual(requests[3].payload, {id: sealed.id, run: context.runId, conversation: 'conv-zip'});
+  assert.equal(requests[4].payload.state, 'completed');
+  assert.deepEqual(result, {content: [{type: 'text', text: JSON.stringify(expected)}], details: expected});
+  await assert.rejects(tool.execute(event.toolCallId, params, signal), {code: 'not_authorized'});
 });
 
 test('readDirectory maps directory and file metadata and marks bootstrap requests', async () => {

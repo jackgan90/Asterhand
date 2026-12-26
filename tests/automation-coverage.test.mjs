@@ -47,7 +47,8 @@ test('group management is human-only and peer reads retain node automation', () 
 test('private platform bridge reuses existing public operations and preserves human approval', async () => {
   const plugin = JSON.parse(await text('internal/executor/workspaceplugin/openclaw.plugin.json'));
   const operationNames = new Set(manifest.groups.flatMap(group => group.operations));
-  assert.equal(plugin.contracts.tools.length,25);
+  assert.equal(plugin.contracts.tools.length,26);
+  assert.ok(plugin.contracts.tools.includes('materialize_attachment'));
   assert.ok(plugin.contracts.tools.includes('node_chat_send') && operationNames.has('node_chat_send'));
   for (const op of ['local_command_run','coding_worker_create','coding_worker_send','coding_worker_wait']) {
     assert.ok(plugin.contracts.tools.includes(op));

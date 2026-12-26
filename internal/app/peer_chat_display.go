@@ -60,7 +60,10 @@ func peerMessage(m conversation.Message) (conversation.Message, bool) {
 		case b.Type == "text" && b.Tool == nil && b.Image == nil:
 			blocks = append(blocks, b)
 			visible = visible || m.Truncated || b.Truncated || strings.TrimSpace(b.Text) != ""
-		case b.Type == "image" && b.Tool == nil && (b.Image == nil || wire.ValidID(b.Image.ID)):
+		case b.Type == "file" && b.Tool == nil && b.Image != nil && validPeerFile(*b.Image):
+			blocks = append(blocks, conversation.Block{Type: "file", Image: b.Image})
+			visible = true
+		case b.Type == "image" && b.Tool == nil && (b.Image == nil || b.Image.Kind != "file" && wire.ValidID(b.Image.ID)):
 			// Only a display reference travels with the timeline. Reading the
 			// bytes requires a separate check of this conversation's ownership.
 			// A nil image is the runtime's missing-attachment placeholder.

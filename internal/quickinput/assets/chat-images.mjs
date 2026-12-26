@@ -1,6 +1,7 @@
 import {t} from './i18n.mjs';
 import {imageViewer} from './image-viewer.mjs';
 import {isDraftPreview} from './chat-client.mjs';
+import {asImage, checkAttachments, fileCard, fileTransfers, isFile} from './chat-files.mjs';
 
 const chunkBytes = 24 * 1024;
 const maxSize = 80 * 1024 * 1024;
@@ -45,12 +46,13 @@ export async function imageBlob(call,conversation,id,variant,active = () => true
 // Share a bounded number of slots with non-media reads without blocking send/stop.
 function transferClient(client) {
   let tail = Promise.resolve();
-  return (action,fields) => {
+  return (action,fields,check) => {
     const generation = client.generation;
     const send = async () => {
       for (let i=0;;i++) {
         // A queued read or busy retry must not inherit the newly selected node.
         if (generation !== client.generation) throw Object.assign(imageError('quickinput.client.closed'), {code:'switched'});
+        check?.();
         try { return await client.call(action,fields); }
         catch (error) {
           if (i>=12 || (!error.notDispatched && error.code !== 'busy')) throw error;
@@ -77,6 +79,8 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   const call = (action,fields) => (isDraftPreview(action,fields) ? preview : media)(action,fields);
   // A slow remote preview must not delay a local draft update or node change.
   const saveDraft = transferClient(client);
+  const transfers = fileTransfers(client,()=>transferClient(client),report);
+  const uploadedTo = new WeakMap();
   const stagedImages = new WeakSet();
   const generate = document.getElementById('image-generate');
   const count = document.getElementById('image-draft-count');
@@ -126,6 +130,15 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     }
   });
   function imageView(image,gallery,draft=false) {
+    // Outbox rows reference the sender's draft until a queue receipt supplies
+    // the peer's own attachment IDs. Only persisted/queued items use peer reads.
+    const conv = draft || (client.remote && stagedImages.has(image)) ? '' : conversation();
+    const generation = client.generation;
+    if (isFile(image)) {
+      return fileCard(image,draft ? null : file=>{
+        if (generation===client.generation) return transfers.save(conv,file);
+      });
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'image-tile';
@@ -133,31 +146,44 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     // The filename belongs to the button, never to the empty image placeholder.
     button.setAttribute('aria-label',image.name);
     img.alt = '';
-    // Outbox rows reference the sender's draft until a queue receipt supplies
-    // the peer's own image IDs. Only persisted/queued images use peer reads.
-    const conv = draft || (client.remote && stagedImages.has(image)) ? '' : conversation();
-    const generation = client.generation;
     img.dataset.generation = String(generation);
     img.dataset.conv = conv;
     img.dataset.image = image.id;
     button.title = image.name + ' · ' + image.width + ' × ' + image.height;
     button.append(img);
     button.onclick = ()=>{
-      if (generation===client.generation) viewer.open(conv,draft ? items : gallery,image);
+      if (generation===client.generation) viewer.open(conv,(draft ? items : gallery).filter(item=>!isFile(item)),image);
     };
     if (!draft) observer.observe(img);
     return button;
   }
 
   // Keep the same slot from the first upload chunk through thumbnail decode.
-  function reserveTile(before,generating=false) {
+  function reserveTile(before,generating=false,original=false) {
     const tile = document.createElement('div');
     tile.className = 'draft-tile';
     tile.setAttribute('aria-busy','true');
     tile.setAttribute('role','progressbar');
-    tile.setAttribute('aria-label',generating ? t('quickinput.image.generating') : t('quickinput.image.processing'));
+    const label=original ? 'quickinput.file.upload' : generating ? 'quickinput.image.generating' : 'quickinput.image.processing';
+    tile.setAttribute('aria-label',t(label));
     bar.insertBefore(tile,before);
     return tile;
+  }
+
+  async function removeItem(image) {
+    if (!items.includes(image) || busy || sending() || locked()) return;
+    const destination = uploadedTo.get(image);
+    if (destination && destination===conversation() && client.remote) {
+      // Resolve the local ID on the original pairing before the draft change
+      // releases it. A disconnected peer will expire the partial on its own.
+      busy=true;
+      paint();
+      await saveDraft('file_cancel',{conversation_id:destination,transfer:{id:image.id}}).catch(()=>{});
+      busy=false;
+    }
+    if (signal.aborted) return;
+    items=items.filter(item=>item!==image);
+    sync();
   }
 
   function appendTile(image,tile) {
@@ -166,22 +192,25 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     const remove = document.createElement('button');
     remove.type='button';
     remove.textContent='×';
-    remove.onclick=()=>{
-      const index = items.indexOf(image);
-      if (index<0 || busy || sending() || locked()) return;
-      items.splice(index,1);
-      sync();
-    };
+    remove.onclick=()=>removeItem(image);
     const preview = imageView(image,items,true);
     tile.append(preview,label,remove);
     const entry = {tile,label,remove};
-    // Let sync() queue the draft update before starting thumbnail reads.
-    queueMicrotask(async ()=>{
-      await thumb(preview.querySelector('img'));
+    function ready() {
       tile.removeAttribute('aria-busy');
       tile.removeAttribute('role');
       tile.removeAttribute('aria-label');
-    });
+    }
+    if (isFile(image)) {
+      tile.className='draft-tile file-tile';
+      ready();
+    } else {
+      // Let sync() queue the draft update before starting thumbnail reads.
+      queueMicrotask(async ()=>{
+        await thumb(preview.querySelector('img'));
+        ready();
+      });
+    }
     tiles.set(image,entry);
     return entry;
   }
@@ -199,14 +228,16 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       const {label,remove} = tiles.get(image) ?? appendTile(image,reserveTile(bar.children[index]));
       const number = String(index+1);
       if (label.textContent!==number) label.textContent=number;
-      const title = t('quickinput.image.remove');
+      const title = t(isFile(image) ? 'quickinput.file.remove' : 'quickinput.image.remove');
       if (remove.title!==title) remove.title=title;
       remove.disabled=busy || locked();
     }
     generate.disabled=busy || locked() || items.length>=4;
     select.disabled=busy || locked();
     bar.hidden = !items.length && !busy;
-    count.hidden=select.hidden=!items.length;
+    count.hidden=!items.length;
+    select.hidden=!items.some(item=>!isFile(item));
+    transfers.relocalize();
     const total=items.length+' / 4';
     if (count.textContent!==total) count.textContent=total;
     if (select.value!==quality) select.value=quality;
@@ -226,9 +257,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   // same upload ID in the original slot, without repeating the write.
   async function appendCopy(file, {scope, joined, active}) {
     if (busy || saving || sending() || locked() || !active()) throw imageError('quickinput.node.busy');
-    if (items.length>=4 || file.size>maxSize || items.reduce((n,f)=>n+f.size,file.size)>2*maxSize) {
-      throw imageError('err.chatimage.limit');
-    }
+    checkAttachments([...items,file]);
     const target = {node_id:client.node, role_id:client.role};
     const generation=client.generation, originalRevision=revision;
     const previous = items.map(item=>item.id);
@@ -278,12 +307,15 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       if (!signal.aborted) paint();
     }
   }
-  async function add(files,prompt='') {
+  async function add(files,prompt='',mode='auto') {
     if (locked()) return;
     if (!files.length && !prompt) return;
-    if (busy || items.length+files.length+(prompt?1:0)>4 ||
-        [...files,...items].reduce((n,f)=>n+f.size,0)>2*maxSize) return report(imageError('err.chatimage.limit'));
-    const slots=Array.from({length:files.length+(prompt?1:0)},()=>reserveTile(count,Boolean(prompt)));
+    if (busy) return report(imageError('quickinput.node.busy'));
+    const sources = files.map(file=>({file,size:file.size,
+      kind:mode==='auto' ? asImage(file) ? 'image' : 'file' : mode}));
+    try { checkAttachments([...items,...sources,...(prompt?[{size:0}]:[])]); }
+    catch (error) { return report(error); }
+    const slots=prompt ? [reserveTile(count,true)] : sources.map(source=>reserveTile(count,false,isFile(source)));
     busy=true;
     show();
     paint();
@@ -299,8 +331,11 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
         staged.push(media.image.id);
         batch.push(media.image);
       }
-      for (const file of files) batch.push(await uploadImage(call,file,staged));
-      if ([...items,...batch].reduce((n,f)=>n+f.size,0)>2*maxSize || items.length+batch.length>4) throw imageError('err.chatimage.limit');
+      for (const source of sources) {
+        const file=source.file;
+        batch.push(isFile(source) ? await transfers.upload(file,staged) : await uploadImage(call,file,staged));
+      }
+      checkAttachments([...items,...batch]);
       items.push(...batch);
       batch.forEach((image,index)=>appendTile(image,slots[index]));
     } catch(error) {
@@ -324,7 +359,10 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     void add([],prompt);
   },{signal});
   document.getElementById('image-add').addEventListener('click',()=>picker.click(),{signal});
-  picker.addEventListener('change',()=>{void add([...picker.files]);picker.value='';},{signal});
+  picker.addEventListener('change',()=>{void add([...picker.files],'','image');picker.value='';},{signal});
+  const filePicker=document.getElementById('file-picker');
+  document.getElementById('file-add')?.addEventListener('click',()=>filePicker.click(),{signal});
+  filePicker?.addEventListener('change',()=>{void add([...filePicker.files],'','file');filePicker.value='';},{signal});
   input.addEventListener('paste',event=>{
     const files = [...(event.clipboardData?.files ?? [])];
     if (!files.length) return;
@@ -334,6 +372,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   },{capture:true,signal});
   document.addEventListener('drop',event=>{
     event.preventDefault();
+    if (document.getElementById('capture-picker')?.open) return;
     void add([...(event.dataTransfer?.files ?? [])]);
   },{signal});
   return {
@@ -375,6 +414,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       paint();
     },
     switchTarget() {
+      transfers.cancelAll();
       viewer.close();
       observer.disconnect();
       imageInput=false;
@@ -387,12 +427,36 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       initial=false;
       if (saved?.length && !items.length) {quality=savedQuality||'auto'; items=saved.slice();show();paint();}
     },
-    async checkTarget() {
-      if (imageInput) return;
+    async checkTarget(attachments) {
+      if (imageInput || attachments.every(isFile)) return;
       // The selected model may have changed since the initial handshake.
       const response=await client.call('queue');
       imageInput=!!response.capabilities?.image_input;
       if (!imageInput) throw Object.assign(imageError('err.chatimage.vision'), {code:'model_no_vision'});
+    },
+    async syncFiles(destination,attachments,unchanged) {
+      const files=attachments.filter(isFile);
+      if (!client.remote || !files.length) return;
+      const generation=client.generation;
+      function check() {
+        if (generation!==client.generation || signal.aborted || saving || locked() || !unchanged()) {
+          throw imageError('quickinput.ui.draft_changed_reselect');
+        }
+      }
+      if (busy || !destination || !files.every(item=>items.includes(item))) throw imageError('quickinput.ui.draft_changed_reselect');
+      check();
+      busy=true;
+      paint();
+      try {
+        for (const file of files) {
+          uploadedTo.set(file,destination);
+          await transfers.sync(destination,file,check);
+          check();
+        }
+      } finally {
+        busy=false;
+        paint();
+      }
     },
     clear(){items=[];sync();},
     submitted(ids) {
@@ -400,6 +464,6 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       items=items.filter(item=>!ids.includes(item.id));
       sync();
     },
-    paint,dispose(){observer.disconnect();listeners.abort();viewer.close();},
+    paint,dispose(){transfers.cancelAll();observer.disconnect();listeners.abort();viewer.close();},
   };
 }

@@ -91,7 +91,7 @@
   - 与第一阶段的区别在于，Tier 2 模式下**保留用户正常环境中的 `TEMP`/`TMP` 与原生包管理器缓存目录**（不强行重定向至受 `256 MiB` 约束的 `<journal>/sandbox-temp`，以承载外部目录批处理、安装包下载及构建缓存），且**不再强注 `GIT_SSL_BACKEND=openssl`**，完整释放系统 WinHTTP/Schannel HTTPS（PowerShell `Invoke-WebRequest`/`Invoke-RestMethod`、`winget`）及系统 Git 凭据管理器 / OpenSSH 能力。
 - **配额与文件版本联动边界**：
   - Tier 2 会话仍受单轮最长执行 `600s`、每流输出缓冲 `256 KiB`、单轮最多 `8` 个并发脚本会话与 `500` 次单轮总工具预算约束；
-  - 外部目录改动由操作系统普通用户 ACL 管辖、不纳入节点 `256 MiB` 工作区配额或版本前像库；但会话退出后 Go 服务端**仍执行工作区 `reconcileAfterExec`**，保证如果提权脚本同时改写了助手工作区内已有文件，文件修订版本号正常递增并触发 `revision_conflict` 保护，防止后续工具或恢复误覆盖。
+  - 外部目录改动由操作系统普通用户 ACL 管辖、不纳入角色工作区的 `10 GiB` 配额或版本前像库；但会话退出后 Go 服务端**仍执行工作区 `reconcileAfterExec`**，保证如果提权脚本同时改写了助手工作区内已有文件，文件修订版本号正常递增并触发 `revision_conflict` 保护，防止后续工具或恢复误覆盖。
 
 ### 3. 多层信任规则引擎与严格优先级（`Hard Deny` → `User Deny` → `Ask` → `Allow`）
 

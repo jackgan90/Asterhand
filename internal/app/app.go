@@ -179,6 +179,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		},
 	)
 	a.Chat.EnableImages(filepath.Join(c.Home, "conversations", "images"))
+	a.chatRuntime.OpenAttachment = a.Chat.OpenAttachment
 	if os.Getenv("ASTERHAND_IMAGE_GENERATOR") == "sd-webui" {
 		a.Chat.EnableImageGeneration(executor.LocalSDWebUI())
 	}

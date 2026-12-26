@@ -1,5 +1,6 @@
 import {platformTools} from './platform-normalize.mjs';
 import path from 'node:path';
+import {attachmentIDPattern} from './attachment.mjs';
 import {normalizePDFArgs, normalizeImageArgs} from './media-normalize.mjs';
 import {normalizeWebSearchArgs, normalizeWebFetchArgs} from './web-normalize.mjs';
 
@@ -19,6 +20,7 @@ export const allowedTools = Object.freeze([
   'web_fetch',
   'read_pdf',
   'read_image',
+  'materialize_attachment',
   ...platformTools,
 ]);
 
@@ -262,6 +264,13 @@ export function callScope(tool, params, relative, resolveReadPath = relative) {
     const mediaArgs = normalizeImageArgs(raw, resolveReadPath);
     const targets = mediaArgs.paths.map(path => ({path}));
     return {path: '', targets, new_bytes: 0, progress: [], mediaArgs};
+  }
+  if (tool === 'materialize_attachment') {
+    if (Object.keys(raw).length !== 1 || !Object.hasOwn(raw, 'attachment_id') ||
+        typeof raw.attachment_id !== 'string' || !attachmentIDPattern.test(raw.attachment_id)) {
+      throw coded('invalid_request', 'Expected a single attachment_id from the file metadata');
+    }
+    return {path: raw.attachment_id, targets: [], new_bytes: 0, progress: []};
   }
   if (tool === 'read_file') {
     const file = resolveReadPath(raw.path ?? raw.file_path);

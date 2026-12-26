@@ -53,7 +53,7 @@ main:has(#chat-panel:not([hidden])) #input[readonly] { min-height: 44px; height:
 #input[readonly] ~ .chat-actions #chat-status[data-idle=true] { visibility: hidden; }
 /* Keep a saved draft readable. An empty incoming chat only needs the action row. */
 main:has(#chat-join:not([hidden])) #input[readonly]:placeholder-shown,
-.chat-actions:has(#chat-join:not([hidden])) :is(#image-add, #image-generate, #chat-send) { display: none; }
+.chat-actions:has(#chat-join:not([hidden])) :is(#image-add, #file-add, #image-generate, #chat-send) { display: none; }
 #chat-join {
   flex: none; color: var(--muted); border-color: transparent;
   padding: 4px 6px; font-size: 12px; text-underline-offset: 3px;
@@ -387,10 +387,35 @@ main:has(#chat-panel:not([hidden])) #chat-destination, main:has(#chat-panel[hidd
 .image-tile:not(:has(~ .image-tile)):first-child img { width: min(280px, 48vw); height: 184px; }
 .draft-tile button:disabled { opacity: 1; }
 .draft-tile .image-tile img { width: 64px !important; height: 52px !important; }
-.draft-tile span, .draft-tile button + span + button { position: absolute; background: var(--bg); border-radius: 10px; font-size: 12px; padding: 0 5px; }
-.draft-tile span { left: 4px; bottom: 4px; }
-.draft-tile button + span + button { right: -3px; top: -3px; }
-#image-add { flex: none; padding: 2px 7px; font-size: 16px; }
+.draft-tile > span, .draft-tile > button:last-child { position: absolute; background: var(--bg); border-radius: 10px; font-size: 12px; padding: 0 5px; }
+.draft-tile > span { left: 4px; bottom: 4px; }
+.draft-tile > button:last-child { right: -3px; top: -3px; }
+#image-add, #file-add { flex: none; display: inline-grid; place-items: center; padding: 5px 7px; }
+#file-transfers { flex: none; }
+.file-transfer {
+  display: flex; align-items: center; gap: 8px; padding: 7px 18px 0;
+  font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.file-transfer bdi { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.file-transfer progress { width: 20%; min-width: 40px; accent-color: var(--accent); height: 6px; }
+.file-transfer small { min-width: 4ch; font-size: inherit; text-align: right; font-variant-numeric: tabular-nums; }
+.file-card {
+  display: inline-flex; gap: 10px; align-items: center; vertical-align: middle; max-width: calc(100% - 6px);
+  box-sizing: border-box; margin: 3px; padding: 8px 11px; color: var(--fg); text-align: left;
+  background: color-mix(in srgb, var(--accent) 5%, transparent); border: 1px solid var(--line);
+  border-radius: 9px; font-size: 13px; white-space: nowrap; line-height: 18px;
+}
+.file-card::before {
+  content: ""; flex: none; width: 16px; height: 21px; border: 1.6px solid var(--accent); border-radius: 3px;
+  background: linear-gradient(var(--accent),var(--accent)) 3px 7px / 10px 1px no-repeat,
+    linear-gradient(var(--accent),var(--accent)) 3px 12px / 7px 1px no-repeat;
+}
+.file-card > div { min-width: 0; }
+.file-card bdi { display: block; max-width: min(38vw, 280px); overflow: hidden; text-overflow: ellipsis; }
+.file-card small { display: block; color: var(--muted); font-size: 11px; }
+.file-card button { flex: none; font-size: 12px; }
+.file-tile { width: 174px; }
+.file-tile .file-card { width: 100%; padding-right: 15px; }
 #image-viewer { position: fixed; inset: 0; margin: auto; width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; padding: 0; background: var(--bg); color: var(--fg); }
 #image-viewer[open] { display: flex; flex-direction: column; }
 .image-tools { padding: 8px 12px; display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -412,7 +437,6 @@ main:has(#chat-panel:not([hidden])) #chat-destination, main:has(#chat-panel[hidd
 @media (prefers-reduced-motion: reduce) {
   #image-loading { animation: none; border-style: dashed; border-color: var(--accent); }
 }
-#image-add::before { content: "＋"; }
 .image-nav {
   position: absolute; top: 50%; transform: translateY(-50%); z-index: 1;
   display: grid; place-items: center; width: 48px; height: clamp(44px, 16%, 84px);
@@ -455,15 +479,25 @@ main:has(#chat-panel:not([hidden])) #chat-destination, main:has(#chat-panel[hidd
 #capture-menu label, #capture-take { display: flex; align-items: center; width: 100%; padding: 6px 8px; border-color: transparent; gap: 6px; cursor: pointer; }
 #capture-menu label:hover { color: var(--accent); }
 #capture-menu input { accent-color: var(--accent); margin: 0; }
-#capture-picker[open] { display: grid; width: min(95vw, 480px); max-height: calc(100vh - 8px); gap: 8px; padding: 12px; }
+#capture-picker[open] { display: grid; grid-template-columns: minmax(0,1fr); width: min(95vw, 480px); max-height: calc(100vh - 8px); gap: 8px; padding: 12px; overflow: auto; }
 #capture-picker::backdrop { background: #04070980; }
-#capture-picker select { font: inherit; padding: 5px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; width: 100%; min-width: 0; }
-.capture-confirm { display: flex; gap: 6px; align-items: center; }
-#capture-notice { flex: 1; font-size: 12px; color: var(--muted); }
+.capture-heading, .capture-confirm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.capture-heading { justify-content: space-between; }
+#capture-picker select, #capture-caption { font: inherit; padding: 5px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; width: 100%; min-width: 0; }
+#capture-caption { min-height: 0; height: calc(2lh + 12px); margin: 0; }
+#capture-record-info, #capture-notice { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#capture-notice { flex: 1; }
 #capture-accept { background: var(--accent); color: var(--bg); }
 #capture-picker :focus-visible, #capture-tools :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-height: 290px) {
   #capture-picker[open] { padding: 6px; gap: 3px; }
   #capture-picker select { padding-block: 2px; }
+  #capture-caption { height: calc(1lh + 8px); padding-block: 3px; }
   #image-viewer .image-tools { gap: 3px; padding: 3px 6px; font-size: 12px; }
+}
+@media (max-height: 185px) and (min-width: 400px) {
+  #capture-picker[open]:has(#capture-caption:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0,1fr)); font-size: 13px;
+  }
+  #capture-picker :is(.capture-heading, #capture-caption, .capture-confirm) { grid-column: 1 / -1; }
 }

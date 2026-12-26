@@ -44,7 +44,7 @@ func decodeBridgeMessage(raw string) (bridgeMessage, error) {
 		return message, i18n.Err("err.quickinput.bridge_schema")
 	}
 	if (message.Capture != nil) != (message.Kind == "capture") || message.Capture != nil &&
-		(!message.Capture.Valid(true) || message.Capture.Focus != nil || message.Capture.Op == "prepared" ||
+		(!message.Capture.Valid(true) || message.Capture.Focus != nil || message.Capture.Op == "prepared" || message.Capture.Op == "record_offer" ||
 			message.Chat != nil || message.Command != nil || message.EditorReply != nil) {
 		return message, hostipc.ErrProtocol
 	}

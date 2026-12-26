@@ -16,14 +16,14 @@ import (
 type nodeChatReadInput struct {
 	Role         string                      `json:"role_id,omitempty"`
 	Target       string                      `json:"target_node_id"`
-	Action       string                      `json:"action" enum:"list,history,results,reconcile,queue_item,message,image_read"`
+	Action       string                      `json:"action" enum:"list,history,results,reconcile,queue_item,message,image_read,file_read"`
 	Conversation string                      `json:"conversation_id,omitempty"`
 	Operation    string                      `json:"turn_operation_id,omitempty" description:"Original turn operation returned by node_chat_send for queue_item or reconcile"`
 	Message      string                      `json:"message_id,omitempty"`
 	Offset       int                         `json:"offset,omitempty" description:"Next offset for list/history/message, or last received sequence for results"`
 	Cursor       string                      `json:"cursor,omitempty"`
-	Transfer     *conversation.ImageTransfer `json:"transfer,omitempty" description:"For image_read only, set id, variant (thumbnail, preview, original or pixel) and byte offset."`
-	Draft        bool                        `json:"draft,omitempty" description:"For image_read, use the local upload ID and the conversation_id used at upload. Otherwise use the conversation and image ID from remote history."`
+	Transfer     *conversation.ImageTransfer `json:"transfer,omitempty" description:"For file_read set id, variant=file and byte offset. For image_read use thumbnail, preview, original or pixel."`
+	Draft        bool                        `json:"draft,omitempty" description:"For attachment reads, use the local upload ID and the conversation_id used at upload. Otherwise use IDs from remote history."`
 }
 type nodeChatImageUploadInput struct {
 	Role         string                     `json:"role_id,omitempty"`
@@ -32,13 +32,14 @@ type nodeChatImageUploadInput struct {
 	Transfer     conversation.ImageTransfer `json:"transfer"`
 }
 type nodeChatSendInput struct {
-	Role         string   `json:"role_id,omitempty"`
-	Mode         string   `json:"mode,omitempty" enum:"message,quoted_command" description:"Send a message (default) or quote command text literally, as in local chat."`
-	Target       string   `json:"target_node_id"`
-	Conversation string   `json:"conversation_id,omitempty" description:"Omit to create a new conversation on the paired node"`
-	Text         string   `json:"text,omitempty" description:"Required unless image_ids is present."`
-	ImageIDs     []string `json:"image_ids,omitempty" description:"Up to four ordered IDs staged with node_chat_image_upload for this destination and conversation."`
-	Quality      string   `json:"quality,omitempty" enum:"auto,low,high" description:"Image quality. Only supply with image_ids."`
+	AttachmentIDs []string `json:"attachment_ids,omitempty" description:"Ordered file and image IDs, four in total. Complete node_chat_file_sync for each file first. Do not combine with image_ids."`
+	Role          string   `json:"role_id,omitempty"`
+	Mode          string   `json:"mode,omitempty" enum:"message,quoted_command" description:"Send a message (default) or quote command text literally, as in local chat."`
+	Target        string   `json:"target_node_id"`
+	Conversation  string   `json:"conversation_id,omitempty" description:"Omit to create a new conversation on the paired node"`
+	Text          string   `json:"text,omitempty" description:"Required unless attachments are supplied."`
+	ImageIDs      []string `json:"image_ids,omitempty" description:"Up to four ordered IDs staged with node_chat_image_upload for this destination and conversation."`
+	Quality       string   `json:"quality,omitempty" enum:"auto,low,high" description:"Image quality. Only supply with images."`
 }
 type nodeChatStopInput struct {
 	Role         string `json:"role_id,omitempty"`
@@ -70,7 +71,8 @@ func (a *App) registerNodeChat(r *automation.Registry) {
 		}
 		return p.Require("conversations", conversationID)
 	}
-	automation.Register(r, automation.Definition{Name: "node_chat_read", Description: "Read paired conversations, history with tool summaries, background results and turn updates. For reconcile use activities.next as offset. For image_read use media.next as transfer.offset until media.done.", Role: "read", Large: true},
+	a.registerNodeFiles(r, access)
+	automation.Register(r, automation.Definition{Name: "node_chat_read", Description: "Read paired conversations, history, results and turns. For reconcile use activities.next. For file_read or image_read use media.next as transfer.offset until media.done.", Role: "read", Large: true},
 		func(v nodeChatReadInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatReadInput) error { return access(p, v.Target, v.Conversation) }, a.automationNodeChatRead)
 	automation.Register(r, automation.Definition{Name: "node_chat_image_upload", Description: "Stage an image locally for a paired chat. Upload at most 24576 decoded bytes per chunk as base64 data. Start with name, continue with id and next offset, mark the last chunk final. Only node_chat_send transfers it to the peer.", Role: "edit", Write: true, Batch: true},
@@ -78,7 +80,7 @@ func (a *App) registerNodeChat(r *automation.Registry) {
 		func(p automation.Principal, v nodeChatImageUploadInput) error {
 			return access(p, v.Target, v.Conversation)
 		}, a.automationNodeChatImageUpload)
-	automation.Register(r, automation.Definition{Name: "node_chat_send", Description: "Queue text, staged images or both for the assistant on a paired node. Save conversation_id and turn_operation_id for follow-ups and status.", Role: "execute", Write: true, Batch: true},
+	automation.Register(r, automation.Definition{Name: "node_chat_send", Description: "Queue text, images and synced files on a paired node. Save conversation_id and turn_operation_id for follow-ups and status.", Role: "execute", Write: true, Batch: true},
 		func(v nodeChatSendInput) string { return v.Target },
 		func(p automation.Principal, v nodeChatSendInput) error { return access(p, v.Target, v.Conversation) }, a.automationNodeChatSend)
 	automation.Register(r, automation.Definition{Name: "node_chat_stop", Description: "Stop one identified remote reply. Background commands and workers continue separately.", Role: "execute", Write: true, Batch: true, Control: true},
@@ -119,15 +121,15 @@ func (a *App) automationNodeChatImageUpload(ctx context.Context, call automation
 }
 
 func (a *App) automationNodeChatRead(ctx context.Context, call automation.Call, v nodeChatReadInput) (automation.Outcome, error) {
-	if v.Action != "image_read" && (v.Transfer != nil || v.Draft) {
-		return automation.Outcome{}, automation.Fail("invalid_parameters", "Image fields require image_read")
+	if v.Action != "image_read" && v.Action != "file_read" && (v.Transfer != nil || v.Draft) {
+		return automation.Outcome{}, automation.Fail("invalid_parameters", "Attachment fields require image_read or file_read")
 	}
 	req := roleChatRequest(v.Target, v.Role, v.Action, v.Conversation, v.Operation)
 	switch v.Action {
 	case "list", "history", "results", "message":
-	case "image_read":
+	case "image_read", "file_read":
 		if v.Transfer == nil || (!v.Draft || v.Conversation != "") && !conversation.ValidID(v.Conversation) {
-			return automation.Outcome{}, automation.Fail("invalid_parameters", "Image reads require a transfer and a conversation_id unless reading a new draft")
+			return automation.Outcome{}, automation.Fail("invalid_parameters", "Attachment reads require a transfer and a conversation_id unless reading a new draft")
 		}
 		req.Transfer = v.Transfer
 		if v.Draft {
@@ -167,7 +169,7 @@ func (a *App) automationNodeChatRead(ctx context.Context, call automation.Call, 
 	if reply.Results != nil {
 		data["results"] = reply.Results
 	}
-	if v.Action == "image_read" && reply.Media != nil {
+	if (v.Action == "image_read" || v.Action == "file_read") && reply.Media != nil {
 		data["media"] = reply.Media
 	}
 	if item, ok := data["queue_item"].(map[string]any); ok && len(reply.QueueItem.Images) > 0 {
@@ -249,8 +251,12 @@ func (a *App) automationNodeChatSend(ctx context.Context, call automation.Call, 
 	if err != nil {
 		return automation.Outcome{}, err
 	}
-	req.Text, req.ImageIDs, req.Quality = text, v.ImageIDs, v.Quality
-	if len(v.ImageIDs) > 0 {
+	ids, err := orderedAttachments(v.AttachmentIDs, v.ImageIDs)
+	if err != nil {
+		return automation.Outcome{}, err
+	}
+	req.Text, req.ImageIDs, req.Quality = text, ids, v.Quality
+	if len(ids) > 0 {
 		// Keep the staging owner stable even when prepare assigns a new conversation.
 		req.ImageOwner = imageOwner(call.Principal, v.Conversation)
 	}

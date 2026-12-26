@@ -14,6 +14,7 @@ import (
 
 type captureEvent struct {
 	id, action, code string
+	offer            *capturePacket
 	png              []byte
 	point            image.Point
 	source           *nativeSurface // window lifetime events, independent of an edit
@@ -234,7 +235,9 @@ func (c *captureSurface) message(s *nativeSurface, raw string) {
 	case "failed":
 		c.finish("error")
 	case "cancel":
-		c.cancel()
+		if c.record == nil || c.record.phase != "sending" {
+			c.cancel()
+		}
 	case "record":
 		if s.pageInitialized && !c.busy && c.stream.total == 0 && (c.mode == "screen" || c.mode == "chat") {
 			c.recordCommand(s, m)

@@ -17,7 +17,7 @@ const (
 	MaxFileBytes      = 2 << 20
 	MaxBatchBytes     = 16 << 20
 	MaxTargets        = 32
-	MaxWorkspaceBytes = 256 << 20
+	MaxWorkspaceBytes = 10 << 30
 	MaxWorkspaceFiles = 10000
 	MaxVersionBytes   = 1 << 30
 	MaxActivityBytes  = 64 << 20

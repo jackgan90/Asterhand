@@ -234,6 +234,10 @@ func (a *App) remote(w http.ResponseWriter, r *http.Request) {
 		a.receivePeerReplies(w, r, p)
 		return
 	}
+	if r.URL.Path == "/v2/chat/files" {
+		a.receivePeerFile(w, r, p)
+		return
+	}
 	if r.URL.Path == "/v2/chat/images" {
 		a.receivePeerImage(w, r, p)
 		return

@@ -152,7 +152,8 @@ func (s *remoteSurface) receive(m hostipc.Message) error {
 	captureOnly, route := s.captureOnly, s.onCapture
 	s.mu.Unlock()
 	if m.Kind == hostipc.Capture {
-		if !captureOnly && (m.Capture.Focus != nil || m.Capture.Op == "prepared") {
+		if !captureOnly && (m.Capture.Focus != nil || m.Capture.Op == "prepared" || m.Capture.Op == "record_offer") ||
+			captureOnly && (m.Capture.Op == "record_send" || m.Capture.Op == "record_cancel" || m.Capture.Op == "record_ready") {
 			return hostipc.ErrProtocol
 		}
 		if route != nil {

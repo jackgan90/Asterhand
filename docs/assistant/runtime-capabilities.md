@@ -37,7 +37,7 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 
 公共描述包含工作区 ID、语义能力 ID 列表、supported、authorized、ready、unavailable_reason、policy_revision、execution_mode（`standard` | `turbo`）、trust_revision、trust_rule_count、allowed_items（用户可读已始终允许列表）、busy、enforcement 和带单位的限制。当前 enforcement 为 `restricted_service`（含文件受限服务与内核写沙箱；当底层 `SandboxBackend.Supported()` 为真时额外宣告 `scripts.execute` 与 `scripts.escalate`，并导出 `exec_timeout_seconds`、`exec_output_bytes`、`exec_sessions_per_turn`、`sandbox_temp_bytes` 上限）；取消与恢复遵循下文规则。ready 是本机工作区服务可以接收工具调用，不预先发模型测试；模型就绪仍查询既有会话能力，有效工具策略由每次原生模型输入核对。
 
-当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`、`media.pdf_read`、`media.image_read`、`platform.commands`、`platform.workers` 和 `platform.nodes`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力。工作区工具启动所需的 PDF 运行时文件缺失时返回 `pdf_runtime_unavailable`，无工具聊天无需加载工作区插件。
+当前语义能力包括文件读取、变更与发现，受限脚本与受控提权执行，记忆检索、进度、产物读取、版本恢复和支持平台上的 `web.search`、`web.fetch`、`media.pdf_read`、`media.image_read`、`attachment.materialize`、`platform.commands`、`platform.workers` 和 `platform.nodes`。复合工具必须满足全部可能副作用的授权，包括补丁涉及的移动和删除。工具缺失、原生策略不可落实或版本不匹配时拒绝相关能力。工作区工具启动所需的 PDF 运行时文件缺失时返回 `pdf_runtime_unavailable`，无工具聊天无需加载工作区插件。
 
 策略由受信任节点设置保存。新安装、缺失工具设置的旧配置，以及此前自动保存但没有权限修订的默认关闭配置，都按默认开启处理；已有非空权限修订的明确开启/关闭保持原值。默认策略带稳定修订，人工更改产生新修订；普通设置保存和重启不得覆盖明确选择。开关修订 `Revision` 变更需停闭并随下一代 Gateway 生效；而确认模式 `ExecutionMode` 与持久化 `TrustRules` 绑定独立的 `TrustRevision`，由 Go 服务即时热更新且保留原有已存信任状态。相关决策见[默认工具权限决策](adr/011-default-assistant-tools.md)、[ADR-AST-012](adr/012-workspace-script-execution-boundary.md)与[ADR-AST-013](adr/013-controlled-escalated-script-execution.md)。CLI/MCP 只能读取能力状态及允许列表，不能更改内置助手权限或批准待确认提权。普通恢复是已有授权范围的业务操作，不是权限变更。
 
@@ -46,14 +46,14 @@ Asterhand 负责目标节点、授权、工作区身份、资源预算、公共�
 ## 首个 OpenClaw 映射
 
 - 单受管持久 Gateway 采用锁定版 `2026.10.7` 现行 `agents.ownership: "explicit"`、`agents.defaults.systemAgent` 与 `agents.entries` 托管节点全部角色，每个启用工具的角色在 `agents.entries.<agentId>` 下配置独立 `workspace`、`sandbox`（`backend: "asterhand-files"`, `scope: "agent"`, `docker.workdir: <roleWorkspace>`）与 `tools` 白名单；工具关闭或已归档的角色配置 `sandbox: {mode: "off"}` 与 `tools: {deny: ["*"]}`，顶层不设 `tools.allow`（见 [M0 预检说明](../development/features/multi-role-system/preflight.md)）。
-- 只要节点存在至少一个启用工具的活跃角色，即加载 `asterhand-workspace` 插件，通过 `api.registerTool((ctx) => tools, {names: [...]})` 工厂按 `(agentId, sessionKey, workspaceDir)` 词法绑定每个角色的 25 项工具与独立 `fileClient`/`memoryFiles`/`coordinator`，并按角色注册 `registerAgentWorkspaceAccess(roleWorkspace, ...)` 与支持 `resolveWorkdir(ctx)`/`factory(ctx)` 的 `registerSandboxBackend('asterhand-files', ...)`。Go 私有桥按 5 类请求分类校验 `RuntimeTurnBinding{GatewayEpoch, RoleID, AgentID, WorkspaceID, ConversationID, RunID, PolicyRevision}`（含 `seal` 逐项复核归属与最新权限），未知角色、过期代次或绑定失配一律拒绝，绝不回退 `default`。
+- 只要节点存在至少一个启用工具的活跃角色，即加载 `asterhand-workspace` 插件，通过 `api.registerTool((ctx) => tools, {names: [...]})` 工厂按 `(agentId, sessionKey, workspaceDir)` 词法绑定每个角色的 26 项工具与独立 `fileClient`/`memoryFiles`/`coordinator`，并按角色注册 `registerAgentWorkspaceAccess(roleWorkspace, ...)` 与支持 `resolveWorkdir(ctx)`/`factory(ctx)` 的 `registerSandboxBackend('asterhand-files', ...)`。Go 私有桥按 5 类请求分类校验 `RuntimeTurnBinding{GatewayEpoch, RoleID, AgentID, WorkspaceID, ConversationID, RunID, PolicyRevision}`（含 `seal` 逐项复核归属与最新权限），未知角色、过期代次或绑定失配一律拒绝，绝不回退 `default`。
 - 核心 `web_search` 和 `web_fetch` 由 `tools.web.search.enabled=false` 和 `tools.web.fetch.enabled=false` 抑制构造；顶层同时关闭 `tools.agentToAgent.enabled=false`、`tools.sessions.visibility="self"`、`tools.updatePlan=false`、`tools.codeMode.enabled=false`、`tools.toolSearch=false`，并以顶层 `tools.deny` 屏蔽原生 `exec`、`process`、`code_execution`、`skills_read`、`memory-core`、`pdf` 与 `view_image`。文件访问按 Go 封存的根和路径执行。工具关闭或归档的角色在 Provider 层实收工具列表为空。
 - 宿主元数据防漂移同步在 `internal/workspace` 内提供仅限受信宿主调用的极窄方法 `ReadIdentityDocument` 与 `ReplaceIdentityName`（复用路径/句柄校验、独占写锁、版本前像与修订 CAS），使工具关闭的角色仍可合法同步 `IDENTITY.md`，且绝不向通用 `Mutate` 开放绕过权限开关。详见 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
 - 两个联网工具为只读调用，声明 `DomainWeb`、`outbound`、`exact`、`S`。其子限额 `MaxWebCalls=4` 计入全局 `MaxActiveCalls=8`，不占用修改或记忆索引名额。桥动作 `web/search` 与 `web/fetch` 使用 `waitSlots`，取消和 `end` 使用独立控制槽。
 - 文件和媒体工具共用路径参数。五项只读工具按 `DefaultRoot` 或 `HostReadRoot` 声明资源，普通相对路径从受管工作区起算。写入与记忆只使用 `DefaultRoot`，当前支持范围见[本机只读访问和路径验证](#本机只读访问和路径验证)。
 - 不直接启用 coding/full 全集或 group:plugins，不自动接入用户 MCP/个人配置。原生工具最终 schema 与插件归属由离线预检测试与每次 `llm_input` 钩子双重核对。
 - 原生文件实现通过每调用词法绑定的独立 `SandboxFsBridge` 配合服务端资源调度器处理并发、版本记录、原子预算和禁止的路径形式（每调用 `AbortSignal` 仅绑定只读/等待调用，不附加至 `'register'`/`'seal'`/`'cancel'`/`'end'`）；`files_windows.go` 在 `.new` 同卷发布后恢复父目录继承 ACL（失败时标记该操作待核对）；`search_files` 与 `memory_search` 传播每次调用 `AbortSignal`，配合服务端基于 `context.Context` 与 `schedEntry` 取消标志的协作中止检查。
-- 前台 `exec_command` 在等待切片窗（`<= min(timeoutMs, yieldMs)`）内在 `DefaultRoot` 和 `HostReadRoot` 各声明一次 `DomainFS("", subtree, X)`，并声明 `DomainMemorySources("sources", exact, X)`（`Modifying: true`），同轮的工作区文件、记忆来源与外部只读调用按资源冲突等待；一旦超出 `yieldMs` 转入后台先持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager` 托管，当前前台调用正常 `End()` 释放两个根的 `DomainFS` 锁，使同轮后续 `read_file`、`list_dir`、`search_files`、`read_pdf`、`read_image`、`process_control` 及多达 8 个并发脚本会话正常放行，同时 `scheduler` 通过 `exec_active` 屏障有序延迟后台脚本运行期内的受管文件修改（`write_file`/`edit_file`/`apply_file_patch`）直至脚本退出唤醒；`process_control` 仅声明 `DomainExec("control", exact, S)`（`Modifying: false`）。
+- 前台 `exec_command` 在等待切片窗（`<= min(timeoutMs, yieldMs)`）内在 `DefaultRoot` 和 `HostReadRoot` 各声明一次 `DomainFS("", subtree, X)`，并声明 `DomainMemorySources("sources", exact, X)`（`Modifying: true`），同轮的工作区文件、记忆来源与外部只读调用按资源冲突等待；一旦超出 `yieldMs` 转入后台先持久落盘 `<journal>/es_*.json`（`"started"`）并交由独立 `execManager` 托管，当前前台调用正常 `End()` 释放两个根的 `DomainFS` 锁，使同轮后续 `read_file`、`list_dir`、`search_files`、`read_pdf`、`read_image`、`process_control` 及多达 8 个并发脚本会话正常放行，同时 `scheduler` 通过 `exec_active` 屏障有序延迟后台脚本运行期内的受管文件修改（`write_file`/`edit_file`/`apply_file_patch`/`materialize_attachment`）直至脚本退出唤醒；`process_control` 仅声明 `DomainExec("control", exact, S)`（`Modifying: false`）。
 - 提示词插件注入当前有效工具的补充规则，并在 `llm_input` 核对集合和策略修订。人格补充失败时保留聊天，权限配置失败时关闭工具。
 - 只启用已审核的 `memory-core` 作为记忆槽位与提示词段落来源，关键词检索；文件枚举严格限制在 `MEMORY.md`、`USER.md` 与 `memory/`，不扫描整个工作区、会话或 home。显式关闭 dreaming、cron、heartbeat、后台学习和 compaction memory flush。
 - 显式 `memory_search` 持有 `memory_sources S` 与 `memory_index X`，等待前序记忆写入收尾后在受监督调用身份与排空计数保护下同步刷新本地索引（`manager.sync({force: true})`）再执行查询，禁用脱离工具上下文的后台监听唤醒；普通非记忆工作区文件读写可与其并行。
@@ -130,6 +130,14 @@ Windows 上，工具总开关开启时，`read_file`、`list_dir`、`search_file
 
 `list_dir` 对目录项稳定排序，在目录超过 10,000 项时返回 `directory_limit`。列表和搜索用只读属性权限核验子项句柄，跳过受保护、无法打开元数据和名称替代型链接/junction 子项。独占打开的文件仍可列出可读的元数据，内容搜索只读取能以文件读取权限打开的目标。外部结果返回斜杠规范化的绝对路径。`search_files` 采用 5 秒、10,000 项、64 MiB 内容读取及每页 100 项和 64 KiB 的限制。仅批量内容搜索按 `FILE_ATTRIBUTE_OFFLINE` 或 `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` 跳过未落盘云占位文件，显式读取可由系统按需下载。结果截断时，游标推进到处理过或明确跳过的最后一项；本页没有进展时返回 `timeout`。
 
+## 提取聊天附件到工作区
+
+`materialize_attachment` 对应 `attachment.materialize`。Windows 节点在工作区接入[会话归档](conversations.md#通用文件附件)时声明该能力。目标角色须启用工具，来自配对节点的轮次还须有执行授权。仅聊天的远端可以发送文件，无法让助手提取工作副本。会话 ID、角色和授权版本均来自当前轮次。模型只给出接收方的 `attachment_id`，不指定源路径或输出目录。
+
+工作区服务为调用封存附件 ID，声明工作区根的独占子树访问权，只允许提取这一项操作。复制等待后台脚本退出和待审批写入解除阻塞。读取原件前和发布前都检查当前授权。私有暂存文件按块校验长度和 SHA-256，再以固定名称原子发布并继承工作区权限。单次复制限时 40 秒，遵守角色工作区总计 10 GiB 和 10,000 项的配额，独立于文本工具的 2 MiB 限制。超限返回 `workspace_limit`，用户仍可从聊天历史下载原件。
+
+成功返回 `path`、`size` 和 `sha256`。副本是角色工作区内的持久普通文件，同一角色其他有权访问工作区的会话也能使用。文件名和内容均视为不可信输入，执行命令和脚本继续走 `exec_command`。找不到当前会话的原件时返回 `attachment_unavailable`，目标内容有改动时返回 `revision_conflict`。取消时清理未发布的临时文件，已经发布成功的副本保留。节点重启会回收遗留暂存文件并终止中断的调用，同一附件再次提取时只复用摘要相同的副本。
+
 ## 工作区媒体工具契约
 
 ### 路径、并发与读入限额
@@ -187,7 +195,7 @@ Worker 按向上取整后的宽高限制渲染，首档最长边 1600 像素、1
 | 单个可变更文本文件 | 2 MiB UTF-8；超过拒绝修改，读取可有界分页 |
 | 一次补丁/批操作 | 最多 32 个目标、总新旧内容 16 MiB；前像不完整即不修改 |
 | 文件发现/内容搜索 | 每页 100 条、64 KiB 响应；每次最多扫描 10,000 项/64 MiB 内容、5 秒；达到上限返回截断与继续依据 |
-| 工作区托管数据 | 256 MiB、10,000 文件及目录；新增父目录也计数；禁止增加已超限的用量，允许读取、删除与缩小文件 |
+| 工作区托管数据 | 每个角色 10 GiB、10,000 文件及目录；新增父目录也计数；禁止增加已超限的用量，允许读取、删除与缩小文件 |
 | 版本存储 | 1 GiB；最近 30 天且每文件最近 20 个版本，先达到者触发清理；活动/未知记录固定保留 |
 | 轮次 | 沿用现有 10 分钟预算，新增最多 500 次工具调用；达到上限停止新调用并收尾 |
 | 活动元数据 | 每调用摘要最多 8 KiB，总额 64 MiB；记录按 30 天清理，未收尾固定保留；不足时拒绝新工具轮次 |
@@ -222,7 +230,7 @@ Windows 工作区服务对修改调用从读取前像到发布结果持续持有
 
 进程退出可以释放本轮的并发名额。轮次释放前，`process_control` 仍能查询已退出的会话。同轮其他脚本后来触发配额限制时，已退出会话保留自己的终态和退出原因。后台协程还要完成[工作区对账](../../internal/workspace/exec_quota.go)和终态记录处理，才会减少后台计数并唤醒调度器。[轮次清理](../../internal/workspace/exec_shutdown.go)同时检查审批、进程树和后台收尾状态，避免下一轮过早接管工作区。
 
-脚本结束后由服务端统一执行 `reconcileAfterExec`：推进 `publishGen` 并重算工作区磁盘占用与文件计数（忽略且记录非预期 reparse point 为 `unsafe_links_detected`）；若超出 `256 MiB` 或 `10,000` 项上限则锁存 `overQuota` 状态阻塞后续工具写入增长直至精简，且 `workspace_versions.restore` 在携带脚本前旧文件修订时必触发 `revision_conflict` 而不会静默覆盖脚本成果。
+脚本结束后由服务端统一执行 `reconcileAfterExec`：推进 `publishGen` 并重算工作区磁盘占用与文件计数（忽略且记录非预期 reparse point 为 `unsafe_links_detected`）；若工作区超出 `10 GiB` 或 `10,000` 项上限则锁存 `overQuota` 状态阻塞后续工具写入增长直至精简，且 `workspace_versions.restore` 在携带脚本前旧文件修订时必触发 `revision_conflict` 而不会静默覆盖脚本成果。
 
 多文件补丁可能部分完成；版本记录覆盖所有预计目标，记录每项实际状态，不承诺整批事务。异常中断不自动回滚；标记待核对，在确认原进程停止和文件状态前锁住修改入口。恢复也是新的显式操作：携带稳定操作身份、版本 ID 和当前文件修订，校验后备份当前版本，再写回前像或恢复“不存在”。外部改动造成摘要冲突即拒绝；恢复重复请求返回原收据，身份异内容冲突。恢复失败也保留逐项结果。
 

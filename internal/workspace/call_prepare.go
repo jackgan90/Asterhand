@@ -14,7 +14,7 @@ func (s *Service) Begin(req Begin) (Operation, error) {
 }
 
 func (s *Service) BeginContext(ctx context.Context, req Begin) (Operation, error) {
-	if isNonBlockingReadTool(req.Tool) || isPlatformTool(req.Tool) {
+	if isCancellableBridgeTool(req.Tool) || isPlatformTool(req.Tool) {
 		return Operation{}, fail("invalid_call")
 	}
 	if !validStrictID(req.ID) || req.Fingerprint == "" || len(req.Tool) > 100 {
@@ -202,7 +202,7 @@ func (s *Service) prepareGrantedCall(entry *schedEntry) (Operation, error) {
 	// Check the actual claim after scheduling, before capture opens files.
 	allowed := entry.scope.Source == "" || s.scopePolicy(entry.scope).permitsPlan(entry.tool, entry.plan)
 	s.mu.Lock()
-	if isRestartSafeReadTool(entry.tool) || entry.plan.Platform {
+	if isRestartSafeTool(entry.tool) || entry.plan.Platform {
 		if entry.readPreparing {
 			s.mu.Unlock()
 			<-entry.readPrepared

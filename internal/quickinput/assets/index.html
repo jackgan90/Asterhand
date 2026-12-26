@@ -51,6 +51,7 @@
     </div>
   </section>
   <section id="chat-remote-approvals" hidden></section>
+  <div id="file-transfers"></div>
   <div id="image-draft" hidden>
     <span id="image-draft-count"></span>
     <select id="image-quality" data-i18n-aria-label="quickinput.image.quality">
@@ -60,6 +61,7 @@
     </select>
   </div>
   <input id="image-picker" type="file" multiple hidden accept=".png,.jpg,.jpeg,.bmp,.gif,.webp,.tga,.dds,.hdr,.rgbe,.exr">
+  <input id="file-picker" type="file" multiple hidden>
   <textarea id="input" aria-label="快捷输入" data-i18n-aria-label="quickinput.input_aria" spellcheck="false" autocomplete="off" aria-controls="command-list" aria-autocomplete="list" aria-expanded="false"></textarea>
   <section id="command-panel" hidden aria-label="本地快捷命令" data-i18n-aria-label="quickinput.commands_aria">
     <div class="command-toolbar"><span data-i18n="quickinput.commands_hint">↑↓ 选择 · Enter 执行 · Esc 隐藏</span><span id="command-message" role="status" hidden></span><button id="command-as-text" type="button" title="以代码块引用原文，发送给聊天" data-i18n-title="quickinput.commands_as_text_title" data-i18n="quickinput.commands_as_text">作为文本发送</button><button id="command-run" type="button" data-i18n="quickinput.commands_run">执行</button></div>
@@ -67,7 +69,8 @@
     <div id="command-empty" hidden></div>
   </section>
   <div class="chat-actions">
-    <button type="button" id="image-add" data-i18n-title="quickinput.image.add" data-i18n-aria-label="quickinput.image.add"></button>
+    <button type="button" id="image-add" data-i18n-title="quickinput.image.add" data-i18n-aria-label="quickinput.image.add"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="2" width="16" height="16" rx="3"/><circle cx="7" cy="7" r="1.6"/><path d="m2 15 4-4 3 3 5-6 4 4"/></svg></button>
+    <button type="button" id="file-add" data-i18n-title="quickinput.file.add" data-i18n-aria-label="quickinput.file.add"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m8 10.5 6-6a2.1 2.1 0 0 1 3 3l-8.5 8.6a4 4 0 0 1-5.7-5.7l8.4-8.3M6 12.5 8 10.5"/></svg></button>
     <div id="capture-tools">
       <button type="button" id="capture-start" data-i18n-title="quickinput.capture.start" data-i18n-aria-label="quickinput.capture.start"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="5" cy="5" r="3"/><circle cx="5" cy="15" r="3"/><path d="M7.3 7 17 17M7.3 13 17 3"/></svg></button>
       <button type="button" id="capture-options" aria-expanded="false" aria-controls="capture-menu" data-i18n-title="quickinput.capture.options" data-i18n-aria-label="quickinput.capture.options"></button>
@@ -109,9 +112,10 @@
   <output id="image-feedback" aria-live="polite"></output>
 </dialog>
 <dialog id="capture-picker" aria-labelledby="capture-picker-title">
-  <strong id="capture-picker-title" data-i18n="quickinput.capture.choose"></strong>
+  <div class="capture-heading"><strong id="capture-picker-title" data-i18n="quickinput.capture.choose"></strong><span id="capture-record-info"></span></div>
   <select id="capture-assistant" data-i18n-aria-label="quickinput.people.choose"></select>
   <select id="capture-topic" data-i18n-aria-label="quickinput.conversations_aria"></select>
+  <textarea id="capture-caption" rows="2" hidden data-i18n-placeholder="quickinput.record.caption" data-i18n-aria-label="quickinput.record.caption"></textarea>
   <div class="capture-confirm">
     <span id="capture-notice" role="status"></span>
     <button type="button" id="capture-more" hidden data-i18n="quickinput.ui.more_conversations"></button>

@@ -46,6 +46,16 @@ func (c *Controller) receiveCapture(s *remoteSurface, p capturePacket) {
 	select {
 	case d.queue <- captureDelivery{s, p}:
 	default:
+		if s != nil && p.Op == "record_offer" {
+			_ = s.sendCapture(capturePacket{ID: p.ID, Token: p.Token, Op: "record_result", Code: "quickinput.capture.native.busy"})
+			return
+		}
+		if s != nil && p.Token != "" {
+			// Lost confirmations and cancellations must not strand a hidden
+			// recording. Retire this input generation if the queue is full.
+			go s.finish(hostFailure("host_queue_full"))
+			return
+		}
 		if s != nil {
 			_ = s.sendCapture(capturePacket{ID: p.ID, Op: "error", Code: "quickinput.capture.native.busy"})
 		}
@@ -83,6 +93,7 @@ type captureRequest struct {
 	origin, recipient, hidden *remoteSurface
 	waitingHide               bool
 	recording                 bool
+	picker                    *recordingPicker
 	screenSource              uintptr
 	activationSent            bool
 	lastOffset, total         int
@@ -103,6 +114,13 @@ func (r *captureRouter) input() *remoteSurface {
 	if c.status.Surface != "ready" || c.stopping {
 		return nil
 	}
+	if s != nil {
+		select {
+		case <-s.done:
+			return nil
+		default:
+		}
+	}
 	return s
 }
 
@@ -116,15 +134,28 @@ func (r *captureRouter) run(d *captureDesk) {
 		if r.host != nil {
 			failed = r.host.done
 		}
+		var delivered <-chan recordingReceipt
+		if a := r.pending; a != nil && a.picker != nil {
+			delivered = a.picker.done
+		}
 		select {
 		case <-d.quit:
+			if a := r.pending; a != nil && a.picker != nil {
+				a.picker.stop()
+			}
 			return
+		case result := <-delivered:
+			r.finishRecordingPicker(result)
 		case <-failed:
 			r.complete("quickinput.capture.native.unavailable")
 			r.retire()
 		case <-ticker.C:
 			if a := r.pending; a != nil {
 				switch {
+				case a.picker != nil:
+					if a.recipient != r.input() || (!a.deadline.IsZero() && time.Now().After(a.deadline)) {
+						r.cancelRecordingPicker("quickinput.capture.native.changed")
+					}
 				case !a.deadline.IsZero() && time.Now().After(a.deadline):
 					r.abort("quickinput.capture.native.timeout")
 				case !a.recording && a.origin != nil && r.input() != a.origin:
@@ -169,6 +200,13 @@ func (r *captureRouter) begin(s *remoteSurface, p capturePacket) {
 	if a := r.pending; a != nil {
 		// Reuse the existing request. Replacing it would discard an unsaved take.
 		if s == nil && p.Op == "screen" && a.recording && r.host != nil && !r.controller.isStopping() {
+			if a.picker != nil {
+				if a.recipient != nil && a.recipient == r.input() {
+					_ = a.recipient.process.GrantForeground()
+					_ = a.recipient.sendCapture(capturePacket{Op: "reveal", ID: a.begin.ID})
+				}
+				return
+			}
 			_ = r.host.process.GrantForeground()
 			_ = r.host.sendCapture(capturePacket{Op: "reveal_recording", ID: a.begin.ID})
 			return
@@ -266,6 +304,9 @@ func (r *captureRouter) complete(code string) {
 		return
 	}
 	r.pending = nil
+	if a.picker != nil {
+		a.picker.stop()
+	}
 	p := capturePacket{ID: a.begin.ID, Op: "end"}
 	if code != "" {
 		p.Op, p.Code = "error", code
@@ -310,6 +351,8 @@ func (r *captureRouter) fromInput(s *remoteSurface, p capturePacket) {
 		return
 	}
 	switch p.Op {
+	case "record_ready", "record_send", "record_cancel":
+		r.recordingChoice(s, p)
 	case "hidden":
 		if a.waitingHide && a.hidden == s {
 			r.sendBegin()
@@ -329,7 +372,7 @@ func (r *captureRouter) fromInput(s *remoteSurface, p capturePacket) {
 			_ = r.host.sendCapture(p)
 		}
 	case "result", "ack":
-		if s == a.recipient {
+		if s == a.recipient && !a.recording {
 			if p.Op == "ack" && (p.Offset != a.lastOffset || a.total == 0) {
 				return
 			}
@@ -365,6 +408,13 @@ func (r *captureRouter) fromCapture(p capturePacket) {
 	case "recording":
 		if a.begin.Op == "screen" || a.begin.Op == "start" {
 			a.recording = true
+			a.deadline = time.Time{}
+		}
+	case "record_offer":
+		if a.recording && a.picker == nil && p.Valid(true) {
+			r.offerRecording(a, p)
+		} else if !a.recording && p.Valid(true) {
+			_ = r.host.sendCapture(capturePacket{Op: "record_result", ID: p.ID, Token: p.Token, Code: recordSendError})
 		}
 	case "end", "error":
 		if f := p.Focus; f != nil && a.begin.Op == "screen" {
@@ -391,21 +441,7 @@ func (r *captureRouter) deliver(a *captureRequest, p capturePacket) {
 		if p.Op == "append" && a.begin.Op == "start" {
 			a.recipient = a.origin
 		} else if p.Op == "choose" {
-			a.recipient = r.input()
-			if a.recipient == nil {
-				c := r.controller
-				if c.op.TryLock() {
-					if !c.isStopping() {
-						_, _ = c.ReadySurface()
-					}
-					c.op.Unlock()
-				}
-				a.recipient = r.input()
-			}
-			if a.recipient != nil {
-				_ = a.recipient.process.GrantForeground()
-				_ = a.recipient.sendCapture(capturePacket{Op: "reveal", ID: p.ID})
-			}
+			a.recipient = r.revealPicker(p.ID)
 		} else {
 			return
 		}
@@ -417,4 +453,25 @@ func (r *captureRouter) deliver(a *captureRequest, p capturePacket) {
 	a.deadline = time.Now().Add(15 * time.Second)
 	a.lastOffset = p.Offset + len(p.Data)
 	a.total = p.Total
+}
+
+func (r *captureRouter) revealPicker(id string) *remoteSurface {
+	recipient := r.input()
+	if recipient == nil {
+		c := r.controller
+		if c.op.TryLock() {
+			if !c.isStopping() {
+				_, _ = c.ReadySurface()
+			}
+			c.op.Unlock()
+		}
+		recipient = r.input()
+	}
+	if recipient != nil {
+		_ = recipient.process.GrantForeground()
+		if recipient.sendCapture(capturePacket{Op: "reveal", ID: id}) != nil {
+			return nil
+		}
+	}
+	return recipient
 }

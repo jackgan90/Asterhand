@@ -51,11 +51,10 @@ func TestExecSandboxTempQuotaWatchdog(t *testing.T) {
 
 func TestExecWorkspaceQuotaOverQuotaLatchAndRecovery(t *testing.T) {
 	s, scope := testTurnService(t, Mutation{Action: "write", Path: "shrink.txt", Expected: MissingRevision, Content: "0123456789"})
+	createQuotaFixture(t, filepath.Join(s.root, "fill.bin"), MaxWorkspaceBytes-(64<<10))
 	testBeginTurnCall(t, s, scope, "qw-1", "b-qw1", 0, "exec_command", nil, "ws-bloat", 0)
 	start := time.Now()
-	cmd := `$b=[byte[]]::new(2097100); [Array]::Fill($b, [byte]97); ` +
-		`0..127 | ForEach-Object { [System.IO.File]::WriteAllBytes((Join-Path $PWD "big_$_.txt"), $b) }; ` +
-		`$e=[byte[]]::new(120000); [Array]::Fill($e, [byte]97); ` +
+	cmd := `$e=[byte[]]::new(120000); [Array]::Fill($e, [byte]97); ` +
 		`[System.IO.File]::WriteAllBytes((Join-Path $PWD 'big_extra.txt'), $e); Start-Sleep -Seconds 30`
 	_, err := s.StartExec(context.Background(), ExecStartRequest{CallID: "qw-1", Command: cmd})
 	if Code(err) != "workspace_limit" || time.Since(start) > 5*time.Second {

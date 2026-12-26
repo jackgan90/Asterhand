@@ -26,6 +26,7 @@ export const toolDisplaySpecs = Object.freeze({
     pathsParam: 'paths',
     maxTargets: 3,
   }),
+  materialize_attachment: Object.freeze({kind: 'none'}),
   write_file: Object.freeze({
     kind: 'path',
     pathParams: Object.freeze(['path']),

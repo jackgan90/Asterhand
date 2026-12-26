@@ -52,6 +52,9 @@ func (rt *peerImageRuntime) Submit(ctx context.Context, b conversation.Binding, 
 	for _, im := range sub.Images {
 		m.Blocks = append(m.Blocks, conversation.Block{Type: "image", Image: &im.Image})
 	}
+	for range sub.Files {
+		m.Blocks = append(m.Blocks, conversation.Block{Type: "file"})
+	}
 	rt.history[b.Key] = append(rt.history[b.Key], m)
 	rt.mu.Unlock()
 	rt.submissions <- sub

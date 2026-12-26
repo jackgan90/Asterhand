@@ -75,7 +75,9 @@ func describeAutomationResults(r *automation.Registry) {
 	})
 	set("conversations_connection conversations_connect conversations_get conversations_create conversations_send turns_get turns_wait turns_stop messages_list messages_get", chat)
 	set("conversation_results", automation.Schema[conversation.ResultPage]())
-	set("node_chat_send", automation.Schema[nodeChatReceipt]())
+	set("node_chat_send node_chat_prepare", automation.Schema[nodeChatReceipt]())
+	set("node_chat_file_upload node_chat_file_sync node_chat_file_cancel node_chat_file_discard", automation.Schema[conversation.ImageResult]())
+	set("conversations_file_upload conversations_file_read conversations_file_discard", automation.Schema[conversation.ImageResult]())
 	set("node_chat_image_upload", automation.Schema[conversation.ImageResult]())
 	set("node_chat_stop", resultObject("target_node_id conversation_id turn_operation_id", "stop_requested", "", nil))
 	set("node_chat_read", resultObject("target_node_id conversation_id turn_operation_id connection", "can_send busy", "next_offset", map[string]any{

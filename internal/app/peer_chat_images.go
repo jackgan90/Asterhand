@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,9 +20,9 @@ import (
 // another node does not upload clipboard contents to that node.
 func outgoingImageDraft(r conversation.Request) bool {
 	switch r.Action {
-	case "image_upload", "image_draft", "image_discard":
+	case "file_upload", "image_upload", "image_draft", "image_discard":
 		return true
-	case "image_read":
+	case "image_read", "file_read":
 		return r.Conversation == ""
 	}
 	return false
@@ -119,10 +120,14 @@ func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.R
 	if err != nil {
 		return empty, err
 	}
+	hasFiles := slices.ContainsFunc(files, func(f chatmedia.File) bool { return f.Image.Kind == "file" })
 	// The selected model or pairing may have changed while the user edited.
 	hello, err := a.callPeerChat(ctx, p, conversation.Request{Target: r.Target, Action: "peer_hello"})
 	if err != nil {
 		if conversation.PublicError(err).Code == "unavailable" {
+			if hasFiles {
+				return empty, fileTransferFailed()
+			}
 			return empty, imageTransferFailed()
 		}
 		return empty, err
@@ -131,10 +136,15 @@ func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.R
 		return empty, conversation.FailKey("role_archived", "err.conv.role_archived")
 	}
 	if !hello.CanSend {
+		if hasFiles {
+			return empty, fileTransferFailed()
+		}
 		return empty, conversation.FailKey("unavailable", "err.conv.wire.unavailable")
 	}
-	if err := conversation.CheckImageInput(hello.Capabilities); err != nil {
-		return empty, err
+	if slices.ContainsFunc(files, func(f chatmedia.File) bool { return f.Image.Kind != "file" }) {
+		if err := conversation.CheckImageInput(hello.Capabilities); err != nil {
+			return empty, err
+		}
 	}
 	key := peerImageOperation{p.ID, p.PairID, r.Target.Role, r.Conversation, r.Operation}
 	if !a.peerMedia.trackImages(key, owner, r.ImageIDs) {
@@ -142,13 +152,19 @@ func (a *App) sendPeerImages(ctx context.Context, p model.Peer, r conversation.R
 	}
 	r.ImageIDs = make([]string, len(files))
 	for i, file := range files {
-		image, err := a.uploadPeerImage(ctx, p, r.Target.Role, r.Conversation, file)
+		var image conversation.Image
+		if file.Image.Kind == "file" {
+			image, err = a.confirmPeerFile(ctx, p, r.Target.Role, r.Conversation, file)
+		} else {
+			image, err = a.uploadPeerImage(ctx, p, r.Target.Role, r.Conversation, file)
+		}
 		if err != nil {
 			a.peerMedia.forget(key)
 			// No enqueue yet. Preserve completed originals for the next probe
 			// on transport errors, transient contention and service restarts.
 			switch conversation.PublicError(err).Code {
-			case "invalid_image", "image_too_large", "model_no_vision", "unsupported", "forbidden", "rejected", "not_found", "invalid_request", "role_archived", "role_deleted":
+			case "invalid_file", "file_too_large", "file_digest", "invalid_image", "image_too_large", "model_no_vision",
+				"unsupported", "forbidden", "rejected", "not_found", "invalid_request", "role_archived", "role_deleted":
 				a.discardPeerUploads(ctx, p, r.Target.Role, r.Conversation, r.ImageIDs[:i])
 			}
 			return empty, err

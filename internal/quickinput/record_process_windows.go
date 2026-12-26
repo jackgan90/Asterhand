@@ -126,12 +126,13 @@ func (r *recordingSession) run(s *nativeSurface, home string) {
 		fail("internal")
 		return
 	}
-	file, err := os.Lstat(path)
-	if err != nil || !file.Mode().IsRegular() || file.Size() == 0 {
+	source, size, err := openRecordingSource(home, filepath.Base(dir), r.plan.format)
+	if err != nil {
 		fail("write")
 		return
 	}
-	result := recordingResult{path: path, format: r.plan.format, size: file.Size(), elapsed: elapsed,
+	defer source.Close()
+	result := recordingResult{path: path, format: r.plan.format, size: size, elapsed: elapsed,
 		url: captureOrigin + "/preview-" + model.ID() + "." + r.plan.format}
 	publish(recordUpdate{state: "preview", result: result, code: warning})
 	<-ctx.Done()

@@ -65,30 +65,40 @@ func TestFullWorkspaceAllowsRecoveryAndCountsNewParents(t *testing.T) {
 	}
 }
 
+// Quota accounting uses logical lengths. Mark the file sparse before
+// extending it so boundary tests do not reserve 10 GiB of real disk space.
+func createQuotaFixture(t *testing.T, path string, size int64) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var returned uint32
+	if err := windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExternalOverCapacityAllowsShrinkButRejectsGrowth(t *testing.T) {
 	s, scope := testService(t)
-	large, err := os.Create(filepath.Join(s.root, "external.bin"))
-	if err != nil {
+	createQuotaFixture(t, filepath.Join(s.root, "external.bin"), MaxWorkspaceBytes+1)
+	if err := os.WriteFile(filepath.Join(s.root, "small.txt"), []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = large.Truncate(MaxWorkspaceBytes + 1)
-	large.Close()
-	if err != nil {
+	if _, err := s.Begin(Begin{ID: "native-edit", Scope: scope, Tool: "edit_file", Targets: []Target{{Path: "small.txt"}}, NewBytes: 10, Fingerprint: "edit"}); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(s.root, "small.txt"), []byte("old"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.Begin(Begin{ID: "native-edit", Scope: scope, Tool: "edit_file", Targets: []Target{{Path: "small.txt"}}, NewBytes: 10, Fingerprint: "edit"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.Write("native-edit", "small.txt", []byte("larger"), false); Code(err) != "workspace_limit" {
+	if _, err := s.Write("native-edit", "small.txt", []byte("larger"), false); Code(err) != "workspace_limit" {
 		t.Fatalf("growth admitted: %v", err)
 	}
-	if _, err = s.Write("native-edit", "small.txt", []byte("x"), false); err != nil {
+	if _, err := s.Write("native-edit", "small.txt", []byte("x"), false); err != nil {
 		t.Fatal("shrinking edit rejected", err)
 	}
-	if _, err = s.End("native-edit", "completed", ""); err != nil {
+	if _, err := s.End("native-edit", "completed", ""); err != nil {
 		t.Fatal(err)
 	}
 	op, err := s.Mutate("overwrite", scope, []Mutation{{Action: "write", Path: "small.txt", Expected: revision([]byte("x")), Content: ""}})

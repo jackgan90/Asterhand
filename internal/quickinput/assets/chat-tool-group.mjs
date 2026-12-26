@@ -17,6 +17,7 @@ const TOOL_CATEGORY = Object.freeze({
   read_image: 'view',
   memory_search: 'search',
   write_file: 'edit',
+  materialize_attachment: 'edit',
   write: 'edit',
   edit_file: 'edit',
   edit: 'edit',
@@ -52,6 +53,7 @@ const RUNNING_KEY = Object.freeze({
   read_image: 'quickinput.tools.running.read_image',
   memory_search: 'quickinput.tools.running.memory_search',
   write_file: 'quickinput.tools.running.write_file',
+  materialize_attachment: 'quickinput.tools.running.materialize_attachment',
   write: 'quickinput.tools.running.write_file',
   edit_file: 'quickinput.tools.running.edit_file',
   edit: 'quickinput.tools.running.edit_file',
@@ -85,6 +87,7 @@ const DONE_SINGLE_KEY = Object.freeze({
   read_image: 'quickinput.tools.done_single.read_image',
   memory_search: 'quickinput.tools.done_single.memory_search',
   write_file: 'quickinput.tools.done_single.write_file',
+  materialize_attachment: 'quickinput.tools.done_single.materialize_attachment',
   write: 'quickinput.tools.done_single.write_file',
   edit_file: 'quickinput.tools.done_single.edit_file',
   edit: 'quickinput.tools.done_single.edit_file',
@@ -122,7 +125,7 @@ const ISSUE_STATE_KEY = Object.freeze({
 });
 
 export function isVisibleTextBlock(block) {
-  return block?.type === 'image' || block?.type === 'text' && (Boolean(block.text) || Boolean(block.truncated));
+  return block?.type === 'image' || block?.type === 'file' || block?.type === 'text' && (Boolean(block.text) || Boolean(block.truncated));
 }
 
 export function isPendingApproval(tool) {
@@ -141,7 +144,7 @@ export function groupMessageBlocks(blocks = [], fallbackKey = 'inline') {
         segments.push(openGroup);
       }
       openGroup.tools.push(block.tool);
-    } else if (block?.type === 'text' || block?.type === 'image') {
+    } else if (block?.type === 'text' || block?.type === 'image' || block?.type === 'file') {
       openGroup = null;
       segments.push(block);
     }

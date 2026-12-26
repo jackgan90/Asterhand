@@ -8,7 +8,7 @@ func fitMCPText(opName string, payload, dataMap map[string]any, hasMap bool) str
 	// Preserve essential identification/pagination metadata when trimming oversized data.
 	delete(payload, "data")
 	payload["text_truncated"] = true
-	if hasMap && (opName == "node_chat_read" || opName == "nodes_list" || opName == "conversation_results") {
+	if hasMap && (opName == "node_chat_read" || opName == "messages_list" || opName == "nodes_list" || opName == "conversation_results") {
 		if compact := fitChatText(opName, payload, dataMap); compact != "" {
 			return compact
 		}

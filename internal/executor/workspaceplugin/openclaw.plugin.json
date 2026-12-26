@@ -19,6 +19,7 @@
       "web_fetch",
       "read_pdf",
       "read_image",
+      "materialize_attachment",
       "local_commands_list",
       "local_command_run",
       "local_command_run_status",

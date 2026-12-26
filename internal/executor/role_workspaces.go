@@ -185,6 +185,7 @@ func (r *ConversationRuntime) WorkspaceForRole(roleID string) (*workspace.Servic
 		}
 		files.SetHomeRoot(r.config.Home)
 		files.SetTurnPolicy(r.CheckTurn)
+		files.ConfigureAttachmentSource(r.OpenAttachment)
 		files.ConfigurePlatformBridge(r.platformBridge)
 		if r.platformShutdown {
 			files.BeginPlatformShutdown()

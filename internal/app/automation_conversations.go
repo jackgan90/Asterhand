@@ -97,6 +97,7 @@ func publicTurn(turn *conversation.Turn) any {
 
 func (a *App) registerAutomationConversations(r *automation.Registry) {
 	a.registerChatImages(r)
+	a.registerConversationFiles(r)
 	a.registerChatResults(r)
 	for _, action := range []string{"connection", "connect"} {
 		automation.Register(r, automation.Definition{Name: "conversations_" + action, Description: "Inspect or explicitly establish the existing chat connection without a model request", Role: "read", Write: action == "connect"}, nil, func(p automation.Principal, v automation.ConversationTarget) error {
@@ -141,7 +142,7 @@ func (a *App) registerAutomationConversations(r *automation.Registry) {
 	automation.Register(r, automation.Definition{Name: "turns_wait", Description: "Observe the original turn for up to 30 seconds without resending or cancelling it", Role: "read", Wait: true}, func(v automation.TurnWait) string { return v.Conversation }, func(p automation.Principal, v automation.TurnWait) error {
 		return p.Require("conversations", v.Conversation)
 	}, a.automationTurnWait)
-	automation.Register(r, automation.Definition{Name: "messages_list", Description: "Read a bounded page of visible user/assistant messages", Role: "read"}, func(v automation.MessagesList) string { return v.Conversation }, func(p automation.Principal, v automation.MessagesList) error {
+	automation.Register(r, automation.Definition{Name: "messages_list", Description: "Read a bounded page of visible user/assistant messages", Role: "read", Large: true}, func(v automation.MessagesList) string { return v.Conversation }, func(p automation.Principal, v automation.MessagesList) error {
 		return p.Require("conversations", v.Conversation)
 	}, a.automationMessages)
 	automation.Register(r, automation.Definition{Name: "messages_get", Description: "Read a bounded raw-text fragment of a visible message", Role: "read"}, func(v automation.MessageInput) string { return v.Conversation }, func(p automation.Principal, v automation.MessageInput) error {
@@ -210,10 +211,14 @@ func (a *App) automationConversationSend(ctx context.Context, call automation.Ca
 	request := a.chatRequestForConversation("enqueue", v.Role, v.ID)
 	request.Automation, request.JoinShared = true, v.JoinShared
 	request.Conversation, request.Operation, request.Text = v.ID, call.Identity.NativeID(), v.Text
-	if len(v.ImageIDs) != 0 {
+	ids, err := orderedAttachments(v.AttachmentIDs, v.ImageIDs)
+	if err != nil {
+		return automation.Outcome{}, err
+	}
+	if len(ids) != 0 {
 		request.ImageOwner = imageOwner(call.Principal, v.ID)
 	}
-	request.ImageIDs, request.Quality = v.ImageIDs, v.Quality
+	request.ImageIDs, request.Quality = ids, v.Quality
 	text, err := automation.SendText(v.Mode, v.Text)
 	if err != nil {
 		return automation.Outcome{}, err

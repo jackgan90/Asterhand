@@ -88,7 +88,7 @@ func TestNativeWorkspacePlatformBridge(t *testing.T) {
 		modelFixture.mu.Lock()
 		names, text := slices.Clone(modelFixture.tools), modelFixture.results[0].toolText
 		modelFixture.mu.Unlock()
-		if len(names) != 25 || !strings.Contains(text, "fixture-platform-run") {
+		if len(names) != len(workspace.AssistantToolNames()) || !strings.Contains(text, "fixture-platform-run") {
 			t.Fatalf("tools=%v result=%q", names, text)
 		}
 		bridge.mu.Lock()

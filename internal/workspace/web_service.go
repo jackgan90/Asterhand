@@ -132,16 +132,18 @@ func (w *webService) searchSnapshot() (WebSearchConfig, string, error) {
 
 func isWebTool(name string) bool { return name == webSearchTool || name == webFetchTool }
 
-func isNonBlockingReadTool(name string) bool {
-	return isWebTool(name) || name == readPDFTool || name == readImageTool
+func isCancellableBridgeTool(name string) bool {
+	return isWebTool(name) || name == readPDFTool || name == readImageTool || name == materializeAttachmentTool
 }
 
 func isReadOnlyFileTool(name string) bool {
 	return name == "read_file" || name == "list_dir" || name == "search_files"
 }
 
-func isRestartSafeReadTool(name string) bool {
-	return isNonBlockingReadTool(name) || isReadOnlyFileTool(name)
+// These calls can be drained on stop and retired after a crash. Attachment
+// publication is create-only and a retry checks the digest before reuse.
+func isRestartSafeTool(name string) bool {
+	return isCancellableBridgeTool(name) || isReadOnlyFileTool(name)
 }
 
 func (s *Service) enterWebCall(ctx context.Context, req bridgeRequest, tool, digest string) (context.Context, *schedEntry, error) {
@@ -184,9 +186,9 @@ func (s *Service) enterWebCall(ctx context.Context, req bridgeRequest, tool, dig
 
 // closeTurnAdmissionLocked closes the turn before inspecting the scheduler.
 // Signal all selected calls before waiting for their work to exit.
-func (s *Service) closeTurnAdmissionLocked(turn, reason string, readOnly bool) []string {
+func (s *Service) closeTurnAdmissionLocked(turn, reason string, cancellableOnly bool) []string {
 	return s.closeAdmissionsLocked(reason, func(e *schedEntry) bool {
-		return e.scope.Turn == turn && (!readOnly || isNonBlockingReadTool(e.tool))
+		return e.scope.Turn == turn && (!cancellableOnly || isCancellableBridgeTool(e.tool))
 	})
 }
 
@@ -230,7 +232,7 @@ func (s *Service) finishStoppedNonBlockingCalls(ids []string, reason string) err
 	return firstErr
 }
 
-func (s *Service) closeCancellableRead(e *schedEntry) {
+func (s *Service) closeCancellableCall(e *schedEntry) {
 	s.sched.mu.Lock()
 	if e.cancelFn != nil {
 		e.cancelFn()
@@ -254,7 +256,7 @@ func (s *Service) callWeb(ctx context.Context, req bridgeRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer s.closeCancellableRead(entry)
+	defer s.closeCancellableCall(entry)
 
 	w := s.web
 	var cfg WebSearchConfig

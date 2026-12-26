@@ -27,6 +27,7 @@ import (
 // and never adopts an existing listener or the user's personal OpenClaw home.
 type ConversationRuntime struct {
 	CheckTurn            func(string, string) (bool, bool)
+	OpenAttachment       workspace.AttachmentSource
 	config               *config.Manager
 	gate                 chan struct{}
 	process              *chatProcess
@@ -38,16 +39,16 @@ type ConversationRuntime struct {
 	gatewayEpoch         uint64
 	multiRoleBridgeReady bool
 	start                chatStarter
-	ctx              context.Context
-	cancel           context.CancelFunc
-	workspaceMu      sync.Mutex
-	trustApplyMu     sync.Mutex
-	workspaces       map[string]*workspace.Service
-	platformBridge   workspace.PlatformBridge
-	platformShutdown bool
-	onApproval       func()
-	titleClient      *http.Client
-	titleEndpoint    string
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	workspaceMu          sync.Mutex
+	trustApplyMu         sync.Mutex
+	workspaces           map[string]*workspace.Service
+	platformBridge       workspace.PlatformBridge
+	platformShutdown     bool
+	onApproval           func()
+	titleClient          *http.Client
+	titleEndpoint        string
 }
 
 // SetApprovalHandler registers a best-effort UI attention callback fired when an
@@ -418,7 +419,8 @@ func (r *ConversationRuntime) Submit(ctx context.Context, binding conversation.B
 		}
 	}
 	if err == nil {
-		err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text, Attachments: images}, &receipt)
+		err = process.call(ctx, chatCommand{Action: "submit", Binding: binding, Run: submission.ID, Text: submission.Text,
+			Attachments: images, Files: submission.Files}, &receipt)
 	}
 	if err != nil && conversation.PublicError(err).Code == "rejected" {
 		if process.transport != nil {

@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {failure} from './gateway.mjs';
 import {summarizeToolCall} from './tool-display.mjs';
+import {fileBody} from './files.mjs';
 
 const validID = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(value);
 const toolCall = block => block?.type === 'toolCall' && typeof block.id === 'string' &&
@@ -71,7 +72,10 @@ export function selectedMessageText(native, selection) {
     throw failure('message_unavailable', 'err.chatbridge.message_oversized', 'Message text is unavailable.');
   }
   const sections = contentSections(native);
-  if (selection.index === undefined) return sections.filter(section => section.type === 'text').map(section => section.text).join('');
+  if (selection.index === undefined) {
+    const text = sections.filter(section => section.type === 'text').map(section => section.text).join('');
+    return fileBody(native, text) ?? text;
+  }
   const section = sections.find(item => item.type === 'text' && item.index === selection.index);
   if (!section || !sections.some(item => item.type === 'tool' || item.type === 'image')) {
     throw failure('message_unavailable', 'err.chatbridge.invalid_message', 'Message text segment is unavailable.');

@@ -225,12 +225,7 @@ func TestConcurrentQuotaAndJournalPinning(t *testing.T) {
 	s, scope := testTurnService(t)
 	// Pre-fill workspace to leave 20 MiB free so two 12 MiB writes (< 16 MiB batch limit) compete for quota.
 	fillPath := filepath.Join(s.root, "fill.bin")
-	if err := os.WriteFile(fillPath, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(fillPath, MaxWorkspaceBytes-20<<20); err != nil {
-		t.Fatal(err)
-	}
+	createQuotaFixture(t, fillPath, MaxWorkspaceBytes-(20<<20))
 	twelveMiB := int64(12 << 20)
 
 	// Atomic virtual quota reservation: two 12 MiB writes cannot both acquire when 20 MiB remains!

@@ -156,22 +156,25 @@ type Request struct {
 	Quality          string            `json:"quality,omitempty"`
 	Transfer         *ImageTransfer    `json:"transfer,omitempty"`
 	ImageOwner       string            `json:"-"`
-	ImageAppend      *ImageAppend      `json:"image_append,omitempty"`
-	DesktopSession   string            `json:"-"`
-	DesktopActive    func() bool       `json:"-"`
-	DraftSlot        string            `json:"draft_slot,omitempty"`
-	RestoreSlot      string            `json:"-"`
-	Action           string            `json:"action"`
-	Target           Target            `json:"target"`
-	Conversation     string            `json:"conversation_id,omitempty"`
-	Operation        string            `json:"operation_id,omitempty"`
-	Text             string            `json:"text,omitempty"`
-	Message          string            `json:"message_id,omitempty"`
-	Offset           int               `json:"offset,omitempty"`
-	Cursor           string            `json:"cursor,omitempty"`
-	DraftRevision    uint64            `json:"draft_revision,omitempty"`
-	ApprovalID       string            `json:"approval_id,omitempty"`
-	Decision         string            `json:"decision,omitempty"`
+	// DesktopScope binds a multi-step native transfer to the pairing the user
+	// selected. A pointer to "" means the local node only.
+	DesktopScope   *string      `json:"-"`
+	ImageAppend    *ImageAppend `json:"image_append,omitempty"`
+	DesktopSession string       `json:"-"`
+	DesktopActive  func() bool  `json:"-"`
+	DraftSlot      string       `json:"draft_slot,omitempty"`
+	RestoreSlot    string       `json:"-"`
+	Action         string       `json:"action"`
+	Target         Target       `json:"target"`
+	Conversation   string       `json:"conversation_id,omitempty"`
+	Operation      string       `json:"operation_id,omitempty"`
+	Text           string       `json:"text,omitempty"`
+	Message        string       `json:"message_id,omitempty"`
+	Offset         int          `json:"offset,omitempty"`
+	Cursor         string       `json:"cursor,omitempty"`
+	DraftRevision  uint64       `json:"draft_revision,omitempty"`
+	ApprovalID     string       `json:"approval_id,omitempty"`
+	Decision       string       `json:"decision,omitempty"`
 }
 
 // EffectiveAuthSource returns the pairing identity governing execution
@@ -391,10 +394,10 @@ func (r Request) Validate() error {
 	}
 	needsConversation := r.Action == "mark_read" || r.Action == "results" || r.Action == "activities" || r.Action == "approve_tool" || r.Action == "history" || r.Action == "message" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "reconcile" || r.Action == "cancel"
 	needsOperation := r.Action == "create" || r.Action == "prepare" || r.Action == "submit" || r.Action == "enqueue" || r.Action == "queue_item" || r.Action == "approve_tool"
-	needsConversation = needsConversation || r.Action == "approval_details"
+	needsConversation = needsConversation || r.Action == "approval_details" || r.Action == "file_sync" || r.Action == "file_cancel"
 	if (needsConversation && !ValidID(r.Conversation)) ||
-		(r.Action == "select" && r.Conversation != "" && !ValidID(r.Conversation)) ||
-		(!needsConversation && r.Action != "select" && r.Action != "image_read" && r.Conversation != "") ||
+		(!needsConversation && r.Conversation != "" && (!ValidID(r.Conversation) ||
+			r.Action != "select" && r.Action != "image_read" && r.Action != "file_read")) ||
 		(needsOperation && !ValidID(r.Operation)) || (r.Operation != "" && !ValidID(r.Operation)) {
 		return FailKey("invalid_request", "err.conv.wire.invalid_ids")
 	}
@@ -408,6 +411,7 @@ func (r Request) Validate() error {
 	}
 	switch r.Action {
 	case "mark_read", "inbox":
+	case "file_upload", "file_read", "file_sync", "file_cancel":
 	case "pending_approvals", "approval_details":
 	case "peer_hello", "results", "image_generate", "image_upload", "image_read", "image_draft", "image_discard", "hello", "list", "connect", "connection", "select", "create", "prepare", "history", "reconcile", "cancel", "queue", "queue_item", "activities":
 	case "approve_tool":

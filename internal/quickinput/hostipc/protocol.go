@@ -265,6 +265,16 @@ func Write(w io.Writer, m Message, fromHost bool) error {
 		return err
 	}
 	data, err := json.Marshal(m)
+	// An older peer can return a full page with more attachment metadata
+	// than fits after JSON escaping. Fail just that read, before writing any
+	// bytes to the pipe. The input host and its unsent drafts stay alive.
+	if err == nil && len(data) > MaxFrameBytes && !fromHost && m.Kind == ChatResult && m.ChatReply.Response.Page != nil {
+		reply := *m.ChatReply
+		reply.Response = wire.Response{Target: reply.Response.Target,
+			Error: wire.PublicError(wire.FailKey("unavailable", "err.chatbridge.page_oversized"))}
+		m.ChatReply = &reply
+		data, err = json.Marshal(m)
+	}
 	if err != nil || len(data) > MaxFrameBytes {
 		return ErrProtocol
 	}

@@ -120,6 +120,11 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 	if err := r.Validate(); err != nil {
 		return resp, err
 	}
+	scope := r.DesktopScope
+	r.DesktopScope = nil
+	if scope != nil && (r.Target.Node == a.Chat.Target().Node) != (*scope == "") {
+		return resp, deniedChat()
+	}
 	if r.ImageAppend != nil {
 		return a.Chat.AppendDesktopImage(ctx, r, func() (string, error) {
 			return a.desktopImageOwner(ctx, r)
@@ -176,17 +181,21 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 	if a.Config.Get().PeerListen == "" {
 		return resp, conversation.FailKey("forbidden", "err.app.peer_listen_disabled")
 	}
-	if !peerAction(r) && !outgoingImageDraft(r) {
+	localTransfer := r.Action == "file_sync" || r.Action == "file_cancel"
+	if !peerAction(r) && !outgoingImageDraft(r) && !localTransfer {
 		return resp, deniedChat()
 	}
 	p, err := a.Peers.Get(r.Target.Node)
-	if err != nil || p.Revoked || p.PairID == "" {
+	if err != nil || p.Revoked || p.PairID == "" || scope != nil && *scope != model.Digest([]byte(p.PairID))[:16] {
 		return resp, deniedChat()
 	}
 	if outgoingImageDraft(r) {
 		return a.editPeerDraft(ctx, p, r)
 	}
-	if r.Action == "image_read" && r.Transfer.Variant != "pixel" {
+	if localTransfer {
+		return a.syncPeerFile(ctx, p, r)
+	}
+	if r.Action == "file_read" || r.Action == "image_read" && r.Transfer.Variant != "pixel" {
 		return a.readPeerImage(ctx, p, r)
 	}
 	if r.Action == "enqueue" && len(r.ImageIDs) > 0 {
@@ -233,7 +242,7 @@ func (a *App) callPeerChat(ctx context.Context, p model.Peer, r conversation.Req
 	if r.Action == "peer_hello" {
 		resp.DraftImages, resp.DraftQuality = a.Chat.DraftForSlot(outgoingImageOwner(p, r.Target.Role, ""), r.RestoreSlot)
 	}
-	if r.Action != "image_read" {
+	if r.Action != "image_read" && r.Action != "file_read" {
 		resp.Media = nil
 	}
 	// Older peers can send empty assistant rows. Never render a peer's
@@ -249,11 +258,12 @@ func peerAction(r conversation.Request) bool {
 	if r.ImageAppend != nil || r.JoinShared || r.RelationNode != "" || r.Membership != "" || r.RememberRole {
 		return false
 	}
-	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" || r.Transfer != nil && r.Action != "image_read" {
+	if r.ImagePrompt != "" || (len(r.ImageIDs) != 0 || r.Quality != "") && r.Action != "enqueue" ||
+		r.Transfer != nil && r.Action != "image_read" && r.Action != "file_read" {
 		return false
 	}
 	switch r.Action {
-	case "image_read":
+	case "image_read", "file_read":
 		return conversation.ValidID(r.Conversation) && r.Transfer != nil
 	case "peer_hello", "list", "inbox", "mark_read", "connect", "connection", "prepare", "enqueue", "history", "select", "queue", "queue_item", "message", "reconcile", "results":
 		return true
@@ -337,7 +347,7 @@ func (a *App) peerConversation(ctx context.Context, p model.Peer, r conversation
 			return empty, deniedChat()
 		}
 	}
-	if r.Action == "image_read" || len(r.ImageIDs) > 0 {
+	if r.Action == "image_read" || r.Action == "file_read" || len(r.ImageIDs) > 0 {
 		r.ImageOwner = incomingImageOwner(source, r.Conversation)
 	}
 	resp, err := a.Chat.Call(ctx, r)

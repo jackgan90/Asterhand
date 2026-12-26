@@ -11,6 +11,8 @@ const bodyRoleKeys = {
   'table-copy': 'quickinput.render.copy_table',
   'copy-text': 'quickinput.render.copy_text',
   'copy-source': 'quickinput.render.copy_source',
+  'file-save': 'quickinput.file.save',
+  'file-missing': 'quickinput.file.missing',
 };
 
 function element(tag, text, className) {
@@ -81,13 +83,21 @@ function fragmentControls(parent, state, id, expand, transient) {
 function messageBody(message, copy, expand, math, getGroup, imageView) {
   const body = element('div', undefined, 'chat-message-body md-body');
   const groups = [], fragments = [];
-  const structured = message.blocks?.some(block => block.type === 'tool' || block.type === 'image' || block.id);
+  const structured = message.blocks?.some(block => ['tool','image','file'].includes(block.type) || block.id);
   if (!structured) body.append(markdown(messageText(message), copy, math));
   else for (const segment of groupMessageBlocks(message.blocks, message.ui_id ?? message.id)) {
     if (segment.type === 'tool-group') {
       const group = getGroup(segment.key);
       groups.push(group);
       body.append(group);
+    } else if (segment.type === 'file') {
+      const file = segment.file ?? segment.image;
+      if (file?.kind === 'file' && imageView) body.append(imageView(file,[]));
+      else {
+        const missing=element('span',t('quickinput.file.missing'));
+        missing.setAttribute('data-i18n-role','file-missing');
+        body.append(missing);
+      }
     } else if (segment.type === 'image') {
       const gallery = (message.blocks ?? []).filter(b => b.image).map(b => b.image);
       if (segment.image && imageView) body.append(imageView(segment.image, gallery));

@@ -50,6 +50,8 @@ type schedEntry struct {
 	inflight                                       int
 	webRequestDigest                               string
 	webExecuted                                    bool
+	attachmentExecuted                             bool
+	attachmentPublished                            bool
 	pdfExecuted                                    bool
 	cancelFn                                       context.CancelFunc
 	readPrepared                                   chan struct{}
@@ -275,7 +277,7 @@ func (sc *scheduler) grantLocked(e *schedEntry) {
 	if isWebTool(e.tool) {
 		sc.webCalls++
 	}
-	if isRestartSafeReadTool(e.tool) || e.plan.Platform {
+	if isRestartSafeTool(e.tool) || e.plan.Platform {
 		e.readPrepared = make(chan struct{})
 	}
 	if e.plan.Media {

@@ -37,6 +37,13 @@ func (s *nativeSurface) captureInput(p *capturePacket) {
 	}
 	switch p.Op {
 	case "start", "view", "pin", "set_hide", "prefs", "ack", "result", "cancel":
+	case "record_send", "record_ready", "record_cancel":
+		if p.ID != s.capturePicker.id || p.Token != s.capturePicker.token {
+			return
+		}
+		if p.Op == "record_cancel" {
+			allowForegroundTransfer()
+		}
 	default:
 		return
 	}
@@ -46,13 +53,24 @@ func (s *nativeSurface) captureInput(p *capturePacket) {
 	if p.Op == "result" {
 		s.finishCaptureReveal(p.ID, p.Code == "")
 	}
-	if s.chatSend(hostipc.Message{Kind: hostipc.Capture, Capture: p}) != nil {
+	if err := s.chatSend(hostipc.Message{Kind: hostipc.Capture, Capture: p}); err != nil {
+		// The parent must observe either the decision or a lost picker.
+		if p.Token != "" && s.onFailure != nil {
+			s.onFailure(err)
+			return
+		}
 		_ = s.postJSON(map[string]any{"kind": "capture", "capture": capturePacket{Op: "error", ID: p.ID, Code: "quickinput.capture.native.busy"}})
 	}
 }
 
 func (s *nativeSurface) interruptCapture() {
-	s.capturePicker = captureReveal{}
+	if s.capturePicker.token != "" {
+		// A hotkey activation makes the chat explicitly visible. Keep the
+		// pending choice addressable but no longer undo the activation.
+		s.capturePicker = captureReveal{id: s.capturePicker.id, token: s.capturePicker.token}
+	} else {
+		s.capturePicker = captureReveal{}
+	}
 	if id := s.pausedForCapture; id != "" {
 		s.pausedForCapture = ""
 		s.captureInput(&capturePacket{Op: "cancel", ID: id})
@@ -64,6 +82,9 @@ func (s *nativeSurface) interruptCapture() {
 func (s *nativeSurface) cancelCaptureOnLock() {
 	if s.pausedForCapture != "" {
 		s.contentVisible = true
+	} else if s.capturePicker.token != "" {
+		s.captureInput(&capturePacket{Op: "record_cancel", ID: s.capturePicker.id, Token: s.capturePicker.token})
+		s.capturePicker = captureReveal{}
 	} else if id := s.capturePicker.id; id != "" {
 		s.captureInput(&capturePacket{Op: "cancel", ID: id})
 	}
@@ -110,6 +131,10 @@ func (s *nativeSurface) inputCaptureCommand(p capturePacket) {
 			s.activate(hostipc.Capture)
 		}
 	case "reveal":
+		if s.capturePicker.id == p.ID && s.capturePicker.token != "" {
+			s.activate(hostipc.Capture)
+			return
+		}
 		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
 		minimized, _, _ := uiDLL.NewProc("IsIconic").Call(hwnd)
 		paused := s.pausedForCapture == p.ID
@@ -119,6 +144,21 @@ func (s *nativeSurface) inputCaptureCommand(p capturePacket) {
 			s.presentInput(hostipc.Capture)
 		} else {
 			s.activate(hostipc.Capture)
+		}
+	case "record_offer":
+		if s.capturePicker.id == p.ID && s.capturePicker.token == "" {
+			s.capturePicker.token = p.Token
+			if !s.contentVisible || s.postJSON(map[string]any{"kind": "capture", "capture": p}) != nil {
+				s.captureInput(&capturePacket{Op: "record_cancel", ID: p.ID, Token: p.Token})
+			}
+		}
+	case "record_result":
+		if s.capturePicker.id == p.ID && s.capturePicker.token == p.Token {
+			_ = s.postJSON(map[string]any{"kind": "capture", "capture": p})
+			if p.Code != "" {
+				allowForegroundTransfer()
+			}
+			s.finishCaptureReveal(p.ID, p.Code == "")
 		}
 	default:
 		if p.Op == "end" || p.Op == "error" {
@@ -135,6 +175,7 @@ func (s *nativeSurface) captureCanFocus() bool {
 
 type captureReveal struct {
 	id                        string
+	token                     string
 	hidden, paused, minimized bool
 }
 

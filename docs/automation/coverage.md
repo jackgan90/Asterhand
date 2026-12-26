@@ -2,7 +2,7 @@
 
 ## 本地录屏
 
-[AUTO-REC-01](requirements.md) 沿用人工取景边界。用户在截图编辑器的选区内授权单次屏幕、光标、系统声与麦克风采集，亲自控制暂停、结束、放弃、预览及系统文件对话框。无后台录制、远程授权、附件或新增持久业务设置。CLI 和 MCP 不获取屏幕或音频，也不触发本机文件选择。
+[AUTO-REC-01](requirements.md) 沿用人工取景边界。用户在截图编辑器的选区内授权单次屏幕、光标、系统声与麦克风采集，亲自控制暂停、结束、放弃、预览及系统文件对话框。预览直发仍由本人选择成片和目标。发送原件的等价业务操作见 AUTO-CHAT-FILE，CLI 与 MCP 使用既有上传、同步和发送接口，不开放预览暂存目录。无后台录制、远程授权或新增持久业务设置。CLI 和 MCP 不获取屏幕或音频，也不触发本机文件选择。
 
 ## 截图与图片编辑
 
@@ -176,6 +176,22 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 `antigravity` 是 `workers_create.harness_id` 的可选值。CLI 和 MCP 通过既有 `workers_*` 操作完成派发、等待、原生 `workers_steer` 插话（`delivery_mode="native_rpc"`）、回答业务问题（`elicitation/create`）、取消、结果和核对。`harnesses_models` 通过官方 `agy models` 读取目录。授权与人工审批沿用上表的 Web 入口。[Antigravity 能力与验收](../development/features/antigravity-worker/plan.md)
 
 持续会话的私有平台桥复用本表中既有命令、协作者和跨节点聊天服务。聊天侧的封存活动与子系统能力通过既有活动和能力查询投影，人工审批保留在桌面和 Web。助手工具 `node_chat_send` 和公共同名操作使用同一会话服务。助手委托的回应自动回到原对话，外部客户端按会话与轮次补读。详见 [持续会话平台工具](../assistant/runtime-capabilities.md#持续会话平台工具)。
+
+## 聊天文件
+
+[AUTO-CHAT-FILE](requirements.md) 对应[文件操作](usage.md#发送与下载普通文件)。CLI 和 MCP 共享原件分块和目标权限，文件选择器、拖放、剪贴板和另存位置由用户或客户端自行控制。
+
+| 操作 | 本机 | 配对节点 |
+|---|---|---|
+| 准备会话 | `conversations_create` | `node_chat_prepare` |
+| 分块暂存和查询进度 | `conversations_file_upload` | `node_chat_file_upload` |
+| 发送前传输、继续或取消 | 无需跨节点传输 | `node_chat_file_sync`、`node_chat_file_cancel` |
+| 移除暂存 | `conversations_file_discard` | `node_chat_file_discard` |
+| 纯文件、图文和文件混发 | `conversations_send` | `node_chat_send` |
+| 历史、原件下载 | `messages_list`、`conversations_file_read` | `node_chat_read` 的 `history` 和 `file_read` |
+| 请求助手提取并处理附件 | `conversations_send` 附文字要求，`messages_list` 查看结果 | `node_chat_send` 附文字要求，`node_chat_read` 查看结果 |
+
+`materialize_attachment` 是助手在已授权模型轮次内调用的[工作区工具](../assistant/runtime-capabilities.md#提取聊天附件到工作区)。CLI 和 MCP 发送文件不会强制执行该工具，也不会赋予调用者目标角色的工作区写权限。
 
 ## 聊天图片
 

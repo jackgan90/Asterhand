@@ -94,6 +94,7 @@ type PreparedPlan struct {
 	Claims                     []ResourceClaim
 	Effects                    map[Effect]bool
 	Targets                    []Target
+	AttachmentID               string
 	ReadPath                   string
 	ReadPaths                  []string
 	ReadTargets                []ReadTarget
@@ -311,6 +312,7 @@ func AssistantToolNames() []string {
 		webFetchTool,
 		readPDFTool,
 		readImageTool,
+		materializeAttachmentTool,
 		"local_commands_list", "local_command_run", "local_command_run_status",
 		"coding_harnesses_list", "coding_workers_list", "coding_worker_create", "coding_worker_send", "coding_worker_wait",
 		"nodes_list", "node_chat_send",

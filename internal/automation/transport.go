@@ -26,17 +26,20 @@ func operationWriteTimeout(operation string, arguments json.RawMessage) time.Dur
 	switch operation {
 	case "node_chat_send", "conversations_send":
 		var payload struct {
-			ImageIDs []string `json:"image_ids"`
+			ImageIDs      []string `json:"image_ids"`
+			AttachmentIDs []string `json:"attachment_ids"`
 		}
-		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && len(payload.ImageIDs) > 0 {
-			return wire.ChatTimeout("enqueue", len(payload.ImageIDs)) + 15*time.Second
+		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && len(payload.ImageIDs)+len(payload.AttachmentIDs) > 0 {
+			return wire.ChatTimeout("enqueue", len(payload.ImageIDs)+len(payload.AttachmentIDs)) + 15*time.Second
 		}
+	case "node_chat_file_sync", "node_chat_file_cancel":
+		return wire.ChatTimeout(operation, 0) + 15*time.Second
 	case "node_chat_read":
 		var payload struct {
 			Action string `json:"action"`
 		}
-		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && payload.Action == "image_read" {
-			return wire.ChatTimeout("image_read", 0)
+		if len(arguments) > 0 && json.Unmarshal(arguments, &payload) == nil && (payload.Action == "image_read" || payload.Action == "file_read") {
+			return wire.ChatTimeout(payload.Action, 0)
 		}
 	}
 	return defaultWriteTimeout

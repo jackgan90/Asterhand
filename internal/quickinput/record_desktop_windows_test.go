@@ -89,6 +89,46 @@ func checkRecordWindowRecovery(t *testing.T, h *captureHost, s *nativeSurface) {
 	waitRecordUI(t, s, `document.getElementById('record-confirm').hidden && !document.getElementById('record-preview').inert`)
 }
 
+// Exercise the actual preview button and STA without starting a chat client
+// or delivering the test recording. Restore the same take after cancellation
+// and leave saving available when an acknowledgement is missing.
+func checkRecordPickerRecovery(t *testing.T, h *captureHost, s *nativeSurface) {
+	t.Helper()
+	var original recordingResult
+	surfaceSync(t, s, func() { original = s.capture.record.result })
+	var previous string
+	for _, code := range []string{"cancel", recordSendUnknown} {
+		evaluate(t, s, `document.querySelector('#record-preview [data-rec=send]').click()`)
+		var event captureEvent
+		for event.action == "" || event.action == "recording" || event.action == "editing" {
+			select {
+			case event = <-h.events:
+			case <-time.After(4 * time.Second):
+				t.Fatal("recording offer not received")
+			}
+		}
+		if event.action != "record_offer" || event.offer == nil || event.offer.Token == previous ||
+			event.offer.Total != int(original.size) || event.offer.Format != original.format {
+			t.Fatal("invalid recording offer", event.action, event.offer)
+		}
+		h.event(event)
+		expectCaptureReply(t, h, "record_offer", h.active.id)
+		previous = event.offer.Token
+		h.command(capturePacket{Op: "record_result", ID: h.active.id, Token: previous, Code: code})
+		waitRecordUI(t, s, `!document.getElementById('record-preview').inert`)
+		blocked := code == recordSendUnknown
+		if got := evaluate(t, s, `document.querySelector('#record-preview [data-rec=send]').disabled`); (got == "true") != blocked {
+			t.Fatal("unexpected send state", code, got)
+		}
+		surfaceSync(t, s, func() {
+			r := s.capture.record
+			if s.capture.hidden || r == nil || r.result != original || r.phase != "preview" || r.sendBlocked != blocked {
+				t.Error("picker did not restore the current recording")
+			}
+		})
+	}
+}
+
 // Only run from the isolated test directory set up by tests/recording/ui-build.ps1.
 // The worker has the normal pipe and encoding implementation but no desktop
 // input or real audio capture. Do not overwrite the Windows clipboard.
@@ -146,6 +186,7 @@ func TestRecordNativeUI(t *testing.T) {
 			waitRecordUI(t, s, `document.querySelector('#record-player img').naturalWidth>0`)
 		}
 		checkRecordWindowRecovery(t, h, s)
+		checkRecordPickerRecovery(t, h, s)
 		var result recordingResult
 		surfaceSync(t, s, func() { result = s.capture.record.result })
 		if result.elapsed <= 0 || result.size == 0 {

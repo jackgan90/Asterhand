@@ -4,6 +4,7 @@ import {createExecTools} from './exec.mjs';
 import {createPlatformTools} from './platform.mjs';
 import {createWebTools} from './web.mjs';
 import {createMediaTools} from './media.mjs';
+import {createAttachmentTool} from './attachment.mjs';
 import {normalizeReadFileArgs} from './files.mjs';
 import {toolDisplaySpecs} from './tool-display.mjs';
 import {agentForRole} from './role.mjs';
@@ -266,6 +267,7 @@ export function createWorkspaceTools({api, client, memory, coordinator, mediaSDK
   tools.push(...createExecTools(client, coordinator));
   tools.push(...createWebTools(client, coordinator));
   tools.push(...createMediaTools(client, coordinator, hasVision, mediaSDK));
+  tools.push(createAttachmentTool(client, coordinator));
   tools.push(...createPlatformTools(client, coordinator));
   return tools;
 }

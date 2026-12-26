@@ -151,9 +151,19 @@ $stopID = (& $cli automation new-id | ConvertFrom-Json).operation_id
 
 在「设置 → 编程智能体」为 Antigravity 开启被调用权限，并在本机官方 `agy` 完成登录。创建时选择 `harness_id="antigravity"`、绝对 `workspace_root` 与 `access_mode`（`read_only` / `workspace_write`），可写档位支持与 Claude Code 一致的 `approval_mode`（默认 `auto` 自动审批、`ask_human` 放行编辑与只读 git 其余进人工队列、`strict_deny` 遇审批立即中止）。若发起方已启用协作，还可传 `context_source={"mode":"caller_session"}`。保存返回的 `worker_id`，随后用 `workers_send` 派发任务、用 `workers_wait` 等待，再用 `workers_result` 读取答案；原生业务提问通过 `elicitation/create` 接入 `workers_reply` 与人工队列；在同一个 Worker 再次发送即可继续前一轮。`harnesses_models` 返回的模型 ID 含原生变体，省略 `model` 即沿用会话默认值；`memory_mode` 仅支持 `default`。进行中的任务可用 `workers_steer` 发送原生同轮补充说明（返回 `delivery_mode="native_rpc"`；若当前轮正阻塞在权限或提问等待中会返回错误而不中断原轮）。受管会话直接在真实工作区使用原生工具并默认继承宿主 `~/.gemini` 的第三方 MCP 与 skills（仅屏蔽递归回调 `asterhand`）。详见[Antigravity Worker](../development/features/antigravity-worker/plan.md)。
 
+## 发送与下载普通文件
+
+CLI 与 MCP 使用相同的操作和参数。大块数据可通过 CLI 的 `--input -` 传 JSON，避免命令行长度限制。每次写操作使用独立操作 ID，同一次写的结果不明时只按原 ID 核对。
+
+1. 沿用有权限的 `conversation_id`。新建本机会话用 `conversations_create`。新建配对会话用 `node_chat_prepare`，需要新建会话范围及 execute。所有配对操作使用相同的 `target_node_id`、`role_id` 和准备好的会话。
+2. 以 edit 调用 `conversations_file_upload` 或 `node_chat_file_upload`，传 `conversation_id` 和 `transfer`。例如首块可用 `{"name":"sample.bin","size":3,"data":"AAEC","final":true}`。每块原始数据最多 61440 字节，分别 Base64 编码。首块可附十六进制小写 `sha256`，空文件传 `size=0`、`final=true`。后续块按返回的 `id` 和 `next` 填 `id` 和 `offset`，仅最后一块传 `final=true`。只传 `transfer.id` 查询偏移和完成状态。
+3. 发往配对会话时，以 execute 对每个普通文件调用 `node_chat_file_sync`，传本机 `transfer.id` 和上一次同步返回的 `next` 作为 `offset`，首次为零，直到 `done=true`。暂停后可续传。主动清理对端部分用 `node_chat_file_cancel` 并只传 `transfer.id`。移除本机无引用的暂存用 edit 和 `conversations_file_discard` 或 `node_chat_file_discard`。
+4. 以 execute 调用 `conversations_send` 或 `node_chat_send`。在 `attachment_ids` 按顺序传入本机暂存的文件和图片 ID，合计最多四件，可省略 `text`。不要同时传 `image_ids`。保留原发送操作 ID 核对结果，未完成传输时先恢复传输。
+5. 以 read 从 `messages_list` 或 `node_chat_read` 的 `history` 取得 `type=file` 的 `blocks[].image`，其中含会话内下载 ID、长度与 SHA-256。用 `conversations_file_read` 传会话及 `transfer.id`、`transfer.offset`。配对节点用 `node_chat_read`，传 `action=file_read` 和 `transfer.variant=file`。配对结果从 `data.media` 取块，本机从 `data` 取块。分别解码各块的 `data`，按 `next` 续读至 `done`，核对总长度及摘要。MCP 二进制结果在 `structuredContent` 中，文本摘要不重复原件内容。
+
 ## 聊天图片
 
-快捷输入的文字草稿接口只处理纯文字。添加图片期间或草稿已有图片时，读取、修改和提交该草稿会返回 `busy`。图片移除后需要重新读取修订，再修改正文。
+快捷输入的文字草稿接口只处理纯文字。添加附件期间或草稿已有附件时，读取、修改和提交该草稿会返回 `busy`。附件移除后需要重新读取修订，再修改正文。
 
 使用有 conversations 目标授权的客户端。以 edit 调用 `conversations_image_upload`，传入 `conversation_id` 和 `transfer`。首块含 `name` 和 `data`（每块最多 24576 个原始字节，单独 Base64 编码），后续块传返回的 `id` 和以 `next` 为值的 `offset`。末块加 `final: true`。每块具有独立操作 ID。获得 `image.id` 后，同一客户端以 execute 调用 `conversations_send`，指定同一会话、`text`（仅图时传空字符串）、`image_ids` 数组，最多四张。
 

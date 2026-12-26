@@ -352,6 +352,72 @@ async function previewDialog(page) {
   assert.equal((await last(page)).kind, 'cancel');
 }
 
+async function sendRecording(page) {
+  await setup(page, 'chat');
+  await toggle(page, 'countdown');
+  await page.click('[data-format="gif"]');
+  await begin(page);
+  await click(page, 'stop');
+  await page.setViewportSize({width: 460, height: 332});
+  const take = {src: '/sample.gif', size: 3200, elapsed: 13000};
+  await reply(page, 'preview', take);
+  await page.waitForFunction(() => document.querySelector('#record-player img').naturalWidth === 1);
+  assert.equal(await page.textContent('[data-rec=send]'), '发送给…');
+  const pos = await page.locator('[data-rec=send]').boundingBox();
+  await click(page, 'send');
+  assert.deepEqual(await last(page), {version: 1, generation: 'one', kind: 'record', action: 'send'});
+  const count = await page.evaluate(() => window.sent.length);
+  await page.mouse.click(pos.x + 5, pos.y + 5);
+  await reply(page, 'sending');
+  await reply(page, 'preview', {generation: 'old'});
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+s');
+  await reply(page, 'closeRequested');
+  assert.ok(await page.evaluate(() => document.querySelector('#record-preview').inert));
+  assert.ok(await page.isHidden('#record-confirm'));
+  assert.equal(await page.evaluate(() => window.sent.length), count);
+  await reply(page, 'preview'); // Picker cancelled.
+  assert.ok(await page.isHidden('#record-save-error'));
+  assert.ok(await page.isVisible('#record-player img'));
+  await click(page, 'send');
+  await reply(page, 'sending');
+  await reply(page, 'preview', {code: 'quickinput.record.error.send'});
+  assert.match(await page.textContent('#record-save-error'), /发送失败/);
+  await click(page, 'send');
+  await reply(page, 'sending');
+  await reply(page, 'preview', {code: 'quickinput.record.error.send_unknown', sendBlocked: true});
+  assert.ok(await page.isDisabled('[data-rec=send]'));
+  assert.match(await page.textContent('#record-save-error'), /核对/);
+  await reply(page, '', {kind: 'locale', locale: 'en-US', theme: 'frost'});
+  assert.match(await page.textContent('#record-save-error'), /unconfirmed/);
+  assert.equal(await page.textContent('[data-rec=send]'), 'Send to…');
+  assert.ok(await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('#record-preview footer button')];
+    const row = buttons[0].getBoundingClientRect().top;
+    return buttons.length === 4 && buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      return button.getAttribute('aria-label') && rect.top === row && rect.left > 0 && rect.right < innerWidth;
+    });
+  }));
+  await click(page, 'copy');
+  await reply(page, 'saving');
+  await reply(page, 'preview', {copied: true});
+  assert.ok(await page.isDisabled('[data-rec=send]'));
+  await click(page, 'save');
+  await reply(page, 'saving');
+  await reply(page, 'preview');
+  assert.ok(await page.isDisabled('[data-rec=send]'));
+  await click(page, 'restart');
+  await click(page, 'confirm');
+  await page.setViewportSize(full);
+  await reply(page, 'reset');
+  await begin(page);
+  await click(page, 'stop');
+  await page.setViewportSize(preview);
+  await reply(page, 'preview', take);
+  assert.ok(await page.isEnabled('[data-rec=send]'));
+}
+
 async function movie(page) {
   await setup(page, 'screen');
   await toggle(page, 'countdown');
@@ -387,6 +453,17 @@ async function movie(page) {
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0);
   assert.equal(await page.evaluate(() => document.querySelector('video').playbackRate), 0.25);
+  await click(page, 'send');
+  assert.equal((await last(page)).action, 'send');
+  await page.keyboard.press('Space');
+  assert.ok(await page.evaluate(() => document.querySelector('video').paused));
+  const stopped = await page.evaluate(() => document.querySelector('video').currentTime);
+  await reply(page, 'sending');
+  await reply(page, 'preview');
+  assert.equal(await page.evaluate(() => document.querySelector('video').currentTime), stopped);
+  assert.equal(await page.evaluate(() => document.querySelector('video').playbackRate), 0.25);
+  assert.equal(await page.locator('#record-thumbnails canvas').count(), 8);
+  await click(page, 'play');
   await click(page, 'halt');
   await page.selectOption('#record-speed', '1.25');
   assert.equal(await page.evaluate(() => document.querySelector('video').playbackRate), 1.25);
@@ -420,7 +497,7 @@ test('recording UI with the actual capture bridge and synthetic input', {
       await setup(page, 'edit');
       assert.equal(await page.locator('[data-action=record]').count(), 0);
     };
-    for (const run of [edit, controls, animated, recover, countdown, delayedStart, previewDialog, movie]) await t.test(run.name, {
+    for (const run of [edit, controls, animated, recover, countdown, delayedStart, previewDialog, sendRecording, movie]) await t.test(run.name, {
       skip: run === movie && !pattern && 'Set ASTERHAND_RECORD_MP4 to the synthetic MP4 from tests/recording',
     }, async () => {
       const page = await browser.newPage({viewport: full});

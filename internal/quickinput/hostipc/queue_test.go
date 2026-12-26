@@ -44,3 +44,36 @@ func TestQueueRecoveryFrameFitsMaximumEscapedInput(t *testing.T) {
 		t.Fatalf("queue recovery failed: %v", err)
 	}
 }
+
+func TestFileHistoryFrameSurvivesOversizedPeerPage(t *testing.T) {
+	meta := wire.Image{ID: "file_1234567890abcdef", Name: strings.Repeat("&", 200), Kind: "file", Format: "file", SHA256: strings.Repeat("a", 64)}
+	row := wire.Message{Role: "user", ID: "message-1234567890"}
+	for range wire.MaxImages {
+		row.Blocks = append(row.Blocks, wire.Block{Type: "file", Image: &meta})
+	}
+	page := &wire.Page{}
+	message := Message{Version: Version, Session: "session-123456789", Kind: ChatResult, ChatID: "request-123456789",
+		ChatReply: &ChatReply{Selected: "selected-123456789", Response: wire.Response{Page: page}}}
+	var pipe bytes.Buffer
+	for range 50 {
+		page.Messages = append(page.Messages, row)
+	}
+	if err := Write(&pipe, message, false); err != nil {
+		t.Fatal(err)
+	}
+	if message.ChatReply.Response.Page != page {
+		t.Fatal("shared history modified")
+	}
+	page.Messages = page.Messages[:6]
+	if err := Write(&pipe, message, false); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Read(&pipe, false)
+	if err != nil || first.ChatReply.Response.Error == nil || first.ChatReply.Response.Page != nil || first.ChatReply.Selected != message.ChatReply.Selected {
+		t.Fatal("missing bounded response", err)
+	}
+	second, err := Read(&pipe, false)
+	if err != nil || second.ChatReply.Response.Page == nil || len(second.ChatReply.Response.Page.Messages) != 6 {
+		t.Fatal("lost next page", err)
+	}
+}

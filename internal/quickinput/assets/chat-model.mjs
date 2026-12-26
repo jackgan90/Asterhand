@@ -169,7 +169,7 @@ export class ChatWindow {
     if (message) {
       if (block) Object.assign(block, {text, truncated, fragmentStart: start, fragmentNext: next});
       else {
-        message.blocks = [...message.blocks.filter(b=>b.type==='image'), {type: 'text', text}]; message.truncated = truncated;
+        message.blocks = [...message.blocks.filter(b=>b.type==='image'||b.type==='file'), {type: 'text', text}]; message.truncated = truncated;
         message.fragmentStart = start; message.fragmentNext = next;
       }
     }

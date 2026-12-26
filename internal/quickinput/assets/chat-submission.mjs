@@ -117,7 +117,7 @@ export function createChatSubmission({
       if (client.remote && (!state.ready || !queue.enabled)) {
         throw Object.assign(new Error(t('quickinput.node.offline')), {notDispatched: true, messageKey: 'quickinput.node.offline'});
       }
-      if (attachments.length && queue.enabled) await images.checkTarget();
+      if (attachments.length && queue.enabled) await images.checkTarget(attachments);
       if (external) {
         if (state.selection !== expectedSelection || state.selected !== expectedConversation) throw editorConflict();
         if (state.creatingRequest) throw Object.assign(new Error('Creating conversation'), {code: 'busy'});
@@ -131,6 +131,16 @@ export function createChatSubmission({
       }
       const id = state.selected, version = state.selection;
       targetConvID = id;
+      if (client.remote && attachments.some(item=>item.kind==='file')) {
+        await images.syncFiles(id,attachments,()=>{
+          // A late receipt or an edit while preparing a new conversation must
+          // not release a changed draft to the previous destination.
+          const current=editor.liveState();
+          return state.selected===id && state.selection===version && images.revision===imageRevision &&
+            current?.revision===snapshot.revision && current.text===snapshot.text &&
+            !attachments.some(item=>outbox.heldImage(item.id));
+        });
+      }
       // Preparation may outlive a keystroke or paste. Never stage the edited
       // draft, and never publish an unsent bubble on a failed preflight.
       if (access.locked() || external && access.shared || images?.busy || images?.revision !== imageRevision || !editor.stageSubmission(operation, snapshot)) {

@@ -68,7 +68,7 @@ func (s *Service) NativeReadPDF(ctx context.Context, req bridgeRequest) (json.Ra
 	if err != nil {
 		return nil, err
 	}
-	defer s.closeCancellableRead(c.entry)
+	defer s.closeCancellableCall(c.entry)
 	run := runtime.run
 	if run == nil {
 		if runtime.node == "" {

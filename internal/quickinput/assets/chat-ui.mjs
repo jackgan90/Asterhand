@@ -94,7 +94,9 @@ export function chatPanel(bridge, editor) {
     sendButton.disabled = !canSubmit();
     if (query('chat-role-as-text')) query('chat-role-as-text').disabled = !canSubmit(true);
     if (query('input')) query('input').readOnly = access.locked() || Boolean(images?.appending);
-    if (query('image-add')) query('image-add').disabled = access.locked() || Boolean(images?.appending);
+    for (const id of ['image-add','file-add']) {
+      if (query(id)) query(id).disabled = access.locked() || Boolean(images?.busy || images?.items.length >= 4);
+    }
     if (query('image-generate')) query('image-generate').disabled = access.locked() || Boolean(images?.busy || images?.items.length >= 4);
     const active = queue.enabled ? queue.state.active : state.turn;
     images?.syncLocked?.(); stopButton.hidden = active?.conversation_id !== state.selected || active?.delivery !== 'accepted' || !unsettled(active);

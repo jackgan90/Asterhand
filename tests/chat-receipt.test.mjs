@@ -16,7 +16,7 @@ test('submit preserves durable receipts and stop targets the reply without withd
   const root = mkdtempSync(join(tmpdir(), 'aster-receipt-'));
   try {
     for (const name of ['main.mjs', 'admission.mjs', 'shutdown.mjs', 'projection.mjs', 'history.mjs', 'timeline.mjs',
-      'tool-display.mjs', 'prompt-state.mjs', 'connection.mjs', 'role.mjs', 'role.json']) copyFileSync(new URL(name, source), join(root, name));
+      'tool-display.mjs', 'prompt-state.mjs', 'connection.mjs', 'files.mjs', 'role.mjs', 'role.json']) copyFileSync(new URL(name, source), join(root, name));
     writeFileSync(join(root, 'gateway.mjs'), `
       import {writeFileSync} from 'node:fs';
       export {failure, submissionError} from ${JSON.stringify(new URL('gateway.mjs', source).href)};

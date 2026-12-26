@@ -121,6 +121,62 @@ function captureDrafts({query,editor,images,client,state,people,access,navigatio
   return {append,choose,snapshot,busy,get choosing(){return choosing;}};
 }
 
+// The native sender owns the recording and enqueues it independently. Only a
+// confirmed destination and the optional caption cross this page's bridge.
+function recordingDelivery({client,connect,state,people,openAddress},picker,send) {
+  let active;
+  const matches=({id,token})=>active && id===active.id && token===active.token;
+  function end(id) {
+    if (!active || id && id!==active.id) return;
+    active=undefined;
+    picker.closeRecording();
+  }
+  async function offer({id,token,format,total},busy) {
+    if (matches({id,token})) return;
+    const cancel=()=>send({op:'record_cancel',id,token});
+    if (active || busy || !state.visible) return cancel();
+    const request=active={id,token,total};
+    send({op:'record_ready',id,token});
+    try {
+      const loading=!state.started;
+      const opened=picker.record({format,total,cancel,
+        send(choice,text) {
+          if (active!==request || request.choice) return;
+          request.choice=choice;
+          request.selection=state.selection;
+          const {address,scope,row}=choice;
+          send({op:'record_send',id,token,node_id:address.node_id,role_id:address.role_id,
+            conversation_id:row.id || '',scope:address.node_id===client.local ? '' : scope,text});
+        },
+      },loading);
+      if (!opened) return cancel();
+      if (loading) {
+        // Keep cancellation accessible during the very first desktop handshake.
+        await connect();
+        if (active!==request) return;
+        if (client.local) picker.connected();
+        else picker.cancel();
+      }
+    } catch {
+      if (active===request) cancel();
+    }
+  }
+  function receive(packet) {
+    if (!matches(packet)) return;
+    if (packet.op==='record_progress') {
+      if (packet.total===active.total) picker.progress(packet.offset ?? 0);
+      return;
+    }
+    const {choice,selection}=active;
+    end(packet.id);
+    if (packet.code || !choice || !packet.conversation_id || !state.visible || selection!==state.selection) return;
+    const {address,scope,row}=choice;
+    if (scope!==people.historyScope(address) || row.id && row.id!==packet.conversation_id) return;
+    openAddress(address,{...row,id:packet.conversation_id},'',{expand:true,latest:true});
+  }
+  return {offer,receive,end,get busy(){return Boolean(active);}};
+}
+
 export function chatCapture(options) {
   const {query,listen,bridge,editor,images}=options;
   if (!query('capture-start') || !images) return {dispose() {}};
@@ -128,10 +184,11 @@ export function chatCapture(options) {
   const drafts=captureDrafts(options,picker);
   const {append,choose,snapshot,busy}=drafts;
   const send=capture=>editor.post('capture',{capture});
+  const recording=recordingDelivery(options,picker,send);
   const transfer=captureTransfer(send,deliver);
   let origin,delivery,disposed=false;
   async function deliver(op,id,file) {
-    if (delivery || drafts.choosing) return send({op:'result',id,code:'quickinput.node.busy'});
+    if (delivery || drafts.choosing || recording.busy) return send({op:'result',id,code:'quickinput.node.busy'});
     const request=delivery={id};
     const active=()=>delivery===request && !disposed;
     let code;
@@ -152,7 +209,7 @@ export function chatCapture(options) {
     }
   }
   async function viewAction(op,file,source) {
-    if (origin || delivery || drafts.choosing) throw failure('quickinput.capture.native.busy');
+    if (origin || delivery || drafts.choosing || recording.busy) throw failure('quickinput.capture.native.busy');
     if (op==='attach') return append(file,snapshot(),source.active);
     if (op==='forward') return choose(file,()=>!disposed,source);
     const id=crypto.randomUUID();
@@ -173,6 +230,7 @@ export function chatCapture(options) {
   }
 
   function end(id,code) {
+    recording.end(id);
     transfer.reset(id,code);
     if (!id || origin?.id===id) {
       origin?.resolve?.(code);
@@ -184,7 +242,7 @@ export function chatCapture(options) {
     }
   }
   const menu=captureMenu(options,send,()=>{
-    if (origin || delivery || drafts.choosing) return;
+    if (origin || delivery || drafts.choosing || recording.busy) return;
     const id=crypto.randomUUID();
     origin={id,draft:snapshot(),blocked:busy() || images.busy};
     return id;
@@ -198,6 +256,10 @@ export function chatCapture(options) {
     if (message.kind!=='capture' || !message.capture) return;
     const packet=message.capture;
     if (packet.op==='prefs') menu.saved(packet);
+    else if (packet.op==='record_offer') {
+      menu.close();
+      void recording.offer(packet,delivery || drafts.choosing || origin?.source);
+    } else if (packet.op==='record_progress' || packet.op==='record_result') recording.receive(packet);
     else if (packet.op==='end' || packet.op==='error') {
       const viewer=origin?.id===packet.id && origin.source?.active();
       end(packet.id,packet.code);
@@ -206,7 +268,7 @@ export function chatCapture(options) {
   });
   return {
     viewAction,
-    get choosing(){return drafts.choosing;},
+    get choosing(){return drafts.choosing || recording.busy;},
     dispose(){disposed=true;unsubscribe();menu.close();end();picker.dispose();},
   };
 }

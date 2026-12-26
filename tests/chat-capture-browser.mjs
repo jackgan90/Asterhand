@@ -173,6 +173,48 @@ async function checkToolbarSelection(page) {
   assert.match(await page.evaluate(()=>getSelection().toString()),/large/);
 }
 
+async function checkRecordingPicker(page,locale) {
+  const get=id=>page.locator('#capture-'+id);
+  const emit=capture=>page.evaluate(capture=>window.native({kind:'capture',capture}),capture);
+  const session={id:'record-capture',token:'token'};
+  const offer={op:'record_offer',...session,total:1024,format:'mp4'};
+  await emit(offer);
+  await get('picker').waitFor();
+  assert.equal(await get('picker-title').textContent(),locale==='zh-CN'?'发送录屏':'Send recording');
+  assert.equal(await get('topic').inputValue(),'new');
+  assert.equal(await get('topic').locator('option').count(),1);
+  assert.equal(await get('caption').inputValue(),'');
+  assert.ok(await get('picker').evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
+  const size=page.viewportSize();
+  await page.setViewportSize({width:size.width,height:148});
+  assert.ok(await get('picker').evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
+  await page.setViewportSize(size);
+  await get('caption').fill('Only the recording');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(()=>window.actions.at(-1).op),'record_ready');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>window.actions.at(-1).op==='record_cancel');
+  await emit({...session,op:'record_result',code:'cancel'});
+  await get('picker').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.hideRequests),0);
+  const next={...session,token:'retry'};
+  await emit({...offer,...next,format:'gif'});
+  await get('picker').waitFor();
+  assert.equal(await get('caption').inputValue(),'');
+  await get('caption').fill('Review this GIF');
+  await get('accept').click();
+  assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),{
+    op:'record_send',...next,node_id:'local-capture-node',role_id:'default',scope:'',conversation_id:'',text:'Review this GIF',
+  });
+  await emit({...next,op:'record_progress',offset:256,total:1024});
+  assert.match(await get('notice').textContent(),/25%/);
+  assert.ok(await get('accept').isDisabled());
+  await emit({...next,op:'record_result',code:'err.chatfile.invalid'});
+  await get('picker').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#input').inputValue(),'original');
+  assert.equal(await page.locator('#image-draft .image-tile').count(),1);
+}
+
 async function inspect(browser,locale,theme,width) {
   const context=await browser.newContext({locale,viewport:{width,height:244}});
   await context.route('**/*',assets);
@@ -208,6 +250,7 @@ async function inspect(browser,locale,theme,width) {
   });
   assert.deepEqual(await get('input').evaluate(el=>[el.selectionStart,el.selectionEnd,el.value]),[1,4,'original']);
   assert.ok(await get('chat-panel').isHidden());
+  await checkRecordingPicker(page,locale);
   await page.locator('#image-draft .image-tile').click();
   await checkEdges(page);
   assert.ok(await get('image-viewer').isVisible());
@@ -218,6 +261,7 @@ async function inspect(browser,locale,theme,width) {
   assert.deepEqual(await page.evaluate(()=>window.selected),[[1,3]]);
   await get('image-forward').click();
   await get('capture-picker').waitFor();
+  assert.ok(await get('capture-caption').isHidden());
   await page.keyboard.press('Escape');
   await get('capture-picker').waitFor({state:'hidden'});
   assert.ok(await get('image-viewer').isVisible());

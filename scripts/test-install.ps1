@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
@@ -6,11 +6,10 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$PackageDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PackageDirectory)
-if ($PreviousPackageDirectory) { $PreviousPackageDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PreviousPackageDirectory) }
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new installation test directory to preserve earlier evidence.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Use a new installation test directory to preserve earlier evidence.'
+$PackageDirectory = Resolve-TestPath $PackageDirectory
+if ($PreviousPackageDirectory) { $PreviousPackageDirectory = Resolve-TestPath $PreviousPackageDirectory }
 $ps5 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $report = [ordered]@{status='running';created_utc=[DateTime]::UtcNow.ToString('o');shell='Windows PowerShell 5.1';checks=@();tailscale='skipped';firewall='skipped';two_machine_acceptance='pending'}
 
@@ -118,4 +117,4 @@ try {
     $report.package_sha256 = ($manifest.packages | Where-Object os -eq 'windows').sha256
     $report.status='passed'
 } catch { $report.status='failed';$report.error=$_.Exception.Message;throw }
-finally { $report | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $OutputDirectory 'installation.json') -Encoding utf8NoBOM }
+finally { Write-TestReport $report (Join-Path $OutputDirectory 'installation.json') -Depth 10 }

@@ -3,24 +3,16 @@
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new desktop installer test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new desktop installer test directory.'
 $repo = Split-Path -Parent $PSScriptRoot
-$tokens = $null
-$parseErrors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install.ps1'), [ref]$tokens, [ref]$parseErrors)
-if ($parseErrors.Count) { throw 'Installer syntax is invalid.' }
+$ast = Read-ScriptAst (Join-Path $repo 'install.ps1')
 $functionNames = @('Initialize-InstallNative','Get-InstallShortcut','Test-OwnedShortcut','Select-DesktopShortcut','Set-InstallShortcut',
     'Get-StartupApprovalSubkey','Get-StartupApprovalSnapshot','Restore-StartupApprovalOverride','Open-StartupApprovalWriteKey','Test-StartupApprovalClearable',
     'Clear-StartupApprovalOverride','Enter-InstallMutex','Enter-InstallStartupLock','Exit-InstallStartupLock','Assert-InstallShortcutsReady',
     'Update-InstallShortcuts','Get-InstallMutexName','Get-LaunchMutexName','Get-StartupMutexName','Assert-NoPendingLaunch','Enter-InstallActivation',
     'Exit-InstallActivation','Write-AtomicInstallFile','Publish-InstallFile','Write-InstallRecord','Assert-SeparateDirectories')
-foreach ($name in $functionNames) {
-    $definitions = @($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true))
-    if ($definitions.Count -ne 1) { throw "Missing installer function: $name" }
-    . ([scriptblock]::Create($definitions[0].Extent.Text))
-}
+. (Get-ScriptFunctionsBlock $ast $functionNames)
 $checks = New-Object 'System.Collections.Generic.List[string]'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;desktop='isolated-known-folder-substitute';system_changes='none'}
 $unicode = [string][char]0x661f + [char]0x4f34
@@ -45,11 +37,6 @@ function Test-StartupApprovalClearable([string]$Name) { if ($script:failApproval
 function Clear-StartupApprovalOverride([string]$Name) {
     if ($script:failApprovalClear) { throw "Simulated registry clear failure for $Name" }
     $script:clearedApproval.Add($Name)
-}
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
 }
 
 try {
@@ -219,6 +206,6 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'desktop-installer.json') -Encoding UTF8
+    Write-TestReport $report (Join-Path $OutputDirectory 'desktop-installer.json') -Depth 6
 }
 Write-Host "Desktop installer regression passed ($($checks.Count) checks)."

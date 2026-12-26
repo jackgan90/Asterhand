@@ -2,19 +2,11 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path $OutputDirectory) { throw 'Choose a new system-dependency test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new system-dependency test directory.'
 $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
-$tokens = $null
-$parseErrors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$tokens, [ref]$parseErrors)
-if ($parseErrors.Count -ne 0) { throw 'Installer syntax is invalid.' }
-foreach ($name in @('Initialize-VCRuntime', 'Test-WindowsNativeModules', 'Initialize-Tailscale')) {
-    $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
-    if ($functions.Count -ne 1) { throw "Missing installer function: $name" }
-    . ([scriptblock]::Create($functions[0].Extent.Text))
-}
+$ast = Read-ScriptAst $installer
+. (Get-ScriptFunctionsBlock $ast @('Initialize-VCRuntime', 'Test-WindowsNativeModules', 'Initialize-Tailscale'))
 $dependency = [pscustomobject]@{version='14.51.36247.0';windows_amd64_url='https://example.invalid/vc.exe';windows_amd64_sha256=('0'*64)}
 $script:downloads = 0
 $script:installs = 0
@@ -33,10 +25,6 @@ function Start-Process($FilePath, $ArgumentList, $Verb, $WindowStyle, [switch]$W
     $script:installs++
     if ($script:registerVersion) { $script:installed = [version]$dependency.version }
     return [pscustomobject]@{ExitCode=$script:installResult}
-}
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure matching: $Pattern"
 }
 $checks = [Collections.Generic.List[string]]::new()
 $script:installed = [version]'14.52.0.0'
@@ -92,5 +80,4 @@ if (-not (Test-Path -LiteralPath $tsScriptPath)) {
     $checks.Add('tailscale-invalid-signature-rejected')
 }
 
-@{status='passed';checks=@($checks);real_system_installer='not_executed_mocked_boundary'} |
-    ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $OutputDirectory 'system-dependencies.json')
+Write-TestReport @{status='passed';checks=@($checks);real_system_installer='not_executed_mocked_boundary'} (Join-Path $OutputDirectory 'system-dependencies.json') -Depth 5 -PassThru

@@ -6,10 +6,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'out\desktop-lifecycle\icon-resources' }
 $assets = Join-Path $repo 'internal\desktop\assets'
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -AllowExisting
 Add-Type -AssemblyName System.Drawing
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=@();visual_review='pending'}
 
@@ -155,10 +155,8 @@ try {
     $before = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash
     $invalid = Join-Path $OutputDirectory 'invalid.ico'
     [IO.File]::WriteAllBytes($invalid, [byte[]]@(0, 0, 1, 0, 1, 0))
-    $rejected = $false
-    try { & (Join-Path $PSScriptRoot 'set-executable-icon.ps1') -Executable $executable -Icon $invalid }
-    catch { $rejected = $true }
-    if (-not $rejected -or (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash -ne $before) { throw 'Invalid ICO changed the executable.' }
+    Expect-Failure { & (Join-Path $PSScriptRoot 'set-executable-icon.ps1') -Executable $executable -Icon $invalid } '' 'Invalid ICO was accepted.'
+    Assert ((Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash -eq $before) 'Invalid ICO changed the executable.'
     $report.checks += @{name='invalid-icon-preserves-executable';status='passed'}
     $report.status = 'passed'
 } catch {
@@ -166,6 +164,6 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'verification.json') -Encoding UTF8
+    Write-TestReport $report (Join-Path $OutputDirectory 'verification.json') -Depth 8
 }
 Write-Host 'Icon resource validation passed; review tray-size-preview.png at native scale.'

@@ -7,20 +7,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-$PackageDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PackageDirectory)
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new lifecycle test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$PackageDirectory = Resolve-TestPath $PackageDirectory
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new lifecycle test directory.'
 $program = Join-Path $OutputDirectory 'program space'
 $data = Join-Path $OutputDirectory 'custom data'
 $desktop = Join-Path $OutputDirectory 'desktop'
 $startup = Join-Path $OutputDirectory 'startup'
 New-Item -ItemType Directory -Path $desktop,$startup | Out-Null
 $fixture = Join-Path $OutputDirectory 'install.ps1'
-$tokens = $null; $parseErrors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install.ps1'), [ref]$tokens, [ref]$parseErrors)
-if ($parseErrors.Count) { throw 'Installer syntax is invalid.' }
-$folder = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-InstallFolder'}, $true)
+$ast = Read-ScriptAst (Join-Path $repo 'install.ps1')
+$folder = Get-ScriptFunctionAst $ast 'Get-InstallFolder'
 $replacement = 'function Get-InstallFolder([string]$Kind) { if ($Kind -eq ''Desktop'') { return ''' + $desktop.Replace("'", "''") + ''' }; return ''' + $startup.Replace("'", "''") + ''' }'
 # Only Known Folders are substituted; the complete installer is otherwise unchanged.
 $source = [IO.File]::ReadAllText((Join-Path $repo 'install.ps1')).Replace($folder.Extent.Text, $replacement)
@@ -34,11 +31,6 @@ $lifecycleTestState = @{suppressStart=$true;startCalls=0}
 $node = $null
 $initial = $null
 
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
-}
 function Read-Installation { return Get-Content -LiteralPath (Join-Path $program 'installation.json') -Raw | ConvertFrom-Json }
 function Start-Process($FilePath, $ArgumentList, $WindowStyle, [switch]$Wait, [switch]$PassThru) {
     $lifecycleTestState.startCalls++
@@ -151,6 +143,6 @@ finally {
     # A test-owned initialization process may be healthy but unreachable in a
     # restricted environment. It has no model or user work and must not leak.
     if ($initial -and -not $initial.HasExited) { $initial.Kill(); $null = $initial.WaitForExit(5000) }
-    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'lifecycle.json') -Encoding UTF8
+    Write-TestReport $report (Join-Path $OutputDirectory 'lifecycle.json') -Depth 6
 }
 Write-Host "Installer lifecycle passed: $($checks.Count) checks."

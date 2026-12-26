@@ -4,9 +4,8 @@ param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new bootstrap test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new bootstrap test directory.'
 $checks = New-Object 'System.Collections.Generic.List[string]'
 $bootstrapTestState = @{downloads=0;invocations=(New-Object Collections.ArrayList);downloadFailure=$false;installerFailure=$false}
 $fixture = @'
@@ -15,11 +14,6 @@ param([string]$Version, [string]$Repository = 'jackgan90/Asterhand', [string]$Re
 $bootstrapTestState.invocations.Add(@{version=$Version;repository=$Repository;tag=$ReleaseTag}) | Out-Null
 if ($bootstrapTestState.installerFailure) { throw 'Synthetic installer failure.' }
 '@
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
-}
 function Invoke-RestMethod {
     [CmdletBinding()]
     param([string]$Uri)
@@ -67,5 +61,5 @@ try {
     $checks.Add('production-installer-scriptblock-syntax')
     $report.status = 'passed'
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
-finally { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'bootstrap.json') -Encoding UTF8 }
+finally { Write-TestReport $report (Join-Path $OutputDirectory 'bootstrap.json') -Depth 6 }
 Write-Host "Installer bootstrap passed: $($checks.Count) checks."

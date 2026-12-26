@@ -13,9 +13,7 @@ if ($SourceDigest -ne (Get-SourceFingerprint $repo)) { throw 'Source changed bef
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Application output must be a new directory.' }
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
-$versionSource = Get-Content -LiteralPath (Join-Path $repo 'internal/buildinfo/buildinfo.go') -Raw
-if ($versionSource -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
-$version = $Matches[1]
+$version = Get-ApplicationVersion $repo
 $savedEnvironment = @{}
 $buildEnvironment = @{GOOS='windows';GOARCH='amd64';CGO_ENABLED='0';GOFLAGS='-mod=readonly';GOWORK='off';GOEXPERIMENT='';GOAMD64='v1';GOTOOLCHAIN='local'}
 

@@ -11,6 +11,7 @@
     "internal/conversation",
     "internal/desktop",
     "internal/devnodes",
+    "internal/devtool",
     "internal/environment",
     "internal/executor",
     "internal/filepicker",

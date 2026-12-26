@@ -6,6 +6,7 @@ param([string]$Go = 'go', [switch]$Browser)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
 $launcher = Join-Path $PSScriptRoot 'dev-nodes.ps1'
 $groupName = 'test-' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $directory = Join-Path $repo "out/dev-nodes/$groupName"
@@ -32,7 +33,7 @@ function Get-TestPortRange {
 }
 
 function Assert-DevTest($Condition, [string]$Description) {
-    if (-not $Condition) { throw "Failed: $Description" }
+    Assert ([bool]$Condition) "Failed: $Description"
 }
 
 Import-Module Microsoft.PowerShell.Utility

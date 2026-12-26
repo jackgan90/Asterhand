@@ -3,16 +3,12 @@
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
 . (Join-Path $PSScriptRoot 'release-prepare.ps1')
 . (Join-Path $PSScriptRoot 'release-github.ps1')
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path $OutputDirectory) { throw 'Choose a new release test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new release test directory.'
 $checks = [Collections.Generic.List[string]]::new()
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure matching: $Pattern"
-}
+Assert (-not [string]::IsNullOrWhiteSpace((Get-ReleaseVersion $repo))) 'Release version lookup failed.'
 $target = Get-ReleaseBuilder $repo 'windows-amd64'
 if ($target.installer -ne 'install.ps1') { throw 'Wrong Windows installer.' }
 Expect-Failure { Get-ReleaseBuilder $repo 'linux-amd64' } 'not enabled'
@@ -101,4 +97,4 @@ $null = Publish-ReleaseAssets 'example/test' 'v1' 'Prerelease' $assets 'main' $v
 if ($script:mockRelease.draft -or -not $script:mockRelease.prerelease -or $script:publishes -ne 1) { throw 'Prerelease was not published exactly once.' }
 Expect-Failure { Publish-ReleaseAssets 'example/test' 'v1' 'Prerelease' $assets 'main' $verify } 'already public'
 $checks.Add('published-release-is-immutable')
-@{status='passed';checks=@($checks)} | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $OutputDirectory 'release-contract.json')
+Write-TestReport @{status='passed';checks=@($checks)} (Join-Path $OutputDirectory 'release-contract.json') -Depth 5 -PassThru

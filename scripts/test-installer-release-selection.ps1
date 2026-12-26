@@ -3,17 +3,11 @@
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new release-selection test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new release-selection test directory.'
 $installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
-$tokens = $null
-$parseErrors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$tokens, [ref]$parseErrors)
-if ($parseErrors.Count) { throw 'Installer syntax is invalid.' }
-$definition = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-InstallRelease' }, $true))
-if ($definition.Count -ne 1) { throw 'Missing release selection function.' }
-. ([scriptblock]::Create($definition[0].Extent.Text))
+$ast = Read-ScriptAst $installer
+. (Get-ScriptFunctionsBlock $ast @('Get-InstallRelease'))
 $checks = New-Object 'System.Collections.Generic.List[string]'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;network='mocked'}
 
@@ -39,10 +33,6 @@ function Invoke-WebRequest([string]$Uri, [string]$OutFile, [switch]$UseBasicPars
 }
 function Select-Release([string]$Version='', [string]$Tag='', [string]$Package='', [string]$Manifest='') {
     Get-InstallRelease 'example/project' $Version $Tag $Package $Manifest $OutputDirectory
-}
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected rejection: $Pattern"
 }
 function Assert-NoLatest {
     if ($script:apiCalls -ne 0) { throw 'Explicit or local selection unexpectedly queried Latest.' }
@@ -134,8 +124,7 @@ try {
 
     # Verify top-level parameter validation with omitted ExpectedSourceDigest on release & ZIP modes.
     $paramText = $ast.ParamBlock.Extent.Text
-    $resolveDef = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-InstallCandidate' }, $true))
-    if ($resolveDef.Count -ne 1) { throw 'Missing candidate resolution function.' }
+    $resolveDef = Get-ScriptFunctionAst $ast 'Resolve-InstallCandidate'
     $assignLines = @(Get-Content -LiteralPath $installer | Where-Object { $_ -match '^\s*(\$Version = \$candidate\.version|if \(\$LocalBuildPath\) \{ \$ExpectedSourceDigest = \$candidate\.expectedSourceDigest \})' })
     if ($assignLines.Count -ne 2) { throw 'Missing top-level candidate assignment lines.' }
     $pkgFile = Join-Path $OutputDirectory 'asterhand-2.3.4-windows-amd64.zip'
@@ -146,7 +135,7 @@ try {
     $script:manifest.packages = @(@{os='windows';arch='amd64';file='asterhand-2.3.4-windows-amd64.zip';sha256=$pkgHash;size=$pkgSize})
     $script:manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $localManifest -Encoding UTF8
     function Get-VerifiedFile([string]$Url, [string]$Destination, [string]$SHA256) { if ($Destination -ne $pkgFile) { Copy-Item -LiteralPath $pkgFile -Destination $Destination -Force } }
-    $probeBody = $paramText + "`n" + $resolveDef[0].Extent.Text + "`n" +
+    $probeBody = $paramText + "`n" + $resolveDef.Extent.Text + "`n" +
         '$candidate = Resolve-InstallCandidate $InstallDir $OutputDirectory $Repository $Version $ReleaseTag $PackagePath $ManifestPath $LocalBuildPath $LocalRuntimePath $ExpectedSourceDigest' + "`n" +
         ($assignLines -join "`n") + "`n" +
         'return @{ version = $Version; digest = $ExpectedSourceDigest }'
@@ -162,6 +151,6 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'release-selection.json') -Encoding UTF8
+    Write-TestReport $report (Join-Path $OutputDirectory 'release-selection.json') -Depth 5
 }
 Write-Host "Installer release selection passed: $($checks.Count) checks."

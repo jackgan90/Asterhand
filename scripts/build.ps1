@@ -13,11 +13,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build-progress.ps1')
+. (Join-Path $PSScriptRoot 'dependency-tools.ps1')
 if (-not $OutputDir) { $OutputDir = Join-Path $repo 'dist' }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$versionSource = Get-Content (Join-Path $repo 'internal\buildinfo\buildinfo.go') -Raw
-if ($versionSource -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
-$version = $Matches[1]
+$version = Get-ApplicationVersion $repo
 if (-not $ReleaseTag) { $ReleaseTag = 'v' + $version }
 New-Item -ItemType Directory -Path (Join-Path $repo 'out') -Force | Out-Null
 $outputModule = Join-Path $repo 'out/go.mod'
@@ -29,7 +28,6 @@ $stageRoot = Join-Path $repo ('out\packages-' + [guid]::NewGuid().ToString('N'))
 $windows = Join-Path $stageRoot 'windows'
 
 
-. (Join-Path $PSScriptRoot 'dependency-tools.ps1')
 $catalog = Assert-PreparedDependencies $repo $NodeDistribution $RuntimeRoot $Go
 $sourceDigest = Get-SourceFingerprint $repo
 # Application assembly is identical for local directory candidates and release ZIPs.
@@ -54,12 +52,9 @@ foreach ($entry in @(@{os='windows';file=$windowsName;profile='assistant'})) {
 }
 $manifest = @{schema=1;version=$version;repository=$Repository;tag=$ReleaseTag;source_sha256=$sourceDigest;catalog_sha256=(Get-FileHash (Join-Path $repo 'packaging\dependencies.json')).Hash.ToLowerInvariant();created_utc=[DateTime]::UtcNow.ToString('o');packages=$packages}
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputDir 'release-manifest.json') -Encoding utf8NoBOM
-$installer = Get-Content (Join-Path $repo 'install.ps1') -Raw
+$installer = Get-Content -LiteralPath (Join-Path $repo 'install.ps1') -Raw
 foreach ($binding in @{Repository=$Repository}.GetEnumerator()) {
-    $pattern = '(?m)^(    \[string\]\$' + [regex]::Escape($binding.Key) + " = ')[^']*(',?\r?$)"
-    if ([regex]::Matches($installer, $pattern).Count -ne 1) { throw "Cannot bind installer default: $($binding.Key)" }
-    $replacementValue = $binding.Value
-    $installer = [regex]::Replace($installer, $pattern, { param($match) $match.Groups[1].Value + $replacementValue + $match.Groups[2].Value })
+    $installer = Set-ScriptParameterDefault $installer $binding.Key $binding.Value
 }
 Set-Content -LiteralPath (Join-Path $OutputDir 'install.ps1') -Value $installer -Encoding utf8BOM
 Copy-Item -LiteralPath (Join-Path $repo 'docs\installation\quickstart.md') -Destination $OutputDir -Force

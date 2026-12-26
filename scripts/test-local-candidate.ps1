@@ -6,12 +6,10 @@ param([Parameter(Mandatory)][string]$ApplicationDirectory, [Parameter(Mandatory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-foreach ($helper in @('dependency-tools.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$ApplicationDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ApplicationDirectory)
-$PreparedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PreparedPath)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new isolated candidate test directory.' }
-[IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
+foreach ($helper in @('test-helpers.ps1','dependency-tools.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
+$OutputDirectory = Initialize-TestOutputDirectory -Path $OutputDirectory -ExistsMessage 'Choose a new isolated candidate test directory.'
+$ApplicationDirectory = Resolve-TestPath $ApplicationDirectory
+$PreparedPath = Resolve-TestPath $PreparedPath
 $program = Join-Path $OutputDirectory 'program space'
 $data = Join-Path $OutputDirectory 'data space'
 $cache = Join-Path $OutputDirectory 'cache'
@@ -20,11 +18,6 @@ $checks = [Collections.Generic.List[string]]::new()
 $timings = [Collections.Generic.List[object]]::new()
 $report = @{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;timings=$timings;model='not_run';system_install='disabled';desktop='isolated'}
 $node = $null
-function Assert([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action,[string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
-}
 function Invoke-TestAPI($Node,[string]$Path,[string]$Method='GET',$Body=$null) {
     $parameters = @{Uri=($Node.address+$Path);Method=$Method;WebSession=$Node.session;Headers=$Node.headers;TimeoutSec=10}
     if ($null -ne $Body) { $parameters.ContentType='application/json'; $parameters.Body=[Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress)) }
@@ -55,9 +48,8 @@ function Timed([string]$Name,[scriptblock]$Action) {
 
 # Preserve the installer except Known Folders and refusal to install system-wide
 # prerequisites in a regression test. Real native-module loading remains enabled.
-$tokens=$null; $errors=$null
 $installerPath = Join-Path $repo 'install.ps1'
-$ast = [Management.Automation.Language.Parser]::ParseFile($installerPath,[ref]$tokens,[ref]$errors)
+$ast = Read-ScriptAst $installerPath
 $source = [IO.File]::ReadAllText($installerPath)
 $replacements = @{
     'Get-InstallFolder'=('function Get-InstallFolder($Kind) { $path=Join-Path '''+$OutputDirectory.Replace("'","''")+''' $Kind; [IO.Directory]::CreateDirectory($path) | Out-Null; return $path }')
@@ -65,7 +57,7 @@ $replacements = @{
     'Initialize-WebView2'='function Initialize-WebView2($Cache,$Dependency) { if ([version](Get-InstalledWebView2) -lt [version]$Dependency.minimum_runtime_version) { throw ''Test requires an already installed WebView2 Runtime.'' } }'
 }
 foreach ($name in $replacements.Keys) {
-    $definition = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    $definition = Get-ScriptFunctionAst $ast $name
     $source = $source.Replace($definition.Extent.Text,$replacements[$name])
 }
 $installer = Join-Path $OutputDirectory 'install.ps1'

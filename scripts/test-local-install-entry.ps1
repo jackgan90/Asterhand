@@ -4,22 +4,20 @@ param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new local entry test directory.' }
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+. (Join-Path $PSScriptRoot 'local-dev-tool.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory -Path $OutputDirectory -ExistsMessage 'Choose a new local entry test directory.'
 $fixture = Join-Path $OutputDirectory 'source fixture'
 New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts'),(Join-Path $fixture 'packaging') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\install-local.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-dev-tool.ps1') -Destination (Join-Path $fixture 'scripts')
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-dev-tool-go.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-cache-fs.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-go-toolchain-cache.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-build-cache.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-detached-launch.ps1') -Destination (Join-Path $fixture 'scripts')
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\local-firewall.ps1') -Destination (Join-Path $fixture 'scripts')
 $checks = [Collections.Generic.List[string]]::new()
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action, [string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
-}
 function Write-Fixture([string]$Path, [string]$Content) { Set-Content -LiteralPath (Join-Path $fixture $Path) -Value $Content -Encoding utf8 }
 Write-Fixture 'packaging\dependencies.json' '{"go":{"version":"1.27.3"}}'
 Write-Fixture 'packaging\runtime-lock.json' '{}'
@@ -117,11 +115,20 @@ Add-Content (Join-Path $root 'application-calls.txt') 'built'
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
 $sharedCache = Join-Path $OutputDirectory 'shared local cache'
 $savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
+$savedDevToolEnv = $env:ASTERHAND_DEV_TOOL
 function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip @args }
 $compiler = Join-Path $fixture 'compiler.ps1'
 $target = Join-Path $OutputDirectory 'program space'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='fixture-builder-installer-and-network'}
 try {
+    # Pre-build asterhand-dev.exe once into OutputDirectory so isolated fake-compiler fixtures run the real Go devtool without rebuilding Go.
+    $devToolBootstrapCache = Join-Path $OutputDirectory 'devtool-prebuild-cache'
+    $env:ASTERHAND_DEV_TOOL = $null
+    $builtDevTool = Resolve-AsterhandDevTool -RepositoryRoot $repo -CacheDir $devToolBootstrapCache
+    $prebuiltDevTool = Join-Path $OutputDirectory 'asterhand-dev.exe'
+    Copy-Item -LiteralPath $builtDevTool -Destination $prebuiltDevTool -Force
+    $env:ASTERHAND_DEV_TOOL = $prebuiltDevTool
+
     Invoke-FixtureEntry -Go $compiler -InstallDir $target -SkipTailscale
     $first = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
     Assert ($first.content -eq 'first source' -and $first.stop -and $first.start -and $first.skip -and $first.repository -eq 'example/local-build') 'First local installation lost build content, repository or installer options.'
@@ -277,8 +284,9 @@ try {
     . (Join-Path $repo 'scripts\local-detached-launch.ps1')
     $jobProbe = Get-LocalProcessJobInfo
     Assert ($null -ne $jobProbe) 'Get-LocalProcessJobInfo returned null.'
-    Assert ([Asterhand.LocalDetachedLaunchNative]::CheckProcessInCurrentJob(0) -eq 'not_in_job') 'PID 0 must return not_in_job.'
-    Assert (-not [Asterhand.LocalDetachedLaunchNative]::IsProcessIdInCurrentJob(0)) 'PID 0 must never match current job.'
+    $jobProbeZero = Get-LocalProcessJobInfo -Pid 0
+    Assert ($jobProbeZero.PidInCurrentJob -eq 'not_in_job') 'PID 0 must return not_in_job.'
+    Assert (-not (Test-LocalProcessInCurrentJob 0)) 'PID 0 must never match current job.'
     $null = Test-LocalDesktopShellAvailable
     $pAutoDetached = Resolve-LocalLaunchMode 'Auto' $true $true
     Assert ($pAutoDetached.mode -eq 'detached' -and $pAutoDetached.reason -eq 'managed_job_detected') 'Auto inside managed job with desktop shell must select detached.'
@@ -486,6 +494,11 @@ function Invoke-LocalTailscaleFirewallSync {
     Assert ($eventsStrictFail.Count -eq 1 -and $eventsStrictFail[0] -eq 'firewall:True') 'Strict Apply failure must abort before starting node.'
     $checks.Add('local-firewall-plan-prestart-order-auto-fallback-and-apply-strictness')
 
+    # Thin Go bootstrapper regression matrix (R1 P1-02..P1-05 & R2 P1-01..03, P2-01).
+    . (Join-Path $PSScriptRoot 'test-local-dev-tool-matrix.ps1')
+    Invoke-DevToolBootstrapperMatrix -RepoRoot $repo -FixtureRoot $fixture -OutputDirectory $OutputDirectory -SharedCache $sharedCache
+    $checks.Add('thin-go-bootstrapper-r1-r2-full-matrix')
+
     & (Join-Path $PSScriptRoot 'test-configure-firewall.ps1') -OutputDirectory (Join-Path $OutputDirectory 'configure-firewall')
     $checks.Add('configure-firewall-script-compliance-and-conflict-reporting')
 
@@ -495,6 +508,7 @@ function Invoke-LocalTailscaleFirewallSync {
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
 finally {
     $env:ASTERHAND_LOCAL_CACHE_DIR = $savedCacheEnv
-    $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'local-entry.json') -Encoding utf8
+    $env:ASTERHAND_DEV_TOOL = $savedDevToolEnv
+    Write-TestReport -Report $report -Path (Join-Path $OutputDirectory 'local-entry.json') -Depth 6
 }
 Write-Host "Local entry regression passed: $($checks.Count) checks."

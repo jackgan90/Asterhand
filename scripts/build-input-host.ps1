@@ -4,11 +4,10 @@ param([string]$Go='go', [Parameter(Mandatory)][string]$OutputDirectory, [string]
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build-progress.ps1')
+. (Join-Path $PSScriptRoot 'dependency-tools.ps1')
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
-$versionSource = Get-Content (Join-Path $repo 'internal/buildinfo/buildinfo.go') -Raw
-if ($versionSource -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve version.' }
-$version = $Matches[1]
+$version = Get-ApplicationVersion $repo
 & node (Join-Path $PSScriptRoot 'verify-frontend-assets.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Frontend vendor assets failed integrity checks.' }
 & node (Join-Path $PSScriptRoot 'sync-i18n.mjs') --check

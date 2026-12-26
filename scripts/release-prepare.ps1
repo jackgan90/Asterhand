@@ -1,8 +1,10 @@
 # Local preparation helpers. Every output lives below a fresh release workspace.
+if (-not (Get-Command -Name 'Get-ApplicationVersion' -CommandType Function -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'dependency-tools.ps1')
+}
+
 function Get-ReleaseVersion([string]$RepositoryRoot) {
-    $source = Get-Content (Join-Path $RepositoryRoot 'internal/buildinfo/buildinfo.go') -Raw
-    if ($source -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
-    return $Matches[1]
+    return Get-ApplicationVersion $RepositoryRoot
 }
 
 function Get-ReleaseBuilder([string]$RepositoryRoot, [string]$Platform) {

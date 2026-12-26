@@ -61,6 +61,19 @@ var allowedInternalImports = map[string][]string{
 	"internal/workspace/contract": {
 		"internal/platform/sandbox",
 	},
+
+	// Developer tooling: locked strictly to the exact packages hashed by scripts/local-dev-tool.ps1.
+	"internal/devtool": {
+		"internal/buildinfo",
+		"internal/platform/winfs",
+		"internal/platform/wincom",
+	},
+	"cmd/asterhand-dev": {
+		"internal/buildinfo",
+		"internal/devtool",
+		"internal/platform/winfs",
+		"internal/platform/wincom",
+	},
 }
 
 // allowedInternalDeps locks transitive internal dependencies for foundational packages.
@@ -105,6 +118,19 @@ var allowedInternalDeps = map[string][]string{
 		"internal/platform/*",
 		"internal/i18n",
 	},
+
+	// Developer tooling: locked transitively to the exact packages hashed by scripts/local-dev-tool.ps1.
+	"internal/devtool": {
+		"internal/buildinfo",
+		"internal/platform/winfs",
+		"internal/platform/wincom",
+	},
+	"cmd/asterhand-dev": {
+		"internal/buildinfo",
+		"internal/devtool",
+		"internal/platform/winfs",
+		"internal/platform/wincom",
+	},
 }
 
 // windowsOnlyPackages only contain *_windows.go files, so go list omits them on
@@ -146,6 +172,8 @@ var forbiddenDeps = []forbiddenDepRule{
 			"cmd/asterhand-launcher",
 			"cmd/asterhand-cli",
 			"cmd/asterhand-mcp",
+			"internal/devtool",
+			"cmd/asterhand-dev",
 		},
 		forbiddenSubtrees: []string{
 			"internal/quickinput",

@@ -1,6 +1,49 @@
 #requires -Version 7.0
 Set-StrictMode -Version Latest
 
+function Get-ApplicationVersion([string]$RepositoryRoot) {
+    $source = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'internal/buildinfo/buildinfo.go') -Raw
+    if ($source -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
+    return $Matches[1]
+}
+
+function Set-ScriptParameterDefault([string]$ScriptText, [string]$ParameterName, [string]$Value) {
+    if ([string]::IsNullOrEmpty($ScriptText) -or [string]::IsNullOrWhiteSpace($ParameterName)) {
+        throw "Cannot bind installer default: $ParameterName"
+    }
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($ScriptText, [ref]$tokens, [ref]$parseErrors)
+    if ($null -eq $ast -or ($null -ne $parseErrors -and $parseErrors.Count -gt 0)) {
+        $detail = if ($null -ne $parseErrors -and $parseErrors.Count -gt 0) { $parseErrors[0].Message } else { 'unknown parse error' }
+        throw "Cannot bind installer default: $ParameterName (script parse error: $detail)"
+    }
+    if ($null -eq $ast.ParamBlock -or $null -eq $ast.ParamBlock.Parameters) {
+        throw "Cannot bind installer default: $ParameterName"
+    }
+    $matched = @($ast.ParamBlock.Parameters | Where-Object {
+        $_.Name.VariablePath.UserPath -eq $ParameterName
+    })
+    if ($matched.Count -ne 1) {
+        throw "Cannot bind installer default: $ParameterName"
+    }
+    $defaultValue = $matched[0].DefaultValue
+    if ($null -eq $defaultValue -or
+        $defaultValue -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or
+        $defaultValue.StringConstantType -ne [System.Management.Automation.Language.StringConstantType]::SingleQuoted) {
+        throw "Cannot bind installer default: $ParameterName"
+    }
+    $literal = "'" + $Value.Replace("'", "''") + "'"
+    $updated = $ScriptText.Substring(0, $defaultValue.Extent.StartOffset) + $literal + $ScriptText.Substring($defaultValue.Extent.EndOffset)
+    $verifyTokens = $null
+    $verifyErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseInput($updated, [ref]$verifyTokens, [ref]$verifyErrors)
+    if ($null -ne $verifyErrors -and $verifyErrors.Count -gt 0) {
+        throw "Cannot bind installer default: $ParameterName (resulting script parse error: $($verifyErrors[0].Message))"
+    }
+    return $updated
+}
+
 function Get-SourceFingerprint([string]$Repository) {
     $files = [Collections.Generic.List[IO.FileInfo]]::new()
     # Reserve generated/local-state directories, but include every first-party

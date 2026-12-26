@@ -4,29 +4,23 @@ param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$ApplicationOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new fast-install test directory.' }
-[IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
-foreach ($helper in @('dependency-tools.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory -Path $OutputDirectory -ExistsMessage 'Choose a new fast-install test directory.'
+foreach ($helper in @('dependency-tools.ps1','build-progress.ps1','local-dev-tool.ps1','local-build-cache.ps1','local-runtime-cache.ps1')) { . (Join-Path $PSScriptRoot $helper) }
+$savedDevToolEnv = $env:ASTERHAND_DEV_TOOL
 $checks = [Collections.Generic.List[string]]::new()
 $report = @{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='real-fingerprints-receipts-files-and-junctions; synthetic-runtime-preparation; no-node-or-system-install'}
-function Assert([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
-function Expect-Failure([scriptblock]$Action,[string]$Pattern) {
-    try { & $Action | Out-Null } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
-    throw "Expected failure: $Pattern"
-}
 function Write-Text([string]$Path,[string]$Text='fixture') {
     [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null
     [IO.File]::WriteAllText($Path,$Text)
 }
-$tokens=$null; $parseErrors=$null
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install.ps1'),[ref]$tokens,[ref]$parseErrors)
-Assert ($parseErrors.Count -eq 0) 'Installer syntax failed.'
-foreach ($name in @('Initialize-InstallNative','Assert-ChildPath','Publish-InstallDirectory','Assert-LocalInstallFile','Assert-LocalInstallFiles','Assert-LocalApplicationInventory','Read-LocalInstallCandidate','Assert-LocalVersion')) {
-    $definition = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
-    . ([scriptblock]::Create($definition.Extent.Text))
-}
+$ast = Read-ScriptAst (Join-Path $repo 'install.ps1')
+. (Get-ScriptFunctionsBlock $ast @('Initialize-InstallNative','Assert-ChildPath','Publish-InstallDirectory','Assert-LocalInstallFile','Assert-LocalInstallFiles','Assert-LocalApplicationInventory','Read-LocalInstallCandidate','Assert-LocalVersion'))
 try {
+    if ([string]::IsNullOrWhiteSpace($env:ASTERHAND_DEV_TOOL) -or -not (Test-Path -LiteralPath $env:ASTERHAND_DEV_TOOL -PathType Leaf)) {
+        $devToolCache = Join-Path $OutputDirectory 'devtool-cache'
+        $env:ASTERHAND_DEV_TOOL = Resolve-AsterhandDevTool -RepositoryRoot $repo -CacheDir $devToolCache
+    }
     $staging = Join-Path $OutputDirectory 'publish/staging'
     $published = Join-Path $OutputDirectory 'publish/version'
     $sharedRuntime = Join-Path $OutputDirectory 'publish/shared-runtime'
@@ -56,24 +50,13 @@ try {
         $heldFile = Join-Path $staging 'application.exe'
         Write-Text $heldFile
         $handle = [IO.File]::Open($heldFile, 'Open', 'Read', 'Read')
-        $waits = [Collections.Generic.List[int]]::new()
-        # Control when the real file handle closes without relying on wall-clock timing.
-        function Start-Sleep([int]$Milliseconds) {
-            $waits.Add($Milliseconds)
-            if ($releaseOnRetry) { $handle.Dispose() }
-        }
         try {
-            $releaseOnRetry = $false
-            $failure = $null
-            try { Publish-LocalApplicationDirectory $staging $published }
-            catch { $failure = $_.Exception.GetBaseException() }
-            Assert ($null -ne $failure -and $failure.HResult -in @(0x80070005, 0x80070020, 0x80070021)) 'Persistent contention lost the rename error.'
-            Assert (($waits -join ',') -eq '100,200,400,800' -and -not (Test-Path -LiteralPath $published)) 'Cache rename exceeded its retry budget or partially published.'
-            $waits.Clear()
-            $releaseOnRetry = $true
-            Publish-LocalApplicationDirectory $staging $published
-            Assert ($waits.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $published 'application.exe')) -eq 'fixture') 'Cache rename did not recover on release.'
+            # Persistent contention fails cleanly without partially publishing; deterministic 100/200/400/800ms schedule is verified in internal/devtool Go tests.
+            Expect-Failure { Publish-LocalApplicationDirectory $staging $published } 'Access is denied|being used by another process|sharing violation|move application cache'
+            Assert (-not (Test-Path -LiteralPath $published) -and (Test-Path -LiteralPath $staging)) 'Persistent contention partially published or lost staging.'
         } finally { $handle.Dispose() }
+        Publish-LocalApplicationDirectory $staging $published
+        Assert ([IO.File]::ReadAllText((Join-Path $published 'application.exe')) -eq 'fixture') 'Cache rename did not succeed after handle release.'
     }
     $checks.Add('application-cache-rename-retries-transient-and-persistent-contention')
 
@@ -308,24 +291,18 @@ try {
         # Unix literal trailing backslash path containment check.
         Assert (Test-LocalPathInside '/tmp/dir\/sub' '/tmp/dir\' -UnixStyle) 'Unix path with literal trailing backslash should match child.'
         Assert (-not (Test-LocalPathInside '/tmp/dir/sub' '/tmp/dir\' -UnixStyle)) 'Unix path comparison must not strip literal trailing backslash.'
-        # No-follow handle deletion resists mid-traversal child directory swap to junction without touching external sentinel.
+        # No-follow handle deletion refuses child junctions without touching external sentinel (mid-traversal swap hook is covered by internal/devtool Go tests).
         $swapParent = Join-Path $OutputDirectory 'swap-parent'
         $swapTarget = Join-Path $swapParent 'victim'
         $swapChild = Join-Path $swapTarget 'sub'
         $outsideSentinelDir = Join-Path $OutputDirectory 'outside-sentinel'
         $outsideSentinelFile = Join-Path $outsideSentinelDir 'keep.txt'
-        Write-Text (Join-Path $swapChild 'a.txt') 'inside'
+        [IO.Directory]::CreateDirectory($swapTarget) | Out-Null
         Write-Text $outsideSentinelFile 'must-survive'
-        $swapHook = [Action[string]]{
-            param($dirPath)
-            if ($dirPath -eq $swapTarget) {
-                Remove-Item -LiteralPath $swapChild -Recurse -Force
-                New-Item -ItemType Junction -Path $swapChild -Target $outsideSentinelDir | Out-Null
-            }
-        }
+        New-Item -ItemType Junction -Path $swapChild -Target $outsideSentinelDir | Out-Null
         try {
-            Expect-Failure { Remove-LocalCacheTree $swapTarget $swapParent $swapHook } 'reparse point'
-            Assert (Test-Path -LiteralPath $outsideSentinelFile -PathType Leaf) 'Mid-traversal junction swap deleted external sentinel.'
+            Expect-Failure { Remove-LocalCacheTree $swapTarget $swapParent } 'reparse point'
+            Assert (Test-Path -LiteralPath $outsideSentinelFile -PathType Leaf) 'Child junction deletion touched external sentinel.'
         } finally {
             if (Test-Path -LiteralPath $swapChild) {
                 $ci = Get-Item -LiteralPath $swapChild -Force
@@ -394,7 +371,16 @@ try {
     # Legacy Go archive import (single-pass stream verify, corrupt go.json fallback, full bin+pkg/tool receipt, no overwrite of existing target)
     $legacyRepo = Join-Path $OutputDirectory 'legacy-repo'
     $archiveSrc = Join-Path $OutputDirectory 'archive-src/go'
-    Write-Text (Join-Path $archiveSrc 'bin/go.exe') 'verified-go-archive-stub'
+    $fakeGoSrc = Join-Path $OutputDirectory 'fake-go-src'
+    Write-Text (Join-Path $fakeGoSrc 'main.go') "package main`nimport `"fmt`"`nfunc main() { fmt.Println(`"go version go1.27.3 windows/amd64`") }`n"
+    [IO.Directory]::CreateDirectory((Join-Path $archiveSrc 'bin')) | Out-Null
+    $stubGoInfo = Resolve-AsterhandDevToolGo -RepositoryRoot $repo -CacheRoot (Join-Path $OutputDirectory 'stub-go-cache')
+    $savedStubCgo = $env:CGO_ENABLED
+    try {
+        $env:CGO_ENABLED = '0'
+        & $stubGoInfo.executable build -o (Join-Path $archiveSrc 'bin/go.exe') (Join-Path $fakeGoSrc 'main.go')
+        Assert ($LASTEXITCODE -eq 0) 'Failed to build synthetic go.exe stub for legacy Go archive import test.'
+    } finally { $env:CGO_ENABLED = $savedStubCgo }
     Write-Text (Join-Path $archiveSrc 'pkg/tool/windows_amd64/compile.exe') 'verified-compile-tool'
     Write-Text (Join-Path $archiveSrc 'VERSION') 'go1.27.3'
     $trustedZip = Join-Path $legacyRepo 'out/local-install/go-trusted/go.zip'
@@ -420,11 +406,7 @@ try {
     } finally { $env:GOTOOLCHAIN = $savedGoTc }
     $wrongCatalog = @{ go = @{ version = '1.27.3'; windows_amd64_sha256 = ('0' * 64) } }
     Assert ($null -eq (Import-LegacyLocalGo $wrongCatalog $importWorkspace @($legacyRepo))) 'Archive with mismatched SHA-256 must be rejected.'
-    $origTestGoVersion = ${function:Test-LocalGoVersion}
     try {
-        function Test-LocalGoVersion([string]$Executable, [string]$ExpectedVersion) {
-            return (Test-Path -LiteralPath $Executable -PathType Leaf) -and $ExpectedVersion -eq '1.27.3'
-        }
         $trustedCatalog = @{ go = @{ version = '1.27.3'; windows_amd64_sha256 = $trustedZipHash } }
         $importedGo = Import-LegacyLocalGo $trustedCatalog $importWorkspace @($legacyRepo)
         Assert ($importedGo -eq (Join-Path $importWorkspace 'toolchains/go/1.27.3/toolchain/go/bin/go.exe')) 'Verified legacy go.zip was not imported despite corrupt go.json.'
@@ -464,7 +446,6 @@ try {
         $releaseScript = Get-Content -LiteralPath (Join-Path $repo 'scripts/release.ps1') -Raw
         Assert ($releaseScript -notmatch "out/cache/go-(build|modules)") 'release.ps1 must keep its default Go caches separate from legacy out/cache.'
     } finally {
-        Set-Item -Path Function:\Test-LocalGoVersion -Value $origTestGoVersion
         [IO.File]::SetAttributes($legacyModFile, [IO.FileAttributes]::Normal)
     }
     # Resolve-LegacyRepositoryRoots returns only current worktree + main worktree (excludes sibling worktrees) and handles --separate-git-dir.
@@ -537,5 +518,8 @@ try {
 
     $report.status = 'passed'
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
-finally { Write-LocalRecord $report (Join-Path $OutputDirectory 'fast-local-install.json') }
+finally {
+    try { Write-LocalRecord $report (Join-Path $OutputDirectory 'fast-local-install.json') }
+    finally { $env:ASTERHAND_DEV_TOOL = $savedDevToolEnv }
+}
 Write-Host "Fast local boundary checks passed: $($checks.Count) groups."

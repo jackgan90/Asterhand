@@ -21,10 +21,7 @@ if (-not $IsWindows) { throw 'Local installation requires a Windows build host.'
 if ($InstallTailscale -and $SkipTailscale) { throw 'InstallTailscale and SkipTailscale cannot be combined.' }
 if ($RepairDependencies -and $PreparedPath) { throw 'RepairDependencies cannot be combined with PreparedPath.' }
 $repo = Split-Path -Parent $PSScriptRoot
-foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-build-cache.ps1','local-runtime-cache.ps1','local-detached-launch.ps1','local-firewall.ps1')) { . (Join-Path $PSScriptRoot $helper) }
-$cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:($PSBoundParameters.ContainsKey('CacheDir'))
-$workspace = $cacheInfo.path
-$allowLegacyImport = [bool]$cacheInfo.is_default
+foreach ($helper in @('dependency-tools.ps1','release-prepare.ps1','build-progress.ps1','local-dev-tool.ps1','local-build-cache.ps1','local-runtime-cache.ps1','local-detached-launch.ps1','local-firewall.ps1')) { . (Join-Path $PSScriptRoot $helper) }
 $resolveFs = {
     param([string]$InputPath, [string]$Label)
     $prov = $null; $drv = $null
@@ -34,8 +31,47 @@ $resolveFs = {
 }
 $resolvedInstall = & $resolveFs $InstallDir 'InstallDir'
 $resolvedData = if ($PSBoundParameters.ContainsKey('DataDir') -and $DataDir) { & $resolveFs $DataDir 'DataDir' } else { '' }
-Assert-LocalBuildCacheSeparate $workspace $repo $resolvedInstall $resolvedData
-$legacyRoots = if ($allowLegacyImport) { Resolve-LegacyRepositoryRoots $repo } else { @() }
+$explicitCacheSpecified = $PSBoundParameters.ContainsKey('CacheDir')
+$preCache = Resolve-BootstrapCacheTarget -ExplicitCacheDir $CacheDir -ExplicitSpecified:$explicitCacheSpecified
+$workspace = $preCache.path
+$allowLegacyImport = [bool]$preCache.is_default
+$tempBootstrapDir = ''
+$tempBootstrapTool = ''
+$needsPostLockDevToolBuild = $false
+$cachedToolTarget = ''
+
+# Never write into the target/default cache before validating separation and acquiring .run.lock.
+try {
+    if (-not [string]::IsNullOrWhiteSpace($env:ASTERHAND_DEV_TOOL) -and (Test-ValidNativeDevToolBinary $env:ASTERHAND_DEV_TOOL)) {
+        $script:AsterhandDevToolSessionPath = [IO.Path]::GetFullPath($env:ASTERHAND_DEV_TOOL)
+    } else {
+        $cachedToolTarget = Get-AsterhandDevToolCachedPath $repo $workspace
+        Assert-AsterhandDevToolNoReparse $cachedToolTarget
+        if (Test-ValidNativeDevToolBinary $cachedToolTarget) {
+            $script:AsterhandDevToolSessionPath = $cachedToolTarget
+        } else {
+            Assert-BootstrapCacheSeparatePrecheck $workspace $repo $resolvedInstall $resolvedData
+            $localGo = Find-BootstrapLocalGo -RepositoryRoot $repo -CacheRoot $workspace -ExplicitGo $Go
+            if ($null -ne $localGo) {
+                $tempBootstrapDir = Join-Path ([IO.Path]::GetTempPath()) ('asterhand-dev-bootstrap-' + [guid]::NewGuid().ToString('N'))
+                $tempBootstrapTool = Resolve-AsterhandDevTool -RepositoryRoot $repo -CacheDir $CacheDir -CacheDirSpecified:$explicitCacheSpecified -Go $Go -NoPublish -TempOutputDir $tempBootstrapDir
+                $script:AsterhandDevToolSessionPath = $tempBootstrapTool
+            } else {
+                # True cold-start (no local Go yet): defer Go download/legacy import + devtool compile until inside .run.lock + Start-Transcript.
+                $needsPostLockDevToolBuild = $true
+            }
+        }
+    }
+    if (-not $needsPostLockDevToolBuild) {
+        $cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:$explicitCacheSpecified
+        $workspace = $cacheInfo.path
+        $allowLegacyImport = [bool]$cacheInfo.is_default
+        Assert-LocalBuildCacheSeparate $workspace $repo $resolvedInstall $resolvedData
+    }
+} catch {
+    if ($tempBootstrapDir) { Remove-BootstrapTempDirectory $tempBootstrapDir }
+    throw
+}
 [IO.Directory]::CreateDirectory($workspace) | Out-Null
 $guard = $null
 $installTxGuard = $null
@@ -113,16 +149,42 @@ try {
     $utf8 = [Text.UTF8Encoding]::new($false)
     [Console]::OutputEncoding = $utf8
     $OutputEncoding = $utf8
-    $runLockPath = Assert-LocalCacheSubpath $workspace '.run.lock' 'File'
+    $runLockPath = if ($needsPostLockDevToolBuild) {
+        $p = Join-Path $workspace '.run.lock'
+        Assert-AsterhandDevToolNoReparse $p
+        $p
+    } else {
+        Assert-LocalCacheSubpath $workspace '.run.lock' 'File'
+    }
     try { $guard = [IO.File]::Open($runLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch { throw 'Another local build/install is running. Wait for it to finish.' }
-    $runsRoot = Assert-LocalCacheSubpath $workspace 'runs' 'Directory'
+    $runsRoot = if ($needsPostLockDevToolBuild) {
+        $p = Join-Path $workspace 'runs'
+        Assert-AsterhandDevToolNoReparse $p
+        $p
+    } else {
+        Assert-LocalCacheSubpath $workspace 'runs' 'Directory'
+    }
     $run = Join-Path $runsRoot ((Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($run) | Out-Null
     Start-Transcript -LiteralPath (Join-Path $run 'install.log') | Out-Null
     $transcribing = $true
     $total = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "Using shared local build cache: $workspace"
+    if ($needsPostLockDevToolBuild) {
+        $builtTool = Measure-LocalStage 'Bootstrap developer tool' {
+            Resolve-AsterhandDevTool -RepositoryRoot $repo -CacheDir $CacheDir -CacheDirSpecified:$explicitCacheSpecified -Go $Go
+        }
+        $script:AsterhandDevToolSessionPath = $builtTool
+        $cacheInfo = Resolve-LocalBuildCacheDir $CacheDir -ExplicitSpecified:$explicitCacheSpecified
+        $workspace = $cacheInfo.path
+        $allowLegacyImport = [bool]$cacheInfo.is_default
+        Assert-LocalBuildCacheSeparate $workspace $repo $resolvedInstall $resolvedData
+    } elseif ($tempBootstrapTool -and $cachedToolTarget) {
+        $publishedTool = Publish-AsterhandDevToolBinary $tempBootstrapTool $cachedToolTarget
+        $script:AsterhandDevToolSessionPath = $publishedTool
+    }
+    $legacyRoots = if ($allowLegacyImport) { Resolve-LegacyRepositoryRoots $repo } else { @() }
     if (-not $env:GOCACHE) {
         $sharedGoBuild = Assert-LocalCacheSubpath $workspace 'go-build' 'Directory'
         if ($allowLegacyImport) { $null = Import-LegacyGoCache $workspace 'go-build' 'out/cache/go-build' $legacyRoots 'Go build cache' }
@@ -250,11 +312,20 @@ finally {
         if ($null -ne $installTxGuard) { $installTxGuard.Dispose() }
         if ($transcribing) {
             $report.total_seconds = [math]::Round($total.Elapsed.TotalSeconds,3)
-            try { Write-LocalRecord $report (Join-Path $run 'timings.json') }
-            finally { Stop-Transcript | Out-Null }
+            try {
+                $timingsPath = Join-Path $run 'timings.json'
+                if ($script:AsterhandDevToolSessionPath -and (Test-ValidNativeDevToolBinary $script:AsterhandDevToolSessionPath)) {
+                    Write-LocalRecord $report $timingsPath
+                } else {
+                    Write-BootstrapAtomicJson $report $timingsPath
+                }
+            } catch {
+                Write-Warning "Could not write timings.json: $($_.Exception.Message)"
+            } finally { Stop-Transcript | Out-Null }
         }
     } finally {
         if ($null -ne $guard) { $guard.Dispose() }
+        if ($tempBootstrapDir) { Remove-BootstrapTempDirectory $tempBootstrapDir }
         $env:GOCACHE = $savedCache
         $env:GOMODCACHE = $savedModCache
         if ($null -ne $savedOutputEncoding) { [Console]::OutputEncoding = $savedOutputEncoding }

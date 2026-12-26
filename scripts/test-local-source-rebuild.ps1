@@ -5,10 +5,11 @@ param([Parameter(Mandatory)][string]$LifecycleDirectory, [Parameter(Mandatory)][
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
 . (Join-Path $PSScriptRoot 'build-progress.ps1')
 . (Join-Path $PSScriptRoot 'local-build-cache.ps1')
-$LifecycleDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LifecycleDirectory)
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$LifecycleDirectory = Resolve-TestPath $LifecycleDirectory
+$OutputDirectory = Resolve-TestPath $OutputDirectory
 $evidence = Get-Content -LiteralPath (Join-Path $LifecycleDirectory 'local-candidate.json') -Raw | ConvertFrom-Json
 if ($evidence.status -ne 'passed' -or $evidence.system_install -ne 'disabled') { throw 'A passed isolated local-candidate test is required.' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new source-rebuild output directory.' }
@@ -18,13 +19,15 @@ $record = Get-Content -LiteralPath (Join-Path $program 'installation.json') -Raw
 if ($record.data -ne $data) { throw 'Lifecycle test data directory does not match.' }
 $snapshot = Join-Path $OutputDirectory 'source'
 [IO.Directory]::CreateDirectory($snapshot) | Out-Null
-foreach ($directory in @('cmd','internal','web','plugins','packaging','scripts','tests')) { Copy-BuildTree (Join-Path $repo $directory) (Join-Path $snapshot $directory) }
+foreach ($directory in @('cmd','contracts','internal','native','web','plugins','packaging','scripts','tests')) { Copy-BuildTree (Join-Path $repo $directory) (Join-Path $snapshot $directory) }
 foreach ($file in @('go.mod','go.sum','install.sh','install-local.cmd','LICENSE')) { Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $snapshot }
 # Preserve test-only Known Folders and refusal of system installers from the
 # lifecycle fixture. Application sources and build scripts are actual inputs.
 Copy-Item -LiteralPath (Join-Path $LifecycleDirectory 'install.ps1') -Destination $snapshot
 [IO.Directory]::CreateDirectory((Join-Path $snapshot 'docs/installation')) | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'docs/installation/quickstart.md') -Destination (Join-Path $snapshot 'docs/installation')
+[IO.Directory]::CreateDirectory((Join-Path $snapshot 'docs/automation')) | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'docs/automation/coverage.md') -Destination (Join-Path $snapshot 'docs/automation')
 $cacheDir = Join-Path $OutputDirectory 'cache'
 $savedCache=$env:GOCACHE; $savedModules=$env:GOMODCACHE
 $env:GOCACHE=Join-Path $cacheDir 'go-build'
@@ -58,12 +61,8 @@ try {
 finally {
     # Use the production identity/loopback checks before accessing test credentials.
     try {
-        $tokens=$null; $errors=$null
-        $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $LifecycleDirectory 'install.ps1'),[ref]$tokens,[ref]$errors)
-        foreach ($name in @('Initialize-InstallNative','Assert-ChildPath','Invoke-InstallNodeAPI','Get-InstallNodeContext')) {
-            $definition=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
-            . ([scriptblock]::Create($definition.Extent.Text))
-        }
+        $ast = Read-ScriptAst (Join-Path $LifecycleDirectory 'install.ps1')
+        . (Get-ScriptFunctionsBlock $ast @('Initialize-InstallNative','Assert-ChildPath','Invoke-InstallNodeAPI','Get-InstallNodeContext'))
         $context = Get-InstallNodeContext $data $program
         if ($context) {
             try {

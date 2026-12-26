@@ -5,12 +5,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repo = Split-Path -Parent $PSScriptRoot
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new firewall test directory.' }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+. (Join-Path $PSScriptRoot 'test-helpers.ps1')
+$OutputDirectory = Initialize-TestOutputDirectory $OutputDirectory -ExistsMessage 'Choose a new firewall test directory.'
 
 $checks = New-Object System.Collections.Generic.List[string]
-function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
 $installDir = Join-Path $OutputDirectory 'program space'
 $verOld = Join-Path $installDir 'versions\local-old\asterhand.exe'
@@ -170,18 +168,12 @@ $report = [ordered]@{ status = 'running'; powershell = $PSVersionTable.PSVersion
 try {
     # 1. Invalid executable outside versions/ is rejected.
     Write-InstallRecord $otherApp
-    $threw = $false
-    try { $null = Invoke-MockFirewallScript -State (New-MockState @()) -ScriptArgs @('-Check') }
-    catch { if ($_.Exception.Message -match 'Invalid executable path') { $threw = $true } else { throw } }
-    Assert $threw 'Executable outside versions\ must be rejected.'
+    Expect-Failure { Invoke-MockFirewallScript -State (New-MockState @()) -ScriptArgs @('-Check') } 'Invalid executable path' 'Executable outside versions\ must be rejected.'
     $checks.Add('rejects-executable-outside-versions-directory')
 
     # 2. Apply and Check cannot be combined.
     Write-InstallRecord $verNew
-    $threw = $false
-    try { $null = Invoke-MockFirewallScript -State (New-MockState @()) -ScriptArgs @('-Apply','-Check') }
-    catch { if ($_.Exception.Message -match 'cannot be combined') { $threw = $true } else { throw } }
-    Assert $threw 'Apply and Check must be mutually exclusive.'
+    Expect-Failure { Invoke-MockFirewallScript -State (New-MockState @()) -ScriptArgs @('-Apply','-Check') } 'cannot be combined' 'Apply and Check must be mutually exclusive.'
     $checks.Add('rejects-apply-and-check-combination')
 
     # 3. Missing rule fails -Check with exit code 1.
@@ -301,10 +293,7 @@ try {
 
         $stateElevateFail = New-MockState @()
         $stateElevateFail.elevationExitCode = 1
-        $threw = $false
-        try { $null = Invoke-MockFirewallScript -State $stateElevateFail -ScriptArgs @('-NoPrompt') }
-        catch { if ($_.Exception.Message -match 'exit code: 1') { $threw = $true } else { throw } }
-        Assert $threw 'Non-zero elevated child exit code must fail.'
+        Expect-Failure { Invoke-MockFirewallScript -State $stateElevateFail -ScriptArgs @('-NoPrompt') } 'exit code: 1' 'Non-zero elevated child exit code must fail.'
         $checks.Add('noprompt-elevates-with-bypass-and-verifies-clean-conflict-and-failure')
     } else {
         $checks.Add('noprompt-elevation-branch-skipped-under-elevated-or-noninteractive-host')
@@ -316,6 +305,6 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'configure-firewall-test.json') -Encoding utf8
+    Write-TestReport $report (Join-Path $OutputDirectory 'configure-firewall-test.json') -Depth 5
 }
 Write-Host "Firewall script regression passed: $($checks.Count) checks ($($PSVersionTable.PSVersion))."

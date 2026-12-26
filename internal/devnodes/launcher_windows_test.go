@@ -81,7 +81,22 @@ $exe=Join-Path $build 'AsterhandInputHost.exe'
 $receipt=Join-Path $build 'input-host.json'
 $bundle=@{schema=1;version='example';source_sha256=$digest;sha256=(Get-FileHash $exe).Hash.ToLowerInvariant()}
 [IO.File]::WriteAllText($receipt, ($bundle | ConvertTo-Json))
+if (Test-DevInputHost $build $digest) { throw 'missing recorder accepted' }
+$recorder=Join-Path $build 'AsterhandRecorder.exe'
+$record=Join-Path $build 'recorder.json'
+[IO.File]::WriteAllText($recorder,'recording fixture')
+$identity=$bundle.Clone()
+$identity.sha256=(Get-FileHash $recorder).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($record, ($identity | ConvertTo-Json))
 if (-not (Test-DevInputHost $build $digest)) { throw 'valid host rejected' }
+[IO.File]::WriteAllText($recorder,'modified')
+if (Test-DevInputHost $build '') { throw 'modified recording helper accepted' }
+[IO.File]::WriteAllText($recorder,'recording fixture')
+$identity.source_sha256=$digest.Substring(0,16)+('b'*48)
+[IO.File]::WriteAllText($record, ($identity | ConvertTo-Json))
+if (Test-DevInputHost $build '') { throw 'mixed recording helper accepted' }
+$identity.source_sha256=$digest
+[IO.File]::WriteAllText($record, ($identity | ConvertTo-Json))
 $bundle.version='outdated'
 [IO.File]::WriteAllText($receipt, ($bundle | ConvertTo-Json))
 if (Test-DevInputHost $build $digest) { throw 'stale host version accepted' }
@@ -148,6 +163,8 @@ $binary=Join-Path $OutputDirectory 'AsterhandInputHost.exe'
 [IO.File]::WriteAllText($binary,'fixture')
 $bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()}
 [IO.File]::WriteAllText("$OutputDirectory/input-host.json", ($bundle | ConvertTo-Json))
+[IO.File]::WriteAllText("$OutputDirectory/AsterhandRecorder.exe",'fixture')
+[IO.File]::WriteAllText("$OutputDirectory/recorder.json", ($bundle | ConvertTo-Json))
 [IO.File]::WriteAllText('changed.txt','changed during host build')
 '@)
 $prior=New-FixtureBuild (Get-SourceFingerprint $repo)
@@ -162,6 +179,15 @@ func TestDevelopmentLauncherCleanOnlyKnownIdleBuilds(t *testing.T) {
 	runLauncherFixture(t, launcherFixture+`
 $current=New-FixtureBuild (Get-SourceFingerprint $repo)
 $old=New-FixtureBuild ('1'*64)
+$legacy=New-FixtureBuild ('7'*64)
+foreach ($build in @($old,$legacy)) {
+    $digest=[IO.File]::ReadAllText("$build/asterhand.exe")
+    $bundle=@{schema=1;version='example';source_sha256=$digest;sha256=(Get-FileHash "$build/asterhand.exe").Hash.ToLowerInvariant()}
+    [IO.File]::WriteAllText("$build/AsterhandInputHost.exe",$digest)
+    [IO.File]::WriteAllText("$build/input-host.json",($bundle | ConvertTo-Json))
+}
+[IO.File]::WriteAllText("$old/AsterhandRecorder.exe",'1'*64)
+[IO.File]::WriteAllText("$old/recorder.json",[IO.File]::ReadAllText("$old/input-host.json"))
 $pinned=New-FixtureBuild ('2'*64)
 $extra=New-FixtureBuild ('3'*64)
 $invalid=New-FixtureBuild ('4'*64)
@@ -180,7 +206,7 @@ try {
         if (-not $caught -or -not (Test-Path $old)) { throw 'cleaned a locked group' }
     } finally { $lock.Dispose() }
     & ./scripts/dev-nodes.ps1 -Group fixture -Action Clean
-    if (Test-Path $old) { throw 'old build not cleared' }
+    if ((Test-Path $old) -or (Test-Path $legacy)) { throw 'old builds not cleared' }
     foreach ($path in @($current,$pinned,$extra,$invalid,$recent,$newest)) {
         if (-not (Test-Path "$path/asterhand.exe") -or -not (Test-Path "$path/application.sha256")) {
             throw "removed protected build $path"

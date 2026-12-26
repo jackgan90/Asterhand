@@ -94,7 +94,8 @@ async function open(message, buffer) {
   document.documentElement.dataset.theme = message.theme;
   const image = desktopCanvas(message, buffer) ?? await loadImage(message.src);
   if (disposed) return;
-  const mounted = await mountEditor({...message, image, output, cancel: () => send('cancel')});
+  const mounted = await mountEditor({...message, image, output, cancel: () => send('cancel'),
+    record: fields => send('record', fields)});
   if (disposed) return mounted.dispose();
   editor = mounted;
   // The first callback runs before paint. Give the new mask a rendering
@@ -110,6 +111,7 @@ const unsubscribe = bridge.subscribe(message => {
     editor?.appearance?.();
   }
   if (message.generation === generation && (message.kind === 'ack' || message.kind === 'result')) response(message);
+  if (message.generation === generation && message.kind === 'record') editor?.record(message);
 });
 
 const unsubscribeBuffer = bridge.subscribeBuffer((message, buffer) => {

@@ -16,5 +16,6 @@
 - [012-interactive-screen-capture — 截图、编辑和贴图的非提权宿主模式](012-interactive-screen-capture.md)
 - [013-capture-editor-reuse — 复用截图窗口和 WebView2，每次重新取景](013-capture-editor-reuse.md)（替代 012 的空闲退出约定）
 - [014-hdr-screen-capture — 在截图宿主中完成 HDR 到 SDR 的映射](014-hdr-screen-capture.md)
+- [015-local-screen-recorder — 截图宿主控制独立的本地录制进程](015-local-screen-recorder.md)
 
 新增决策使用 [ADR 模板](../../development/templates/adr.md)。历史决定通过新 ADR 替代，不改写历史理由。

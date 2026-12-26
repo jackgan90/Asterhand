@@ -36,7 +36,7 @@ try {
     }
     # The installer must work without finding any preinstalled developer tools.
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
-    foreach ($tool in @('go', 'node', 'npm', 'git', 'gh')) {
+    foreach ($tool in @('go', 'node', 'npm', 'git', 'gh', 'cl', 'ffmpeg')) {
         if (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue) { throw "Developer tool unexpectedly available to installer: $tool" }
     }
     $report.developer_tools_on_path = 'absent'
@@ -55,6 +55,13 @@ try {
     $report.configuration = 'not_initialized'
     & $installation.executable bundle-check --directory (Split-Path -Parent $installation.executable) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Downloaded bundle failed component checks.' }
+    # A previous public release can legitimately predate the recording helper.
+    $recorder = Join-Path (Split-Path -Parent $installation.executable) 'AsterhandRecorder.exe'
+    $report.recorder = if (Test-Path -LiteralPath $recorder -PathType Leaf) {
+        $identity = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $recorder) 'recorder.json') -Raw | ConvertFrom-Json
+        if ((Get-FileHash -LiteralPath $recorder).Hash -ne $identity.sha256) { throw 'Installed recorder failed verification.' }
+        'verified'
+    } else { 'not_in_release' }
     $catalog = Get-Content (Join-Path (Split-Path -Parent $installation.executable) 'packaging/dependencies.json') -Raw | ConvertFrom-Json
     if (-not (Test-Path -LiteralPath $vcLibrary)) { throw 'Microsoft VC++ runtime is missing after installation.' }
     $report.vc_runtime_after = (Get-Item -LiteralPath $vcLibrary).VersionInfo.FileVersion

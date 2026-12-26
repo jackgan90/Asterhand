@@ -1,5 +1,7 @@
 # 文档导航
 
+[Windows 本地录屏](development/features/screen-recording/plan.md)提供选区录制、音频混合、回看与另存。见[使用说明](web/screen-capture.md#本地录屏)和[进程、文件与回收](installation/screen-recording.md)。
+
 [屏幕截图、标注与桌面贴图](development/features/screen-capture/plan.md)已进入本地验收阶段。可分别查看[交互与编辑](web/screen-capture.md)、[Windows 宿主](installation/screen-capture.md)、[草稿和转发](assistant/conversations.md#截图入稿与转发)与[验收矩阵](development/features/screen-capture/validation.md)。
 
 [聊天历史内存缓存与切换体验](development/features/chat-history-cache/plan.md)说明本机和跨节点话题的即时恢复、后台更新与慢网验收。

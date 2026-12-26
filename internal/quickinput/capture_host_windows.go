@@ -5,6 +5,7 @@ package quickinput
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -61,6 +62,7 @@ func serveCaptureHost(input io.Reader, output io.Writer, initial hostipc.Message
 	if err := peer.send(hostipc.Message{Kind: hostipc.Ready, AppVersion: initial.AppVersion, Source: initial.Source, Runtime: "capture"}); err != nil {
 		return err
 	}
+	cleanRecordingCache(filepath.Join(initial.Home, recordingCache), "take-", "")
 	return h.run()
 }
 
@@ -181,6 +183,14 @@ func (h *captureHost) command(p capturePacket) {
 		h.finish("")
 	case "screen", "start":
 		h.open(nil)
+	case "reveal_recording":
+		if s := j.screen; s != nil && (j.mode == "start" || j.mode == "screen") {
+			_ = s.dispatch(j.ctx, func() {
+				if c := s.capture; c != nil && c.id == j.id && c.record != nil {
+					c.record.reveal(s)
+				}
+			})
+		}
 	case "activate_screen":
 		if j.mode != "screen" || !j.awaitingActivation || j.screen == nil {
 			return
@@ -243,6 +253,12 @@ func (h *captureHost) open(data []byte) {
 func (h *captureHost) event(e captureEvent) {
 	j := h.active
 	switch e.action {
+	case "recording", "editing":
+		if j.mode == "screen" || j.mode == "start" {
+			h.send(capturePacket{Op: e.action, ID: j.id})
+		}
+	case "record_failed":
+		h.finish(e.code)
 	case "cancel":
 		h.finish("")
 	case "prepared":

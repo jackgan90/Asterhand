@@ -3,6 +3,7 @@
 package quickinput
 
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"io"
@@ -20,6 +21,10 @@ type captureEvent struct {
 
 // All mutable fields of captureSurface belong to the WebView's UI thread.
 type captureSurface struct {
+	ctx                  context.Context
+	record               *recordingSession
+	devices              recordingDevices
+	loadingDevices       bool
 	id, mode, label      string
 	frame                captureFrame
 	events               chan<- captureEvent
@@ -47,9 +52,9 @@ func (c *captureSurface) resource(method, uri, epoch string) ([]byte, string, in
 		case "capture.html?epoch=" + epoch:
 			name = "capture.html"
 			mime = "text/html; charset=utf-8"
-		case "capture.css":
+		case "capture.css", "capture-record.css":
 			mime = "text/css; charset=utf-8"
-		case "capture-bridge.mjs", "capture.mjs", "capture-document.mjs", "capture-geometry.mjs", "capture-render.mjs", "capture-toolbar.mjs", "capture-overlay.mjs", "i18n.mjs", "i18n-catalog.mjs", "webview2-bridge.mjs":
+		case "capture-bridge.mjs", "capture.mjs", "capture-document.mjs", "capture-geometry.mjs", "capture-render.mjs", "capture-toolbar.mjs", "capture-overlay.mjs", "capture-record.mjs", "capture-playback.mjs", "i18n.mjs", "i18n-catalog.mjs", "webview2-bridge.mjs":
 			mime = "application/javascript; charset=utf-8"
 		}
 		if mime != "" {
@@ -106,6 +111,9 @@ func (c *captureSurface) finish(action string) {
 		return
 	}
 	c.closed = true
+	if c.record != nil {
+		c.record.cancel()
+	}
 	c.frame.pixels = nil
 	c.stream = captureStream{}
 	c.events <- captureEvent{id: c.id, action: action}
@@ -121,6 +129,9 @@ func (c *captureSurface) cancelFor(reason string) {
 }
 
 func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32, w, l uintptr) uintptr {
+	if c.record != nil && c.record.windowEvent(s, hwnd, msg, w, l) {
+		return 0
+	}
 	switch msg {
 	case 5: // WM_SIZE
 		if s.controller != nil {
@@ -148,6 +159,9 @@ func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32,
 			// Lock applies to the window even when the edit is already over.
 			if !s.closing {
 				c.startupFocus.exit = "lock"
+				if c.record != nil {
+					c.record.cancel()
+				}
 				c.closed, c.hidden = true, true
 				c.frame.pixels, c.stream = nil, captureStream{}
 				uiDLL.NewProc("ShowWindow").Call(hwnd, 0)
@@ -161,6 +175,8 @@ func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32,
 }
 
 type capturePageMessage struct {
+	recordingOptions
+	Edge       int    `json:"edge"`
 	Version    int    `json:"version"`
 	Shared     bool   `json:"shared"`
 	Generation string `json:"generation"`
@@ -219,8 +235,12 @@ func (c *captureSurface) message(s *nativeSurface, raw string) {
 		c.finish("error")
 	case "cancel":
 		c.cancel()
+	case "record":
+		if s.pageInitialized && !c.busy && c.stream.total == 0 && (c.mode == "screen" || c.mode == "chat") {
+			c.recordCommand(s, m)
+		}
 	case "output":
-		if s.pageInitialized && !c.busy && m.Sequence == c.seq+1 {
+		if s.pageInitialized && !c.busy && c.record == nil && m.Sequence == c.seq+1 {
 			c.output(s, m)
 		}
 	}

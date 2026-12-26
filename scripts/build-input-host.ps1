@@ -3,6 +3,7 @@
 param([string]$Go='go', [Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceDigest='development')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'build-progress.ps1')
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $versionSource = Get-Content (Join-Path $repo 'internal/config/config.go') -Raw
@@ -15,6 +16,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Frontend i18n guardrails failed.' }
 & $Go -C $repo test -count=1 ./internal/i18n
 if ($LASTEXITCODE -ne 0) { throw 'Go i18n guardrails failed.' }
 if ($SourceDigest -ne 'development' -and $SourceDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid source digest.' }
+Invoke-BuildProcess 'Build AsterhandRecorder.exe' (Join-Path $PSHOME 'pwsh.exe') @(
+    '-NoProfile','-File',(Join-Path $PSScriptRoot 'build-recorder.ps1'),'-OutputDirectory',$OutputDirectory,'-SourceDigest',$SourceDigest)
 $savedOS=$env:GOOS; $savedArch=$env:GOARCH; $savedCGO=$env:CGO_ENABLED
 try {
     $env:GOOS='windows'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'

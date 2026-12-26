@@ -1,0 +1,236 @@
+:root {
+  --rec-red: #ff646b;
+  --rec-pending: #ffbf65;
+  --rec-raised: color-mix(in srgb, var(--fg) 6%, var(--panel));
+}
+:root[data-theme=frost] { --rec-red: #d43246; --rec-pending: #a35300; }
+.rec-line, .rec-segment {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.rec-line button { flex-shrink: 0; white-space: nowrap; }
+.rec-line select {
+  color: var(--fg);
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--panel);
+  padding: 4px;
+  cursor: pointer;
+  min-width: 0;
+}
+.rec-line select:focus-visible { outline: 2px solid var(--accent); }
+.rec-dot {
+  display: block;
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  background: var(--rec-red);
+  border-radius: 50%;
+}
+#record-settings {
+  width: 458px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 6px 3px 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+}
+#record-settings > .rec-line { flex-wrap: wrap; }
+#record-settings strong, #record-preview strong { font-size: 14px; white-space: nowrap; }
+#record-bounds, #record-info, #record-hint, #record-limit {
+  font-size: 12px;
+  color: var(--muted);
+}
+#record-hint, #record-limit { padding-left: 3px; }
+#record-error, #record-save-error { color: var(--danger); overflow-wrap: anywhere; }
+#record-settings [data-rec=start], #record-confirm [data-rec=confirm] {
+  height: 31px;
+  padding-inline: 12px;
+  color: white;
+  background: #ca344c;
+  font-weight: 600;
+}
+#record-settings [data-rec=start] { margin-left: auto; }
+#record-settings [data-rec=start]:hover:enabled, #record-confirm [data-rec=confirm]:hover { background: #b4263c; }
+#record-settings [data-rec=start] .rec-dot { background: currentColor; }
+#record-settings .rec-formats {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.rec-formats > span { margin-left: auto; }
+.rec-segment { background: var(--bg); border-radius: 7px; padding: 2px; gap: 1px; }
+.rec-segment button { height: 26px; min-width: 40px; }
+.rec-segment [data-format] { min-width: 52px; font-weight: 600; }
+.rec-switches { gap: 4px; }
+.rec-switches button, .rec-duration button { font-size: 12px; height: 29px; gap: 4px; }
+.rec-switches button { flex: auto; }
+.rec-switches svg, .rec-duration svg { width: 16px; height: 16px; }
+.rec-duration { justify-content: space-between; }
+#record-settings label { color: var(--muted); justify-content: space-between; }
+#record-settings label select { width: 72%; }
+#record-bar, #record-preview, #record-confirm {
+  position: absolute;
+  inset: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  user-select: none;
+  outline: none;
+}
+#record-bar, #record-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 11px;
+}
+[data-rec-drag] { cursor: grab; touch-action: none; }
+[data-rec-drag]:active { cursor: grabbing; }
+.rec-grip {
+  background: radial-gradient(circle, var(--muted) 1px, transparent 1.5px) center / 5px 6px;
+  width: 10px;
+  height: 18px;
+  margin-right: 7px;
+  flex-shrink: 0;
+}
+#record-bar > [data-rec-drag] { flex: auto; height: 100%; }
+#record-status { font-size: 12px; white-space: nowrap; color: var(--muted); }
+#record-bar[data-state=paused] #record-light { background: var(--rec-pending); }
+#record-bar[data-state=recording] #record-light {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--rec-red) 18%, transparent);
+}
+#record-time, #record-clock {
+  font: 600 14px/1.4 Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#record-time span { color: var(--muted); font: 400 12px/1.4 Consolas, monospace; }
+#record-controls { flex-shrink: 0; gap: 6px; }
+#record-bar [data-rec=stop] { color: var(--rec-red); background: color-mix(in srgb, var(--rec-red) 12%, transparent); }
+#record-bar [data-rec=stop]:hover { background: color-mix(in srgb, var(--rec-red) 25%, transparent); }
+[data-rec=stop] svg, [data-rec=pause] svg, [data-rec=halt] svg { fill: currentColor; }
+[data-rec=discard]:hover, [data-rec=cancel]:hover { color: var(--danger); }
+#record-bar [data-rec=cancel] { padding-inline: 11px; background: var(--rec-raised); }
+#record-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 7px 15px 13px;
+}
+#record-preview header, #record-preview footer { flex-shrink: 0; gap: 10px; }
+#record-preview header button, #record-preview footer [data-rec=copy] { margin-left: auto; }
+#record-info { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#record-player {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #070910;
+  color: #edf5ff;
+  border-radius: 7px;
+  flex: auto;
+  min-height: 0;
+  position: relative;
+}
+#record-player video, #record-player img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#record-player video { cursor: pointer; }
+#record-player p { margin: 0; padding: 8px; text-align: center; }
+#record-playback { flex-shrink: 0; }
+#record-playback .rec-line { margin-top: 5px; }
+#record-timeline {
+  position: relative;
+  height: clamp(27px, 8vh, 50px);
+  background: var(--bg);
+  border-radius: 5px;
+}
+#record-thumbnails {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+#record-thumbnails canvas { object-fit: cover; width: 12.5%; opacity: .75; border-right: 1px solid #0005; }
+#record-playback input { margin: 0; cursor: pointer; accent-color: var(--accent); }
+#record-timeline input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  appearance: none;
+  background: transparent;
+}
+#record-timeline input::-webkit-slider-thumb {
+  appearance: none;
+  width: 6px;
+  height: clamp(27px, 8vh, 50px);
+  border-radius: 2px;
+  background: var(--rim);
+  border: 1px solid white;
+  box-shadow: 0 0 4px #0009;
+}
+#record-clock { font-size: 13px; font-weight: 400; }
+#record-volume { width: min(17vw, 112px); }
+#record-playback [data-rec=mute], #record-playback [data-rec=unmute] { margin-left: auto; }
+#record-speed { margin-left: 6px; }
+#record-preview footer { padding-top: 8px; border-top: 1px solid var(--line); }
+#record-preview footer [data-rec=copy] { border-color: var(--line); padding-inline: 10px; }
+#record-save-error { font-size: 12px; }
+#record-save-error:empty { display: none; }
+#record-confirm { z-index: 2; justify-content: center; }
+#record-preview:not([hidden]) + #record-confirm {
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  flex-direction: column;
+  gap: 18px;
+  text-align: center;
+}
+#record-preview:not([hidden]) + #record-confirm #record-question { font-size: 15px; font-weight: 600; }
+#record-confirm [data-rec=keep] { border-color: var(--line); padding-inline: 10px; }
+#record-question { line-height: 1.25; }
+#record-preview [data-edge] { position: absolute; z-index: 1; }
+#record-preview [data-edge="1"], #record-preview [data-edge="2"] {
+  inset-block: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+#record-preview [data-edge="3"], #record-preview [data-edge="6"] {
+  inset-inline: 0;
+  height: 5px;
+  cursor: ns-resize;
+}
+#record-preview :is([data-edge="4"], [data-edge="5"], [data-edge="7"], [data-edge="8"]) {
+  width: 9px;
+  height: 9px;
+  z-index: 2;
+  cursor: nwse-resize;
+}
+#record-preview :is([data-edge="5"], [data-edge="7"]) { cursor: nesw-resize; }
+#record-preview :is([data-edge="1"], [data-edge="4"], [data-edge="7"]) { left: 0; }
+#record-preview :is([data-edge="2"], [data-edge="5"], [data-edge="8"]) { right: 0; }
+#record-preview :is([data-edge="3"], [data-edge="4"], [data-edge="5"]) { top: 0; }
+#record-preview :is([data-edge="6"], [data-edge="7"], [data-edge="8"]) { bottom: 0; }
+@media (max-width: 690px) {
+  #record-preview footer { flex-wrap: wrap; gap: 6px; }
+  #record-save-error { order: -1; flex-basis: 100%; }
+  #record-playback .rec-line { gap: 3px; }
+  #record-clock { font-size: 12px; }
+  #record-speed { margin-left: 2px; }
+}
+@media (max-width: 410px) {
+  #record-controls, #record-bar { gap: 2px; }
+  #record-bar { padding-inline: 5px; }
+  #record-bar:not(:has(#record-time[hidden])) #record-status { display: none; }
+}
+@media (forced-colors: active) {
+  .rec-dot, .rec-grip, #record-timeline input::-webkit-slider-thumb { forced-color-adjust: none; }
+  #record-timeline input { appearance: auto; }
+}

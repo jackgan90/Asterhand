@@ -1,5 +1,9 @@
 # 安装与环境设计
 
+[本地录屏](../development/features/screen-recording/plan.md)复用截图宿主负责取景与窗口，选区和选项经严格校验交给同版本原生进程。按活动录制时间生成视频与重采样后的音频，写入会话私有暂存文件，结束后由用户确认另存。应用构建和分发包含录制程序，保留 Go 主程序关闭 CGO 的构建方式。
+
+[录屏宿主设计](screen-recording.md)定义 WGC、D3D11、Media Foundation 及独立 GIF 编码的分工、磁盘空间保护、私有预览和复制文件寿命。详见[独立录制进程决策](adr/015-local-screen-recorder.md)。DXGI 对照实验和 FFmpeg 验证工具不进入安装包。
+
 [截图宿主](screen-capture.md)沿用同版本的非提权输入宿主，增加独立运行模式。节点协调请求和热键，与宿主之间只传控制消息和明确选定的图片。原始桌面帧仅供截图宿主和本次编辑页面使用。窗口与 WebView2 控制器按节点复用，每轮结束后卸载编辑文档。截图偏好独立保存，窗口隐藏与恢复绑定同一次请求。见[宿主隔离决策](adr/012-interactive-screen-capture.md)和[复用决策](adr/013-capture-editor-reuse.md)。
 
 [HDR 取景](screen-capture.md#hdr-取景)在宿主内完成。每块屏按自身的颜色模式和系统参考白转为 8 位 SDR，再拼成有符号桌面坐标下的底图。网页、剪贴板和聊天不接触浮点桌面纹理。

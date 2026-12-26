@@ -1,5 +1,7 @@
 # 开发路线图
 
+[Windows 本地录屏](features/screen-recording/plan.md)的前两阶段覆盖独立录制引擎、取景控制、MP4/GIF 预览和本地保存。通用文件发送与模型视频输入留待本地录屏验收后另行安排。
+
 [停止回复与旧会话恢复](features/chat-cancel-recovery/plan.md)按原轮次识别处理前取消，升级后自动释放被旧状态占用的角色，并限制超时停止次数。
 
 [桌面会话查询与草稿预览](features/draft-preview-availability/plan.md)在窗口反复显隐时合并相同的会话列表和未读查询，为本机暂存的草稿大图保留独立读取名额。

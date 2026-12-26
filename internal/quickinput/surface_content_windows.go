@@ -174,6 +174,9 @@ func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
 	var mime string
 	var status int
 	if s.capture != nil {
+		if s.capture.record != nil && s.capture.record.previewRequest(s, request, args, method, uri) {
+			return 0
+		}
 		body, mime, status = s.capture.resource(method, uri, s.epoch)
 	} else {
 		body, mime, status = inputResource(method, uri)
@@ -188,7 +191,11 @@ func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
 	*(*uintptr)(unsafe.Pointer(&stream)) = streamPointer
 	defer stream.release()
 	reason, _ := windows.UTF16PtrFromString("Response")
-	headers, _ := windows.UTF16PtrFromString("Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: " + inputCSP)
+	policy := inputCSP
+	if s.capture != nil {
+		policy += "; media-src 'self'"
+	}
+	headers, _ := windows.UTF16PtrFromString("Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: " + policy)
 	var response *comRef
 	err = s.environment.call(4, streamPointer, uintptr(status), uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(headers)), uintptr(unsafe.Pointer(&response)))
 	if err == nil {

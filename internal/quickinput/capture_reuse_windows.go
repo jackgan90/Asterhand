@@ -17,7 +17,7 @@ import (
 func (h *captureHost) openFrame(frame captureFrame) {
 	j := h.active
 	mode := map[string]string{"start": "chat", "screen": "screen", "view": "edit"}[j.mode]
-	c := &captureSurface{id: j.id, mode: mode, label: j.label, frame: frame, events: h.events, source: j.source}
+	c := &captureSurface{ctx: j.ctx, id: j.id, mode: mode, label: j.label, frame: frame, events: h.events, source: j.source}
 	if c.source.window == 0 {
 		c.source.window = captureForeground()
 	}
@@ -80,6 +80,9 @@ func (h *captureHost) park(j *captureJob, reuse bool) (bool, *hostipc.CaptureFoc
 		c.hidden, c.closed = true, true
 		c.frame, c.stream = captureFrame{}, captureStream{}
 		uiDLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 0)
+		if c.record != nil {
+			c.record.detach(s)
+		}
 		if !reuse || s.closing || !s.pageInitialized || s.controller.call(4, 0) != nil {
 			result <- outcome
 			return

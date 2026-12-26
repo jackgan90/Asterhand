@@ -1,4 +1,4 @@
-// Package hostbundle verifies the input host beside a node executable.
+// Package hostbundle verifies the desktop helpers beside a node executable.
 package hostbundle
 
 import (
@@ -14,6 +14,8 @@ import (
 
 const Executable = "AsterhandInputHost.exe"
 const Manifest = "input-host.json"
+const RecorderExecutable = "AsterhandRecorder.exe"
+const RecorderManifest = "recorder.json"
 
 type Identity struct {
 	Schema  int    `json:"schema"`
@@ -25,15 +27,32 @@ type Identity struct {
 // Verify opens the fixed sibling path, checks its digest, and returns a read
 // guard. On Windows the guard denies replacement until process creation ends.
 func Verify(directory, version, source string) (*os.File, error) {
+	return verifyHelper(directory, version, source, Manifest, Executable)
+}
+
+// VerifyRecorder keeps recording independent of the chat and screenshot paths.
+// Launch the returned file's Name and retain the guard until Start completes.
+func VerifyRecorder(directory, version, source string) (*os.File, error) {
+	file, err := verifyHelper(directory, version, source, RecorderManifest, RecorderExecutable)
+	if err != nil {
+		return nil, i18n.Wrap("err.quickinput.recorder_bundle_invalid", nil, err)
+	}
+	return file, nil
+}
+
+func verifyHelper(directory, version, source, record, executable string) (*os.File, error) {
 	directory, err := filepath.EvalSymlinks(directory)
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := os.Open(filepath.Join(directory, Manifest))
+	manifest, err := os.Open(filepath.Join(directory, record))
 	if err != nil {
 		return nil, i18n.Wrap("err.quickinput.bundle_manifest_missing", map[string]string{"err": err.Error()}, err)
 	}
 	defer manifest.Close()
+	if info, err := manifest.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return nil, i18n.Err("err.quickinput.bundle_version_mismatch")
+	}
 	d := json.NewDecoder(io.LimitReader(manifest, 4097))
 	d.DisallowUnknownFields()
 	var identity Identity
@@ -44,7 +63,7 @@ func Verify(directory, version, source string) (*os.File, error) {
 	if err != nil || len(expected) != sha256.Size {
 		return nil, i18n.Err("err.quickinput.bundle_digest_invalid")
 	}
-	path, err := filepath.EvalSymlinks(filepath.Join(directory, Executable))
+	path, err := filepath.EvalSymlinks(filepath.Join(directory, executable))
 	if err != nil {
 		return nil, i18n.Wrap("err.quickinput.bundle_exe_missing", map[string]string{"err": err.Error()}, err)
 	}

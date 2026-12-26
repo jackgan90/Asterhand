@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$ApplicationOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
@@ -95,7 +95,7 @@ try {
     Assert ((Get-SourceFingerprint $sourceRoot) -ne $withAdded) 'Rename was ignored.'
     Remove-Item -LiteralPath (Join-Path $sourceRoot 'internal/renamed-resource.data')
     Assert ((Get-SourceFingerprint $sourceRoot) -eq $baseline) 'Deleted input was retained.'
-    foreach ($relative in @('root.go','support/value.go','support/prompt.txt')) {
+    foreach ($relative in @('root.go','support/value.go','support/prompt.txt','native/recording/main.cpp','native/recording/audio.h')) {
         $path = Join-Path $sourceRoot $relative
         Write-Text $path 'before'
         $before = Get-SourceFingerprint $sourceRoot
@@ -172,6 +172,14 @@ try {
     $source = 'a'*64
     Write-Text (Join-Path $app 'input-host.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
     New-LocalApplicationReceipt $app $source $repaired.key
+    Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Missing local application entry: AsterhandRecorder.exe'
+    Write-Text (Join-Path $app 'AsterhandRecorder.exe')
+    Write-Text (Join-Path $app 'recorder.json') ('{"schema":1,"version":"2.0.0","source_sha256":"'+$source+'"}')
+    New-LocalApplicationReceipt $app $source $repaired.key
+    Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'identity does not match recorder.json'
+    Write-Text (Join-Path $app 'recorder.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
+    $checks.Add('local-recorder-required-and-matches-build')
+    New-LocalApplicationReceipt $app $source $repaired.key
     Save-LocalApplication $workspace $app
     Assert ((Find-LocalApplication $workspace $source $repaired.key) -eq $app) 'Valid app cache missed.'
     $candidate1 = Read-LocalInstallCandidate $app $repaired.directory $program
@@ -195,12 +203,22 @@ try {
         Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Invalid local receipt path'
     }
     [IO.File]::WriteAllText($manifestPath,$original)
-    Write-Text (Join-Path $app 'asterhand.exe') 'broken'
-    Assert ($null -eq (Find-LocalApplication $workspace $source $repaired.key)) 'Corrupted app cache was reused.'
-    Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'checksum mismatch'
+    foreach ($binary in @('AsterhandRecorder.exe','asterhand.exe')) {
+        Write-Text (Join-Path $app $binary) 'broken'
+        Assert ($null -eq (Find-LocalApplication $workspace $source $repaired.key)) "Corrupted $binary was reused."
+        Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'checksum mismatch'
+        Write-Text (Join-Path $app $binary)
+        Save-LocalApplication $workspace $app
+    }
     Expect-Failure { & (Join-Path $repo 'install.ps1') -PackagePath 'unused' -BeforeLocalActivation {} -InstallDir $program -DataDir $data } 'require a local'
     Expect-Failure { & (Join-Path $PSScriptRoot 'install-local.ps1') -RepairDependencies -PreparedPath 'unused' } 'cannot be combined'
     $checks.Add('app-cache-hashes-exact-inventory-path-rejection-repair-version-identity-and-mode-boundaries')
+    if ($ApplicationOnly) {
+        $report.status = 'passed'
+        $report.boundaries = 'application receipts and source inputs only, synthetic runtime, no node or installation'
+        Write-Host "Application boundary checks passed: $($checks.Count) groups."
+        return
+    }
 
     $encodingDir = Join-Path $OutputDirectory 'encoding'
     [IO.Directory]::CreateDirectory($encodingDir) | Out-Null

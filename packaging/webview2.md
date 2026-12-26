@@ -12,4 +12,6 @@ Go 模块 github.com/wailsapp/go-webview2 v1.0.23 为 MIT，其 webviewloader �
 
 Windows 包同时包含 `AsterhandInputHost.exe` 与 `input-host.json`。宿主为 GUI 子系统程序，与节点使用相同应用版本和源码指纹；清单摘要在图标写入后计算，`bundle-check` 和每次启动都验证。开发时使用 `scripts/build-input-host.ps1` 在节点可执行文件同目录生成配套宿主；带源码指纹的节点必须传入相同 `-SourceDigest`。缺失或不匹配时不搜索其他目录的宿主。
 
+同目录的 `AsterhandRecorder.exe` 和 `recorder.json` 由[同一构建入口](../scripts/README.md#windows-桌面程序)生成。录制进程只在用户从取景页开始录制时启动，启动前校验独立清单并持有程序只读句柄。录屏组件损坏时，普通截图和快捷输入仍可单独启动。完整安装包检查要求两套文件都有效。
+
 宿主使用非提权 Medium 令牌、限定的环境和继承句柄，在恢复执行前加入父进程自有的 kill-on-close Job。其 WebView2 保持默认浏览器沙箱；不接受继承的 `WEBVIEW2_*` 环境覆盖，并拒绝为本程序或通配符设置的浏览器参数、运行时路径及 profile 路径注册表覆盖。失败只影响快捷输入；不修改用户策略或扩大安装目录权限。权限与真实桌面验证见[隔离验证](../docs/development/features/quick-input-process-isolation/validation.md)。

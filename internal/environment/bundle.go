@@ -30,6 +30,11 @@ func CheckBundle(ctx context.Context, base string) error {
 			return err
 		}
 		host.Close()
+		recorder, err := hostbundle.VerifyRecorder(base, config.Version, config.SourceDigest)
+		if err != nil {
+			return err
+		}
+		recorder.Close()
 	}
 	return checkBundleTargets(ctx, base, packaging.Dependencies(), func(id string) (executor.Runtime, error) {
 		return executor.RuntimeFor(id, nil)

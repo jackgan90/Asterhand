@@ -62,6 +62,8 @@ try {
     Invoke-BuildProcess 'Verify frontend i18n guardrails' $Node @((Join-Path $PSScriptRoot 'sync-i18n.mjs'),'--check')
     Invoke-BuildProcess 'Verify automation operation coverage' $Go @('-C',$repo,'test','-count=1','./internal/app','-run','^TestAutomationCoverage$')
     Invoke-BuildProcess 'Verify UI automation coverage' $Node @('--test',(Join-Path $repo 'tests/automation-coverage.test.mjs'))
+    Invoke-BuildProcess 'Build AsterhandRecorder.exe' (Join-Path $PSHOME 'pwsh.exe') @(
+        '-NoProfile','-File',(Join-Path $PSScriptRoot 'build-recorder.ps1'),'-OutputDirectory',$OutputDirectory,'-SourceDigest',$SourceDigest)
     foreach ($target in @(
         @{name='asterhand';file='asterhand.exe';gui=$false},
         @{name='asterhand-mcp';file='asterhand-mcp.exe';gui=$false},

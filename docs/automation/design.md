@@ -1,5 +1,7 @@
 # 自动化公共操作设计
 
+[本地录屏](coverage.md#本地录屏)绑定交互桌面上的单次选区授权，控制和预览仅在本机采集宿主中提供。公共操作不传递临时路径、设备句柄和录制数据。
+
 ## 截图设置与图片授权
 
 [截图功能计划](../development/features/screen-capture/plan.md)复用现有设置操作。CLI 和 MCP 共享以下机器 schema。

@@ -20,6 +20,7 @@ const paths = {
   redo: 'M15 5 21 11 15 17M21 11H10Q3 11 3 19',
   pin: 'M9 4H21M11 4 9 11 5 13 11 19 13 15 20 12 18 4M8 16 3 21',
   save: 'M12 3V15M6 9 12 15 18 9M4 15V20H20V15',
+  record: 'M3 6H15V18H3ZM15 10L21 6V18L15 14Z',
   more: 'M4 12H5M12 12H13M20 12H21',
   cancel: 'M5 5 19 19M5 19 19 5',
   done: 'M3 12 9 18 21 6',
@@ -35,6 +36,7 @@ const names = {
   rotate: 'quickinput.capture.editor.rotate', undo: 'quickinput.capture.editor.undo',
   redo: 'quickinput.capture.editor.redo', pin: 'quickinput.capture.editor.pin',
   save: 'quickinput.capture.editor.save', more: 'quickinput.capture.editor.more',
+  record: 'quickinput.record.title',
   cancel: 'quickinput.capture.editor.cancel', done: 'quickinput.capture.editor.done',
   copy: 'quickinput.capture.editor.copy', append: 'quickinput.capture.editor.append',
   choose: 'quickinput.capture.editor.choose', forward: 'quickinput.capture.editor.forward',
@@ -121,7 +123,9 @@ export class Toolbar {
       add(this.main, 'fit');
     }
     add(this.main, 'undo').classList.add('divider');
-    for (const action of ['redo', 'pin', 'save', 'more', 'cancel']) add(this.main, action);
+    add(this.main, 'redo');
+    if (mode !== 'edit') add(this.main, 'record').classList.add('divider');
+    for (const action of ['pin', 'save', 'more', 'cancel']) add(this.main, action);
     add(this.main, mode === 'chat' ? 'append' : 'done', true).classList.add('primary');
     add(this.crop, 'discard', true);
     add(this.crop, 'confirm', true).classList.add('primary');
@@ -134,6 +138,7 @@ export class Toolbar {
     for (const variant of ['open', 'solid', 'bold']) add(get('variants'), variant);
     add(this.tip, 'dismiss');
     this.dock.addEventListener('click', event => {
+      if (event.target.closest('#record-settings')) return;
       const node = event.target.closest('button');
       if (node && !node.disabled) {
         dispatch(node.dataset.action);

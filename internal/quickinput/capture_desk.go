@@ -82,6 +82,7 @@ type captureRequest struct {
 	begin                     capturePacket
 	origin, recipient, hidden *remoteSurface
 	waitingHide               bool
+	recording                 bool
 	screenSource              uintptr
 	activationSent            bool
 	lastOffset, total         int
@@ -126,7 +127,7 @@ func (r *captureRouter) run(d *captureDesk) {
 				switch {
 				case !a.deadline.IsZero() && time.Now().After(a.deadline):
 					r.abort("quickinput.capture.native.timeout")
-				case a.origin != nil && r.input() != a.origin:
+				case !a.recording && a.origin != nil && r.input() != a.origin:
 					r.abort("quickinput.capture.native.changed")
 				case a.recipient != nil && a.recipient != r.input():
 					_ = r.host.sendCapture(capturePacket{Op: "result", ID: a.begin.ID, Code: "quickinput.capture.native.changed"})
@@ -165,7 +166,13 @@ func (r *captureRouter) appearance() {
 }
 
 func (r *captureRouter) begin(s *remoteSurface, p capturePacket) {
-	if r.pending != nil {
+	if a := r.pending; a != nil {
+		// Reuse the existing request. Replacing it would discard an unsaved take.
+		if s == nil && p.Op == "screen" && a.recording && r.host != nil && !r.controller.isStopping() {
+			_ = r.host.process.GrantForeground()
+			_ = r.host.sendCapture(capturePacket{Op: "reveal_recording", ID: a.begin.ID})
+			return
+		}
 		_ = s.sendCapture(capturePacket{Op: "error", ID: p.ID, Code: "quickinput.capture.native.busy"})
 		return
 	}
@@ -308,6 +315,11 @@ func (r *captureRouter) fromInput(s *remoteSurface, p capturePacket) {
 			r.sendBegin()
 		}
 	case "cancel":
+		if a.recording {
+			// Reopening the hidden chat does not discard a local recording.
+			// The capture host independently observes lock and shutdown.
+			return
+		}
 		if a.origin == s || a.hidden == s || a.recipient == s {
 			r.abort("")
 		}
@@ -349,6 +361,11 @@ func (r *captureRouter) fromCapture(p capturePacket) {
 		r.activateScreen(a)
 	case "editing":
 		a.deadline = time.Time{}
+		a.recording = false
+	case "recording":
+		if a.begin.Op == "screen" || a.begin.Op == "start" {
+			a.recording = true
+		}
 	case "end", "error":
 		if f := p.Focus; f != nil && a.begin.Op == "screen" {
 			log.Printf("capture_focus id=%s initial=%s verified=%s recovery=%s exit=%s",
@@ -363,7 +380,9 @@ func (r *captureRouter) fromCapture(p capturePacket) {
 			_ = a.origin.sendCapture(p)
 		}
 	case "append", "choose":
-		r.deliver(a, p)
+		if !a.recording {
+			r.deliver(a, p)
+		}
 	}
 }
 

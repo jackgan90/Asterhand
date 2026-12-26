@@ -96,9 +96,9 @@ func (p *CapturePacket) Valid(fromHost bool) bool {
 	switch p.Op {
 	case "start", "result", "end", "error", "prefs", "cancel":
 		return true
-	case "hidden", "set_hide", "idle", "editing", "prepared":
+	case "hidden", "set_hide", "idle", "editing", "recording", "prepared":
 		return fromHost
-	case "screen", "hide", "restore", "reveal", "activate_screen":
+	case "screen", "hide", "restore", "reveal", "activate_screen", "reveal_recording":
 		return !fromHost
 	}
 	return false

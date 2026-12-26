@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n="quickinput.capture.editor.title"></title>
   <link rel="stylesheet" href="capture.css">
+  <link rel="stylesheet" href="capture-record.css">
   <script type="module" src="capture-bridge.mjs"></script>
 </head>
 <body>
@@ -33,6 +34,44 @@
         <div id="grip" data-i18n-title="quickinput.capture.editor.grip"></div>
         <div id="tools" class="row"></div>
         <div id="crop-tools" class="row" hidden></div>
+        <div id="record-settings" role="group" data-i18n-aria-label="quickinput.record.setup" hidden>
+          <div class="rec-line">
+            <button type="button" data-rec="back" data-icon="back" data-i18n-title="quickinput.record.back"
+              data-i18n-aria-label="quickinput.record.back"></button>
+            <strong data-i18n="quickinput.record.title"></strong>
+            <span id="record-bounds"></span>
+            <button type="button" data-rec="start"><i class="rec-dot"></i><span data-i18n="quickinput.record.start"></span></button>
+          </div>
+          <div class="rec-line rec-formats">
+            <div class="rec-segment" role="group" data-i18n-aria-label="quickinput.record.format">
+              <button type="button" data-format="mp4"></button>
+              <button type="button" data-format="gif"></button>
+            </div>
+            <span data-i18n="quickinput.record.fps"></span>
+            <div class="rec-segment" role="group" data-i18n-aria-label="quickinput.record.fps">
+              <button type="button" data-fps="10"></button>
+              <button type="button" data-fps="15"></button>
+              <button type="button" data-fps="20"></button>
+              <button type="button" data-fps="30"></button>
+              <button type="button" data-fps="60"></button>
+              <button type="button" data-fps="120"></button>
+            </div>
+          </div>
+          <div class="rec-line rec-switches">
+            <button type="button" data-toggle="cursor" data-icon="cursor"><span data-i18n="quickinput.record.cursor"></span></button>
+            <button type="button" data-toggle="highlight" data-icon="highlight"><span data-i18n="quickinput.record.highlight"></span></button>
+            <button type="button" data-toggle="system" data-icon="system"><span data-i18n="quickinput.record.system"></span></button>
+            <button type="button" data-toggle="mic" data-icon="mic"><span data-i18n="quickinput.record.mic"></span></button>
+          </div>
+          <label class="rec-line" hidden><span data-i18n="quickinput.record.system"></span><select id="record-system"></select></label>
+          <label class="rec-line" hidden><span data-i18n="quickinput.record.mic"></span><select id="record-mic"></select></label>
+          <div class="rec-line rec-duration">
+            <button type="button" data-toggle="countdown" data-icon="timer"><span data-i18n="quickinput.record.countdown"></span></button>
+            <span id="record-limit"></span>
+          </div>
+          <div id="record-hint" data-i18n="quickinput.record.gif" hidden></div>
+          <div id="record-error" role="alert" hidden></div>
+        </div>
       </div>
       <div id="target" class="panel" hidden></div>
       <div id="options" class="panel row" hidden></div>
@@ -49,5 +88,64 @@
       <div id="feedback" class="panel" role="status" hidden></div>
     </section>
   </main>
+  <section id="record-bar" tabindex="-1" data-i18n-aria-label="quickinput.record.bar" hidden>
+    <div class="rec-line" data-rec-drag data-i18n-title="quickinput.record.drag">
+      <div class="rec-grip"></div>
+      <i class="rec-dot" id="record-light"></i>
+      <div id="record-time"><time></time><span></span></div>
+      <span id="record-status" role="status"></span>
+    </div>
+    <div class="rec-line" id="record-controls" hidden>
+      <button type="button" data-rec="pause" data-icon="pause"></button>
+      <button type="button" data-rec="resume" data-icon="resume"></button>
+      <button type="button" data-rec="stop" data-icon="stop"></button>
+      <button type="button" class="divider" data-rec="restart" data-icon="restart"></button>
+      <button type="button" data-rec="discard" data-icon="close"></button>
+    </div>
+    <button type="button" data-rec="cancel" data-i18n="quickinput.record.cancel" hidden></button>
+  </section>
+  <section id="record-preview" tabindex="-1" data-i18n-aria-label="quickinput.record.preview" hidden>
+    <header class="rec-line" data-rec-drag>
+      <i class="rec-grip" data-i18n-title="quickinput.record.drag"></i>
+      <strong data-i18n="quickinput.record.preview"></strong>
+      <span id="record-info"></span>
+      <button type="button" data-rec="discard" data-icon="close"></button>
+    </header>
+    <div id="record-player">
+      <video playsinline disablepictureinpicture
+        disableremoteplayback data-i18n-aria-label="quickinput.record.preview" hidden></video>
+      <img alt="" draggable="false" hidden>
+      <p data-i18n="quickinput.record.previewError" hidden></p>
+    </div>
+    <div id="record-playback" hidden>
+      <div id="record-timeline">
+        <div id="record-thumbnails"></div>
+        <input type="range" min="0" max="1" value="0" step="0.01" data-i18n-aria-label="quickinput.record.seek">
+      </div>
+      <div class="rec-line">
+        <button type="button" data-rec="play" data-icon="resume"></button>
+        <button type="button" data-rec="halt" data-icon="pause"></button>
+        <time id="record-clock"></time>
+        <button type="button" data-rec="mute" data-icon="system"></button>
+        <button type="button" data-rec="unmute" data-icon="muted"></button>
+        <input type="range" id="record-volume" min="0" max="1" value="1" step="0.01" data-i18n-aria-label="quickinput.record.volume">
+        <select id="record-speed" data-i18n-aria-label="quickinput.record.speed"></select>
+      </div>
+    </div>
+    <footer class="rec-line">
+      <button type="button" data-rec="restart" data-icon="restart"><span data-i18n="quickinput.record.restart"></span></button>
+      <span id="record-save-error" role="alert"></span>
+      <button type="button" data-rec="copy" data-icon="copy"><span data-i18n="quickinput.record.copy"></span></button>
+      <button type="button" class="primary" data-rec="save" data-icon="save"><span data-i18n="quickinput.record.save"></span></button>
+    </footer>
+  </section>
+  <section id="record-confirm" class="rec-line" role="alertdialog" aria-modal="true" aria-labelledby="record-question" data-rec-drag hidden>
+    <span id="record-question"></span>
+    <div class="rec-line">
+      <button type="button" data-rec="keep"></button>
+      <button type="button" data-rec="confirm" data-i18n="quickinput.record.discard"></button>
+      <button type="button" id="record-confirm-save" class="primary" data-rec="save" data-i18n="quickinput.record.save" hidden></button>
+    </div>
+  </section>
 </body>
 </html>

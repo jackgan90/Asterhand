@@ -18,6 +18,8 @@ RefreshLock 会重新解析传递依赖，相同直接版本也可能产生新�
 
 ## 2. 工程验证与构建
 
+Windows 桌面包还需要[本地录屏构建工具](../scripts/README.md#windows-桌面程序)。[录屏程序](../native/recording/main.cpp)为仓库自有代码，由已安装的 Microsoft Visual Studio Build Tools 编译。构建脚本在日志中列出 MSVC 和 Windows SDK 版本。工具链通过 Microsoft 的 Visual Studio Installer 维护，使用本机安装的签名工具及适用的 Visual Studio 和 Windows SDK 许可。C++ 运行库静态链接，媒体和图形接口由 Windows 提供。录屏没有新增需下载的第三方运行时。打包前核对 `recorder.json`，公开安装验证在没有编译器和 FFmpeg 的 PATH 下运行 `bundle-check`，不访问显示器或麦克风。
+
 ```powershell
 .\scripts\verify-dependencies.ps1 -Go go -NodeDistribution .\out\prepared-upgrade\node-distribution\node-v24.22.1-win-x64 -RuntimeRoot .\out\prepared-upgrade\runtime -OutputDirectory .\out\upgrade-engineering
 .\scripts\build.ps1 -Go go -NodeDistribution .\out\prepared-upgrade\node-distribution\node-v24.22.1-win-x64 -RuntimeRoot .\out\prepared-upgrade\runtime -OutputDir .\out\upgrade-candidate

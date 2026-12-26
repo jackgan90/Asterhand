@@ -6,6 +6,7 @@ import {addSample, CapacityError, colors, EditDocument, tools, validGesture} fro
 import {lineHeight, RenderError, textAt} from './capture-render.mjs';
 import {Overlay} from './capture-overlay.mjs';
 import {Toolbar} from './capture-toolbar.mjs';
+import {Recorder, recordBounds} from './capture-record.mjs';
 
 const mouse = event => ({x: event.clientX, y: event.clientY});
 const actionKeys = {c: 'copy', s: 'save', t: 'pin', z: 'undo'};
@@ -14,15 +15,17 @@ const offsets = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowDown: [0, 1], Arro
 export async function mountEditor(options) {
   const root = document.getElementById('editor');
   const editor = new Editor(root, options);
-  return {dispose: () => editor.dispose(), appearance: () => editor.appearance()};
+  return {dispose: () => editor.dispose(), appearance: () => editor.appearance(),
+    record: message => editor.recorder?.receive(message)};
 }
 
 class Editor {
-  constructor(root, {image, mode, x = 0, y = 0, monitors = [], windows = [], cursor, label, output, cancel}) {
+  constructor(root, {image, mode, x = 0, y = 0, monitors = [], windows = [], cursor, label, output, cancel, record}) {
     this.controller = new AbortController();
     this.edit = mode === 'edit';
     this.output = output;
     this.cancel = cancel;
+    this.record = record;
     this.doc = new EditDocument(image.naturalWidth ?? image.width, image.naturalHeight ?? image.height, this.edit);
     this.overlay = new Overlay(root, image, this.edit, {x, y}, monitors);
     this.windows = this.edit ? [] : windows;
@@ -43,6 +46,10 @@ class Editor {
   get source() { return this.edit ? this.doc.crop : this.doc.frame; }
 
   get selection() {
+    if (this.recorder?.opened) {
+      const crop = this.gesture?.rect || this.doc.crop;
+      return recordBounds(crop, this.overlay.monitors) || crop;
+    }
     if (this.gesture?.rect) return this.gesture.rect;
     if (this.clip) return this.clip;
     return this.edit ? this.v.bounds : this.doc.crop;
@@ -52,7 +59,7 @@ class Editor {
     return this.selection && mapRect(this.selection, p => display(this.v, p));
   }
 
-  get ready() { return !this.controller.signal.aborted && !this.busy; }
+  get ready() { return !this.controller.signal.aborted && !this.busy && !this.recorder?.active; }
 
   fit() {
     this.v = viewport(this.source, this.doc.turns, window.innerWidth, window.innerHeight, this.edit);
@@ -114,12 +121,13 @@ class Editor {
     on(window, 'contextmenu', e => e.preventDefault());
     on(window, 'dragstart', e => e.preventDefault());
     on(window, 'resize', () => {
+      if (this.recorder?.active) return;
       if (this.gesture) this.abortGesture();
       this.fit();
       this.refresh();
     });
     on(surface, 'dblclick', e => {
-      if (!this.ready || this.clip || this.gesture || this.text || this.doc.tool || !this.doc.crop) return;
+      if (!this.ready || this.recorder?.opened || this.clip || this.gesture || this.text || this.doc.tool || !this.doc.crop) return;
       const p = this.point(mouse(e));
       const index = textAt(this.overlay.painter.ctx, this.doc.marks, p);
       if (index >= 0 && contains(this.rect, mouse(e))) this.beginText(p, index);
@@ -128,6 +136,7 @@ class Editor {
 
   appearance() {
     this.bar.appearance();
+    this.recorder?.appearance();
     this.refresh();
   }
 
@@ -229,19 +238,22 @@ class Editor {
   }
 
   refresh() {
+    if (this.recorder?.active) return;
     const {overlay, doc, bar, gesture} = this;
     const dragging = ['move', 'resize', 'select', 'pan', 'paint', 'textMove'].includes(gesture?.type);
     if (!doc.crop && (!gesture || gesture.window)) this.previewWindow(true);
     else overlay.selection(this.selection, this.rect, {active: !this.edit || this.clip, dragging});
     this.positionText();
     try {
-      overlay.draw(doc, this.v, this.rect, gesture?.mark, this.text?.index);
+      if (this.recorder?.opened) overlay.canvas.hidden = true; // The recording captures the live desktop.
+      else overlay.draw(doc, this.v, this.rect, gesture?.mark, this.text?.index);
     } catch (e) {
       this.report(e);
     }
     bar.dock.hidden = !doc.crop || dragging;
     if (!bar.dock.hidden) {
       bar.update(doc, !!this.clip, this.busy, this.error, this.v.sx);
+      if (this.recorder?.opened) this.recorder.options(doc.crop, overlay.monitors);
       bar.place(this.rect, overlay.monitors, gesture?.type === 'dock' ? this.pointer : null);
     }
     this.cursor();
@@ -421,6 +433,7 @@ class Editor {
 
   escape() {
     if (this.gesture) return this.abortGesture();
+    if (this.recorder?.opened) return this.recorder.back();
     if (this.bar.menu) this.bar.menu = false;
     else if (this.text) this.closeText();
     else if (this.clip) this.clip = null;
@@ -449,6 +462,15 @@ class Editor {
     if (this.style(key, value) || !this.commitText()) return this.refresh();
     bar.menu = key === 'more' && !bar.menu;
     if (key === 'cancel') return this.cancel();
+    if (key === 'record' && !this.edit && doc.crop) {
+      if (!this.record) {
+        this.error = {messageKey: 'quickinput.record.error.unavailable'};
+        return this.refresh();
+      }
+      doc.tool = '';
+      this.recorder ??= new Recorder(this, this.controller.signal);
+      return this.recorder.open();
+    }
     if (this.clip) {
       if (key === 'confirm') {
         doc.select(mapRect(this.clip, p => sourcePoint(p, this.source, doc.turns)));
@@ -507,6 +529,7 @@ class Editor {
   }
 
   wheel(event) {
+    if (this.recorder?.opened) return;
     if (event.target.closest('textarea, #target, #feedback') || !event.deltaY) return;
     if (event.target.closest('#dock') && this.bar.dock.scrollHeight > this.bar.dock.clientHeight) return;
     event.preventDefault();
@@ -523,6 +546,7 @@ class Editor {
     const {key, target, ctrlKey, shiftKey} = event;
     if (event.isComposing || event.keyCode === 229 || this.composing) return;
     if (event.altKey || event.metaKey) return;
+    if (this.recorder?.opened && !this.gesture) return this.recorder.keyboard(event);
     if (!this.ready) {
       event.preventDefault();
       return;
@@ -563,6 +587,7 @@ class Editor {
 
   dispose() {
     this.controller.abort();
+    this.recorder?.dispose();
     cancelAnimationFrame(this.frame);
     this.overlay.dispose();
     this.bar.dock.hidden = true;

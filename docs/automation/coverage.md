@@ -1,5 +1,9 @@
 # 日常操作覆盖清单
 
+## 本地录屏
+
+[AUTO-REC-01](requirements.md) 沿用人工取景边界。用户在截图编辑器的选区内授权单次屏幕、光标、系统声与麦克风采集，亲自控制暂停、结束、放弃、预览及系统文件对话框。无后台录制、远程授权、附件或新增持久业务设置。CLI 和 MCP 不获取屏幕或音频，也不触发本机文件选择。
+
 ## 截图与图片编辑
 
 [AUTO-CAP-01](requirements.md) 的公共操作和人工交互边界。授权、设置字段和验证方式见[操作设计](design.md#截图设置与图片授权)与[验收方案](../development/features/screen-capture/validation.md)。

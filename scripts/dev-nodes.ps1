@@ -74,30 +74,41 @@ function Get-DevGroup([switch]$AllNodes) {
     }
 }
 
-function Test-DevInputHost([string]$Build, [string]$Digest) {
-    $record = Join-Path $Build 'input-host.json'
-    $binary = Join-Path $Build 'AsterhandInputHost.exe'
+function Get-DevHelperIdentity([string]$Build, [string]$ManifestName, [string]$Executable) {
+    $record = Join-Path $Build $ManifestName
+    $binary = Join-Path $Build $Executable
     Assert-DevPath $record
     Assert-DevPath $binary
-    if (-not (Test-Path -LiteralPath $record -PathType Leaf) -or -not (Test-Path -LiteralPath $binary -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf) -or -not (Test-Path -LiteralPath $binary -PathType Leaf)) { return }
     try {
-        if ((Get-Item -LiteralPath $record).Length -gt 4096) { return $false }
+        if ((Get-Item -LiteralPath $record).Length -gt 4096) { return }
         $json = [Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($record))
         try {
             $entry = $json.RootElement
-            if (@($entry.EnumerateObject()).Count -ne 4 -or $entry.GetProperty('schema').GetInt32() -ne 1) { return $false }
+            if (@($entry.EnumerateObject()).Count -ne 4 -or $entry.GetProperty('schema').GetInt32() -ne 1) { return }
             $version = $entry.GetProperty('version').GetString()
             $source = $entry.GetProperty('source_sha256').GetString()
             $sha = $entry.GetProperty('sha256').GetString()
         } finally { $json.Dispose() }
-        if ($Digest) {
-            . (Join-Path $PSScriptRoot 'release-prepare.ps1')
-            if ($version -cne (Get-ReleaseVersion $repo) -or $source -cne $Digest) { return $false }
-        }
-        return $version -and $source -cmatch '^[0-9a-f]{64}$' -and
+        if ($version -and $source -cmatch '^[0-9a-f]{64}$' -and
             ($source.Substring(0,16) -ceq (Split-Path $Build -Leaf)) -and
-            $sha -ceq (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()
-    } catch { return $false }
+            $sha -ceq (Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()) {
+            return @{version=$version;source=$source}
+        }
+    } catch { return }
+}
+
+function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy) {
+    $inputIdentity = Get-DevHelperIdentity $Build 'input-host.json' 'AsterhandInputHost.exe'
+    if (-not $inputIdentity) { return $false }
+    if ($Legacy) { return $true } # Only for cleaning stopped builds created before the recorder.
+    $recorder = Get-DevHelperIdentity $Build 'recorder.json' 'AsterhandRecorder.exe'
+    if (-not $recorder -or $recorder.version -cne $inputIdentity.version -or $recorder.source -cne $inputIdentity.source) { return $false }
+    if ($Digest) {
+        . (Join-Path $PSScriptRoot 'release-prepare.ps1')
+        return $inputIdentity.version -ceq (Get-ReleaseVersion $repo) -and $inputIdentity.source -ceq $Digest
+    }
+    return $true
 }
 
 function Get-DevApplication {
@@ -308,14 +319,15 @@ function Get-DevCacheFiles($Directory) {
     $build = $Directory.FullName
     Assert-DevPath $build
     $files = @(Get-ChildItem -LiteralPath $build -Force)
-    if ($files.Count -notin @(2,4)) { return }
+    if ($files.Count -notin @(2,4,6)) { return }
     $names = @('asterhand.exe','application.sha256')
-    if ($files.Count -eq 4) { $names += 'AsterhandInputHost.exe','input-host.json' }
+    if ($files.Count -ge 4) { $names += 'AsterhandInputHost.exe','input-host.json' }
+    if ($files.Count -eq 6) { $names += 'AsterhandRecorder.exe','recorder.json' }
     foreach ($file in $files) {
         if ($file.PSIsContainer -or $file.Name -cnotin $names -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
     }
     if (-not (Test-DevApplicationDigest (Join-Path $build 'application.sha256') (Join-Path $build 'asterhand.exe'))) { return }
-    if ($files.Count -eq 4 -and -not (Test-DevInputHost $build '')) { return }
+    if ($files.Count -ge 4 -and -not (Test-DevInputHost $build '' -Legacy:($files.Count -eq 4))) { return }
     return $files
 }
 

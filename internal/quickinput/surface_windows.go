@@ -504,7 +504,11 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		}
 	case 0x0010:
 		if s.capture != nil {
-			s.capture.cancel()
+			if s.capture.record != nil {
+				s.capture.recordReply(s, "closeRequested", "")
+			} else {
+				s.capture.cancel()
+			}
 		} else if s.notification != nil {
 			s.notification.emit("dismiss")
 		} else if s.log != nil {

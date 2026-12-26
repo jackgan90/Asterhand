@@ -1,5 +1,9 @@
 # 测试需求
 
+**TEST-REC-02**　[本地录屏](../development/features/screen-recording/plan.md)验证音频混合与暂停恢复、合法选区、状态转换、控制栏排除、受限预览、保存失败重试、取消回收、安装产物和截图回归。
+
+**TEST-REC-01**　[录屏原型](../development/features/screen-recording/plan.md)须分别验证合成输入和真实显示器，区分目标帧率、实际新帧和封装时间戳。控制栏排除应检查遮挡前后像素，音频应区分设备启动、收到数据和跨暂停同步。设备不可用须单列。
+
 **TEST-CAP-01**　[截图验收](../development/features/screen-capture/validation.md)必须检查实际输出像素、恢复后的窗口和草稿、两端真实传输、遮罩与贴图资源释放。验证连续截图时旧图不可读、首次拖动有效，分别记录冷启动、复用和回收重建的响应时间、光标和空闲资源。自动化覆盖设置等价、未分享画面隔离以及图片操作权限。混合 DPI、系统剪贴板、输入法、受限宿主、真实模型、双机和安装分别记结果。
 
 TEST-NTF-01：完成通知必须覆盖默认开关兼容、显式关闭、公共操作和草稿、最终保存后一次性发布、主动停止过滤、有限排队与汇总、悬停/桌面中断计时、迟到事件、原运行日志定位和宿主独立退出。原生动画、焦点、多屏/DPI 与辅助功能按[完成通知验证说明](../development/features/local-command-completion-notifications/validation.md)单独验证，替身不算桌面验收。

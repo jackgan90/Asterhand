@@ -5,8 +5,8 @@ package desktop
 import (
 	"syscall"
 
+	"github.com/jackgan90/Asterhand/internal/hotkey"
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
 type hotkeyRequest struct {
@@ -35,7 +35,7 @@ func (r *trayRegistrar) invoke(fn func() (int, error)) (int, error) {
 	}
 }
 
-func (r *trayRegistrar) Register(binding quickinput.Binding) (int, error) {
+func (r *trayRegistrar) Register(binding hotkey.Binding) (int, error) {
 	modifiers, key, err := binding.WindowsKeys()
 	if err != nil {
 		return 0, err
@@ -53,7 +53,7 @@ func (r *trayRegistrar) Register(binding quickinput.Binding) (int, error) {
 				code = "conflict"
 			}
 			args := map[string]string{"binding": binding.String(), "err": callErr.Error()}
-			return 0, &quickinput.RegistrationError{
+			return 0, &hotkey.RegistrationError{
 				Code:   code,
 				Key:    "err.desktop.hotkey_register_failed",
 				Args:   args,

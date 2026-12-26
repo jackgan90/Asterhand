@@ -3,13 +3,34 @@
 package desktop
 
 import (
+	"github.com/jackgan90/Asterhand/internal/hotkey"
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
 type State struct {
 	Name     string
 	Stopping bool
+}
+
+// InputStatus carries the narrow snapshot of desktop input state rendered by the tray.
+type InputStatus struct {
+	Supported       bool
+	Enabled         bool
+	EffectiveLocale string
+	MenuLabel       string
+	HasError        bool
+}
+
+// InputHost decouples the OS tray boundary from concrete quick-input implementations.
+type InputHost interface {
+	Attach(registrar hotkey.Registrar)
+	SetApprovalNotifier(notify func())
+	OnHotkey(id int, combination ...uint32)
+	Open() error
+	OpenWorkspace(unread bool) error
+	OpenApprovals() error
+	InboxStatus() (int, uint64)
+	InputStatus() InputStatus
 }
 
 type Options struct {
@@ -18,13 +39,13 @@ type Options struct {
 	LogDirectory        string
 	Stop                func(confirmed bool) bool
 	CleanupDone         <-chan struct{}
-	Input               *quickinput.Controller
+	Input               InputHost
 	HasPendingApprovals func() bool
 }
 
 func (o Options) locale() string {
 	if o.Input != nil {
-		if loc := o.Input.Status().EffectiveLocale; i18n.ValidLocale(loc) {
+		if loc := o.Input.InputStatus().EffectiveLocale; i18n.ValidLocale(loc) {
 			return loc
 		}
 	}

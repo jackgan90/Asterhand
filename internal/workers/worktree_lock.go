@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
@@ -57,7 +57,7 @@ func (s *Service) reserveWriteLockLocked(w *Worker, t *Turn) error {
 		} else {
 			msg = "Workspace worktree already has an active write turn (" + lk.turnID + "); serialize workspace_write turns on the same worktree"
 		}
-		return automation.Fail("worktree_busy", msg)
+		return core.Fail("worktree_busy", msg)
 	}
 	for _, peer := range devnodes.Candidates() {
 		if err := checkDevWriteLocks(w, peer); err != nil {
@@ -83,14 +83,14 @@ func checkDevWriteLocks(w *Worker, peer devnodes.Instance) error {
 	}
 	var scopes []devWriteScope
 	if err != nil || json.Unmarshal(data, &scopes) != nil || scopes == nil {
-		return automation.Fail("unavailable", "Cannot check workspace writes on development node "+peer.Name)
+		return core.Fail("unavailable", "Cannot check workspace writes on development node "+peer.Name)
 	}
 	for _, scope := range scopes {
 		if !filepath.IsAbs(scope.Root) || !filepath.IsAbs(scope.Key) {
-			return automation.Fail("unavailable", "Invalid workspace write record on development node "+peer.Name)
+			return core.Fail("unavailable", "Invalid workspace write record on development node "+peer.Name)
 		}
 		if writeConflict(w, scope.Root, scope.Key) {
-			return &automation.Error{
+			return &core.Error{
 				Code:       "worktree_busy",
 				MessageKey: "err.devnodes.worktree_busy",
 				Args:       map[string]string{"node": peer.Name},
@@ -110,7 +110,7 @@ func (s *Service) publishDevWriteLocksLocked() error {
 	scopes := make([]devWriteScope, 0, len(s.writeLocks))
 	for _, lk := range s.writeLocks {
 		if !filepath.IsAbs(lk.workspaceRoot) || !filepath.IsAbs(lk.worktreeKey) {
-			return automation.Fail("unavailable", "Incomplete workspace write lock for turn "+lk.turnID)
+			return core.Fail("unavailable", "Incomplete workspace write lock for turn "+lk.turnID)
 		}
 		scopes = append(scopes, devWriteScope{Root: lk.workspaceRoot, Key: lk.worktreeKey})
 	}

@@ -194,7 +194,7 @@ func commandToolStem(raw string) string {
 }
 
 func (s *Service) evaluateExecPolicy(convID, summary string, req ExecStartRequest, homeRoot, nodeDir string) (policyDecision, error) {
-	protected := sandbox.DefaultProtectedDirs(homeRoot)
+	protected := defaultProtectedDirs(homeRoot)
 	if sandbox.CheckElevationVerbs(req.Command) {
 		return policyDecision{}, fail("elevation_verb_denied")
 	}

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 )
 
 type processRecord struct {
@@ -29,7 +29,7 @@ type runner struct {
 // Run serializes launching by canonical data directory, including the first
 // launch before a configuration exists. A timeout preserves a live child.
 func Run(installationPath string, noBrowser bool) error {
-	r := runner{timeout: 20 * time.Second, poll: 200 * time.Millisecond, open: desktop.Open, start: startNode}
+	r := runner{timeout: 20 * time.Second, poll: 200 * time.Millisecond, open: shellopen.Open, start: startNode}
 	return r.run(installationPath, noBrowser)
 }
 

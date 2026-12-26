@@ -109,11 +109,11 @@ scripts/release.ps1 是维护者发布入口，要求 Windows PowerShell 7、Git
 普通安装用户无需 Git、Go、npm 或 PowerShell 7。前端静态资源内嵌，完整运行时和第三方许可随平台包分发。发布者登录只用于上传，公开安装下载无需 GitHub 账户。设计决策见 [安装配置分离](adr/002-release-and-install-boundary.md)。
 ## Windows 桌面入口与生命周期
 
-固定安装根目录提供 AsterhandLauncher.exe，读取 installation.json 中当前版本 executable 和 data，以无控制台方式启动节点并等待健康检查。可执行文件必须位于该安装的 versions 目录，程序与数据目录独立，路径检查解析实际目录别名。已有节点复用；读取本机登录 token 前先核对 loopback health 的节点 ID 和进程身份，禁止 HTTP 重定向。CLI 的 status/open 使用相同只读探测，不初始化数据或争抢运行中节点的服务锁。
+固定安装根目录提供 AsterhandLauncher.exe，读取 installation.json 中当前版本 executable 和 data，以无控制台方式启动节点并等待健康检查。`cmd/asterhand-launcher` 与 `internal/launch` 通过无状态基础包 `internal/platform/shellopen`（`Open` / `Error`）打开本机 Web 与展示原生错误对话框，不依赖托盘包 `internal/desktop`、快捷输入宿主 `internal/quickinput` 或任何 Web/WebView2 资源。可执行文件必须位于该安装的 versions 目录，程序与数据目录独立，路径检查解析实际目录别名。已有节点复用；读取本机登录 token 前先核对 loopback health 的节点 ID 和进程身份，禁止 HTTP 重定向。CLI 的 status/open 使用相同只读探测，不初始化数据或争抢运行中节点的服务锁。
 
 启动阶段按规范化数据目录使用命名互斥量串行化，等待锁与等待节点就绪各最多 20 秒。安装器与启动器先解析实际目录，再统一调用 Windows LCMapStringEx 的 invariant locale + LCMAP_LOWERCASE，以 UTF-8 编码求 SHA-256；不使用各语言运行时的大小写表，确保 Unicode 路径与目录别名使用同一锁。launch-state.json 保存早期子进程 PID、创建时间和程序路径，覆盖尚未创建服务锁的启动窗口；超时、未知身份或服务锁占用时保留现场并提示日志位置，不强杀或追加实例。节点 stdout/stderr 分别追加到数据目录的 startup.log/error.log，启动器错误追加到 launcher.log；无法安全使用数据目录时写入安装目录。标准输出不包含带登录 token 的地址。start.ps1 转调启动器并保留 -NoBrowser，原生入口支持 --no-browser，CLI 仍支持直接启动与诊断。
 
-节点进程在 Windows 当前用户交互桌面拥有原生托盘；图标与桌面快捷方式选择独立。双击打开本机 Web，菜单显示节点名称及助手就绪/待配置/正在退出状态，提供打开 Web、打开日志目录和退出。Explorer 重建后重注册图标，DPI 变化时加载相应尺寸；Windows 可将托盘折叠到隐藏区域。托盘保留到服务收尾完成，关闭浏览器与锁屏不退出节点。
+节点进程在 Windows 当前用户交互桌面拥有原生托盘；图标与桌面快捷方式选择独立。`internal/desktop` 保持窄 OS 边界，仅依赖 `internal/hotkey`、`internal/i18n` 与 `internal/platform/shellopen`，通过 `desktop.InputHost` 接口与 `desktop.InputStatus` 值快照解耦具体快捷输入控制器（由装配层 `cmd/asterhand/node.go` 的 `desktopInputAdapter` 桥接 `*quickinput.Controller`）；敏感私密目录清单 `internal/platform/privatedirs` 与受限进程辅助 `internal/platform/userprocess` 同样不反依业务域包或 `internal/devnodes`（开发节点受保护目录由调用方显式注入）。双击打开本机 Web，菜单显示节点名称及助手就绪/待配置/正在退出状态，提供打开 Web、打开日志目录和退出。Explorer 重建后重注册图标，DPI 变化时加载相应尺寸；Windows 可将托盘折叠到隐藏区域。托盘保留到服务收尾完成，关闭浏览器与锁屏不退出节点。
 
 安装参数 -DesktopShortcut 接受 Auto、Create、Skip、Keep。Auto 首次交互安装询问并默认创建，非交互首次安装跳过；升级 Auto 与 Keep 按本安装实际存在的桌面快捷方式保留，用户手动删除后不会复活。Create 显式创建，Skip 只移除属于本安装的快捷方式。同名外部快捷方式保留；需要创建却遇到冲突时明确报错。快捷方式位于当前用户桌面 Known Folder，兼容重定向和 Unicode，目标为稳定启动器。
 
@@ -213,8 +213,8 @@ LocalTools 缺失或没有策略修订时按默认开启处理，并补齐稳定
 
 ## 稳定 MCP 与 CLI 转发入口
 
-对应 [INST-33](requirements.md)、[INST-34](requirements.md)、[自动化 ADR-005](../automation/adr/005-harness-mcp-lifecycle-and-dynamic-toolsets.md) 与 [自动化 ADR-006](../automation/adr/006-long-wait-cli-and-mcp-usability.md)，仓库提供两项纯控制台轻量转发二进制，均随应用构建发布并与 `AsterhandLauncher.exe` 同位于安装根目录：
-- `cmd/asterhand-mcp`（产出 `asterhand-mcp.exe`）：启动时不弹出窗口、不写额外 stdout 日志，复用 `internal/launch.ReadInstallation` 校验同目录 `installation.json` 的 `Executable` 与 `Data`，在未显式传入 `--home` 时自动补齐 `--home <Installation.Data>` 并原样继承 stdin/stdout/stderr 与退出码执行 `asterhand.exe mcp`；
-- `cmd/asterhand-cli`（产出 `asterhand-cli.exe`）：采用相同的安装记录校验与 `--home <Installation.Data>` 自动注入机制（其中 `automation <op>` 在操作名之后插入 `--home`，`automation help/schema/new-id` 与 `version` 保持离线语义不注入 `--home`），仅允许转发 `wait`、`automation`、`status`、`version` 四类安全 CLI 子命令并拒绝 `start`/`setup`/`repair`/`mcp`，不改动用户全局 `PATH`。
+对应 [INST-33](requirements.md)、[INST-34](requirements.md)、[自动化 ADR-005](../automation/adr/005-harness-mcp-lifecycle-and-dynamic-toolsets.md) 与 [自动化 ADR-006](../automation/adr/006-long-wait-cli-and-mcp-usability.md)，仓库提供两项纯控制台轻量转发二进制，均随应用构建发布并与 `AsterhandLauncher.exe` 同位于安装根目录；两者仅依赖 `internal/launch` 与轻量受管拦截包 `internal/automation/workerblock`，保持零顶层 `internal/automation`、零 `internal/desktop`/UI/Web/WebView2 传递依赖：
+- `cmd/asterhand-mcp`（产出 `asterhand-mcp.exe`）：启动时不弹出窗口、不写额外 stdout 日志，先经 `workerblock.ServeManagedWorkerMCP` 拦截受管 Antigravity 子进程树，再复用 `internal/launch.ReadInstallation` 校验同目录 `installation.json` 的 `Executable` 与 `Data`，经 `workerblock.HasHomeFlag` 判断并在未显式传入 `--home` 时自动补齐 `--home <Installation.Data>`，原样继承 stdin/stdout/stderr 与退出码执行 `asterhand.exe mcp`；
+- `cmd/asterhand-cli`（产出 `asterhand-cli.exe`）：对 `automation` 与 `wait` 先经 `workerblock.CheckWorkerCLI` 执行零凭据前置拦截，随后采用相同的安装记录校验与 `workerblock.HasHomeFlag` / `--home <Installation.Data>` 自动注入机制（其中 `automation <op>` 在操作名之后插入 `--home`，`automation help/schema/new-id` 与 `version` 保持离线语义不注入 `--home`），仅允许转发 `wait`、`automation`、`status`、`version` 四类安全 CLI 子命令并拒绝 `start`/`setup`/`repair`/`mcp`，不改动用户全局 `PATH`。
 
 `scripts/build-application.ps1`、`install.ps1` 与 `scripts/test-fast-local-install.ps1` 将上述稳定入口一并纳入应用构建、安装校验与激活清单。

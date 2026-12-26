@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
@@ -102,9 +102,13 @@ func runDevWorkerChild(t *testing.T, manifest string) {
 		}
 		reply := devWorkerReply{ID: turn.ID}
 		if err != nil {
-			public := automation.PublicError(err)
-			reply.Code, reply.Error = public.Code, err.Error()
-			reply.MessageKey, reply.Owner = public.MessageKey, public.Args["node"]
+			reply.Error = err.Error()
+			var ae *core.Error
+			if errors.As(err, &ae) {
+				reply.Code = ae.Code
+				reply.MessageKey = ae.MessageKey
+				reply.Owner = ae.Args["node"]
+			}
 		}
 		if err := out.Encode(reply); err != nil {
 			t.Fatal(err)

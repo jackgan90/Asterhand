@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -359,7 +359,7 @@ func TestClaudeProbeWhitelistStripsAccountPIIAndMapsErrors(t *testing.T) {
 	mode.Store(1)
 	if _, err := svc.ListHarnessModels(context.Background(), HarnessModelsQuery{HarnessID: harnesses.HarnessClaudeCode, Refresh: true}); err == nil {
 		t.Fatal("expected generic claude error to fail with probe_failed")
-	} else if ae, ok := err.(*automation.Error); !ok || ae.Code != "probe_failed" || strings.Contains(ae.Message, "invalid settings flag") {
+	} else if ae, ok := err.(*core.Error); !ok || ae.Code != "probe_failed" || strings.Contains(ae.Message, "invalid settings flag") {
 		t.Fatalf("expected sanitized probe_failed, got %+v", err)
 	}
 
@@ -516,6 +516,6 @@ func TestCodexAndClaudeStrictSchemaAndStderrOrdering(t *testing.T) {
 }
 
 func isAutomationCode(err error, code string) bool {
-	var ae *automation.Error
+	var ae *core.Error
 	return errors.As(err, &ae) && ae.Code == code
 }

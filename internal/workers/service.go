@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -293,24 +293,24 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	}
 	caps, ok := harnesses.StaticCapabilities(in.HarnessID)
 	if !ok || !caps.SupportsWorker {
-		return Worker{}, automation.Fail("unsupported_worker", "Harness is not supported as a managed worker")
+		return Worker{}, core.Fail("unsupported_worker", "Harness is not supported as a managed worker")
 	}
 	if _, ok := s.adapters[in.HarnessID]; !ok {
-		return Worker{}, automation.Fail("unsupported_worker", "No runtime adapter is registered for this harness yet")
+		return Worker{}, core.Fail("unsupported_worker", "No runtime adapter is registered for this harness yet")
 	}
 	exe, err := s.harnesses.IsWorkerAccessEnabled(in.HarnessID, in.AccessMode)
 	if err != nil {
 		return Worker{}, err
 	}
 	if exe == "" && caps.WorkerManaged {
-		return Worker{}, automation.Fail("unavailable", "Target harness executable was not found")
+		return Worker{}, core.Fail("unavailable", "Target harness executable was not found")
 	}
 	protLevel := caps.ReadOnlyLevel
 	if in.AccessMode == harnesses.AccessWorkspaceWrite {
 		protLevel = caps.WorkspaceWriteLevel
 	}
 	if protLevel == harnesses.ProtectionUnsupported {
-		return Worker{}, automation.Fail("unsupported_access_mode", "Requested access_mode is not supported for this harness")
+		return Worker{}, core.Fail("unsupported_access_mode", "Requested access_mode is not supported for this harness")
 	}
 	reqApprovalMode, effApprovalMode, err := NormalizeApprovalMode(in.AccessMode, in.ApprovalMode, caps)
 	if err != nil {
@@ -321,7 +321,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 		return Worker{}, err
 	}
 	if memoryMode == MemoryModeDisabled && !caps.SupportsMemoryControl && in.HarnessID != harnesses.HarnessDeepSeek {
-		return Worker{}, automation.Fail("unsupported_memory_mode", "This harness cannot disable cross-session memory for an individual worker")
+		return Worker{}, core.Fail("unsupported_memory_mode", "This harness cannot disable cross-session memory for an individual worker")
 	}
 	ws, canonRoot, err := s.harnesses.ResolveWorkspace(in.WorkspaceRoot, in.AccessMode)
 	if err != nil {
@@ -329,7 +329,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	}
 	alias := strings.TrimSpace(in.Alias)
 	if len(alias) > 64 {
-		return Worker{}, automation.Fail("invalid_parameters", "Alias must be at most 64 characters")
+		return Worker{}, core.Fail("invalid_parameters", "Alias must be at most 64 characters")
 	}
 	effort, err := validateReasoningEffort(in.ReasoningEffort)
 	if err != nil {
@@ -346,7 +346,7 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 	w, err := s.store.GetWorker(workerID)
 	if errors.Is(err, ErrNotFound) {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("not_found", "Worker not found")
+		return Worker{}, core.Fail("not_found", "Worker not found")
 	}
 	if err != nil {
 		s.mu.Unlock()
@@ -354,7 +354,7 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 	}
 	if expectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, expectedWorkspaceID) {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
+		return Worker{}, core.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	if w.State == WorkerClosed {
 		s.hydrateWorkerSnapshot(&w)
@@ -363,11 +363,11 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 	}
 	if w.State == WorkerReconcile || s.hasPendingOrRetainedForWorkerLocked(w.ID) {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("reconciliation_required", "Resolve pending reconciliation turn before closing worker")
+		return Worker{}, core.Fail("reconciliation_required", "Resolve pending reconciliation turn before closing worker")
 	}
 	if _, busy := s.workerTurn[w.ID]; busy {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("worker_busy", "Cancel active turn before closing worker")
+		return Worker{}, core.Fail("worker_busy", "Cancel active turn before closing worker")
 	}
 	w.State = WorkerClosed
 	w.ActiveTurnID = ""

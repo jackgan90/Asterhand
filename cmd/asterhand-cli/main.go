@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/workerblock"
 	"github.com/jackgan90/Asterhand/internal/launch"
 )
 
@@ -25,8 +25,8 @@ func main() {
 
 func runCLIForwarder(installPath string, userArgs []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(userArgs) > 0 && (userArgs[0] == "automation" || userArgs[0] == "wait") {
-		if err := automation.CheckWorkerCLI(stdout); err != nil {
-			var exit *automation.ExitError
+		if err := workerblock.CheckWorkerCLI(stdout); err != nil {
+			var exit *workerblock.ExitError
 			if errors.As(err, &exit) {
 				return exit.Code
 			}
@@ -85,7 +85,7 @@ func buildCLIForwardArgs(inst launch.Installation, userArgs []string) ([]string,
 	case "wait", "status":
 		args := make([]string, 0, len(rest)+3)
 		args = append(args, cmd)
-		if !hasHomeFlag(rest) && inst.Data != "" {
+		if !workerblock.HasHomeFlag(rest) && inst.Data != "" {
 			args = append(args, "--home", inst.Data)
 		}
 		args = append(args, rest...)
@@ -104,7 +104,7 @@ func buildCLIForwardArgs(inst launch.Installation, userArgs []string) ([]string,
 		}
 		args := make([]string, 0, len(rest)+3)
 		args = append(args, "automation", op)
-		if !hasHomeFlag(opRest) && inst.Data != "" {
+		if !workerblock.HasHomeFlag(opRest) && inst.Data != "" {
 			args = append(args, "--home", inst.Data)
 		}
 		args = append(args, opRest...)
@@ -112,16 +112,4 @@ func buildCLIForwardArgs(inst launch.Installation, userArgs []string) ([]string,
 	default:
 		return nil, false
 	}
-}
-
-func hasHomeFlag(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if a == "--home" || a == "-home" || strings.HasPrefix(a, "--home=") || strings.HasPrefix(a, "-home=") {
-			return true
-		}
-	}
-	return false
 }

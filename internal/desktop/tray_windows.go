@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/quickinput"
 
 	"golang.org/x/sys/windows"
 )
@@ -133,7 +132,7 @@ func (t *Tray) initialize() error {
 				postMessage.Call(window, wmChatApproval, 0, 0)
 			}
 		})
-		t.options.Input.Attach(&trayRegistrar{t}, quickinput.NativeFactory(t.options.Input))
+		t.options.Input.Attach(&trayRegistrar{t})
 	}
 	return nil
 }

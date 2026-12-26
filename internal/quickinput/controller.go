@@ -13,10 +13,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-type Registrar interface {
-	Register(Binding) (int, error)
-	Unregister(int) error
-}
 type Surface interface {
 	Toggle()
 	Update(string) error
@@ -25,29 +21,6 @@ type Surface interface {
 	Close() error
 }
 type SurfaceFactory func() (Surface, error)
-type RegistrationError struct {
-	Code   string
-	Detail string
-	Key    string
-	Args   map[string]string
-}
-
-func (e *RegistrationError) Error() string {
-	if e == nil {
-		return ""
-	}
-	if e.Key != "" {
-		return i18n.LocalizeMessage(i18n.Effective(), e.Key, e.Args, e.Detail)
-	}
-	return e.Detail
-}
-
-func (e *RegistrationError) I18nKey() (string, map[string]string) {
-	if e == nil {
-		return "", nil
-	}
-	return e.Key, i18n.CloneArgs(e.Args)
-}
 
 type Error struct {
 	Status  int

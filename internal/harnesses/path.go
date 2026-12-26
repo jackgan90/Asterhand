@@ -9,7 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
@@ -314,7 +315,7 @@ func MatchesSensitiveRootPath(rootRaw, rawAbs, canon string) bool {
 }
 
 func MatchesPrivateDataPath(nodeHome, rawAbs, canon string) bool {
-	for _, root := range privatedirs.Common(nodeHome) {
+	for _, root := range privatedirs.Common(nodeHome, devnodes.ProtectedRoots()...) {
 		if MatchesSensitiveRootPath(root.Path, rawAbs, canon) {
 			return true
 		}
@@ -340,24 +341,24 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 	rawAbs, _ := AbsCleanPath(rawPath)
 	canon, err := CanonicalPath(rawPath)
 	if err != nil {
-		return "", automation.Fail("invalid_parameters", "Invalid workspace_root")
+		return "", core.Fail("invalid_parameters", "Invalid workspace_root")
 	}
 	info, err := os.Stat(canon)
 	if err != nil || !info.IsDir() {
-		return "", automation.Fail("invalid_parameters", "workspace_root must be an existing directory")
+		return "", core.Fail("invalid_parameters", "workspace_root must be an existing directory")
 	}
 	// Reject filesystem roots such as C:\ or /.
 	if filepath.Dir(canon) == canon {
-		return "", automation.Fail("forbidden", "Filesystem root cannot be used as a worker workspace")
+		return "", core.Fail("forbidden", "Filesystem root cannot be used as a worker workspace")
 	}
 	if MatchesPrivateDataPath(nodeHome, rawAbs, canon) {
-		return "", automation.Fail("forbidden", "Private data directory cannot be used as a worker workspace")
+		return "", core.Fail("forbidden", "Private data directory cannot be used as a worker workspace")
 	}
 	inTempSubdir := false
 	rawInTemp := false
 	if tempDir, err := CanonicalPath(os.TempDir()); err == nil {
 		if SamePath(tempDir, canon) {
-			return "", automation.Fail("forbidden", "System temp root cannot be used directly as a worker workspace")
+			return "", core.Fail("forbidden", "System temp root cannot be used directly as a worker workspace")
 		}
 		inTempSubdir = WithinRoot(tempDir, canon)
 		rawTemp, _ := AbsCleanPath(os.TempDir())
@@ -368,7 +369,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 		canonUser, canonUserErr := CanonicalPath(homeDir)
 		if (rawUser != "" && SamePath(rawUser, canon)) || (canonUserErr == nil && SamePath(canonUser, canon)) ||
 			(rawAbs != "" && ((rawUser != "" && SamePath(rawUser, rawAbs)) || (canonUserErr == nil && SamePath(canonUser, rawAbs)))) {
-			return "", automation.Fail("forbidden", "User home directory itself cannot be used as a worker workspace")
+			return "", core.Fail("forbidden", "User home directory itself cannot be used as a worker workspace")
 		}
 		sensitiveUserDirs := append(privatedirs.HarnessHomes(), "AppData")
 		for _, rel := range sensitiveUserDirs {
@@ -397,7 +398,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 						}
 					}
 				}
-				return "", automation.Fail("forbidden", "Sensitive user or credential directory cannot be used as a worker workspace")
+				return "", core.Fail("forbidden", "Sensitive user or credential directory cannot be used as a worker workspace")
 			}
 		}
 	}
@@ -419,7 +420,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 				}
 			}
 			if MatchesSensitiveRootPath(dir, rawAbs, canon) {
-				return "", automation.Fail("forbidden", "System or application data directory cannot be used as a worker workspace")
+				return "", core.Fail("forbidden", "System or application data directory cannot be used as a worker workspace")
 			}
 		}
 	}
@@ -430,7 +431,7 @@ func ValidateWorkspacePath(rawPath, nodeHome string) (string, error) {
 func CheckArtifactPath(ws DelegatedWorkspace, rawArtifact string) (string, error) {
 	trimmed := strings.TrimSpace(rawArtifact)
 	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
-		return "", automation.Fail("invalid_parameters", "Invalid artifact path")
+		return "", core.Fail("invalid_parameters", "Invalid artifact path")
 	}
 	target := trimmed
 	if !filepath.IsAbs(target) {
@@ -438,10 +439,10 @@ func CheckArtifactPath(ws DelegatedWorkspace, rawArtifact string) (string, error
 	}
 	canon, err := CanonicalPath(target)
 	if err != nil {
-		return "", automation.Fail("invalid_parameters", "Cannot resolve artifact path")
+		return "", core.Fail("invalid_parameters", "Cannot resolve artifact path")
 	}
 	if !WithinRoot(ws.RootPath, canon) {
-		return "", automation.Fail("forbidden", "Artifact path escapes authorized workspace root")
+		return "", core.Fail("forbidden", "Artifact path escapes authorized workspace root")
 	}
 	return canon, nil
 }

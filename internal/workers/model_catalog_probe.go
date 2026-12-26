@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -42,7 +42,7 @@ func (s *Service) runModelProbeFlight(adapter ModelCatalogAdapter, flight *model
 	}
 
 	if flight.flightCtx == nil {
-		finish(HarnessModelCatalog{}, automation.Fail("unavailable", "Node is stopping"))
+		finish(HarnessModelCatalog{}, core.Fail("unavailable", "Node is stopping"))
 		return
 	}
 	var slotErr error
@@ -203,7 +203,7 @@ func (s *Service) classifyCancelledProbeWait(harnessID string, flight *modelProb
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || s.closed {
-		return automation.Fail("unavailable", "Node is stopping")
+		return core.Fail("unavailable", "Node is stopping")
 	}
 	if s.harnesses != nil {
 		var revoked bool
@@ -212,18 +212,18 @@ func (s *Service) classifyCancelledProbeWait(harnessID string, flight *modelProb
 			return nil
 		})
 		if revoked {
-			return automation.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
+			return core.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
 		}
 	}
-	return automation.Fail("cancelled", "Model catalog discovery was cancelled")
+	return core.Fail("cancelled", "Model catalog discovery was cancelled")
 }
 
 func (s *Service) mapModelProbeError(harnessID string, flight *modelProbeFlight, runCtx context.Context, err error) error {
 	if errors.Is(err, ErrProcessStopUnconfirmed) {
-		return automation.Fail("probe_failed", "Model catalog probe process stop could not be confirmed")
+		return core.Fail("probe_failed", "Model catalog probe process stop could not be confirmed")
 	}
 	if s.isStoppingOrClosed() {
-		return automation.Fail("unavailable", "Node is stopping")
+		return core.Fail("unavailable", "Node is stopping")
 	}
 	if s.harnesses != nil {
 		var revoked bool
@@ -234,20 +234,20 @@ func (s *Service) mapModelProbeError(harnessID string, flight *modelProbeFlight,
 		})
 		s.mu.Unlock()
 		if revoked {
-			return automation.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
+			return core.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
 		}
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return automation.Fail("probe_timeout", "Model catalog discovery timed out")
+		return core.Fail("probe_timeout", "Model catalog discovery timed out")
 	}
-	var autoErr *automation.Error
+	var autoErr *core.Error
 	if errors.As(err, &autoErr) {
 		return autoErr
 	}
 	if flight.flightCtx != nil && flight.flightCtx.Err() != nil {
-		return automation.Fail("cancelled", "Model catalog discovery was cancelled")
+		return core.Fail("cancelled", "Model catalog discovery was cancelled")
 	}
-	return automation.Fail("probe_failed", "Model catalog discovery failed")
+	return core.Fail("probe_failed", "Model catalog discovery failed")
 }
 
 func createIsolatedProbeDir(prefix string) (string, error) {

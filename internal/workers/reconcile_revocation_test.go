@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -322,7 +322,7 @@ func TestR3P12RevokedNonCompletedTurnAndPersistFailurePreserveRevocation(t *test
 	}
 }
 
-func authAntigravityCallerForTest(t *testing.T, hs *harnesses.Service, step int) automation.Principal {
+func authAntigravityCallerForTest(t *testing.T, hs *harnesses.Service, step int) core.Principal {
 	t.Helper()
 	tok, err := hs.CallerTokenForTest(harnesses.HarnessAntigravity)
 	if err != nil {
@@ -359,7 +359,7 @@ func seedRunningReconcileTurn(t *testing.T, svc *Service, ws harnesses.Delegated
 	return wk, tr, now
 }
 
-func registerActiveRunningTurn(svc *Service, wk Worker, tr Turn, p automation.Principal, withDoneCh bool) *runningTurn {
+func registerActiveRunningTurn(svc *Service, wk Worker, tr Turn, p core.Principal, withDoneCh bool) *runningTurn {
 	rt := &runningTurn{
 		turnID:      tr.ID,
 		workerID:    wk.ID,
@@ -420,7 +420,7 @@ func TestFinal3EnterReconciliationAtomicRevocationMerge(t *testing.T) {
 	verifyReconcileAtomicMergePostCommitRevoke(t, svc, hs, ws, now)
 }
 
-func verifyReconcileAtomicMergeDBCommit(t *testing.T, svc *Service, hs *harnesses.Service, ws harnesses.DelegatedWorkspace, p1 automation.Principal) (automation.Principal, time.Time) {
+func verifyReconcileAtomicMergeDBCommit(t *testing.T, svc *Service, hs *harnesses.Service, ws harnesses.DelegatedWorkspace, p1 core.Principal) (core.Principal, time.Time) {
 	t.Helper()
 	// Subtest A: normal DB commit path in enterReconciliationInternal merges live policy revocation.
 	wkA, tA, now := seedRunningReconcileTurn(t, svc, ws, "sid_reconcile_a", "turn_reconcile_rev_a", "corr_rev_a", time.Time{})
@@ -465,7 +465,7 @@ func verifyReconcileAtomicMergeDBCommit(t *testing.T, svc *Service, hs *harnesse
 	return p2, now
 }
 
-func verifyReconcileAtomicMergePersistFail(t *testing.T, svc *Service, hs *harnesses.Service, ws harnesses.DelegatedWorkspace, p2 automation.Principal, now time.Time) {
+func verifyReconcileAtomicMergePersistFail(t *testing.T, svc *Service, hs *harnesses.Service, ws harnesses.DelegatedWorkspace, p2 core.Principal, now time.Time) {
 	t.Helper()
 	// Subtest B: DB persist failure path records revoked=true atomically in pendingReconcile
 	// even when policy rotated without rtB.revoked being pre-set, and preserves it through ReconcileTurn.

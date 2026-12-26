@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -111,7 +111,7 @@ func validateCreateSnapshotBudget(harnessID, accessMode, approvalMode, workspace
 	prefix := acpRolePrefix(harnessID, roleHint, true)
 	minTextLen := len(prefix) + len(strings.TrimSpace(snapshotXML)) + 2 + CreateMinPromptHeadroomBytes
 	if minTextLen > MaxCombinedPromptTextBytes {
-		return automation.Fail("prompt_too_large", fmt.Sprintf("Context snapshot plus target prefix leaves less than %d KiB prompt headroom within %d KiB limit", CreateMinPromptHeadroomBytes>>10, MaxCombinedPromptTextBytes>>10))
+		return core.Fail("prompt_too_large", fmt.Sprintf("Context snapshot plus target prefix leaves less than %d KiB prompt headroom within %d KiB limit", CreateMinPromptHeadroomBytes>>10, MaxCombinedPromptTextBytes>>10))
 	}
 	headroom := strings.Repeat("a", CreateMinPromptHeadroomBytes)
 	wireBytes, err := measureEncodedTurnPayloadBytes(TurnWireEstimateInput{
@@ -126,10 +126,10 @@ func validateCreateSnapshotBudget(harnessID, accessMode, approvalMode, workspace
 		Prompt:          prependContextSnapshot(snapshotXML, headroom),
 	})
 	if err != nil {
-		return automation.Fail("prompt_too_large", "Unable to measure encoded turn payload size")
+		return core.Fail("prompt_too_large", "Unable to measure encoded turn payload size")
 	}
 	if wireBytes+WireEnvelopeReserveBytes > MaxWireFrameBytes {
-		return automation.Fail("prompt_too_large", fmt.Sprintf("Encoded Turn 1 wire frame estimate (%d bytes + %d reserve) exceeds %d byte limit; reduce max_bytes or role_hint", wireBytes, WireEnvelopeReserveBytes, MaxWireFrameBytes))
+		return core.Fail("prompt_too_large", fmt.Sprintf("Encoded Turn 1 wire frame estimate (%d bytes + %d reserve) exceeds %d byte limit; reduce max_bytes or role_hint", wireBytes, WireEnvelopeReserveBytes, MaxWireFrameBytes))
 	}
 	return nil
 }
@@ -139,7 +139,7 @@ func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, snapshotXM
 	combined := prependContextSnapshot(snapshotXML, composedPrompt)
 	prefix := acpRolePrefix(w.HarnessID, w.RoleHint, firstTurn)
 	if len(prefix)+len(combined) > MaxCombinedPromptTextBytes {
-		return "", automation.Fail("prompt_too_large", fmt.Sprintf("Combined context snapshot and prompt (%d bytes) exceeds %d KiB limit", len(prefix)+len(combined), MaxCombinedPromptTextBytes>>10))
+		return "", core.Fail("prompt_too_large", fmt.Sprintf("Combined context snapshot and prompt (%d bytes) exceeds %d KiB limit", len(prefix)+len(combined), MaxCombinedPromptTextBytes>>10))
 	}
 	wireBytes, err := measureEncodedTurnPayloadBytes(TurnWireEstimateInput{
 		HarnessID:          w.HarnessID,
@@ -154,10 +154,10 @@ func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, snapshotXM
 		Prompt:             combined,
 	})
 	if err != nil {
-		return "", automation.Fail("prompt_too_large", "Unable to measure encoded turn payload size")
+		return "", core.Fail("prompt_too_large", "Unable to measure encoded turn payload size")
 	}
 	if wireBytes+WireEnvelopeReserveBytes > MaxWireFrameBytes {
-		return "", automation.Fail("prompt_too_large", fmt.Sprintf("Encoded Turn 1 wire frame estimate (%d bytes + %d reserve) exceeds %d byte limit", wireBytes, WireEnvelopeReserveBytes, MaxWireFrameBytes))
+		return "", core.Fail("prompt_too_large", fmt.Sprintf("Encoded Turn 1 wire frame estimate (%d bytes + %d reserve) exceeds %d byte limit", wireBytes, WireEnvelopeReserveBytes, MaxWireFrameBytes))
 	}
 	return combined, nil
 }

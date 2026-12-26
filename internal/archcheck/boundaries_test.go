@@ -21,55 +21,132 @@ const (
 )
 
 // allowedInternalImports locks direct internal imports for foundational packages.
-// Keys and values are module-relative package paths (without modulePrefix).
+// Keys are module-relative package paths (without modulePrefix); values accept
+// exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalImports = map[string][]string{
-	"internal/operations": nil,
-	"internal/model":      nil,
-	"internal/i18n":       nil,
+	// Pure leaf packages: zero internal dependencies.
+	"internal/operations":           nil,
+	"internal/model":                nil,
+	"internal/i18n":                 nil,
+	"internal/automation/core":      nil,
+	"internal/platform/privatedirs": nil,
+
+	// Foundational packages: only internal/i18n allowed.
+	"internal/hotkey":               {"internal/i18n"},
+	"internal/platform/userprocess": {"internal/i18n"},
+	"internal/platform/shellopen":   {"internal/i18n"},
+
+	// Platform text codec: only i18n and embedded encoding tables.
 	"internal/platform/textcodec": {
 		"internal/i18n",
 		"internal/platform/textcodec/encodingdata",
+	},
+
+	// Platform sandbox: only platform subpackages and i18n (zero domain/devnodes deps).
+	"internal/platform/sandbox": {
+		"internal/platform/*",
+		"internal/i18n",
 	},
 }
 
 // allowedInternalDeps locks transitive internal dependencies for foundational packages.
-// Keys and values are module-relative package paths (without modulePrefix).
+// Keys are module-relative package paths (without modulePrefix); values accept
+// exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalDeps = map[string][]string{
-	"internal/operations": nil,
-	"internal/model":      nil,
-	"internal/i18n":       nil,
+	// Pure leaf packages: zero internal dependencies.
+	"internal/operations":           nil,
+	"internal/model":                nil,
+	"internal/i18n":                 nil,
+	"internal/automation/core":      nil,
+	"internal/platform/privatedirs": nil,
+
+	// Foundational packages: only internal/i18n allowed.
+	"internal/hotkey":               {"internal/i18n"},
+	"internal/platform/userprocess": {"internal/i18n"},
+	"internal/platform/shellopen":   {"internal/i18n"},
+
+	// Platform text codec: only i18n and embedded encoding tables.
 	"internal/platform/textcodec": {
 		"internal/i18n",
 		"internal/platform/textcodec/encodingdata",
 	},
+
+	// Platform sandbox: only platform subpackages and i18n (zero domain/devnodes deps).
+	"internal/platform/sandbox": {
+		"internal/platform/*",
+		"internal/i18n",
+	},
+}
+
+// windowsOnlyPackages only contain *_windows.go files, so go list omits them on
+// non-Windows hosts while Windows builds must always include and verify them.
+var windowsOnlyPackages = map[string]bool{
+	"internal/platform/userprocess": true,
 }
 
 type forbiddenDepRule struct {
-	name      string
-	sources   []string
-	forbidden []string
+	name              string
+	sources           []string
+	forbiddenSubtrees []string
+	forbiddenExact    []string
 }
 
-// forbiddenInternalDeps enforces layer isolation by banning direct or transitive
-// internal dependencies from source packages onto forbidden package subtrees.
-var forbiddenInternalDeps = []forbiddenDepRule{
-	// Wave 2 (enable once CLI/MCP/launcher and domain packages decouple from UI):
-	// {
-	// 	name: "non-ui-entrypoints-and-domains-no-ui-deps",
-	// 	sources: []string{
-	// 		"cmd/asterhand-cli",
-	// 		"cmd/asterhand-mcp",
-	// 		"cmd/asterhand-launcher",
-	// 		"internal/workers",
-	// 		"internal/harnesses",
-	// 		"internal/contexts",
-	// 	},
-	// 	forbidden: []string{
-	// 		"internal/quickinput",
-	// 		"internal/desktop",
-	// 		"web",
-	// 	},
-	// },
+// forbiddenDeps enforces layer isolation by banning direct or transitive
+// dependencies (both module-internal and third-party) from source packages onto
+// forbidden package subtrees or exact package paths.
+var forbiddenDeps = []forbiddenDepRule{
+	{
+		name: "non-ui-packages-no-ui-or-web-stack",
+		sources: []string{
+			"internal/desktop",
+			"internal/launch",
+			"internal/automation",
+			"internal/automation/workerblock",
+			"internal/workers",
+			"internal/harnesses",
+			"internal/contexts",
+			"cmd/asterhand-launcher",
+			"cmd/asterhand-cli",
+			"cmd/asterhand-mcp",
+		},
+		forbiddenSubtrees: []string{
+			"internal/quickinput",
+			"internal/quickinput/hdr",
+			"web",
+			"github.com/wailsapp/go-webview2",
+		},
+	},
+	{
+		name: "thin-entrypoints-and-backend-domains-no-heavy-layers",
+		sources: []string{
+			"cmd/asterhand-cli",
+			"cmd/asterhand-mcp",
+			"cmd/asterhand-launcher",
+			"internal/automation/workerblock",
+			"internal/workers",
+			"internal/harnesses",
+			"internal/contexts",
+		},
+		forbiddenExact: []string{
+			"internal/automation",
+		},
+		forbiddenSubtrees: []string{
+			"internal/desktop",
+			"internal/workspace",
+			"internal/platform/sandbox",
+			"internal/localcommands",
+		},
+	},
+	{
+		name: "automation-and-launch-no-desktop",
+		sources: []string{
+			"internal/automation",
+			"internal/launch",
+		},
+		forbiddenSubtrees: []string{
+			"internal/desktop",
+		},
+	},
 }
 
 type listedPackage struct {
@@ -90,8 +167,8 @@ func TestArchitectureBoundaries(t *testing.T) {
 		t.Errorf("transitive internal dependency boundary violations:\n%s", strings.Join(violations, "\n"))
 	}
 
-	if violations := checkForbiddenInternal(packages, forbiddenInternalDeps); len(violations) > 0 {
-		t.Errorf("forbidden internal dependency boundary violations:\n%s", strings.Join(violations, "\n"))
+	if violations := checkForbiddenDeps(packages, forbiddenDeps); len(violations) > 0 {
+		t.Errorf("forbidden dependency boundary violations:\n%s", strings.Join(violations, "\n"))
 	}
 }
 
@@ -102,45 +179,71 @@ func TestBoundaryEvaluators(t *testing.T) {
 			Imports:    []string{"fmt", modulePrefix + "internal/allowed", modulePrefix + "internal/disallowed"},
 			Deps:       []string{"fmt", modulePrefix + "internal/allowed", modulePrefix + "internal/disallowed", modulePrefix + "internal/transitive"},
 		},
+		"internal/platform/sandbox": {
+			ImportPath: modulePrefix + "internal/platform/sandbox",
+			Imports:    []string{modulePrefix + "internal/platform/privatedirs", modulePrefix + "internal/devnodes"},
+			Deps:       []string{modulePrefix + "internal/i18n", modulePrefix + "internal/platform/privatedirs", modulePrefix + "internal/platform/textcodec/encodingdata", modulePrefix + "internal/devnodes"},
+		},
 		"cmd/tool": {
 			ImportPath: modulePrefix + "cmd/tool",
-			Imports:    []string{modulePrefix + "internal/mid"},
-			Deps:       []string{modulePrefix + "internal/mid", modulePrefix + "internal/quickinput/hostipc", modulePrefix + "web"},
+			Imports:    []string{modulePrefix + "internal/automation/core", modulePrefix + "internal/mid"},
+			Deps: []string{
+				modulePrefix + "internal/automation/core",
+				modulePrefix + "internal/automation/workerblock",
+				modulePrefix + "internal/mid",
+				modulePrefix + "internal/quickinput/hostipc",
+				modulePrefix + "web",
+				"github.com/wailsapp/go-webview2/webviewloader",
+			},
+		},
+		"cmd/bad": {
+			ImportPath: modulePrefix + "cmd/bad",
+			Imports:    []string{modulePrefix + "internal/automation"},
+			Deps:       []string{modulePrefix + "internal/automation", modulePrefix + "internal/automation/core"},
 		},
 	}
 
 	importViolations := checkAllowedInternal(
 		graph,
 		map[string][]string{
-			"internal/leaf":    {"internal/allowed"},
-			"internal/missing": nil,
+			"internal/leaf":             {"internal/allowed"},
+			"internal/platform/sandbox": {"internal/platform/*", "internal/i18n"},
+			"internal/missing":          nil,
 		},
 		func(p listedPackage) []string { return p.Imports },
 		"direct import",
 	)
-	if len(importViolations) != 2 {
-		t.Fatalf("expected 2 direct import violations (1 disallowed + 1 missing), got %d: %v", len(importViolations), importViolations)
+	if len(importViolations) != 3 {
+		t.Fatalf("expected 3 direct import violations (leaf disallowed + sandbox devnodes + missing), got %d: %v", len(importViolations), importViolations)
 	}
 
 	depViolations := checkAllowedInternal(
 		graph,
-		map[string][]string{"internal/leaf": {"internal/allowed"}},
+		map[string][]string{
+			"internal/leaf":             {"internal/allowed"},
+			"internal/platform/sandbox": {"internal/platform/*", "internal/i18n"},
+		},
 		func(p listedPackage) []string { return p.Deps },
 		"transitive dep",
 	)
-	if len(depViolations) != 2 {
-		t.Fatalf("expected 2 transitive dep violations, got %d: %v", len(depViolations), depViolations)
+	if len(depViolations) != 3 {
+		t.Fatalf("expected 3 transitive dep violations (2 leaf + 1 sandbox devnodes), got %d: %v", len(depViolations), depViolations)
 	}
 
-	forbiddenViolations := checkForbiddenInternal(graph, []forbiddenDepRule{
+	forbiddenViolations := checkForbiddenDeps(graph, []forbiddenDepRule{
 		{
-			name:      "no-ui",
-			sources:   []string{"cmd/tool"},
-			forbidden: []string{"internal/quickinput", "web"},
+			name:              "no-ui",
+			sources:           []string{"cmd/tool"},
+			forbiddenSubtrees: []string{"internal/quickinput", "web", "github.com/wailsapp/go-webview2"},
+		},
+		{
+			name:           "no-top-automation",
+			sources:        []string{"cmd/tool", "cmd/bad"},
+			forbiddenExact: []string{"internal/automation"},
 		},
 	})
-	if len(forbiddenViolations) != 2 {
-		t.Fatalf("expected 2 forbidden dep violations (subtree + exact), got %d: %v", len(forbiddenViolations), forbiddenViolations)
+	if len(forbiddenViolations) != 4 {
+		t.Fatalf("expected 4 forbidden dep violations (quickinput subtree + web + go-webview2 + cmd/bad exact automation), got %d: %v", len(forbiddenViolations), forbiddenViolations)
 	}
 }
 
@@ -192,15 +295,14 @@ func checkAllowedInternal(
 	for _, pkgPath := range targets {
 		pkg, ok := packages[pkgPath]
 		if !ok {
+			if windowsOnlyPackages[pkgPath] && runtime.GOOS != "windows" {
+				continue
+			}
 			violations = append(violations, fmt.Sprintf("%s: package not found in production dependency graph", pkgPath))
 			continue
 		}
-		allowed := make(map[string]struct{}, len(rules[pkgPath]))
-		for _, dep := range rules[pkgPath] {
-			allowed[dep] = struct{}{}
-		}
 		for _, dep := range internalPackages(extract(pkg)) {
-			if _, ok := allowed[dep]; !ok {
+			if !matchesAnyAllowed(dep, rules[pkgPath]) {
 				violations = append(violations, fmt.Sprintf("%s: disallowed %s %q (allowed: %v)", pkgPath, kind, dep, rules[pkgPath]))
 			}
 		}
@@ -208,27 +310,30 @@ func checkAllowedInternal(
 	return violations
 }
 
-func checkForbiddenInternal(packages map[string]listedPackage, rules []forbiddenDepRule) []string {
+func checkForbiddenDeps(packages map[string]listedPackage, rules []forbiddenDepRule) []string {
 	var violations []string
 	for _, rule := range rules {
 		for _, src := range rule.sources {
 			pkg, ok := packages[src]
 			if !ok {
+				if windowsOnlyPackages[src] && runtime.GOOS != "windows" {
+					continue
+				}
 				violations = append(violations, fmt.Sprintf("[%s] %s: package not found in production dependency graph", rule.name, src))
 				continue
 			}
 			direct := make(map[string]struct{})
-			for _, dep := range internalPackages(pkg.Imports) {
+			for _, dep := range normalizedPackages(pkg.Imports) {
 				direct[dep] = struct{}{}
-				if matchesAnySubtree(dep, rule.forbidden) {
+				if matchesForbidden(dep, rule) {
 					violations = append(violations, fmt.Sprintf("[%s] %s: forbidden direct import %q", rule.name, src, dep))
 				}
 			}
-			for _, dep := range internalPackages(pkg.Deps) {
+			for _, dep := range normalizedPackages(pkg.Deps) {
 				if _, alreadyReported := direct[dep]; alreadyReported {
 					continue
 				}
-				if matchesAnySubtree(dep, rule.forbidden) {
+				if matchesForbidden(dep, rule) {
 					violations = append(violations, fmt.Sprintf("[%s] %s: forbidden transitive dep %q", rule.name, src, dep))
 				}
 			}
@@ -256,6 +361,41 @@ func internalPackages(paths []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func normalizedPackages(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if rel, ok := toInternalPackage(p); ok {
+			out = append(out, rel)
+		} else {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func matchesAnyAllowed(dep string, allowed []string) bool {
+	for _, pattern := range allowed {
+		if prefix, ok := strings.CutSuffix(pattern, "/*"); ok {
+			if strings.HasPrefix(dep, prefix+"/") {
+				return true
+			}
+			continue
+		}
+		if dep == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesForbidden(pkg string, rule forbiddenDepRule) bool {
+	if slices.Contains(rule.forbiddenExact, pkg) {
+		return true
+	}
+	return matchesAnySubtree(pkg, rule.forbiddenSubtrees)
 }
 
 func matchesAnySubtree(pkg string, forbidden []string) bool {

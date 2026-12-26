@@ -3,7 +3,7 @@ package workers
 import (
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 type CreateInput struct {
@@ -49,12 +49,12 @@ func validateReasoningEffort(raw string) (string, error) {
 		return "", nil
 	}
 	if len(v) > 32 {
-		return "", automation.Fail("invalid_parameters", "reasoning_effort must be at most 32 characters")
+		return "", core.Fail("invalid_parameters", "reasoning_effort must be at most 32 characters")
 	}
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-			return "", automation.Fail("invalid_parameters", "reasoning_effort contains unsupported characters")
+			return "", core.Fail("invalid_parameters", "reasoning_effort contains unsupported characters")
 		}
 	}
 	return v, nil

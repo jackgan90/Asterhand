@@ -4,9 +4,9 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	"github.com/jackgan90/Asterhand/internal/notifications"
+	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
@@ -88,7 +88,7 @@ func (a *App) openNotification(ctx context.Context, card notifications.Card) str
 			return "err.app.web_not_ready"
 		}
 		fragment := url.Values{"login": {a.loginToken}, "commands": {""}}
-		err = desktop.Open("http://" + address + "/#" + fragment.Encode())
+		err = shellopen.Open("http://" + address + "/#" + fragment.Encode())
 	} else {
 		if _, e := a.Commands.Get(card.CommandID); e != nil {
 			return "err.localcmd.deleted_refresh"

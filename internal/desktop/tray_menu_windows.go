@@ -75,12 +75,12 @@ func (t *Tray) populateMenu(menu uintptr) {
 	}
 	menuItem(menu, flags, menuOpen, i18n.T(loc, "desktop.tray.open_web"))
 	if t.options.Input != nil {
-		input := t.options.Input.Status()
+		input := t.options.Input.InputStatus()
 		inputFlags := flags
-		if !input.Supported || !input.Desired.Enabled {
+		if !input.Supported || !input.Enabled {
 			inputFlags = 1
 		}
-		menuItem(menu, inputFlags, 4, input.MenuLabel())
+		menuItem(menu, inputFlags, 4, input.MenuLabel)
 		menuItem(menu, inputFlags, menuWorkspace, i18n.T(loc, "desktop.tray.conversations"))
 		if label := t.unreadLabel(); label != "" {
 			menuItem(menu, inputFlags, menuInbox, label)
@@ -88,7 +88,7 @@ func (t *Tray) populateMenu(menu uintptr) {
 		if t.hasPendingApprovals() {
 			menuItem(menu, inputFlags, menuApprovals, i18n.T(loc, "desktop.tray.review_approvals"))
 		}
-		if input.Error != "" {
+		if input.HasError {
 			menuItem(menu, 1, 0, i18n.T(loc, "desktop.tray.quickinput_needs_attention"))
 		}
 	}

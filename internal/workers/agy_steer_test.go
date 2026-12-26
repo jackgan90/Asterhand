@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -391,12 +391,12 @@ func TestAgySteerCheckCallerRevocationBlocksBeforeWrite(t *testing.T) {
 	revokedCallerCtx := withSteerCallerCheck(ctx, func() error {
 		// Allow initial pre-entry check, then fail at steerBeforeWriteGuard right before stdin write.
 		if checks.Add(1) >= 2 {
-			return automation.Fail("authorization_revoked", "caller B token rotated")
+			return core.Fail("authorization_revoked", "caller B token rotated")
 		}
 		return nil
 	})
 	err = a.SteerTurn(revokedCallerCtx, h, turnID, "caller B steer")
-	var autoErr *automation.Error
+	var autoErr *core.Error
 	if !errors.As(err, &autoErr) || autoErr.Code != "authorization_revoked" {
 		t.Fatalf("expected authorization_revoked from Caller B pre-write guard, got %v", err)
 	}

@@ -63,3 +63,15 @@ func TestProgramDataTokensMatchProtectedRoots(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultProtectedDirsIncludesExtraHomes(t *testing.T) {
+	home := t.TempDir()
+	extra := t.TempDir()
+	dirs := DefaultProtectedDirs(home, extra)
+	if _, bad := PathTargetsProtected(filepath.Join(extra, "peer", "asterhand.db"), t.TempDir(), "", dirs); !bad {
+		t.Fatal("extra protected home was not blocked by PathTargetsProtected")
+	}
+	if _, denied := CheckSensitiveReferencesAt(filepath.Join(extra, "config.json"), t.TempDir(), "", "", dirs); !denied {
+		t.Fatal("extra protected home was not blocked by CheckSensitiveReferencesAt")
+	}
+}

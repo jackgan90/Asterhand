@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -115,7 +114,7 @@ func TestAntigravityModelCatalogLive(t *testing.T) {
 	enabled = false
 	setPolicy()
 	q.Refresh = false
-	if _, err := svc.ListHarnessModels(ctx, q); err == nil || automation.PublicError(err).Code != "forbidden" {
+	if _, err := svc.ListHarnessModels(ctx, q); err == nil || testErrCode(err) != "forbidden" {
 		t.Fatalf("disabled worker policy allowed catalog read: %v", err)
 	}
 }

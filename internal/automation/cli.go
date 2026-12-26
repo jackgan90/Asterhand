@@ -4,19 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"slices"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation/workerblock"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-type ExitError struct{ Code int }
-
-func (e *ExitError) Error() string { return fmt.Sprintf("automation exited with status %d", e.Code) }
+type ExitError = workerblock.ExitError
 
 func ErrorExit(code string) int {
 	switch code {

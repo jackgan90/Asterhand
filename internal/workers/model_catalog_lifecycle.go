@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -134,7 +134,7 @@ func (s *Service) registerActiveProbe(harnessID string, flight *modelProbeFlight
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || s.closed {
-		return nil, automation.Fail("unavailable", "Node is stopping")
+		return nil, core.Fail("unavailable", "Node is stopping")
 	}
 	allowed := true
 	if s.harnesses != nil {
@@ -144,10 +144,10 @@ func (s *Service) registerActiveProbe(harnessID string, flight *modelProbeFlight
 		})
 	}
 	if !allowed {
-		return nil, automation.Fail("forbidden", "Target harness worker authorization changed before probe start")
+		return nil, core.Fail("forbidden", "Target harness worker authorization changed before probe start")
 	}
 	if flight.waiters <= 0 || (flight.flightCtx != nil && flight.flightCtx.Err() != nil) {
-		return nil, automation.Fail("cancelled", "Model catalog discovery was cancelled")
+		return nil, core.Fail("cancelled", "Model catalog discovery was cancelled")
 	}
 	s.nextProbeID++
 	ap := newActiveModelProbe(s.nextProbeID, harnessID, flight.startEpoch, cancel)

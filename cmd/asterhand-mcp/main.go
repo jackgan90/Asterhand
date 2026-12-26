@@ -8,14 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/workerblock"
 	"github.com/jackgan90/Asterhand/internal/launch"
 )
 
 func main() {
-	if handled, err := automation.ServeManagedWorkerMCP(context.Background()); handled {
+	if handled, err := workerblock.ServeManagedWorkerMCP(context.Background()); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "asterhand-mcp:", err)
 			os.Exit(1)
@@ -55,21 +54,9 @@ func runForwarder(installPath string, userArgs []string, stdin io.Reader, stdout
 func buildForwardArgs(inst launch.Installation, userArgs []string) []string {
 	args := make([]string, 0, len(userArgs)+3)
 	args = append(args, "mcp")
-	if !hasHomeFlag(userArgs) && inst.Data != "" {
+	if !workerblock.HasHomeFlag(userArgs) && inst.Data != "" {
 		args = append(args, "--home", inst.Data)
 	}
 	args = append(args, userArgs...)
 	return args
-}
-
-func hasHomeFlag(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if a == "--home" || a == "-home" || strings.HasPrefix(a, "--home=") || strings.HasPrefix(a, "-home=") {
-			return true
-		}
-	}
-	return false
 }

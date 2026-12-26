@@ -147,6 +147,7 @@
 - [Web 与快捷输入的维护性重构](development/features/web-ui-maintainability/plan.md)、[维护性验证](development/features/web-ui-maintainability/validation.md)（保留现有功能、原生 ES module 和 Windows 宿主）。
 - [P0 核心模块职责拆分与维护性重构](development/features/p0-module-structure-refactoring/plan.md)：按完整职责边界整理快捷输入聊天前端、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试与单文件 `install.ps1` 阶段结构，严格保持重构前后行为等价。
 - [Wave 1 架构塑形与安全网重构](development/features/architecture-refactoring-wave1/plan.md)：建立 GitHub Actions CI、动态全量前端单测发现与 `internal/archcheck` 依赖边界守卫，归位 `encodingdata` 至 `internal/platform/textcodec/encodingdata`，收口 Go 去重、Desktop Toggle 四层公共骨架以及前端 `i18n-runtime` 与 `worker-interaction-model` 单源模块。
+- [Wave 2 核心依赖反转解耦与泛型收口重构](development/features/architecture-refactoring-wave2/plan.md)：抽离 `internal/hotkey`、`internal/platform/shellopen`、`desktop.InputHost`、`internal/automation/core`、`internal/automation/workerblock` 与泛型 `Optional[T]`，解除 `privatedirs`/`userprocess`/`sandbox` 对上层业务反转并全面收紧 `internal/archcheck` 叶子包与跨层禁止依赖守卫。
 
 ## 组织规则
 

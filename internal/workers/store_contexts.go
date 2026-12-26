@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/contexts"
 )
 
@@ -372,7 +372,7 @@ func checkActiveAliasConflictTx(tx *sql.Tx, workspaceID, alias string) error {
 	var exists int
 	err := tx.QueryRow(`SELECT 1 FROM workers WHERE workspace_id=? AND alias=? AND state<>? LIMIT 1`, workspaceID, alias, WorkerClosed).Scan(&exists)
 	if err == nil {
-		return automation.Fail("conflict", "An active worker with this alias already exists in this workspace")
+		return core.Fail("conflict", "An active worker with this alias already exists in this workspace")
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -389,7 +389,7 @@ func checkSnapshotQuotaTx(tx *sql.Tx, addBytes int, now time.Time, protectedWork
 		return err
 	}
 	if curBytes+int64(addBytes) > MaxTotalSnapshotBytes {
-		return automation.Fail("storage_full", "Context snapshot storage quota (16 MiB) exceeded")
+		return core.Fail("storage_full", "Context snapshot storage quota (16 MiB) exceeded")
 	}
 	return nil
 }

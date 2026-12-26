@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/i18n"
@@ -103,7 +103,7 @@ func (s *Service) load() error {
 		return err
 	}
 	if st.Schema > 1 {
-		return automation.Fail("configuration", "Newer harnesses configuration schema is unsupported")
+		return core.Fail("configuration", "Newer harnesses configuration schema is unsupported")
 	}
 	if st.Schema == 0 {
 		st.Schema = 1
@@ -223,13 +223,13 @@ func applyPolicyPatch(p *HarnessPolicy, caps Capabilities, in UpdatePolicyInput)
 	}
 	if in.CollabWorkerEnabled != nil {
 		if *in.CollabWorkerEnabled && !caps.SupportsWorker {
-			return automation.Fail("unsupported_worker", "This harness cannot act as a managed worker")
+			return core.Fail("unsupported_worker", "This harness cannot act as a managed worker")
 		}
 		p.CollabWorkerEnabled = *in.CollabWorkerEnabled
 	}
 	if in.AllowWorkspaceWrite != nil {
 		if *in.AllowWorkspaceWrite && !caps.SupportsWorker {
-			return automation.Fail("unsupported_worker", "This harness cannot act as a managed worker")
+			return core.Fail("unsupported_worker", "This harness cannot act as a managed worker")
 		}
 		p.AllowWorkspaceWrite = *in.AllowWorkspaceWrite
 	}
@@ -245,7 +245,7 @@ func (s *Service) updatePolicy(in UpdatePolicyInput) (StatusView, error) {
 	}
 	caps, ok := StaticCapabilities(in.HarnessID)
 	if !ok {
-		return StatusView{}, automation.Fail("invalid_parameters", "Unknown harness_id")
+		return StatusView{}, core.Fail("invalid_parameters", "Unknown harness_id")
 	}
 	s.mu.Lock()
 	p := s.state.Harnesses[in.HarnessID]

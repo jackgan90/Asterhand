@@ -10,13 +10,29 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/jackgan90/Asterhand/internal/quickinput"
+	"github.com/jackgan90/Asterhand/internal/hotkey"
 )
 
+type testInputHost struct {
+	status InputStatus
+	unread int
+	alert  uint64
+}
+
+func (*testInputHost) Attach(hotkey.Registrar)      {}
+func (*testInputHost) SetApprovalNotifier(func())   {}
+func (*testInputHost) OnHotkey(int, ...uint32)      {}
+func (*testInputHost) Open() error                  { return nil }
+func (*testInputHost) OpenWorkspace(bool) error     { return nil }
+func (*testInputHost) OpenApprovals() error         { return nil }
+func (h *testInputHost) InboxStatus() (int, uint64) { return h.unread, h.alert }
+func (h *testInputHost) InputStatus() InputStatus   { return h.status }
+
 func TestTrayApprovalMenuFollowsPendingItems(t *testing.T) {
-	input := quickinput.New(t.TempDir())
-	t.Cleanup(input.Close)
-	input.UpdateInbox(1, false)
+	input := &testInputHost{
+		status: InputStatus{Supported: true, Enabled: true, MenuLabel: "Quick Input"},
+		unread: 1,
+	}
 	var pending bool
 	tray := &Tray{options: Options{
 		Input: input, State: func() State { return State{} },

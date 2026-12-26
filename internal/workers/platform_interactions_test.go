@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -63,10 +62,10 @@ func TestPlatformWaitAndReplyApprovalBoundary(t *testing.T) {
 	if err != nil || wait.Turn.State != TurnWaitingApproval {
 		t.Fatalf("%+v %v", wait, err)
 	}
-	if _, err := svc.ReplyTurnWithReceipt(in); automation.PublicError(err).Code != "human_approval_pending" {
+	if _, err := svc.ReplyTurnWithReceipt(in); testErrCode(err) != "human_approval_pending" {
 		t.Fatal(err)
 	}
-	if _, err := svc.Cancel(context.Background(), turn.ID, "", CancelOptions{RejectWaitingApproval: true}); automation.PublicError(err).Code != "human_approval_pending" {
+	if _, err := svc.Cancel(context.Background(), turn.ID, "", CancelOptions{RejectWaitingApproval: true}); testErrCode(err) != "human_approval_pending" {
 		t.Fatal(err)
 	}
 	if _, err := svc.DecideInteractionHuman(approval.RequestID, InteractionDecision{Decision: DecisionDeny}); err != nil {

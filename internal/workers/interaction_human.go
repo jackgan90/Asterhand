@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -90,13 +90,13 @@ func interactionPriority(kind string) int {
 func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecision) (InteractionView, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
-		return InteractionView{}, automation.Fail("invalid_parameters", "request_id is required")
+		return InteractionView{}, core.Fail("invalid_parameters", "request_id is required")
 	}
 	s.mu.Lock()
 	pi, ok := s.interactions[requestID]
 	if !ok {
 		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("not_found", "Pending interaction not found or already resolved")
+		return InteractionView{}, core.Fail("not_found", "Pending interaction not found or already resolved")
 	}
 	snap := pi.snapshot()
 	dec.Actor = "human"
@@ -106,11 +106,11 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 		case DecisionAllowSession:
 			if !snap.AllowSessionOK || snap.HardRedline {
 				s.mu.Unlock()
-				return InteractionView{}, automation.Fail("forbidden", "Session auto-approve is not permitted for hard-redline requests")
+				return InteractionView{}, core.Fail("forbidden", "Session auto-approve is not permitted for hard-redline requests")
 			}
 		default:
 			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("invalid_parameters", "decision must be allow_once, allow_session, deny, or cancel_turn")
+			return InteractionView{}, core.Fail("invalid_parameters", "decision must be allow_once, allow_session, deny, or cancel_turn")
 		}
 	} else {
 		switch dec.Decision {
@@ -123,12 +123,12 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 		case DecisionCancelTurn:
 		default:
 			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("invalid_parameters", "decision must be answer or cancel_turn")
+			return InteractionView{}, core.Fail("invalid_parameters", "decision must be answer or cancel_turn")
 		}
 	}
 	if pi.isResolved() || (pi.ctx != nil && pi.ctx.Err() != nil) || (pi.rt != nil && (pi.rt.cancelled || pi.rt.revoked)) {
 		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("conflict", "Interaction was already resolved or cancelled")
+		return InteractionView{}, core.Fail("conflict", "Interaction was already resolved or cancelled")
 	}
 	now := s.now().UTC()
 	if dec.Decision == DecisionAllowSession && snap.Kind == InteractionApproval && !snap.HardRedline && snap.AllowSessionOK {
@@ -139,7 +139,7 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 		}
 		if cur.State == WorkerClosed {
 			s.mu.Unlock()
-			return InteractionView{}, automation.Fail("conflict", "Worker is closed")
+			return InteractionView{}, core.Fail("conflict", "Worker is closed")
 		}
 		cur.SessionAutoApprove = true
 		cur.UpdatedAt = now
@@ -165,7 +165,7 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 	}
 	if !pi.claim() {
 		s.mu.Unlock()
-		return InteractionView{}, automation.Fail("conflict", "Interaction was already resolved")
+		return InteractionView{}, core.Fail("conflict", "Interaction was already resolved")
 	}
 	delete(s.interactions, requestID)
 	s.syncTurnInteractionStateLocked(snap.TurnID, nil, "", resolvedInteractionProgress(snap.Kind, dec.Decision), now, dec.Decision != DecisionCancelTurn)
@@ -187,15 +187,15 @@ func (s *Service) SetSessionAutoApproveHuman(workerID string, enabled bool) (Wor
 	w, err := s.store.GetWorker(id)
 	if err != nil {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("not_found", "Worker not found")
+		return Worker{}, core.Fail("not_found", "Worker not found")
 	}
 	if w.State == WorkerClosed {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("conflict", "Closed worker cannot be modified")
+		return Worker{}, core.Fail("conflict", "Closed worker cannot be modified")
 	}
 	if enabled && w.AccessMode == harnesses.AccessReadOnly {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("forbidden", "read_only worker cannot enable session auto-approve")
+		return Worker{}, core.Fail("forbidden", "read_only worker cannot enable session auto-approve")
 	}
 	w.SessionAutoApprove = enabled
 	w.UpdatedAt = s.now().UTC()

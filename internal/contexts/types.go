@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 const (
@@ -101,7 +101,7 @@ type FrozenSnapshot struct {
 }
 
 func fail(code, msg string) error {
-	return automation.Fail(code, msg)
+	return core.Fail(code, msg)
 }
 
 func normalizeMaxBytes(n int) int {

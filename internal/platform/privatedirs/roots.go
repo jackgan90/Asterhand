@@ -6,8 +6,6 @@ package privatedirs
 import (
 	"os"
 	"path/filepath"
-
-	"github.com/jackgan90/Asterhand/internal/devnodes"
 )
 
 type Root struct {
@@ -18,7 +16,7 @@ type Root struct {
 // identifiable so that only the Worker service can apply that exception.
 func HarnessHomes() []string { return []string{".gemini", ".codex", ".claude", ".dsh"} }
 
-func Common(nodeHome string) []Root {
+func Common(nodeHome string, extraHomes ...string) []Root {
 	var roots []Root
 	add := func(label, p string) {
 		if p != "" {
@@ -26,7 +24,7 @@ func Common(nodeHome string) []Root {
 		}
 	}
 	add("asterhand-home", nodeHome)
-	for _, home := range devnodes.ProtectedRoots() {
+	for _, home := range extraHomes {
 		add("asterhand-home", home)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {

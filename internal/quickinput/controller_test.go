@@ -72,7 +72,7 @@ func controllerFixture(t *testing.T) (*Controller, *testRegistrar, *testSurface)
 }
 func changed(c *Controller, key string) Change {
 	p := c.Status().Desired
-	return Change{Operation: "operation-" + key + p.Revision, Revision: p.Revision, Enabled: p.Enabled, Binding: Binding{[]string{"ctrl", "alt"}, key}, Theme: p.Theme}
+	return Change{Operation: "operation-" + key + p.Revision, Revision: p.Revision, Enabled: p.Enabled, Binding: Binding{Modifiers: []string{"ctrl", "alt"}, Key: key}, Theme: p.Theme}
 }
 
 func TestTransactionConflictPersistenceAndIdempotency(t *testing.T) {
@@ -296,11 +296,20 @@ func TestStartupConflictAndSurfaceFailureRecovery(t *testing.T) {
 }
 
 func TestBindingNormalizationAndReservedKeys(t *testing.T) {
-	b, err := (Binding{[]string{"ALT", "ctrl", "alt"}, "KeyJ"}).Normalize()
+	b, err := (Binding{Modifiers: []string{"ALT", "ctrl", "alt"}, Key: "KeyJ"}).Normalize()
 	if err != nil || !b.Equal(DefaultBinding()) || b.String() != "Ctrl+Alt+J" {
 		t.Fatal(b, err)
 	}
-	for _, b := range []Binding{{nil, "KeyJ"}, {[]string{"shift"}, "KeyJ"}, {[]string{"win"}, "KeyJ"}, {[]string{"ctrl"}, "F12"}, {[]string{"ctrl", "alt"}, "Delete"}, {[]string{"alt"}, "Tab"}, {[]string{"alt"}, "F4"}, {[]string{"ctrl"}, "Semicolon"}} {
+	for _, b := range []Binding{
+		{Modifiers: nil, Key: "KeyJ"},
+		{Modifiers: []string{"shift"}, Key: "KeyJ"},
+		{Modifiers: []string{"win"}, Key: "KeyJ"},
+		{Modifiers: []string{"ctrl"}, Key: "F12"},
+		{Modifiers: []string{"ctrl", "alt"}, Key: "Delete"},
+		{Modifiers: []string{"alt"}, Key: "Tab"},
+		{Modifiers: []string{"alt"}, Key: "F4"},
+		{Modifiers: []string{"ctrl"}, Key: "Semicolon"},
+	} {
 		if _, err := b.Normalize(); err == nil {
 			t.Fatal("unsupported combination accepted", b)
 		}
@@ -347,7 +356,7 @@ func TestTrayRecoveryRestoresSavedTheme(t *testing.T) {
 
 func TestNoopReturnsUpdatedCleanupStatus(t *testing.T) {
 	c, r, _ := controllerFixture(t)
-	id, err := r.Register(Binding{[]string{"ctrl", "alt"}, "KeyK"})
+	id, err := r.Register(Binding{Modifiers: []string{"ctrl", "alt"}, Key: "KeyK"})
 	if err != nil {
 		t.Fatal(err)
 	}

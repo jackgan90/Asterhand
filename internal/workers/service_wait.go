@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func shouldWakeCaller(t Turn) bool {
@@ -40,8 +40,8 @@ func (s *Service) WaitWithOptions(ctx context.Context, turnID, expectedWorkspace
 
 func (s *Service) WaitSnapshot(ctx context.Context, turnID, expectedWorkspaceID string, opts WaitOptions) (WaitResult, error) {
 	waitDur := opts.WaitDuration
-	if waitDur <= 0 || waitDur > automation.MaxWait {
-		waitDur = automation.MaxWait
+	if waitDur <= 0 || waitDur > core.MaxWait {
+		waitDur = core.MaxWait
 	}
 	finish := func(t Turn) (WaitResult, error) {
 		if opts.ReturnOnCancel && ctx.Err() != nil {
@@ -206,15 +206,15 @@ func (s *Service) buildWaitAnyItems(turnIDs []string, expectedWorkspaceID string
 // returns immediately when any watched turn reaches a terminal or reconciliation
 // state, or when waitDur expires.
 func (s *Service) WaitAny(ctx context.Context, turnIDs []string, expectedWorkspaceID string, waitDur time.Duration) ([]WaitAnyItem, string, error) {
-	if waitDur <= 0 || waitDur > automation.MaxWait {
-		waitDur = automation.MaxWait
+	if waitDur <= 0 || waitDur > core.MaxWait {
+		waitDur = core.MaxWait
 	}
 	seen := map[string]bool{}
 	ids := make([]string, 0, len(turnIDs))
 	for _, raw := range turnIDs {
 		id := strings.TrimSpace(raw)
 		if id == "" {
-			return nil, "", automation.Fail("invalid_parameters", "turn_ids entries must be non-empty")
+			return nil, "", core.Fail("invalid_parameters", "turn_ids entries must be non-empty")
 		}
 		if !seen[id] {
 			seen[id] = true
@@ -222,7 +222,7 @@ func (s *Service) WaitAny(ctx context.Context, turnIDs []string, expectedWorkspa
 		}
 	}
 	if len(ids) == 0 || len(ids) > 16 {
-		return nil, "", automation.Fail("invalid_parameters", "turn_ids must contain between 1 and 16 turn identifiers")
+		return nil, "", core.Fail("invalid_parameters", "turn_ids must contain between 1 and 16 turn identifiers")
 	}
 
 	items, triggered, err := s.buildWaitAnyItems(ids, expectedWorkspaceID)

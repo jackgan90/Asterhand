@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -24,7 +24,7 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 		if waitDoneCh == nil {
 			t, err := s.store.GetTurn(turnID)
 			if errors.Is(err, ErrNotFound) {
-				return Turn{}, automation.Fail("not_found", "Turn not found")
+				return Turn{}, core.Fail("not_found", "Turn not found")
 			}
 			return t, err
 		}
@@ -33,7 +33,7 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 		case <-ctx.Done():
 			t, err := s.store.GetTurn(turnID)
 			if errors.Is(err, ErrNotFound) {
-				return Turn{}, automation.Fail("not_found", "Turn not found")
+				return Turn{}, core.Fail("not_found", "Turn not found")
 			}
 			return t, err
 		}
@@ -46,7 +46,7 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 	}
 	t, err := s.store.GetTurn(turnID)
 	if errors.Is(err, ErrNotFound) {
-		return Turn{}, automation.Fail("not_found", "Turn not found")
+		return Turn{}, core.Fail("not_found", "Turn not found")
 	}
 	if err != nil {
 		return Turn{}, err
@@ -175,7 +175,7 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 // with an audit reason without faking success, unblocking the worker.
 func (s *Service) ResolveTurn(turnID, actor, reason string) (Turn, error) {
 	if strings.TrimSpace(reason) == "" {
-		return Turn{}, automation.Fail("invalid_parameters", "Resolution reason is required")
+		return Turn{}, core.Fail("invalid_parameters", "Resolution reason is required")
 	}
 	if _, _, fErr := s.flushPendingReconcile(turnID); fErr != nil {
 		return Turn{}, fErr
@@ -185,13 +185,13 @@ func (s *Service) ResolveTurn(turnID, actor, reason string) (Turn, error) {
 	}
 	t, err := s.store.GetTurn(turnID)
 	if errors.Is(err, ErrNotFound) {
-		return Turn{}, automation.Fail("not_found", "Turn not found")
+		return Turn{}, core.Fail("not_found", "Turn not found")
 	}
 	if err != nil {
 		return Turn{}, err
 	}
 	if t.State != TurnReconcile {
-		return Turn{}, automation.Fail("conflict", "Only reconciliation_required turns can be manually resolved")
+		return Turn{}, core.Fail("conflict", "Only reconciliation_required turns can be manually resolved")
 	}
 	return s.resolveTurnWithContext(turnID, t.WorkerID, actor, reason)
 }

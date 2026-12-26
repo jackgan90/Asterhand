@@ -12,7 +12,7 @@ import (
 
 // DefaultProtectedDirs collects symbolic labels and normalized host paths for
 // sensitive user credential directories and Asterhand's private home directory.
-func DefaultProtectedDirs(homeRoot string) []ProtectedDir {
+func DefaultProtectedDirs(homeRoot string, extraHomes ...string) []ProtectedDir {
 	var out []ProtectedDir
 	add := func(label, p string) {
 		if strings.TrimSpace(p) == "" {
@@ -27,7 +27,7 @@ func DefaultProtectedDirs(homeRoot string) []ProtectedDir {
 			out = append(out, ProtectedDir{Label: label, Path: real})
 		}
 	}
-	for _, root := range privatedirs.Common(homeRoot) {
+	for _, root := range privatedirs.Common(homeRoot, extraHomes...) {
 		add(root.Label, root.Path)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {

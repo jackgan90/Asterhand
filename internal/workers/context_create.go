@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/contexts"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -25,14 +25,14 @@ func (s *Service) createWorkerWithOptionalContext(
 ) (Worker, error) {
 	hasContext := in.ContextSource != nil && in.ContextSource.Mode != "" && in.ContextSource.Mode != contexts.ModeNone
 	if hasContext && !caps.SupportsContextReceive {
-		return Worker{}, automation.Fail("unsupported_context_receive", "Target harness does not support receiving shared context snapshots")
+		return Worker{}, core.Fail("unsupported_context_receive", "Target harness does not support receiving shared context snapshots")
 	}
 
 	opKey := dedupKey(in.OperationKey, in.OperationID)
 	s.mu.Lock()
 	if s.stopping || s.closed {
 		s.mu.Unlock()
-		return Worker{}, automation.Fail("unavailable", "Node is stopping")
+		return Worker{}, core.Fail("unavailable", "Node is stopping")
 	}
 	if opKey != "" {
 		if existing, err := s.store.WorkerByOperationID(opKey); err == nil {
@@ -49,7 +49,7 @@ func (s *Service) createWorkerWithOptionalContext(
 	if alias != "" {
 		if _, err := s.store.FindActiveWorkerByAlias(wsID, alias); err == nil {
 			s.mu.Unlock()
-			return Worker{}, automation.Fail("conflict", "An active worker with this alias already exists in this workspace")
+			return Worker{}, core.Fail("conflict", "An active worker with this alias already exists in this workspace")
 		}
 	}
 	sampledWorkerEpoch, sampledWriteEpoch, err := s.checkCollabAdmit(in.CallerID, in.CollabCallerEpoch, in.HarnessID, in.AccessMode, 0, 0, hasContext)
@@ -119,10 +119,10 @@ func (s *Service) createWorkerWithOptionalContext(
 func checkExtractionDeadline(ctx, extractBaseCtx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
-			return automation.Fail("unavailable", "Node is stopping")
+			return core.Fail("unavailable", "Node is stopping")
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return automation.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout before commit")
+			return core.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout before commit")
 		}
 		return err
 	}
@@ -134,7 +134,7 @@ func (s *Service) commitCreatedWorker(ctx, extractBaseCtx context.Context, in Cr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || s.closed {
-		return Worker{}, automation.Fail("unavailable", "Node is stopping")
+		return Worker{}, core.Fail("unavailable", "Node is stopping")
 	}
 	hasContext := snapRec != nil
 	if hasContext {
@@ -167,10 +167,10 @@ func (s *Service) commitCreatedWorker(ctx, extractBaseCtx context.Context, in Cr
 	if err != nil {
 		if hasContext {
 			if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
-				return Worker{}, automation.Fail("unavailable", "Node is stopping")
+				return Worker{}, core.Fail("unavailable", "Node is stopping")
 			}
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return Worker{}, automation.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout before commit")
+				return Worker{}, core.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout before commit")
 			}
 		}
 		return Worker{}, err

@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
@@ -27,9 +27,9 @@ func NormalizeApprovalMode(accessMode, requested string, caps harnesses.Capabili
 		case "", ApprovalModeAuto, ApprovalModeDenyEscalation, ApprovalModeStrictDeny:
 			return ApprovalModeDenyEscalation, ApprovalModeDenyEscalation, nil
 		case ApprovalModeAskHuman:
-			return "", "", automation.Fail("invalid_parameters", "read_only workers do not allow escalation approvals")
+			return "", "", core.Fail("invalid_parameters", "read_only workers do not allow escalation approvals")
 		default:
-			return "", "", automation.Fail("invalid_parameters", "approval_mode must be auto, ask_human, or strict_deny")
+			return "", "", core.Fail("invalid_parameters", "approval_mode must be auto, ask_human, or strict_deny")
 		}
 	}
 	if req == "" {
@@ -46,7 +46,7 @@ func NormalizeApprovalMode(accessMode, requested string, caps harnesses.Capabili
 	case ApprovalModeStrictDeny:
 		return ApprovalModeStrictDeny, ApprovalModeStrictDeny, nil
 	default:
-		return "", "", automation.Fail("invalid_parameters", "approval_mode must be auto, ask_human, or strict_deny")
+		return "", "", core.Fail("invalid_parameters", "approval_mode must be auto, ask_human, or strict_deny")
 	}
 }
 
@@ -58,7 +58,7 @@ func NormalizeMemoryMode(requested string, explicit ...bool) (string, error) {
 	switch requested {
 	case "":
 		if isExplicit {
-			return "", automation.Fail("invalid_parameters", "memory_mode must be default or disabled")
+			return "", core.Fail("invalid_parameters", "memory_mode must be default or disabled")
 		}
 		return MemoryModeDefault, nil
 	case MemoryModeDefault:
@@ -66,7 +66,7 @@ func NormalizeMemoryMode(requested string, explicit ...bool) (string, error) {
 	case MemoryModeDisabled:
 		return MemoryModeDisabled, nil
 	default:
-		return "", automation.Fail("invalid_parameters", "memory_mode must be default or disabled")
+		return "", core.Fail("invalid_parameters", "memory_mode must be default or disabled")
 	}
 }
 

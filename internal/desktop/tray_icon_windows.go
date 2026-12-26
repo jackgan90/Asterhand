@@ -110,7 +110,7 @@ func (t *Tray) iconData() notifyIconData {
 // the live pending list and keep working after a missed or stale balloon.
 func (t *Tray) showChatAlert(result bool) {
 	state := t.options.State()
-	if !t.registered || state.Stopping || t.options.Input == nil || !t.options.Input.Status().Desired.Enabled {
+	if !t.registered || state.Stopping || t.options.Input == nil || !t.options.Input.InputStatus().Enabled {
 		return
 	}
 	loc := t.options.locale()

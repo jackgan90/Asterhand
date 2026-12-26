@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -369,10 +368,10 @@ func TestStoreDetailCapacityCapRejectsWhenOnlyProtectedTurnsRemain(t *testing.T)
 		}
 	}
 
-	if _, _, err := st.SaveResultText("turn_overflow", "extra", now); automation.PublicError(err).Code != "capacity" {
+	if _, _, err := st.SaveResultText("turn_overflow", "extra", now); testErrCode(err) != "capacity" {
 		t.Fatalf("expected capacity error when 64 MiB filled by protected turns, got %v", err)
 	}
-	if _, err := st.AppendLog("turn_overflow", LogEntry{Timestamp: now, Kind: "progress", Summary: "x"}); automation.PublicError(err).Code != "capacity" {
+	if _, err := st.AppendLog("turn_overflow", LogEntry{Timestamp: now, Kind: "progress", Summary: "x"}); testErrCode(err) != "capacity" {
 		t.Fatalf("expected capacity error on AppendLog when 64 MiB filled by protected turns, got %v", err)
 	}
 }
@@ -625,7 +624,7 @@ func TestReadResultRangeLowAllocAndUTF8Boundaries(t *testing.T) {
 	}
 
 	// Verify mid-rune offset is rejected cleanly even with range reads.
-	if _, err := svc.ReadResult(turnIDs[1], ws.ID, 1, 4096); automation.PublicError(err).Code != "invalid_cursor" {
+	if _, err := svc.ReadResult(turnIDs[1], ws.ID, 1, 4096); testErrCode(err) != "invalid_cursor" {
 		t.Fatalf("expected invalid_cursor for mid-rune offset=1, got %v", err)
 	}
 

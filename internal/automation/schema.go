@@ -5,100 +5,81 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 )
 
-// OptionalInt distinguishes an omitted JSON integer from an explicit 0 or
-// negative value while still presenting a clean {"type":"integer"} schema.
-type OptionalInt struct {
+type optionalValue interface {
+	optionalElemType() reflect.Type
+}
+
+var (
+	optionalValueType  = reflect.TypeFor[optionalValue]()
+	schemaProviderType = reflect.TypeFor[core.SchemaProvider]()
+)
+
+// Optional distinguishes an omitted JSON field from an explicit zero value
+// (such as 0, false, or "") while still presenting the underlying T JSON schema.
+type Optional[T any] struct {
 	Set   bool
-	Value int
+	Value T
 }
 
-func Int(v int) OptionalInt { return OptionalInt{Set: true, Value: v} }
+type (
+	OptionalInt    = Optional[int]
+	OptionalInt64  = Optional[int64]
+	OptionalString = Optional[string]
+)
 
-func (o OptionalInt) IsZero() bool { return !o.Set }
-
-func (o OptionalInt) MarshalJSON() ([]byte, error) {
-	return json.Marshal(o.Value)
-}
-
-func (o *OptionalInt) UnmarshalJSON(b []byte) error {
-	trimmed := bytes.TrimSpace(b)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return Fail("invalid_parameters", "Value cannot be null")
-	}
-	var n int
-	if err := json.Unmarshal(trimmed, &n); err != nil {
-		return Fail("invalid_parameters", "Expected an integer")
-	}
-	o.Set = true
-	o.Value = n
-	return nil
-}
-
-// OptionalInt64 distinguishes an omitted JSON 64-bit integer from an explicit 0
-// or negative value while still presenting a clean {"type":"integer"} schema.
-type OptionalInt64 struct {
-	Set   bool
-	Value int64
-}
-
-func Int64(v int64) OptionalInt64 { return OptionalInt64{Set: true, Value: v} }
-
-func (o OptionalInt64) IsZero() bool { return !o.Set }
-
-func (o OptionalInt64) MarshalJSON() ([]byte, error) {
-	return json.Marshal(o.Value)
-}
-
-func (o *OptionalInt64) UnmarshalJSON(b []byte) error {
-	trimmed := bytes.TrimSpace(b)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return Fail("invalid_parameters", "Value cannot be null")
-	}
-	var n int64
-	if err := json.Unmarshal(trimmed, &n); err != nil {
-		return Fail("invalid_parameters", "Expected an integer")
-	}
-	o.Set = true
-	o.Value = n
-	return nil
-}
-
-// OptionalString distinguishes an omitted JSON string from an explicit empty or
-// non-canonical string while still presenting a clean {"type":"string"} schema.
-type OptionalString struct {
-	Set   bool
-	Value string
-}
-
+func Int(v int) OptionalInt          { return OptionalInt{Set: true, Value: v} }
+func Int64(v int64) OptionalInt64    { return OptionalInt64{Set: true, Value: v} }
 func String(v string) OptionalString { return OptionalString{Set: true, Value: v} }
 
-func (o OptionalString) IsZero() bool { return !o.Set }
+func (o Optional[T]) IsZero() bool { return !o.Set }
 
-func (o OptionalString) MarshalJSON() ([]byte, error) {
+func (o Optional[T]) MarshalJSON() ([]byte, error) {
 	return json.Marshal(o.Value)
 }
 
-func (o *OptionalString) UnmarshalJSON(b []byte) error {
+func (o *Optional[T]) UnmarshalJSON(b []byte) error {
 	trimmed := bytes.TrimSpace(b)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return Fail("invalid_parameters", "Value cannot be null")
+		return Fail(core.CodeInvalidParameters, "Value cannot be null")
 	}
-	var s string
-	if err := json.Unmarshal(trimmed, &s); err != nil {
-		return Fail("invalid_parameters", "Expected a string")
+	var v T
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return Fail(core.CodeInvalidParameters, optionalTypeError(reflect.TypeFor[T]()))
 	}
 	o.Set = true
-	o.Value = s
+	o.Value = v
 	return nil
+}
+
+func (Optional[T]) optionalElemType() reflect.Type { return reflect.TypeFor[T]() }
+
+func (Optional[T]) AutomationSchema() map[string]any { return typeSchema(reflect.TypeFor[T]()) }
+
+func optionalTypeError(typ reflect.Type) string {
+	switch typ.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "Expected an integer"
+	case reflect.String:
+		return "Expected a string"
+	case reflect.Bool:
+		return "Expected a boolean"
+	case reflect.Float32, reflect.Float64:
+		return "Expected a number"
+	default:
+		return "Incorrect value type"
+	}
 }
 
 // Decode rejects unknown fields, trailing JSON, duplicate keys, invalid Unicode
@@ -141,8 +122,9 @@ func requiredFields(value any, typ reflect.Type, field string) error {
 	if value == nil {
 		return &Error{Code: "invalid_parameters", Message: "Value cannot be null", Field: field}
 	}
-	if typ == reflect.TypeFor[OptionalInt]() || typ == reflect.TypeFor[OptionalInt64]() || typ == reflect.TypeFor[OptionalString]() {
-		return nil
+	if typ.Implements(optionalValueType) {
+		elem := reflect.Zero(typ).Interface().(optionalValue).optionalElemType()
+		return requiredFields(value, elem, field)
 	}
 	if typ.Kind() == reflect.Struct {
 		obj, ok := value.(map[string]any)
@@ -221,12 +203,6 @@ func typeSchema(typ reflect.Type) map[string]any {
 	if typ == reflect.TypeFor[localcommands.NotificationSetting]() {
 		return map[string]any{"type": "boolean"}
 	}
-	if typ == reflect.TypeFor[OptionalInt]() || typ == reflect.TypeFor[OptionalInt64]() {
-		return map[string]any{"type": "integer"}
-	}
-	if typ == reflect.TypeFor[OptionalString]() {
-		return map[string]any{"type": "string"}
-	}
 	if typ == reflect.TypeFor[[]byte]() {
 		return map[string]any{"type": "string", "contentEncoding": "base64"}
 	}
@@ -238,6 +214,12 @@ func typeSchema(typ reflect.Type) map[string]any {
 	}
 	if typ.Kind() == reflect.Pointer {
 		return map[string]any{"anyOf": []any{typeSchema(typ.Elem()), map[string]any{"type": "null"}}}
+	}
+	if typ.Implements(schemaProviderType) {
+		if provided := reflect.Zero(typ).Interface().(core.SchemaProvider).AutomationSchema(); provided != nil {
+			return maps.Clone(provided)
+		}
+		return map[string]any{}
 	}
 	s := map[string]any{}
 	switch typ.Kind() {

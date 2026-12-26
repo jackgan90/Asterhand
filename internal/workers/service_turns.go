@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -69,7 +69,7 @@ func turnFilterAttention(filter string) (bool, error) {
 	case TurnFilterAttention:
 		return true, nil
 	}
-	return false, automation.Fail("invalid_parameters", "filter must be \"all\" or \"attention\"")
+	return false, core.Fail("invalid_parameters", "filter must be \"all\" or \"attention\"")
 }
 
 func isAttentionState(state string) bool {
@@ -190,13 +190,13 @@ func (s *Service) GetWorker(workerID, expectedWorkspaceID string) (Worker, error
 	_ = s.flushPendingLateAcksForWorker(workerID)
 	w, err := s.store.GetWorker(workerID)
 	if errors.Is(err, ErrNotFound) {
-		return Worker{}, automation.Fail("not_found", "Worker not found")
+		return Worker{}, core.Fail("not_found", "Worker not found")
 	}
 	if err != nil {
 		return Worker{}, err
 	}
 	if expectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, expectedWorkspaceID) {
-		return Worker{}, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
+		return Worker{}, core.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	s.hydrateWorkerSnapshot(&w)
 	return w, nil
@@ -242,7 +242,7 @@ func (s *Service) ListTurns(workerID, expectedWorkspaceID, after string, limit i
 	}
 	turns, hasMore, err := s.store.ListTurnsPage(w.ID, after, limit, attention)
 	if errors.Is(err, ErrInvalidCursor) {
-		return nil, false, "", automation.Fail("invalid_cursor", "Invalid workers_turns pagination cursor")
+		return nil, false, "", core.Fail("invalid_cursor", "Invalid workers_turns pagination cursor")
 	}
 	if err != nil {
 		return nil, false, "", err
@@ -342,7 +342,7 @@ func (s *Service) ReadPrompt(turnID, expectedWorkspaceID string, offset, maxByte
 		maxBytes = 24 << 10
 	}
 	if offset < 0 {
-		return ResultPage{}, automation.Fail("invalid_cursor", "Negative prompt offset")
+		return ResultPage{}, core.Fail("invalid_cursor", "Negative prompt offset")
 	}
 	page := ResultPage{
 		TurnID:          t.ID,

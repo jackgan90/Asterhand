@@ -6,21 +6,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
-const APIVersion = "1"
-const MaxRequest = 1 << 20
-const MaxResponse = 64 << 10
-const MaxWait = 30 * time.Second
+const (
+	APIVersion  = core.APIVersion
+	MaxRequest  = core.MaxRequest
+	MaxResponse = core.MaxResponse
+	MaxWait     = core.MaxWait
+)
 
 const (
-	ToolsetCore    = "core"
-	ToolsetGeneral = "general"
-	ToolsetCollab  = "collab"
+	ToolsetCore    = core.ToolsetCore
+	ToolsetGeneral = core.ToolsetGeneral
+	ToolsetCollab  = core.ToolsetCollab
+)
+
+type (
+	Error          = core.Error
+	Principal      = core.Principal
+	SchemaProvider = core.SchemaProvider
 )
 
 type Request struct {
@@ -42,98 +50,30 @@ type Response struct {
 	Error    *Error              `json:"error,omitempty"`
 }
 
-type Error struct {
-	Code       string            `json:"code"`
-	MessageKey string            `json:"message_key,omitempty"`
-	Message    string            `json:"message"`
-	Args       map[string]string `json:"args,omitempty"`
-	Field      string            `json:"field,omitempty"`
-}
-
-func (e *Error) Error() string         { return e.Code + ": " + e.Message }
-func Fail(code, message string) *Error { return &Error{Code: code, Message: message} }
+func Fail(code, message string) *Error { return core.Fail(code, message) }
 
 func PublicError(err error) *Error {
 	var e *Error
 	if errors.As(err, &e) {
 		return e
 	}
-	code := "operation_failed"
+	code := core.CodeOperationFailed
 	for _, candidate := range []error{operations.ErrMissing, operations.ErrConflict, operations.ErrExpired, operations.ErrInvalid, operations.ErrCapacity} {
 		if errors.Is(err, candidate) {
 			code = candidate.Error()
 		}
 	}
 	if errors.Is(err, context.Canceled) {
-		code = "cancelled"
+		code = core.CodeCancelled
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		code = "wait_timeout"
+		code = core.CodeWaitTimeout
 	}
 	if key, args, ok := i18n.ErrorDetails(err); ok {
 		return &Error{Code: code, MessageKey: key, Args: args, Message: err.Error()}
 	}
 	// Raw OS/runtime errors may contain command text, credentials or local paths.
 	return Fail(code, code)
-}
-
-type Principal struct {
-	ID                string              `json:"id"`
-	Name              string              `json:"name"`
-	CallerID          string              `json:"caller_id,omitempty"`
-	PolicyRevision    string              `json:"policy_revision,omitempty"`
-	Roles             []string            `json:"roles"`
-	// Missing scopes mean no access; ["*"] explicitly grants all objects of a
-	// family, including creation. IDs do not grant access to another family.
-	Scopes map[string][]string `json:"scopes"`
-	// Nil Toolsets preserves legacy unrestricted local/human access. A non-nil
-	// map explicitly constrains allowed toolsets (core, general, collab).
-	Toolsets map[string]bool `json:"toolsets,omitempty"`
-	// CollabCallerEpoch is stamped exclusively on the server under the harnesses
-	// policy read lock during AuthenticateCaller and is never deserialized from
-	// client wire payloads.
-	CollabCallerEpoch uint64 `json:"-"`
-}
-
-func (p Principal) AllowsToolset(toolset string) bool {
-	if p.Toolsets == nil {
-		return true
-	}
-	if toolset == "" {
-		toolset = ToolsetGeneral
-	}
-	if toolset == ToolsetCore {
-		return p.Toolsets[ToolsetCore] || p.Toolsets[ToolsetGeneral] || p.Toolsets[ToolsetCollab]
-	}
-	return p.Toolsets[toolset]
-}
-
-func (p Principal) Role(role string) bool {
-	if role == "" {
-		return len(p.Roles) > 0
-	}
-	for _, have := range p.Roles {
-		if have == role {
-			return true
-		}
-	}
-	return false
-}
-
-func (p Principal) Allows(family, id string) bool {
-	for _, scope := range p.Scopes[family] {
-		if scope == "*" || id != "" && scope == id {
-			return true
-		}
-	}
-	return false
-}
-
-func (p Principal) Require(family, id string) error {
-	if !p.Allows(family, id) {
-		return Fail("forbidden", "Object is outside the granted scope")
-	}
-	return nil
 }
 
 type Call struct {

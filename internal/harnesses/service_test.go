@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func isolatedService(t *testing.T, home, exe string) *Service {
@@ -46,7 +46,7 @@ func TestCallerCredentialRevocationAndSwitchRecalculation(t *testing.T) {
 		t.Fatalf("expected 64-hex caller token, got len=%d err=%v", len(tok), err)
 	}
 	p, ok, err := svc.AuthenticateCaller(tok)
-	if err != nil || !ok || !p.AllowsToolset(automation.ToolsetGeneral) || !p.AllowsToolset(automation.ToolsetCollab) {
+	if err != nil || !ok || !p.AllowsToolset(core.ToolsetGeneral) || !p.AllowsToolset(core.ToolsetCollab) {
 		t.Fatalf("expected both toolsets allowed: p=%+v ok=%v err=%v", p, ok, err)
 	}
 
@@ -58,7 +58,7 @@ func TestCallerCredentialRevocationAndSwitchRecalculation(t *testing.T) {
 		t.Fatal(err)
 	}
 	p2, ok, err := svc.AuthenticateCaller(tok)
-	if err != nil || !ok || !p2.AllowsToolset(automation.ToolsetGeneral) || p2.AllowsToolset(automation.ToolsetCollab) {
+	if err != nil || !ok || !p2.AllowsToolset(core.ToolsetGeneral) || p2.AllowsToolset(core.ToolsetCollab) {
 		t.Fatalf("expected general-only after turning off collab: p=%+v ok=%v err=%v", p2, ok, err)
 	}
 
@@ -119,7 +119,7 @@ func TestAllEightSwitchCombinationsMatrix(t *testing.T) {
 					if err != nil || !ok {
 						t.Fatalf("combo (%v,%v,%v): auth failed ok=%v err=%v", gen, caller, worker, ok, err)
 					}
-					if p.AllowsToolset(automation.ToolsetGeneral) != gen || p.AllowsToolset(automation.ToolsetCollab) != caller {
+					if p.AllowsToolset(core.ToolsetGeneral) != gen || p.AllowsToolset(core.ToolsetCollab) != caller {
 						t.Fatalf("combo (%v,%v,%v): unexpected toolsets %+v", gen, caller, worker, p.Toolsets)
 					}
 				}
@@ -190,10 +190,10 @@ func TestAntigravityMCPConflictAndNoFullBackup(t *testing.T) {
 func TestCodexAndClaudeMCPReconcileAndConflictGuard(t *testing.T) {
 	home := t.TempDir()
 	codexSpec := MCPEntrySpec{
-		CallerID: HarnessCodex,
-		NodeHome: home,
-		Command:  `C:\Asterhand\asterhand-mcp.exe`,
-		Args:     []string{"--caller", HarnessCodex},
+		CallerID:      HarnessCodex,
+		NodeHome:      home,
+		Command:       `C:\Asterhand\asterhand-mcp.exe`,
+		Args:          []string{"--caller", HarnessCodex},
 		StableCommand: `C:\Asterhand\asterhand-mcp.exe`,
 	}
 
@@ -255,17 +255,17 @@ func TestCodexAndClaudeMCPReconcileAndConflictGuard(t *testing.T) {
 	claudeCfg := filepath.Join(t.TempDir(), ".claude.json")
 	if err := writeJSONObjectAtomic(claudeCfg, map[string]any{
 		"mcpServers": map[string]any{
-			"other": map[string]any{"command": "npx", "args": []string{"other-mcp"}},
+			"other":     map[string]any{"command": "npx", "args": []string{"other-mcp"}},
 			"asterhand": map[string]any{"command": "python", "args": []string{"manual.py"}},
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	claudeSpec := MCPEntrySpec{
-		CallerID: HarnessClaudeCode,
-		NodeHome: home,
-		Command:  `C:\Asterhand\asterhand-mcp.exe`,
-		Args:     []string{"--caller", HarnessClaudeCode},
+		CallerID:      HarnessClaudeCode,
+		NodeHome:      home,
+		Command:       `C:\Asterhand\asterhand-mcp.exe`,
+		Args:          []string{"--caller", HarnessClaudeCode},
 		StableCommand: `C:\Asterhand\asterhand-mcp.exe`,
 	}
 	claudeRunner := func(ctx context.Context, exe string, args ...string) (string, string, error) {

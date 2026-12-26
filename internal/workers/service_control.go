@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -71,14 +71,14 @@ func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string
 func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	turnID := strings.TrimSpace(in.TurnID)
 	if turnID == "" {
-		return Turn{}, automation.Fail("invalid_parameters", "turn_id is required")
+		return Turn{}, core.Fail("invalid_parameters", "turn_id is required")
 	}
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
-		return Turn{}, automation.Fail("invalid_parameters", "text is required")
+		return Turn{}, core.Fail("invalid_parameters", "text is required")
 	}
 	if len(text) > maxSteerBytes {
-		return Turn{}, automation.Fail("invalid_parameters", fmt.Sprintf("text exceeds %d bytes limit", maxSteerBytes))
+		return Turn{}, core.Fail("invalid_parameters", fmt.Sprintf("text exceeds %d bytes limit", maxSteerBytes))
 	}
 
 	t, err := s.GetTurn(turnID, in.WorkspaceID)
@@ -87,12 +87,12 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	}
 	switch t.State {
 	case TurnWaitingApproval:
-		return Turn{}, automation.Fail("turn_not_running", "Turn is waiting for human permission approval; wait for approval to finish before steering")
+		return Turn{}, core.Fail("turn_not_running", "Turn is waiting for human permission approval; wait for approval to finish before steering")
 	case TurnWaitingInput:
-		return Turn{}, automation.Fail("turn_not_running", "Turn is waiting for input; use workers_reply instead of workers_steer")
+		return Turn{}, core.Fail("turn_not_running", "Turn is waiting for input; use workers_reply instead of workers_steer")
 	case TurnRunning:
 	default:
-		return Turn{}, automation.Fail("turn_not_running", fmt.Sprintf("Turn is in %s state; wait or use workers_send to start a new turn instead", t.State))
+		return Turn{}, core.Fail("turn_not_running", fmt.Sprintf("Turn is in %s state; wait or use workers_send to start a new turn instead", t.State))
 	}
 
 	s.mu.Lock()
@@ -115,12 +115,12 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	s.mu.Unlock()
 
 	if !ok || rt == nil || adapter == nil || nativeTurnID == "" || blocked {
-		return Turn{}, automation.Fail("turn_not_running", "Turn is not actively executing yet; wait briefly and retry")
+		return Turn{}, core.Fail("turn_not_running", "Turn is not actively executing yet; wait briefly and retry")
 	}
 	if s.harnesses != nil {
 		if err := s.harnesses.WithWorkerPolicySnapshot(harnessID, func(snap harnesses.WorkerPolicySnapshot) error {
 			if !snap.Enabled || (accessMode == harnesses.AccessWorkspaceWrite && !snap.AllowWorkspaceWrite) || (policyEpoch > 0 && snap.Epoch != policyEpoch) {
-				return automation.Fail("forbidden", "Target harness authorization was revoked")
+				return core.Fail("forbidden", "Target harness authorization was revoked")
 			}
 			return nil
 		}); err != nil {
@@ -134,17 +134,17 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	}
 	steerer, ok := adapter.(SteerAdapter)
 	if !ok {
-		return Turn{}, automation.Fail("unsupported_steer", fmt.Sprintf("Harness %s does not support mid-turn steering; wait for this turn to finish (or cancel it) and call workers_send", t.HarnessID))
+		return Turn{}, core.Fail("unsupported_steer", fmt.Sprintf("Harness %s does not support mid-turn steering; wait for this turn to finish (or cancel it) and call workers_send", t.HarnessID))
 	}
 
 	steerCtx, cancel := context.WithTimeout(withSteerCallerCheck(ctx, in.CheckCaller), 10*time.Second)
 	defer cancel()
 	if err := steerer.SteerTurn(steerCtx, handle, nativeTurnID, text); err != nil {
-		var autoErr *automation.Error
+		var autoErr *core.Error
 		if errors.As(err, &autoErr) {
 			return Turn{}, autoErr
 		}
-		return Turn{}, automation.Fail("steer_failed", fmt.Sprintf("Failed to steer running turn: %v", err))
+		return Turn{}, core.Fail("steer_failed", fmt.Sprintf("Failed to steer running turn: %v", err))
 	}
 	return s.recordSteerDelivery(t, turnID, text), nil
 }

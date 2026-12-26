@@ -122,7 +122,7 @@ func isOutsideWorkspaceWorkdirCandidate(rawWorkdir, wsRoot, tempRoot, homeRoot s
 	if trimmed == "" || trimmed == "." {
 		return false
 	}
-	if _, bad := sandbox.PathTargetsProtected(trimmed, wsRoot, tempRoot, sandbox.DefaultProtectedDirs(homeRoot)); bad {
+	if _, bad := sandbox.PathTargetsProtected(trimmed, wsRoot, tempRoot, defaultProtectedDirs(homeRoot)); bad {
 		return false
 	}
 	wsReal := sandbox.ResolveRealishPath(wsRoot)

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/contexts"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -22,9 +22,9 @@ func (s *Service) extractContextSnapshotForCreate(exCtx context.Context, spec *C
 		defer func() { <-s.ctxExtractSlots }()
 	case <-exCtx.Done():
 		if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
-			return contexts.FrozenSnapshot{}, automation.Fail("unavailable", "Node is stopping")
+			return contexts.FrozenSnapshot{}, core.Fail("unavailable", "Node is stopping")
 		}
-		return contexts.FrozenSnapshot{}, automation.Fail("context_extract_timeout", "Context extraction timed out waiting for concurrency slot")
+		return contexts.FrozenSnapshot{}, core.Fail("context_extract_timeout", "Context extraction timed out waiting for concurrency slot")
 	}
 
 	var (
@@ -46,23 +46,23 @@ func (s *Service) extractContextSnapshotForCreate(exCtx context.Context, spec *C
 	case contexts.ModeWorker:
 		fs, err = s.extractFromWorker(exCtx, spec.SourceWorkerID, wsID, workspaceRoot, spec.MaxBytes)
 	default:
-		return contexts.FrozenSnapshot{}, automation.Fail("invalid_parameters", "Unsupported context_source mode")
+		return contexts.FrozenSnapshot{}, core.Fail("invalid_parameters", "Unsupported context_source mode")
 	}
 	if err != nil {
 		if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
-			return contexts.FrozenSnapshot{}, automation.Fail("unavailable", "Node is stopping")
+			return contexts.FrozenSnapshot{}, core.Fail("unavailable", "Node is stopping")
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(exCtx.Err(), context.DeadlineExceeded) {
-			return contexts.FrozenSnapshot{}, automation.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout")
+			return contexts.FrozenSnapshot{}, core.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout")
 		}
 		return contexts.FrozenSnapshot{}, err
 	}
 	if err := exCtx.Err(); err != nil {
 		if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
-			return contexts.FrozenSnapshot{}, automation.Fail("unavailable", "Node is stopping")
+			return contexts.FrozenSnapshot{}, core.Fail("unavailable", "Node is stopping")
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return contexts.FrozenSnapshot{}, automation.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout")
+			return contexts.FrozenSnapshot{}, core.Fail("context_extract_timeout", "Context extraction exceeded 10s timeout")
 		}
 		return contexts.FrozenSnapshot{}, err
 	}
@@ -75,11 +75,11 @@ func (s *Service) extractFromWorker(ctx context.Context, sourceWorkerID, wsID, w
 	}
 	srcID := strings.TrimSpace(sourceWorkerID)
 	if srcID == "" {
-		return contexts.FrozenSnapshot{}, automation.Fail("invalid_parameters", "source_worker_id is required when mode is worker")
+		return contexts.FrozenSnapshot{}, core.Fail("invalid_parameters", "source_worker_id is required when mode is worker")
 	}
 	srcW, err := s.store.GetWorkerContext(ctx, srcID)
 	if errors.Is(err, ErrNotFound) {
-		return contexts.FrozenSnapshot{}, automation.Fail("not_found", "Source worker not found")
+		return contexts.FrozenSnapshot{}, core.Fail("not_found", "Source worker not found")
 	}
 	if err != nil {
 		return contexts.FrozenSnapshot{}, err
@@ -91,7 +91,7 @@ func (s *Service) extractFromWorker(ctx context.Context, sourceWorkerID, wsID, w
 		}
 	}
 	if !harnesses.WorkspaceIDMatchesRoot(srcW.WorkspaceID, srcW.WorkspaceRoot, wsID) || !sameRoot {
-		return contexts.FrozenSnapshot{}, automation.Fail("workspace_mismatch", "Source worker belongs to a different workspace")
+		return contexts.FrozenSnapshot{}, core.Fail("workspace_mismatch", "Source worker belongs to a different workspace")
 	}
 	readRes, err := s.store.ReadCompletedTurnsForContext(ctx, srcW.ID, maxWorkerContextTurns)
 	if err != nil {
@@ -124,7 +124,7 @@ func (s *Service) extractFromWorker(ctx context.Context, sourceWorkerID, wsID, w
 		}
 	}
 	if len(turns) == 0 {
-		return contexts.FrozenSnapshot{}, automation.Fail("context_source_empty", "Source worker has no completed shareable turns")
+		return contexts.FrozenSnapshot{}, core.Fail("context_source_empty", "Source worker has no completed shareable turns")
 	}
 	var warnings []string
 	if readRes.HasExpired {

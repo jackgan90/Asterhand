@@ -64,7 +64,7 @@ MCP stdio┘                                           ├─ 命令注册 / 图
 
 公共操作适配负责可信调用上下文、schema、授权检查和统一响应；去重、原子提交及状态转换由拥有该数据的领域服务实现。已有 HTTP/IPC 可以保留自己的封装，不要求 UI 绕行 CLI/MCP。业务校验仍只有服务端一份权威实现；前端允许即时预检查和本地草稿，规则常量/schema 可生成，无法共享的交互判断用同组案例检查。
 
-按职责组织操作定义、客户端和传输适配，不引入承包全部业务的 master service。CLI/MCP 的公共协议与现有 `internal/*/wire` 分开版本管理，内部桥的宿主代次、窗口序号和原生会话信息不作为 agent 参数。领域服务通过窄接口接入，公共框架不读取其内部锁、数据库表或平台句柄。
+按职责组织操作定义、客户端和传输适配，不引入承包全部业务的 master service。公共包按分层隔离：零内部依赖纯原语包 `internal/automation/core`（[error.go](../../internal/automation/core/error.go)、[protocol.go](../../internal/automation/core/protocol.go)）承载机器错误码常量、`Error`/`Fail`、协议预算与工具集常量、`Principal` 及其权限方法与 `SchemaProvider` 接口，供 `internal/workers`、`internal/harnesses`、`internal/contexts` 等后端领域直接依赖而无需拉入顶层 `internal/automation`；轻量受管拦截包 [internal/automation/workerblock](../../internal/automation/workerblock/workerblock.go) 收敛 `ServeManagedWorkerMCP`、`CheckWorkerCLI`、`ExitError` 与 `HasHomeFlag`，供独立薄转发器 `cmd/asterhand-cli` 与 `cmd/asterhand-mcp` 共用；顶层 `internal/automation` 通过泛型 `Optional[T]`（[schema.go](../../internal/automation/schema.go)）与 `core.SchemaProvider` 统一区分字段省略与显式零值并生成底层 JSON Schema，热键设置与草稿类型复用平台无关的 `internal/hotkey.Binding`，确保自动化层零 UI/Web/WebView2 依赖。CLI/MCP 的公共协议与现有 `internal/*/wire` 分开版本管理，内部桥的宿主代次、窗口序号和原生会话信息不作为 agent 参数。领域服务通过窄接口接入，公共框架不读取其内部锁、数据库表或平台句柄。
 
 ## 本机通道与授权
 

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func TestValidateInputReplyAnswers(t *testing.T) {
@@ -34,7 +34,7 @@ func TestValidateInputReplyAnswers(t *testing.T) {
 				}
 				return
 			}
-			var failure *automation.Error
+			var failure *core.Error
 			if !errors.As(err, &failure) || failure.Code != "invalid_parameters" {
 				t.Fatalf("got %v, want invalid_parameters", err)
 			}

@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
+	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 )
 
 func main() {
@@ -24,7 +24,7 @@ func main() {
 		if err != nil {
 			logs := launch.LogError(path, err)
 			if !*quiet {
-				desktop.Error(err.Error(), logs)
+				shellopen.Error(err.Error(), logs)
 			}
 		}
 	}

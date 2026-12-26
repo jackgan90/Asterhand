@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func (s *Service) resolveTurnWithContext(turnID, workerID, actor, reason string) (Turn, error) {
@@ -13,7 +13,7 @@ func (s *Service) resolveTurnWithContext(turnID, workerID, actor, reason string)
 	s.mu.Lock()
 	if _, active := s.activeTurns[turnID]; active {
 		s.mu.Unlock()
-		return Turn{}, automation.Fail("conflict", "Turn is still actively executing and cannot be manually resolved")
+		return Turn{}, core.Fail("conflict", "Turn is still actively executing and cannot be manually resolved")
 	}
 	if lErr := s.flushPendingLateAckLocked(turnID); lErr != nil {
 		s.mu.Unlock()

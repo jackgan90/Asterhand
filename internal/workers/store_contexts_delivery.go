@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 // SaveNewTurnWithSnapshotCheck atomically verifies any pending context snapshot
@@ -47,7 +47,7 @@ func (s *Store) SaveNewTurnWithSnapshotCheck(t Turn, w *Worker, prompt string, n
 		if cErr := tx.Commit(); cErr != nil {
 			return false, nil, cErr
 		}
-		return false, nil, automation.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
+		return false, nil, core.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
 	}
 	if err := upsertTurnExec(tx, t, tb); err != nil {
 		return false, nil, err

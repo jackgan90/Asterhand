@@ -3,7 +3,7 @@ package workers
 import (
 	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 // CanReadStoredResult reports whether a turn has a readable stored output body
@@ -84,7 +84,7 @@ func (s *Service) ReadResult(turnID, expectedWorkspaceID string, offset, maxByte
 		maxBytes = 24 << 10
 	}
 	if offset < 0 {
-		return ResultPage{}, automation.Fail("invalid_cursor", "Negative result offset")
+		return ResultPage{}, core.Fail("invalid_cursor", "Negative result offset")
 	}
 	readable, isPartial := canReadStoredResult(t)
 	page := ResultPage{

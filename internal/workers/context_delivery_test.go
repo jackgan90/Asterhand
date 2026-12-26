@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/contexts"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -28,7 +28,11 @@ func testErrCode(err error) string {
 	if err == nil {
 		return ""
 	}
-	return automation.PublicError(err).Code
+	var ae *core.Error
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return ""
 }
 
 func setupContextTestEnv(t *testing.T, adapters ...Adapter) (*Service, *harnesses.Service, harnesses.DelegatedWorkspace, string) {

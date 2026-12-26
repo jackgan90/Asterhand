@@ -13,8 +13,10 @@ import (
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
+	"github.com/jackgan90/Asterhand/internal/hotkey"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
+	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
 func runNode(c *config.Manager, open bool) error {
@@ -100,7 +102,57 @@ func startTray(c *config.Manager, a *app.App, cleanupDone chan struct{}) (*deskt
 		LogDirectory:        c.Home,
 		Stop:                a.RequestStop,
 		CleanupDone:         cleanupDone,
-		Input:               a.Input,
+		Input:               adaptDesktopInput(a.Input),
 		HasPendingApprovals: a.HasPendingApprovals,
 	})
+}
+
+type desktopInputAdapter struct {
+	controller *quickinput.Controller
+}
+
+func adaptDesktopInput(c *quickinput.Controller) desktop.InputHost {
+	if c == nil {
+		return nil
+	}
+	return desktopInputAdapter{controller: c}
+}
+
+func (a desktopInputAdapter) Attach(registrar hotkey.Registrar) {
+	a.controller.Attach(registrar, quickinput.NativeFactory(a.controller))
+}
+
+func (a desktopInputAdapter) SetApprovalNotifier(notify func()) {
+	a.controller.SetApprovalNotifier(notify)
+}
+
+func (a desktopInputAdapter) OnHotkey(id int, combination ...uint32) {
+	a.controller.OnHotkey(id, combination...)
+}
+
+func (a desktopInputAdapter) Open() error {
+	return a.controller.Open()
+}
+
+func (a desktopInputAdapter) OpenWorkspace(unread bool) error {
+	return a.controller.OpenWorkspace(unread)
+}
+
+func (a desktopInputAdapter) OpenApprovals() error {
+	return a.controller.OpenApprovals()
+}
+
+func (a desktopInputAdapter) InboxStatus() (int, uint64) {
+	return a.controller.InboxStatus()
+}
+
+func (a desktopInputAdapter) InputStatus() desktop.InputStatus {
+	st := a.controller.Status()
+	return desktop.InputStatus{
+		Supported:       st.Supported,
+		Enabled:         st.Desired.Enabled,
+		EffectiveLocale: st.EffectiveLocale,
+		MenuLabel:       st.MenuLabel(),
+		HasError:        st.Error != "",
+	}
 }

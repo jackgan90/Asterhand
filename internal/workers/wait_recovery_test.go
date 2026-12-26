@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -88,7 +88,7 @@ func TestStartupRecoveryReconcilesWaitingApprovalAndWaitingInput(t *testing.T) {
 		ID: "turn_wait_app", WorkerID: "wkr_wait_1", WorkspaceID: "ws_1", HarnessID: harnesses.HarnessCodex,
 		OperationID: "op_app", ClientCorrelationID: "corr_app", State: TurnWaitingApproval,
 		PendingInteraction: &InteractionView{RequestID: "req_app", Kind: InteractionApproval, TurnID: "turn_wait_app"},
-		StartedAt: oldTime, UpdatedAt: oldTime,
+		StartedAt:          oldTime, UpdatedAt: oldTime,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestStartupRecoveryReconcilesWaitingApprovalAndWaitingInput(t *testing.T) {
 		ID: "turn_wait_inp", WorkerID: "wkr_wait_2", WorkspaceID: "ws_1", HarnessID: harnesses.HarnessClaudeCode,
 		OperationID: "op_inp", ClientCorrelationID: "corr_inp", State: TurnWaitingInput,
 		PendingInteraction: &InteractionView{RequestID: "req_inp", Kind: InteractionInput, TurnID: "turn_wait_inp"},
-		StartedAt: oldTime, UpdatedAt: oldTime,
+		StartedAt:          oldTime, UpdatedAt: oldTime,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestWaitAnyBudget16LongAnswersAndSeamlessReadResult(t *testing.T) {
 		t.Fatalf("WaitAny(16 turns): trig=%q len=%d err=%v", trig, len(items), err)
 	}
 	envBytes, err := json.Marshal(waitAnyEnvelope{TriggeredTurnID: trig, Items: items})
-	if err != nil || len(envBytes) > waitAnyMaxPayloadJSONBytes || len(envBytes) >= automation.MaxResponse {
+	if err != nil || len(envBytes) > waitAnyMaxPayloadJSONBytes || len(envBytes) >= core.MaxResponse {
 		t.Fatalf("serialized WaitAny payload %d bytes exceeds budget %d (err=%v)", len(envBytes), waitAnyMaxPayloadJSONBytes, err)
 	}
 	for i, it := range items {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -49,7 +49,7 @@ func (s *Service) ReplyTurn(in ReplyInput) (Turn, bool, error) {
 }
 
 func humanApprovalPending() error {
-	return automation.Fail("human_approval_pending", "A human must respond to the pending approval")
+	return core.Fail("human_approval_pending", "A human must respond to the pending approval")
 }
 
 func (s *Service) waitingApprovalLocked(t Turn) bool {
@@ -63,7 +63,7 @@ func (s *Service) waitingApprovalLocked(t Turn) bool {
 func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
 	in.TurnID = strings.TrimSpace(in.TurnID)
 	if in.TurnID == "" {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "turn_id is required")
+		return ReplyResult{}, core.Fail("invalid_parameters", "turn_id is required")
 	}
 	s.mu.Lock()
 	res, changed, err := s.replyTurnLocked(in)
@@ -78,14 +78,14 @@ func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
 func (s *Service) replyTurnLocked(in ReplyInput) (ReplyResult, bool, error) {
 	t, err := s.store.GetTurn(in.TurnID)
 	if errors.Is(err, ErrNotFound) {
-		err = automation.Fail("not_found", "Turn not found")
+		err = core.Fail("not_found", "Turn not found")
 	}
 	if err != nil {
 		return ReplyResult{}, false, err
 	}
 	if in.WorkspaceID != "" && t.WorkspaceID != in.WorkspaceID {
 		if w, wErr := s.store.GetWorker(t.WorkerID); wErr != nil || !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, in.WorkspaceID) {
-			return ReplyResult{}, false, automation.Fail("workspace_mismatch", "Turn belongs to a different workspace")
+			return ReplyResult{}, false, core.Fail("workspace_mismatch", "Turn belongs to a different workspace")
 		}
 	}
 	if in.RejectWaitingApproval && s.waitingApprovalLocked(t) {
@@ -103,7 +103,7 @@ func (s *Service) replyTurnLocked(in ReplyInput) (ReplyResult, bool, error) {
 			}
 		}
 		if len(s.replyReceipts) >= 4096 {
-			return ReplyResult{}, false, automation.Fail("busy", "Worker reply receipt capacity is exhausted")
+			return ReplyResult{}, false, core.Fail("busy", "Worker reply receipt capacity is exhausted")
 		}
 	}
 	pi, err := s.pendingReplyLocked(t, strings.TrimSpace(in.RequestID))
@@ -132,11 +132,11 @@ func (s *Service) replyTurnLocked(in ReplyInput) (ReplyResult, bool, error) {
 
 func (s *Service) pendingReplyLocked(t Turn, id string) (*pendingInteraction, error) {
 	if t.State != TurnWaitingInput && t.State != TurnWaitingApproval {
-		return nil, automation.Fail("conflict", fmt.Sprintf("Turn is no longer waiting for input (current state: %s)", t.State))
+		return nil, core.Fail("conflict", fmt.Sprintf("Turn is no longer waiting for input (current state: %s)", t.State))
 	}
 	if id == "" {
 		if t.State == TurnWaitingApproval {
-			return nil, automation.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
+			return nil, core.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
 		}
 		ordered := s.pendingListForTurnLocked(t.ID)
 		if len(ordered) > 0 {
@@ -145,20 +145,20 @@ func (s *Service) pendingReplyLocked(t Turn, id string) (*pendingInteraction, er
 	} else if pi := s.interactions[id]; pi != nil && !pi.isResolved() && pi.snapshot().TurnID == t.ID {
 		return pi, nil
 	}
-	return nil, automation.Fail("not_found", "Pending input request not found")
+	return nil, core.Fail("not_found", "Pending input request not found")
 }
 
 func (s *Service) applyReplyLocked(pi *pendingInteraction, in ReplyInput, now time.Time) (ReplyResult, error) {
 	snap := pi.snapshot()
 	if snap.Kind != InteractionInput {
-		return ReplyResult{}, automation.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
+		return ReplyResult{}, core.Fail("forbidden", "Caller cannot approve waiting_approval requests; human confirmation is required in desktop or Web UI")
 	}
 	if hasSecretQuestion(snap.Questions) {
-		return ReplyResult{}, automation.Fail("forbidden", "Secret input questions require direct human entry in desktop or Web UI")
+		return ReplyResult{}, core.Fail("forbidden", "Secret input questions require direct human entry in desktop or Web UI")
 	}
 	hasAnswer := strings.TrimSpace(in.Text) != "" || len(in.Answers) > 0
 	if in.DeferSeconds > 0 && (in.EscalateToHuman || hasAnswer) {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "Cannot combine defer_seconds with escalation or answers")
+		return ReplyResult{}, core.Fail("invalid_parameters", "Cannot combine defer_seconds with escalation or answers")
 	}
 	actor := firstNonEmpty(in.Actor, "caller")
 	res := ReplyResult{RequestID: snap.RequestID}
@@ -167,13 +167,13 @@ func (s *Service) applyReplyLocked(pi *pendingInteraction, in ReplyInput, now ti
 		return res, err
 	}
 	if !hasAnswer {
-		return ReplyResult{}, automation.Fail("invalid_parameters", "Provide text, answers, defer_seconds, or escalate_to_human")
+		return ReplyResult{}, core.Fail("invalid_parameters", "Provide text, answers, defer_seconds, or escalate_to_human")
 	}
 	if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, in.Text, in.Answers); err != nil {
 		return ReplyResult{}, err
 	}
 	if !pi.claim() {
-		return ReplyResult{}, automation.Fail("conflict", "Input request was already resolved")
+		return ReplyResult{}, core.Fail("conflict", "Input request was already resolved")
 	}
 	delete(s.interactions, snap.RequestID)
 	s.syncTurnInteractionStateLocked(in.TurnID, nil, "", resolvedInteractionProgress(InteractionInput, DecisionAnswer), now, true)
@@ -186,7 +186,7 @@ func (s *Service) updateReplyEscalationLocked(pi *pendingInteraction, in ReplyIn
 	pi.mu.Lock()
 	if pi.resolved || pi.view.VisibleToHuman && !in.EscalateToHuman {
 		pi.mu.Unlock()
-		return automation.Fail("conflict", "The question was already resolved or escalated")
+		return core.Fail("conflict", "The question was already resolved or escalated")
 	}
 	if in.EscalateToHuman {
 		pi.view.VisibleToHuman = true
@@ -195,7 +195,7 @@ func (s *Service) updateReplyEscalationLocked(pi *pendingInteraction, in ReplyIn
 	} else {
 		if in.DeferSeconds < MinDeferSeconds || in.DeferSeconds > MaxDeferSeconds {
 			pi.mu.Unlock()
-			return automation.Fail("invalid_parameters", "defer_seconds is outside the permitted interval")
+			return core.Fail("invalid_parameters", "defer_seconds is outside the permitted interval")
 		}
 		nextAt := now.Add(time.Duration(in.DeferSeconds) * time.Second)
 		pi.view.ClaimedByCaller = true

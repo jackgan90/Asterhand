@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func (s *Store) initDetailBytes() error {
@@ -191,7 +191,7 @@ func (s *Store) saveResultWithCapLocked(turnID string, raw []byte, now time.Time
 		return err
 	}
 	if remaining+delta > MaxTotalDetailBytes {
-		return automation.Fail("capacity", "Node worker detail budget reached")
+		return core.Fail("capacity", "Node worker detail budget reached")
 	}
 	if err := writeResultChunksTx(tx, turnID, raw, now); err != nil {
 		return err
@@ -214,7 +214,7 @@ func (s *Store) appendLogWithCapLocked(turnID string, entry LogEntry) (int64, er
 		turnID,
 	).Scan(&total, &lastSeq)
 	if total >= MaxTurnLogBytes {
-		return 0, automation.Fail("capacity", "Turn log budget reached")
+		return 0, core.Fail("capacity", "Turn log budget reached")
 	}
 	entry.Seq = lastSeq + 1
 	b, err := json.Marshal(entry)
@@ -222,7 +222,7 @@ func (s *Store) appendLogWithCapLocked(turnID string, entry LogEntry) (int64, er
 		return 0, err
 	}
 	if total+len(b) > MaxTurnLogBytes {
-		return 0, automation.Fail("capacity", "Turn log budget reached")
+		return 0, core.Fail("capacity", "Turn log budget reached")
 	}
 
 	curTotal, err := s.cachedDetailUsageLocked()
@@ -247,7 +247,7 @@ func (s *Store) appendLogWithCapLocked(turnID string, entry LogEntry) (int64, er
 		return 0, err
 	}
 	if remaining+int64(len(b)) > MaxTotalDetailBytes {
-		return 0, automation.Fail("capacity", "Node worker detail budget reached")
+		return 0, core.Fail("capacity", "Node worker detail budget reached")
 	}
 	if _, err = tx.Exec("INSERT INTO turn_logs(turn_id, seq, body, byte_len) VALUES(?,?,?,?)", turnID, entry.Seq, b, len(b)); err != nil {
 		return 0, err

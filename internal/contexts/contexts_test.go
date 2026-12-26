@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	_ "modernc.org/sqlite"
 )
@@ -28,7 +28,7 @@ func assertErrCode(t *testing.T, err error, want string) {
 	if err == nil {
 		t.Fatalf("expected error code %q, got nil", want)
 	}
-	var ae *automation.Error
+	var ae *core.Error
 	if !errors.As(err, &ae) || ae.Code != want {
 		t.Fatalf("expected error code %q, got %v", want, err)
 	}

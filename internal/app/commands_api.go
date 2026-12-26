@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	commandswire "github.com/jackgan90/Asterhand/internal/localcommands/wire"
+	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 )
 
 // commandsAPI is only reachable after the normal local session/Origin/CSRF
@@ -163,7 +163,7 @@ func (a *App) commandCall(ctx context.Context, request commandswire.Request) com
 		if request.ID != "" {
 			fragment.Set("commands", request.ID)
 		}
-		if err := desktop.Open("http://" + address + "/#" + fragment.Encode()); err != nil {
+		if err := shellopen.Open("http://" + address + "/#" + fragment.Encode()); err != nil {
 			return localcommands.Failure(err)
 		}
 	}

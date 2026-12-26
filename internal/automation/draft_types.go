@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/drafts"
+	"github.com/jackgan90/Asterhand/internal/hotkey"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	"github.com/jackgan90/Asterhand/internal/localcommands/wire"
-	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
 type DraftGet struct {
@@ -49,18 +49,18 @@ type TextDraft struct {
 	Mode string `json:"mode,omitempty"`
 }
 type SettingsDraft struct {
-	Name    *string             `json:"name,omitempty"`
-	Model   *string             `json:"model,omitempty"`
-	Enabled *bool               `json:"enabled,omitempty"`
-	Binding *quickinput.Binding `json:"binding,omitempty"`
-	Theme   *string             `json:"theme_id,omitempty"`
-	Locale  *string             `json:"locale,omitempty"`
+	Name    *string         `json:"name,omitempty"`
+	Model   *string         `json:"model,omitempty"`
+	Enabled *bool           `json:"enabled,omitempty"`
+	Binding *hotkey.Binding `json:"binding,omitempty"`
+	Theme   *string         `json:"theme_id,omitempty"`
+	Locale  *string         `json:"locale,omitempty"`
 }
 
 type CaptureDraft struct {
-	Enabled  bool               `json:"enabled"`
-	Binding  quickinput.Binding `json:"binding"`
-	HideChat bool               `json:"hide_chat"`
+	Enabled  bool           `json:"enabled"`
+	Binding  hotkey.Binding `json:"binding"`
+	HideChat bool           `json:"hide_chat"`
 }
 
 func ValidateDraftContent(kind string, target drafts.Target, b json.RawMessage) error {

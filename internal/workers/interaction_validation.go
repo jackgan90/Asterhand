@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 // Human decisions and caller replies must satisfy the same question requirements.
@@ -26,7 +26,7 @@ func validateInputReplyAnswers(qs []InteractionQuestion, explicitRequired bool, 
 		}
 	}
 	if !anyValidAnswer {
-		return automation.Fail("invalid_parameters", "Provide at least one non-empty answer in text or answers")
+		return core.Fail("invalid_parameters", "Provide at least one non-empty answer in text or answers")
 	}
 	if len(qs) == 0 {
 		return nil
@@ -46,7 +46,7 @@ func validateInputReplyAnswers(qs []InteractionQuestion, explicitRequired bool, 
 	}
 	for k := range answers {
 		if !validKeys[k] {
-			return automation.Fail("invalid_parameters", fmt.Sprintf("Unknown question id %q in answers", k))
+			return core.Fail("invalid_parameters", fmt.Sprintf("Unknown question id %q in answers", k))
 		}
 	}
 	usedFallback := false
@@ -66,7 +66,7 @@ func validateInputReplyAnswers(qs []InteractionQuestion, explicitRequired bool, 
 		}
 	}
 	if len(missing) > 0 {
-		return automation.Fail("invalid_parameters", fmt.Sprintf("Missing answer for required question(s): %s", strings.Join(missing, ", ")))
+		return core.Fail("invalid_parameters", fmt.Sprintf("Missing answer for required question(s): %s", strings.Join(missing, ", ")))
 	}
 	return nil
 }

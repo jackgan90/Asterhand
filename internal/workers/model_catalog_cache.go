@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -42,7 +42,7 @@ func (s *Service) commitModelProbeOutcome(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping || s.closed {
-		return HarnessModelCatalog{}, automation.Fail("unavailable", "Node is stopping")
+		return HarnessModelCatalog{}, core.Fail("unavailable", "Node is stopping")
 	}
 	var (
 		policyDenied bool
@@ -73,13 +73,13 @@ func (s *Service) commitModelProbeOutcome(
 		commitAction()
 	}
 	if policyDenied {
-		return HarnessModelCatalog{}, automation.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
+		return HarnessModelCatalog{}, core.Fail("forbidden", "Target harness worker authorization changed during model catalog discovery")
 	}
 	if commitCtxErr != nil {
 		if errors.Is(commitCtxErr, context.DeadlineExceeded) {
-			return HarnessModelCatalog{}, automation.Fail("probe_timeout", "Model catalog discovery timed out")
+			return HarnessModelCatalog{}, core.Fail("probe_timeout", "Model catalog discovery timed out")
 		}
-		return HarnessModelCatalog{}, automation.Fail("cancelled", "Model catalog discovery was cancelled")
+		return HarnessModelCatalog{}, core.Fail("cancelled", "Model catalog discovery was cancelled")
 	}
 	return fitted, nil
 }

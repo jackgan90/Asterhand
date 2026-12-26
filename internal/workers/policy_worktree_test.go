@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -258,7 +257,7 @@ func TestLegacyJunctionWorkspaceWorkerCompatAcrossListAndSend(t *testing.T) {
 	if err := svc.store.SaveTurn(legacyTurn); err != nil {
 		t.Fatalf("SaveTurn: %v", err)
 	}
-	if _, err := svc.ReplyTurnWithReceipt(ReplyInput{TurnID: legacyTurn.ID, WorkspaceID: newID}); err == nil || automation.PublicError(err).Code != "not_found" {
+	if _, err := svc.ReplyTurnWithReceipt(ReplyInput{TurnID: legacyTurn.ID, WorkspaceID: newID}); err == nil || testErrCode(err) != "not_found" {
 		t.Fatalf("expected ReplyTurnWithReceipt to pass workspace check and reach not_found, got %v", err)
 	}
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -17,26 +17,26 @@ func validateCollabPolicySnapshot(
 	contextInvolved bool,
 ) error {
 	if !snap.WorkerEnabled {
-		return automation.Fail("authorization_revoked", "Target worker harness collaboration authorization is disabled")
+		return core.Fail("authorization_revoked", "Target worker harness collaboration authorization is disabled")
 	}
 	if requireWorkerEpoch > 0 && snap.WorkerEpoch != requireWorkerEpoch {
-		return automation.Fail("authorization_revoked", "Target worker harness policy changed during admission")
+		return core.Fail("authorization_revoked", "Target worker harness policy changed during admission")
 	}
 	if accessMode == harnesses.AccessWorkspaceWrite {
 		if !snap.AllowWorkspaceWrite {
-			return automation.Fail("authorization_revoked", "Target worker harness workspace_write authorization is disabled")
+			return core.Fail("authorization_revoked", "Target worker harness workspace_write authorization is disabled")
 		}
 		if requireWriteEpoch > 0 && snap.WorkerWriteEpoch != requireWriteEpoch {
-			return automation.Fail("authorization_revoked", "Target worker harness workspace_write authorization changed during admission")
+			return core.Fail("authorization_revoked", "Target worker harness workspace_write authorization changed during admission")
 		}
 	}
 	if callerID != "" {
 		if callerEpoch > 0 {
 			if !snap.CallerEnabled || !snap.CallerCredActive || snap.CollabCallerEpoch != callerEpoch {
-				return automation.Fail("authorization_revoked", "Caller collaboration authorization or credential was revoked or rotated")
+				return core.Fail("authorization_revoked", "Caller collaboration authorization or credential was revoked or rotated")
 			}
 		} else if contextInvolved {
-			return automation.Fail("unauthorized", "Caller collaboration epoch is required for context sharing")
+			return core.Fail("unauthorized", "Caller collaboration epoch is required for context sharing")
 		}
 	}
 	return nil
@@ -70,17 +70,17 @@ func (s *Service) validatePendingSendLocked(in SendInput, w Worker, effectiveMod
 		return false, uncertainContinueHint, nil
 	}
 	if rec.Status == SnapshotExpired {
-		return true, "", automation.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
+		return true, "", core.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
 	}
 	if rec.Status != SnapshotPending {
 		return false, "", nil
 	}
 	if rec.BodyPurged || (rec.ExpiresAt > 0 && rec.ExpiresAt <= now.UTC().UnixMilli()) {
 		_ = s.store.PruneContextSnapshots(now, s.protectedSnapshotWorkersLocked())
-		return true, "", automation.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
+		return true, "", core.Fail("context_snapshot_expired", "Context snapshot expired before first turn was sent")
 	}
 	if in.CallerID != "" && w.ActorID != "" && in.ActorID != w.ActorID {
-		return true, "", automation.Fail("forbidden", "Only the worker creator or a local operator may send the first turn for a pending context snapshot")
+		return true, "", core.Fail("forbidden", "Only the worker creator or a local operator may send the first turn for a pending context snapshot")
 	}
 	_, err = validateSendSnapshotBudget(w, effectiveModel, turnEffort, rec.Body, composedPrompt)
 	return true, "", err
@@ -92,13 +92,13 @@ func (s *Service) makeBeforeWriteFrameGuard(rt *runningTurn, w Worker) func() er
 		defer s.mu.Unlock()
 		if s.stopping || s.closed {
 			rt.cancelled = true
-			return automation.Fail("cancelled", "Node is stopping")
+			return core.Fail("cancelled", "Node is stopping")
 		}
 		if rt.revoked {
-			return automation.Fail("authorization_revoked", rt.revokeReason)
+			return core.Fail("authorization_revoked", rt.revokeReason)
 		}
 		if rt.cancelled || (rt.turnCtx != nil && rt.turnCtx.Err() != nil) {
-			return automation.Fail("cancelled", "Turn cancelled before frame write")
+			return core.Fail("cancelled", "Turn cancelled before frame write")
 		}
 		if _, _, err := s.checkCollabAdmit(rt.callerID, rt.callerEpoch, w.HarnessID, w.AccessMode, rt.targetWorkerEpoch, rt.targetWriteEpoch, rt.contextDispatched); err != nil {
 			rt.revoked = true

@@ -3,7 +3,7 @@ package workers
 import (
 	"context"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -78,9 +78,9 @@ func (s *Service) awaitModelProbeFlight(ctx context.Context, flight *modelProbeF
 	case <-cancelCh:
 		s.cancelModelFlightWaiter(flight)
 		if s.isStoppingOrClosed() {
-			return HarnessModelCatalog{}, automation.Fail("unavailable", "Node is stopping")
+			return HarnessModelCatalog{}, core.Fail("unavailable", "Node is stopping")
 		}
-		return HarnessModelCatalog{}, automation.Fail("cancelled", "Model catalog request was cancelled")
+		return HarnessModelCatalog{}, core.Fail("cancelled", "Model catalog request was cancelled")
 	case <-flight.done:
 		s.mu.Lock()
 		flight.waiters--

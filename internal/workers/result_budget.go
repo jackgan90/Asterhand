@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 // Keep serialized workers_result data comfortably inside both
-// automation.MaxResponse (64 KiB) and the MCP text projection cap (48 KiB)
+// core.MaxResponse (64 KiB) and the MCP text projection cap (48 KiB)
 // after outer response / next_step wrappers.
 const resultPageMaxPayloadJSONBytes = 46 << 10
 
@@ -94,7 +94,7 @@ func fillResultPageFromRange(page *ResultPage, chunk string, offset, maxBytes, t
 		return nil
 	}
 	if !utf8.RuneStart(chunk[0]) {
-		return automation.Fail("invalid_cursor", "Cursor offset does not align with a UTF-8 character boundary")
+		return core.Fail("invalid_cursor", "Cursor offset does not align with a UTF-8 character boundary")
 	}
 	take := clampUTF8String(chunk, maxBytes)
 	if take == 0 && len(chunk) > 0 {

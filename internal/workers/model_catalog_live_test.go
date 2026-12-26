@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -326,7 +326,7 @@ func TestModelCatalogLive(t *testing.T) {
 
 	// 3. DeepSeek must return unsupported_model_catalog without probing
 	_, err = svc.ListHarnessModels(ctx, HarnessModelsQuery{HarnessID: harnesses.HarnessDeepSeek})
-	var autoErr *automation.Error
+	var autoErr *core.Error
 	if !errors.As(err, &autoErr) || autoErr.Code != "unsupported_model_catalog" {
 		t.Fatalf("expected unsupported_model_catalog for deepseek-harness, got %v", err)
 	}

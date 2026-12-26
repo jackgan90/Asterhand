@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 )
@@ -28,9 +28,9 @@ func generateCallerToken() (string, string, error) {
 
 // AuthenticateCaller maps a revocable managed-harness token to a live Principal
 // reflecting the harness's current general/collab switches.
-func (s *Service) AuthenticateCaller(token string) (automation.Principal, bool, error) {
+func (s *Service) AuthenticateCaller(token string) (core.Principal, bool, error) {
 	if len(token) < 32 {
-		return automation.Principal{}, false, nil
+		return core.Principal{}, false, nil
 	}
 	sum := sha256.Sum256([]byte(token))
 	hexHash := hex.EncodeToString(sum[:])
@@ -48,7 +48,7 @@ func (s *Service) AuthenticateCaller(token string) (automation.Principal, bool, 
 		ts := map[string]bool{}
 		scopes := map[string][]string{}
 		if p.GeneralToolsEnabled {
-			ts[automation.ToolsetGeneral] = true
+			ts[core.ToolsetGeneral] = true
 			scopes["commands"] = []string{"*"}
 			scopes["projects"] = []string{"*"}
 			scopes["conversations"] = []string{"*"}
@@ -56,14 +56,14 @@ func (s *Service) AuthenticateCaller(token string) (automation.Principal, bool, 
 			scopes["node"] = []string{"*"}
 		}
 		if p.CollabCallerEnabled {
-			ts[automation.ToolsetCollab] = true
+			ts[core.ToolsetCollab] = true
 			scopes["workers"] = []string{"*"}
 		}
 		roles := []string{}
 		if len(ts) > 0 {
 			roles = []string{"read", "edit", "execute"}
 		}
-		return automation.Principal{
+		return core.Principal{
 			ID:                "harness:" + id,
 			Name:              "Managed harness " + id,
 			CallerID:          id,
@@ -74,7 +74,7 @@ func (s *Service) AuthenticateCaller(token string) (automation.Principal, bool, 
 			CollabCallerEpoch: readEpochLocked(s.collabCallerEpochs, id),
 		}, true, nil
 	}
-	return automation.Principal{}, false, nil
+	return core.Principal{}, false, nil
 }
 
 // RevokeCallerCredential immediately invalidates the harness's caller token
@@ -84,7 +84,7 @@ func (s *Service) RevokeCallerCredential(harnessID string) (StatusView, error) {
 		return StatusView{}, i18n.Err("err.devnodes.user_settings")
 	}
 	if _, ok := StaticCapabilities(harnessID); !ok {
-		return StatusView{}, automation.Fail("invalid_parameters", "Unknown harness_id")
+		return StatusView{}, core.Fail("invalid_parameters", "Unknown harness_id")
 	}
 	s.mu.Lock()
 	p := s.state.Harnesses[harnessID]
@@ -115,7 +115,7 @@ func (s *Service) IssueCallerCredential(harnessID string) (string, error) {
 		return "", i18n.Err("err.devnodes.user_settings")
 	}
 	if _, ok := StaticCapabilities(harnessID); !ok {
-		return "", automation.Fail("invalid_parameters", "Unknown harness_id")
+		return "", core.Fail("invalid_parameters", "Unknown harness_id")
 	}
 	s.mu.Lock()
 	p := s.state.Harnesses[harnessID]

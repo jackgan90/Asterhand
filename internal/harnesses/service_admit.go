@@ -3,7 +3,7 @@ package harnesses
 import (
 	"path/filepath"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 func (s *Service) effectiveMaxAccessMode() string {
@@ -18,11 +18,11 @@ func (s *Service) effectiveMaxAccessMode() string {
 // derives a deterministic per-project workspace identity without manual registration.
 func (s *Service) ResolveWorkspace(rawPath, requestedAccess string) (DelegatedWorkspace, string, error) {
 	if AccessModeRank(requestedAccess) == 0 {
-		return DelegatedWorkspace{}, "", automation.Fail("invalid_parameters", "access_mode must be read_only or workspace_write")
+		return DelegatedWorkspace{}, "", core.Fail("invalid_parameters", "access_mode must be read_only or workspace_write")
 	}
 	maxMode := s.effectiveMaxAccessMode()
 	if AccessModeRank(requestedAccess) > AccessModeRank(maxMode) {
-		return DelegatedWorkspace{}, "", automation.Fail("unsupported_access_mode", "Requested access_mode is not enabled on this node")
+		return DelegatedWorkspace{}, "", core.Fail("unsupported_access_mode", "Requested access_mode is not enabled on this node")
 	}
 	canon, err := ValidateWorkspacePath(rawPath, s.home)
 	if err != nil {
@@ -121,10 +121,10 @@ func (s *Service) IsWorkerAccessEnabled(harnessID, accessMode string) (string, e
 	p, ok := s.state.Harnesses[harnessID]
 	s.mu.RUnlock()
 	if !ok || !p.CollabWorkerEnabled {
-		return "", automation.Fail("forbidden", "Target harness worker authorization is disabled")
+		return "", core.Fail("forbidden", "Target harness worker authorization is disabled")
 	}
 	if accessMode == AccessWorkspaceWrite && !p.AllowWorkspaceWrite {
-		return "", automation.Fail("forbidden", "Workspace write mode is not enabled for this harness")
+		return "", core.Fail("forbidden", "Workspace write mode is not enabled for this harness")
 	}
 	exe, found := s.resolveExecutable(harnessID, p.ManualPath)
 	if !found {

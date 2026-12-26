@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
@@ -52,10 +52,10 @@ func (s *Service) ListPage(workspaceRoot, workspaceID string, includeClosed bool
 	}
 	items, hasMore, rev, err := s.store.ListWorkersPageForIDs(wsIDs, includeClosed, expectedRevision, after, limit)
 	if errors.Is(err, ErrInvalidCursor) {
-		return nil, false, "", automation.Fail("invalid_cursor", "Invalid workers_list pagination cursor")
+		return nil, false, "", core.Fail("invalid_cursor", "Invalid workers_list pagination cursor")
 	}
 	if errors.Is(err, ErrListCursorStale) {
-		return nil, false, "", automation.Fail("conflict", "Worker list changed while paginating (a worker was created, updated, or closed); restart workers_list without cursor to read a consistent list")
+		return nil, false, "", core.Fail("conflict", "Worker list changed while paginating (a worker was created, updated, or closed); restart workers_list without cursor to read a consistent list")
 	}
 	if err == nil {
 		s.hydrateWorkerSnapshots(items)
@@ -79,14 +79,14 @@ func (s *Service) GetTurn(turnID, expectedWorkspaceID string) (Turn, error) {
 	_ = s.flushPendingLateAck(turnID)
 	t, err := s.store.GetTurn(turnID)
 	if errors.Is(err, ErrNotFound) {
-		return Turn{}, automation.Fail("not_found", "Turn not found")
+		return Turn{}, core.Fail("not_found", "Turn not found")
 	}
 	if err != nil {
 		return Turn{}, err
 	}
 	if expectedWorkspaceID != "" && t.WorkspaceID != expectedWorkspaceID {
 		if w, wErr := s.store.GetWorker(t.WorkerID); wErr != nil || !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, expectedWorkspaceID) {
-			return Turn{}, automation.Fail("workspace_mismatch", "Turn does not belong to the expected workspace")
+			return Turn{}, core.Fail("workspace_mismatch", "Turn does not belong to the expected workspace")
 		}
 	}
 	s.populateTurnActivity(&t)

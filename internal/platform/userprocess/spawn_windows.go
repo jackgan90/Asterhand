@@ -3,20 +3,20 @@
 package userprocess
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf16"
 	"unsafe"
 
-	"github.com/jackgan90/Asterhand/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
 const procThreadAttributeJobList = 0x0002000d
 
 // ErrCmdLineTooLong indicates the UTF-16 Windows command line exceeds CreateProcess limits.
-var ErrCmdLineTooLong = i18n.Err("err.localcmd.cmdline_too_long")
+var ErrCmdLineTooLong = errors.New("command line exceeds platform limit")
 
 // SpawnConfig configures a suspended Windows process bound atomically to a Job Object
 // and an explicit inherited handle list.

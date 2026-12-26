@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
 )
 
@@ -139,9 +140,13 @@ type hostReadBoundary struct {
 	protected    []string
 }
 
+func defaultProtectedDirs(homeRoot string) []sandbox.ProtectedDir {
+	return sandbox.DefaultProtectedDirs(homeRoot, devnodes.ProtectedRoots()...)
+}
+
 func newHostReadBoundary(wsReal, homeRoot string) hostReadBoundary {
 	b := hostReadBoundary{workspaceKey: hostPathKey(wsReal)}
-	for _, dir := range sandbox.DefaultProtectedDirs(homeRoot) {
+	for _, dir := range defaultProtectedDirs(homeRoot) {
 		b.protected = append(b.protected, hostPathKey(dir.Path))
 	}
 	if homeRoot != "" {

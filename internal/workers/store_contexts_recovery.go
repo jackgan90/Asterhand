@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 )
 
 // ResolveTurnWithSnapshotBranch implements Breakpoint 6 three-way snapshot
@@ -30,7 +30,7 @@ func (s *Store) ResolveTurnWithSnapshotBranch(turnID, workerID, actor, reason st
 		return Turn{}, Worker{}, false, err
 	}
 	if t.State != TurnReconcile {
-		return Turn{}, Worker{}, false, automation.Fail("conflict", "Only reconciliation_required turns can be manually resolved")
+		return Turn{}, Worker{}, false, core.Fail("conflict", "Only reconciliation_required turns can be manually resolved")
 	}
 	w, err := getWorkerTx(tx, workerID)
 	if err != nil {

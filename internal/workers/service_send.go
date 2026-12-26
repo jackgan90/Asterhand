@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -22,35 +22,35 @@ type sendPolicySample struct {
 func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySample, []string, error) {
 	w, err := s.store.GetWorker(in.WorkerID)
 	if errors.Is(err, ErrNotFound) {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("not_found", "Worker not found")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("not_found", "Worker not found")
 	}
 	if err != nil {
 		return Worker{}, "", sendPolicySample{}, nil, err
 	}
 	if in.ExpectedWorkspaceID != "" && !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, in.ExpectedWorkspaceID) {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("workspace_mismatch", "Worker does not belong to the expected workspace")
 	}
 	if w.State == WorkerClosed {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("conflict", "Worker is closed")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("conflict", "Worker is closed")
 	}
 	if w.State == WorkerReconcile || s.hasPendingOrRetainedForWorkerLocked(w.ID) {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("reconciliation_required", "Worker has an unresolved turn requiring reconciliation")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("reconciliation_required", "Worker has an unresolved turn requiring reconciliation")
 	}
 	if _, busy := s.workerTurn[w.ID]; busy {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worker_busy", "Worker already has an active turn")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("worker_busy", "Worker already has an active turn")
 	}
 	if len(s.activeTurns) >= s.budgets.MaxActiveTurns {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("worker_capacity", "Node active worker turn capacity reached")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("worker_capacity", "Node active worker turn capacity reached")
 	}
 	var sample sendPolicySample
 	var exe string
 	if s.harnesses != nil {
 		if err := s.harnesses.WithCollabPolicyAdmit(in.CallerID, w.HarnessID, func(snap harnesses.CollabPolicySnapshot) error {
 			if !snap.WorkerEnabled {
-				return automation.Fail("forbidden", "Target harness worker authorization is disabled")
+				return core.Fail("forbidden", "Target harness worker authorization is disabled")
 			}
 			if w.AccessMode == harnesses.AccessWorkspaceWrite && !snap.AllowWorkspaceWrite {
-				return automation.Fail("forbidden", "Workspace write mode is not enabled for this harness")
+				return core.Fail("forbidden", "Workspace write mode is not enabled for this harness")
 			}
 			sample = sendPolicySample{
 				manualPath:   snap.WorkerManualPath,
@@ -71,7 +71,7 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySa
 		return Worker{}, "", sendPolicySample{}, nil, err
 	}
 	if !harnesses.WorkspaceIDMatchesRoot(w.WorkspaceID, w.WorkspaceRoot, ws.ID) {
-		return Worker{}, "", sendPolicySample{}, nil, automation.Fail("forbidden", "Worker workspace authorization changed")
+		return Worker{}, "", sendPolicySample{}, nil, core.Fail("forbidden", "Worker workspace authorization changed")
 	}
 	resolvedArtifacts := make([]string, 0, len(in.ArtifactPaths))
 	for _, ap := range in.ArtifactPaths {
@@ -86,17 +86,17 @@ func (s *Service) validateSendLocked(in SendInput) (Worker, string, sendPolicySa
 
 func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	if strings.TrimSpace(in.Prompt) == "" {
-		return Turn{}, automation.Fail("invalid_parameters", "Prompt is required")
+		return Turn{}, core.Fail("invalid_parameters", "Prompt is required")
 	}
 	if len(in.Prompt) > 128<<10 {
-		return Turn{}, automation.Fail("invalid_parameters", "Prompt exceeds 128 KiB limit")
+		return Turn{}, core.Fail("invalid_parameters", "Prompt exceeds 128 KiB limit")
 	}
 	turnEffort, err := validateReasoningEffort(in.ReasoningEffort)
 	if err != nil {
 		return Turn{}, err
 	}
 	if in.WallClockSeconds != 0 && (in.WallClockSeconds < MinWallClockSeconds || in.WallClockSeconds > MaxWallClockSeconds) {
-		return Turn{}, automation.Fail("invalid_parameters", "wall_clock_seconds must be between 30 and 3600")
+		return Turn{}, core.Fail("invalid_parameters", "wall_clock_seconds must be between 30 and 3600")
 	}
 	if err := s.flushPendingLateAcksForWorker(in.WorkerID); err != nil {
 		return Turn{}, err
@@ -110,7 +110,7 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 	s.mu.Lock()
 	if s.stopping || s.closed {
 		s.mu.Unlock()
-		return Turn{}, automation.Fail("unavailable", "Node is stopping")
+		return Turn{}, core.Fail("unavailable", "Node is stopping")
 	}
 	opKey := dedupKey(in.OperationKey, in.OperationID)
 	if opKey != "" {
@@ -218,7 +218,7 @@ func (s *Service) savePreparedTurnLocked(ctx context.Context, in SendInput, w *W
 				return err
 			}
 			if snap.WorkerManualPath != policySample.manualPath {
-				return automation.Fail("authorization_revoked", "Target worker harness executable path changed during admission")
+				return core.Fail("authorization_revoked", "Target worker harness executable path changed during admission")
 			}
 			policySample.workerEpoch = snap.WorkerEpoch
 			policySample.disableEpoch = snap.WorkerDisableEpoch

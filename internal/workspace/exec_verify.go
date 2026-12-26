@@ -91,7 +91,7 @@ func buildExecSpawnSpec(wsRoot, tempRoot, homeRoot, nodeDir, sessionID string, r
 		Env:            req.Env,
 		BundledNodeDir: nodeDir,
 		Timeout:        timeout,
-		ProtectedDirs:  sandbox.DefaultProtectedDirs(homeRoot),
+		ProtectedDirs:  defaultProtectedDirs(homeRoot),
 		Escalated:      escalated,
 		ExternalDirs:   externalDirs,
 		JobName:        jobName,
@@ -324,7 +324,7 @@ func closeLockedHandles(closers []io.Closer) {
 }
 
 func (s *Service) verifyAndLockPreSpawn(req ExecStartRequest, extDirs []string, escalated bool, expectedExe string, tk *approvalTicket, skipStaticCmdScan bool, homeRoot, nodeDir string) (commandInvocation, []io.Closer, error) {
-	protected := sandbox.DefaultProtectedDirs(homeRoot)
+	protected := defaultProtectedDirs(homeRoot)
 	var locked []io.Closer
 	failCode := func(err error) error {
 		closeLockedHandles(locked)

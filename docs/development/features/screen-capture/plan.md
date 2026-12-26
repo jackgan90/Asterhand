@@ -71,6 +71,6 @@
 
 - 按[项目代码风格](../../code-style.md)和[国际化指南](../../i18n-guide.md)评审。先核对需求编号与用户可见结果，再沿真实入口检查权限、并发、错误和周边回归。验收记录须能定位到实现及验证方法。
 - 屏幕几何、编辑文档、原生窗口、附件归属和配置事务分别由其所有者维护。明确哪些校验属于协议入口，哪些业务规则只有一份。新类型和接口要能解释其维护的约束，避免大而全的控制器、纯转发包装和按工具复制事件循环。
-- [节点协调器](../../../../internal/quickinput/capture_desk.go)管理入口、隐藏和回传。[截图宿主](../../../../internal/quickinput/capture_host_windows.go)管理单次取景与多个贴图，[窗口复用](../../../../internal/quickinput/capture_reuse_windows.go)和[共享底图](../../../../internal/quickinput/capture_shared_windows.go)分别管理窗口寿命和像素交付。[编辑器](../../../../internal/quickinput/assets/capture.mjs)把几何、文档、绘图和工具栏分开。[聊天接入](../../../../internal/quickinput/assets/chat-capture.mjs)处理目标和图片分块，[附件服务](../../../../internal/conversation/desktop_images.go)负责最终校验。
+- [节点协调器](../../../../internal/quickinput/capture_desk.go)管理入口、隐藏和回传。[截图宿主](../../../../internal/capture/host_windows.go)管理单次取景与多个贴图，[窗口复用](../../../../internal/capture/reuse_windows.go)和[共享底图](../../../../internal/capture/shared_windows.go)分别管理窗口寿命和像素交付。[编辑器](../../../../internal/quickinput/assets/capture.mjs)把几何、文档、绘图和工具栏分开。[聊天接入](../../../../internal/quickinput/assets/chat-capture.mjs)处理目标和图片分块，[附件服务](../../../../internal/conversation/desktop_images.go)负责最终校验。
 - 本次变更的手写代码、脚本和测试文件均低于 800 行。两个 `i18n-catalog.mjs` 由词表生成，按生成文件管理。聊天面板、图片控件、查看器和选择器的装配函数集中管理私有状态、事件和清理，保留超过 100 行的界面工厂。目标选择、传输、图形运算、注册和设置分别以独立模块测试，避免仅为缩短装配函数而扩散可变状态。
 - 截图功能不新增运行时依赖。沿用现有 Go、Windows 系统组件、WebView2、原生 ES 模块与 Canvas。新依赖如确有必要，需说明来源、固定版本、校验、许可、安装影响和可替代方案。

@@ -5,8 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/config"
-
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
@@ -52,7 +51,7 @@ func startRemoteSurface(home, theme string, draft *Draft, launch hostLauncher, f
 	go s.readLoop()
 	go func() { <-process.Exited(); s.finish(hostFailure("host_exited")) }()
 	notice := len(recovered) != 0 && recovered[0]
-	err = s.send(hostipc.Message{Kind: hostipc.Initialize, Home: home, Theme: theme, Locale: i18n.Effective(), Text: text, Revision: revision, Epoch: epoch, AppVersion: config.Version, Source: config.SourceDigest, Recovered: notice})
+	err = s.send(hostipc.Message{Kind: hostipc.Initialize, Home: home, Theme: theme, Locale: i18n.Effective(), Text: text, Revision: revision, Epoch: epoch, AppVersion: buildinfo.Version, Source: buildinfo.SourceDigest, Recovered: notice})
 	if err == nil {
 		select {
 		case err = <-s.ready:
@@ -125,7 +124,7 @@ func (s *remoteSurface) receive(m hostipc.Message) error {
 	if m.Kind == hostipc.Ready {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.initialized || m.AppVersion != config.Version || m.Source != config.SourceDigest {
+		if s.initialized || m.AppVersion != buildinfo.Version || m.Source != buildinfo.SourceDigest {
 			return hostFailure("host_protocol_invalid")
 		}
 		s.initialized, s.runtime = true, m.Runtime

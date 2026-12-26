@@ -41,7 +41,7 @@
 - **实施步骤**：
   1. 同步编写本计划并更新领域权威文档（Web 需求、Web 设计、路线图与文档导航）。
   2. 在 [zh-CN.json](../../../../internal/i18n/locales/zh-CN.json) 与 [en-US.json](../../../../internal/i18n/locales/en-US.json) 补充 `quickinput.tools.*` 双语词条，运行 `node scripts/sync-i18n.mjs` 生成前端词表。
-  3. 新增 [chat-tool-group.mjs](../../../../internal/quickinput/assets/chat-tool-group.mjs) 实现连续工具段切分、自然语言分类汇总、折叠组件与本地读秒计时，并在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 白名单登记。
+  3. 新增 [chat-tool-group.mjs](../../../../internal/quickinput/assets/chat-tool-group.mjs) 实现连续工具段切分、自然语言分类汇总、折叠组件与本地读秒计时，并在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 白名单登记。
   4. 适配 [chat-activities.mjs](../../../../internal/quickinput/assets/chat-activities.mjs)（支持审批卡交由组外显槽承接）、[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs)（接入分组渲染、展开态记忆、翻页继承与可见性传递）、[chat-ui.mjs](../../../../internal/quickinput/assets/chat-ui.mjs)（窗口可见性透传与 `dispose` 清理）及 [chat.css](../../../../internal/quickinput/assets/chat.css)（双主题、动画降级、高对比与 `320px` 抽屉样式）。
   5. 更新并扩充前端与 Go 资源/国际化自动化测试，完成全套验证与文档链接核对。
 - **必须更新的领域文档及实质内容**：
@@ -49,7 +49,7 @@
   - [Web 设计](../../../web/design.md)：更新“回复与历史”与“助手工具设置与聊天活动”，补充 `chat-tool-group.mjs` 的跨消息合并边界、四态摘要、外显审批槽、320px 抽屉滚动与可见性停表规则。
   - [开发路线图](../../roadmap.md) 与 [文档导航](../../../README.md)：登记本功能入口与当前验证状态。
 - **契约、配置、安装、测试和用户说明变化**：
-  - 仅在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 静态资源白名单新增 `chat-tool-group.mjs`，不改变通信协议、配置文件或安装器契约。
+  - 仅在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 静态资源白名单新增 `chat-tool-group.mjs`，不改变通信协议、配置文件或安装器契约。
 - **日常操作与自动化覆盖一致性**：
   - 依据 [日常操作覆盖清单](../../../automation/coverage.md#本机持续会话工具能力)，聊天工具活动的展开/折叠与摘要聚合属于纯展示行为，等价结构化读取继续由公共 `messages_list` 与 `turn_activities_list/get` 提供；审批动作 `approve_tool` 维持人工例外不变。
 

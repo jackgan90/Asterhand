@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/network"
@@ -19,7 +20,7 @@ func Discover(c config.Config, base string) config.Config {
 }
 func Check(c *config.Manager) (map[string]any, error) {
 	cfg := c.Get()
-	checks := map[string]any{"version": config.Version, "os": runtime.GOOS, "arch": runtime.GOARCH, "node_id": cfg.NodeID, "home": c.Home, "model_verified": cfg.ModelVerified}
+	checks := map[string]any{"version": buildinfo.Version, "os": runtime.GOOS, "arch": runtime.GOARCH, "node_id": cfg.NodeID, "home": c.Home, "model_verified": cfg.ModelVerified}
 	_, err := c.Key()
 	checks["key_configured"] = err == nil
 	checks["network"] = network.Inspect(context.Background(), "17433")

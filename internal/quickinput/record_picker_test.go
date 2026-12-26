@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+	"github.com/jackgan90/Asterhand/internal/inputhost"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
@@ -18,18 +19,18 @@ func TestRecordingPickerProtocol(t *testing.T) {
 	if !offer.Valid(true) || offer.Valid(false) || !prompt.Valid(true) || prompt.Valid(false) {
 		t.Fatal("directions")
 	}
-	raw, err := json.Marshal(bridgeMessage{Version: 1, Kind: "capture", Capture: &offer})
+	raw, err := json.Marshal(inputhost.BridgeMessage{Version: 1, Kind: "capture", Capture: &offer})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeBridgeMessage(string(raw)); err == nil {
+	if _, err := inputhost.DecodeBridgeMessage(string(raw)); err == nil {
 		t.Fatal("input page named a native take")
 	}
-	raw, err = json.Marshal(bridgeMessage{Version: 1, Kind: "capture", Capture: &prompt})
+	raw, err = json.Marshal(inputhost.BridgeMessage{Version: 1, Kind: "capture", Capture: &prompt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeBridgeMessage(string(raw)); err != nil {
+	if _, err := inputhost.DecodeBridgeMessage(string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer

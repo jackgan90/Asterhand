@@ -38,14 +38,14 @@
 - [完成转换测试](../../../../internal/conversation/completion_test.go)：前端暂停、失败/取消/未知、历史读取和保存失败重试。
 - [真实运行时发送回执测试](../../../../internal/executor/conversation_send_test.go)：设置 `ASTERHAND_CHAT_RUNTIME=1`、`ASTERHAND_CHAT_NODE` 和 `ASTERHAND_CHAT_ENTRY` 指向锁定 Node/OpenClaw，运行 `go test ./internal/executor -run '^TestNativeConversationSendBeforeReply$' -count=1 -timeout=120s -v`；本地模拟模型暂停正文输出，无需真实模型凭据。可设置 `ASTERHAND_CHAT_EVIDENCE` 为短路径临时目录保存隔离运行时证据。
 - [父进程投递测试](../../../../internal/quickinput/completion_test.go)、[协议测试](../../../../internal/quickinput/hostipc/protocol_test.go)：仅父方向、无载荷、队列满与关闭。
-- [Windows 提醒及布局测试](../../../../internal/quickinput/surface_attention_windows_test.go)与[发送夹具](../../../../tests/fixtures/chat-send-stability.js)：真实生产 DOM/CSS 的五阶段高度、单气泡、后台/最小化提醒与激活/隐藏清理。
+- [Windows 提醒及布局测试](../../../../internal/inputhost/surface_attention_windows_test.go)与[发送夹具](../../../../tests/fixtures/chat-send-stability.js)：真实生产 DOM/CSS 的五阶段高度、单气泡、后台/最小化提醒与激活/隐藏清理。
 
 使用符合依赖清单的 Go/Node，在仓库根目录运行：
 
 ```powershell
 go test ./internal/conversation ./internal/quickinput/... ./internal/app -count=1 -timeout=120s
 $env:ASTERHAND_CHAT_GATE = "1"
-go test ./internal/quickinput -run "^TestNativeChat(SendStability|CompletionAttention)$" -count=1 -timeout=150s -v
+go test ./internal/inputhost -run "^TestNativeChat(SendStability|CompletionAttention)$" -count=1 -timeout=150s -v
 Remove-Item Env:ASTERHAND_CHAT_GATE
 ```
 

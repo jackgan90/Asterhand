@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -13,7 +14,7 @@ import (
 
 var errVerificationCurrent = errors.New("verification current")
 
-func BundleIdentity() string { return fmt.Sprintf("%s:%x", config.SourceDigest, packaging.Digest()) }
+func BundleIdentity() string { return fmt.Sprintf("%s:%x", buildinfo.SourceDigest, packaging.Digest()) }
 
 func ExecutionIdentity(c config.Config) string {
 	return model.Hash(struct {

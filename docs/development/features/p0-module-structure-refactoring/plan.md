@@ -13,7 +13,7 @@
 ## 2. 需求与契约边界
 
 - 本次重构不新增对外需求、不改变 HTTP/IPC/CLI/MCP 协议字段、不改变错误码与本地化键、不修改既有安装器参数与命令行行为。
-- 涉及既有契约约束：Web 静态模块闭包（[web/embed.go](../../../../web/embed.go)）、快捷输入资源白名单（[surface_resources.go](../../../../internal/quickinput/surface_resources.go)）、运行时国际化四层守卫（[国际化开发指南](../../i18n-guide.md)）、自动化覆盖登记（[automation-coverage.json](../../../../contracts/automation-coverage.json)）与安装器单文件及 PowerShell 5.1/7 兼容性（[安装与环境设计](../../../installation/design.md)）。
+- 涉及既有契约约束：Web 静态模块闭包（[web/embed.go](../../../../web/embed.go)）、快捷输入资源白名单（[surface_resources.go](../../../../internal/webviewhost/surface_resources.go)）、运行时国际化四层守卫（[国际化开发指南](../../i18n-guide.md)）、自动化覆盖登记（[automation-coverage.json](../../../../contracts/automation-coverage.json)）与安装器单文件及 PowerShell 5.1/7 兼容性（[安装与环境设计](../../../installation/design.md)）。
 - **缺陷处理边界**：重构与独立审查仅修复本次重构引入的等价性回归；若在审查过程中发现既有缺陷，仅作记录、不在本次重构中顺带修复。
 
 ## 3. 模块职责划分与设计
@@ -23,7 +23,7 @@
 - [chat-viewport.mjs](../../../../internal/quickinput/assets/chat-viewport.mjs)：底部吸附判定、加载期间滚动位置保持、标题栏会话名更新与消息区重绘。
 - [chat-reconcile.mjs](../../../../internal/quickinput/assets/chat-reconcile.mjs)：本地队列/待确认回执/历史列表对账及目标归属同步（乐观气泡构建仍位于 [chat-outbox.mjs](../../../../internal/quickinput/assets/chat-outbox.mjs)）。
 - [chat-submission.mjs](../../../../internal/quickinput/assets/chat-submission.mjs)：发送前目标校验、懒建会话与提交排队、显式取消与发送失败反馈。
-- [surface_resources.go](../../../../internal/quickinput/surface_resources.go)：在资源白名单中登记上述三个新模块，维持独立非提权宿主零外部依赖契约。
+- [surface_resources.go](../../../../internal/webviewhost/surface_resources.go)：在资源白名单中登记上述三个新模块，维持独立非提权宿主零外部依赖契约。
 
 ### 3.2 Web 角色设置页与测试（`web/`、`tests/`）
 - [roles-settings.mjs](../../../../web/roles-settings.mjs)：控制器装配、共享状态与高级区未保存状态判定、生命周期切换与跨视图事件协调。

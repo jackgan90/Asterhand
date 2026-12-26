@@ -5,14 +5,14 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/localcommands/wire"
-	"github.com/jackgan90/Asterhand/internal/notifications"
+	notifwire "github.com/jackgan90/Asterhand/internal/notifications/wire"
 )
 
 const NotificationFrame Kind = "notification_frame"
 const NotificationEvent Kind = "notification_event"
 
-func validNotifications(s *notifications.Snapshot) bool {
-	if s == nil || s.Revision == 0 || len(s.Cards) > notifications.MaxVisible || len(s.Interactions) > 32 || !validTheme(s.Theme) || !i18n.ValidLocale(s.Locale) {
+func validNotifications(s *notifwire.Snapshot) bool {
+	if s == nil || s.Revision == 0 || len(s.Cards) > notifwire.MaxVisible || len(s.Interactions) > 32 || !validTheme(s.Theme) || !i18n.ValidLocale(s.Locale) {
 		return false
 	}
 	ids := map[uint64]bool{}
@@ -38,13 +38,13 @@ func validNotifications(s *notifications.Snapshot) bool {
 	return true
 }
 
-func validNotificationEvent(e *notifications.Event) bool {
+func validNotificationEvent(e *notifwire.Event) bool {
 	if e == nil {
 		return false
 	}
 	switch e.Kind {
 	case "environment":
-		return e.ID == 0 && e.Capacity >= 0 && e.Capacity <= notifications.MaxVisible && e.DurationMS >= 0 && e.DurationMS <= 86400000
+		return e.ID == 0 && e.Capacity >= 0 && e.Capacity <= notifwire.MaxVisible && e.DurationMS >= 0 && e.DurationMS <= 86400000
 	case "hover":
 		return e.ID == 0 && e.Capacity == 0 && e.DurationMS == 0
 	case "entered", "exited", "dismiss", "activate":

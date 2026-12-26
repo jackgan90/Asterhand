@@ -32,7 +32,7 @@ $env:ASTERHAND_RECORD_PATTERN_SHA256 = (Get-FileHash -LiteralPath ./out/recordin
 & ./out/recording-engine/engine-live.exe --desktop-audio
 ```
 
-[原生窗口测试](../../../../internal/quickinput/record_desktop_windows_test.go)校验合成程序摘要，走普通用户截图宿主窗口、资源策略、真实管道、浮窗排除、重录、预览解码、拖动定位、保存及回收。测试不改剪贴板，不自动确认系统文件对话框。[短时实机采集](../../../../tests/recording/engine-live.cpp)在暂停前后均需拿到指定音源，MP4 60 FPS 和 GIF 15 FPS 各两秒，输出 120 帧与 30 帧。
+[原生窗口测试](../../../../internal/capture/record_desktop_windows_test.go)校验合成程序摘要，走普通用户截图宿主窗口、资源策略、真实管道、浮窗排除、重录、预览解码、拖动定位、保存及回收。测试不改剪贴板，不自动确认系统文件对话框。[短时实机采集](../../../../tests/recording/engine-live.cpp)在暂停前后均需拿到指定音源，MP4 60 FPS 和 GIF 15 FPS 各两秒，输出 120 帧与 30 帧。
 
 ## 产品验收
 
@@ -47,11 +47,11 @@ $env:ASTERHAND_RECORD_PATTERN_SHA256 = (Get-FileHash -LiteralPath ./out/recordin
 按上述浏览器环境运行以下测试。原生窗口用例使用合成录制程序，检查选择器取消、结果未知、重录和保存。后端使用隔离的回环配对与测试运行时，不向真实助手发送测试内容。
 
 ```powershell
-go test -count=1 ./internal/quickinput/... ./internal/app -run '^TestRecord'
+go test -count=1 ./internal/quickinput/... ./internal/recording ./internal/capture ./internal/inputhost ./internal/app -run '^TestRecord'
 node --test tests/chat-record-send.test.mjs tests/recording-ui.test.mjs
 node tests/chat-capture-browser.mjs
 ```
 
-- [窗口协议](../../../../internal/quickinput/record_picker_test.go)和[成片文件](../../../../internal/quickinput/record_send_windows_test.go)验证仅当前窗口能确认、请求不可重放、文件不可替换及取消保留预览。
+- [窗口协议](../../../../internal/quickinput/record_picker_test.go)和[成片文件](../../../../internal/recording/record_windows_test.go)验证仅当前窗口能确认、请求不可重放、文件不可替换及取消保留预览。
 - [选择器](../../../../tests/chat-record-send.test.mjs)验证独立说明、斜杠开头的说明保留并禁止上传、原草稿、新建和已有目标、冷启动、回退与进度。[投递测试](../../../../internal/app/recording_delivery_test.go)核对本机和配对端收到的字节、失效配对、取消和丢失回执。
 - 人工验收时，在聊天框先放入文字和附件，从全局取景和聊天取景分别录制。选择发送，取消后检查播放位置和另存功能。对本机角色、另一台 Windows 的配对角色分别发送 MP4 和 GIF，确认原消息草稿未变化、目标会话仅一条新消息，下载后与原件摘要相同。另测超出单文件上限仍可另存。

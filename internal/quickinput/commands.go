@@ -5,6 +5,7 @@ import (
 	"time"
 
 	commandswire "github.com/jackgan90/Asterhand/internal/localcommands/wire"
+	"github.com/jackgan90/Asterhand/internal/logwindow"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
 
@@ -52,7 +53,7 @@ func (s *remoteSurface) commandCall(message hostipc.Message) error {
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
 		if message.Anchor != nil && request.Action == "logs" {
-			ctx = context.WithValue(ctx, logAnchorContextKey{}, *message.Anchor)
+			ctx = logwindow.WithAnchor(ctx, *message.Anchor)
 		}
 		respond(handler(ctx, request))
 	}()

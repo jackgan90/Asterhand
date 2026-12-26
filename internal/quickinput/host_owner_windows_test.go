@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/webviewhost/webviewtest"
 	"golang.org/x/sys/windows"
 )
 
@@ -92,7 +93,7 @@ func runHostOwner(t *testing.T, report string) {
 	}
 	defer s.Close()
 	var ids []uint32
-	for id := range processTreeCost().samples {
+	for id := range webviewtest.ProcessTreeCost().Samples {
 		if id != uint32(os.Getpid()) {
 			ids = append(ids, id)
 		}

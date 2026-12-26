@@ -55,7 +55,7 @@ N = 当前文本实际排版的视觉行数，最少为 1
 |---|---|---|
 | [编辑器](../../../../internal/quickinput/assets/input.js)在 `commit()` 中按 `split("\n").length` 统计显式文本行数，收起态采用 `max(240, min(480, 164 + min(12, 显式行数) * 30))`。 | 只识别显式换行，长句自动折行不会扩高；240 DIP 下限留白过大，十二行计数也与十行上限不同。旧公式在删除后会重算，但仍受这些限制。 | 用实际排版测量与 1—10 行规则替换收起态旧公式；行高取实际样式，不沿用 30 px 或 164 px 常量。 |
 | [基础样式](../../../../internal/quickinput/assets/input.css)设置视口相关高度和最小高度；[聊天样式](../../../../internal/quickinput/assets/chat.css)又设置 `flex: 1`、`min-height: 64px`。 | CSS 使收起态编辑区填满窗口，单改 `rows` 或窗口公式仍无法得到单行。 | 分离收起/展开样式作用域；收起态编辑区按目标行数定高，取消其填满和多行最小高度限制。 |
-| [原生桥](../../../../internal/quickinput/surface_bridge_windows.go)拒绝小于 240 的 resize；[窗口布局](../../../../internal/quickinput/window_layout.go)再次强制至少 240 DIP；[创建窗口](../../../../internal/quickinput/surface_windows.go)使用 680 × 240 初始尺寸。 | 前端请求更小高度会被拒绝或重新撑大；首次显示还可能沿用旧尺寸。 | 统一紧凑窗口的安全高度下限、桥校验及创建/首次定位行为；首轮布局须在可见前生效。保持现有 800 DIP 宿主上限及工作区限幅。 |
+| [原生桥](../../../../internal/inputhost/bridge_windows.go)拒绝小于 240 的 resize；[窗口布局](../../../../internal/webviewhost/window_layout.go)再次强制至少 240 DIP；[创建窗口](../../../../internal/webviewhost/surface_windows.go)使用 680 × 240 初始尺寸。 | 前端请求更小高度会被拒绝或重新撑大；首次显示还可能沿用旧尺寸。 | 统一紧凑窗口的安全高度下限、桥校验及创建/首次定位行为；首轮布局须在可见前生效。保持现有 800 DIP 宿主上限及工作区限幅。 |
 | 展开态由同一编辑器与 `setExpanded()` 驱动；当前窗口目标为 760 DIP，编辑区 CSS 高度为 104 px。 | 全局修改 textarea 最小/最大高度或保留收起态内联高度，会污染用户要求保留的展开态。 | 展开时撤销收起态专用尺寸/滚动覆盖，保留现有展开规则；收起时重新测量当前文本。 |
 | 编辑器 `init`、`stageSubmission()` 和 `restoreSubmission()` 存在直接赋值路径，并非每条路径都重新布局；IME 期间跳过普通 `commit()`。 | 只监听普通 input 会遗漏恢复/回填；把布局继续耦合在草稿提交中会影响 IME 与快照保护。 | 所有可见文本赋值路径接入独立布局调度；IME 临时文本仅用于布局测量，不提前提交草稿。 |
 | [聊天 UI](../../../../internal/quickinput/assets/chat-ui.mjs)可在收起态显示“切换会话确认”；状态区、停止/继续按钮也会改变辅助布局。 | 单行窗口若只按固定工具栏高度计算，会挤压输入或裁掉确认按钮。 | 把所有可见辅助区与间距计入窗口高度；确认区显示/隐藏触发布局，状态文案沿用固定占位。 |
@@ -143,7 +143,7 @@ IME 组合期间可以测量当前临时文本，布局不重写输入值、不�
 验证分层：
 
 1. Node 组件回归验证事件、可调策略、布局与草稿修订分离、IME/快照/恢复时序及销毁清理。现有入口为 [编辑器桥测试](../../../../tests/quick-input-bridge.test.mjs)、[文本与快捷键测试](../../../../tests/quick-input.test.mjs)、[聊天 UI 测试](../../../../tests/chat-ui.test.mjs)；DOM fixture 的模拟尺寸不作为自动折行的证明。
-2. Go 测试覆盖小高度桥消息、上下界、DPI、工作区和首选位置恢复；复用 [窗口布局测试](../../../../internal/quickinput/window_layout_test.go)并补充原生桥拒绝边界。
+2. Go 测试覆盖小高度桥消息、上下界、DPI、工作区和首选位置恢复；复用 [窗口布局测试](../../../../internal/webviewhost/window_layout_test.go)并补充原生桥拒绝边界。
 3. 真实 WebView2 在隔离 profile 中验证中英文实际折行、十行滚动、行高取整、双主题、确认区、首帧及模式切换；新增专用原生用例，复用[聊天桌面验证](../chat-desktop-experience/validation.md)的启用与非提权运行方式。测试同时观察输入区尺寸、窗口尺寸、滚动范围与光标，不能只断言 resize 消息。
 4. 实体桌面比较两种留白策略，验证真实 IME、鼠标拖动滚动条及多屏/DPI/屏幕底部体验；未执行项单列。普通模拟会话可验证布局，真实助手聊天另作最终交互回归。
 

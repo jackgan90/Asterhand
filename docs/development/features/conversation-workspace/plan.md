@@ -44,8 +44,8 @@
 
 - [会话服务](../../../assistant/conversations.md)在目标节点记录已确认的活动和读者位置。[桌面收件提示](../../../../internal/app/desktop_inbox.go)只保存提醒所需的索引，托盘无需读取模型历史。用 `go test -count=1 ./internal/store ./internal/conversation ./internal/app` 验证事务、读取范围、断线和提醒。升级前停用旧进程，已升级数据目录不交给旧版本直接打开。
 - [发起设备审批](../../../node/design.md)使用独立人工入口。Windows 下运行 `go test -count=1 ./internal/app -run PeerApproval`，验证本机与远程同时处理只生效一次，撤销或重开权限后旧卡不会恢复，其他配对、委派与自动化均不能代批。运行 `pwsh -NoProfile -File scripts/test-dev-nodes.ps1 -Browser` 在临时开发组验证 Web 开关、同浏览器配对、重启和撤销。浏览器依赖见[脚本说明](../../../../scripts/README.md)。
-- 运行 `node --test "tests/chat-*.test.mjs"` 验证角色选择、列表、阅读位置、草稿、工具、图文、回信和审批。按[角色会话验证](../role-aware-conversations/plan.md)配置浏览器并执行 `node tests/chat-participants-browser.mjs`，检查实际页面中英文宽窄窗口、发言身份、查看和加入、切回刚发送的消息及远程单次决定。页面测试通过模拟桌面桥分别控制窗口回执、视口和最近话题的时序。[原生候选测试](../../../../internal/quickinput/surface_mention_windows_test.go)在真实 WebView2 逐帧比较助手按钮的屏幕坐标和尺寸。
-- 在已解锁的 Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test -count=1 -timeout 8m ./internal/quickinput -run '^TestNative(Chat|CompactComposer|LocalCommands|CommandEscape)'`。原生窗口测试需要 WebView2，前台测试还需要允许测试窗口获得焦点。真实模型、实体输入法及两台机器上的 Tailscale 行为按[人工验收](../../../testing/acceptance.md)另验。
+- 运行 `node --test "tests/chat-*.test.mjs"` 验证角色选择、列表、阅读位置、草稿、工具、图文、回信和审批。按[角色会话验证](../role-aware-conversations/plan.md)配置浏览器并执行 `node tests/chat-participants-browser.mjs`，检查实际页面中英文宽窄窗口、发言身份、查看和加入、切回刚发送的消息及远程单次决定。页面测试通过模拟桌面桥分别控制窗口回执、视口和最近话题的时序。[原生候选测试](../../../../internal/inputhost/surface_mention_windows_test.go)在真实 WebView2 逐帧比较助手按钮的屏幕坐标和尺寸。
+- 在已解锁的 Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test -count=1 -timeout 8m ./internal/inputhost -run '^TestNative(Chat|CompactComposer|LocalCommands|CommandEscape)'`。原生窗口测试需要 WebView2，前台测试还需要允许测试窗口获得焦点。真实模型、实体输入法及两台机器上的 Tailscale 行为按[人工验收](../../../testing/acceptance.md)另验。
 
 ## 代码组织
 

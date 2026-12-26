@@ -21,7 +21,7 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory ./out
 - [操作序列测试](../../../../tests/web-interactions.test.mjs)、[节点设置](../../../../tests/web-node-settings.test.mjs)、[设置并发](../../../../tests/web-settings-concurrency.test.mjs)检查页面不再发起旧任务请求、设置保存、页面离开与恢复及写入中断边界。
 - [桌面设置测试](../../../../tests/desktop-settings.test.mjs)：录制租约开始/取消/轮询的异步交错，以及保存在途时恢复、operation_id 对账/复用与旧完成不释放新事务互斥。
 - [桥测试](../../../../tests/quick-input-bridge.test.mjs)：ready/init、草稿修订、IME 快照顺序、主题、字节上限、隐藏及订阅释放；[文本测试](../../../../tests/quick-input.test.mjs)保留 Unicode 与选区边界。
-- [主 Web 资源测试](../../../../internal/app/web_assets_test.go)从 HTML 入口追踪静态 import 闭包，对每个内嵌模块检查 GET/HEAD、精确内容、JavaScript MIME 和 nosniff；[浮层资源测试](../../../../internal/quickinput/surface_assets_windows_test.go)检查实际闭包全部通过原生 GET 白名单，并拒绝未知路径、外源和写入。
+- [主 Web 资源测试](../../../../internal/app/web_assets_test.go)从 HTML 入口追踪静态 import 闭包，对每个内嵌模块检查 GET/HEAD、精确内容、JavaScript MIME 和 nosniff；[浮层资源测试](../../../../internal/webviewhost/surface_assets_windows_test.go)检查实际闭包全部通过原生 GET 白名单，并拒绝未知路径、外源和写入。
 
 模拟 DOM 不计为真实浏览器证据。Go 默认跳过需要交互桌面的测试；显式 Desktop 后仍区分视觉输出、成本循环等另需参数的 skipped 项。[原有快捷输入验证](../global-hotkey-quick-input/validation.md)中的隐藏 CPU 预算和物理 IME、多屏/DPI 等未验证边界保持原结论。
 
@@ -48,6 +48,6 @@ $env:ASTERHAND_WEB_FIXTURE_DIR = [IO.Path]::GetFullPath('./out/web-ui-validation
 5. 用 `offline` 停止隔离 A，观察连接中断；`online` 后重新登录，观察设备列表恢复。保持服务运行时的短暂传输中断另行验证 EventSource 原生重连，不叠加客户端重连循环。页面离开/返回后只恢复一次订阅，旧读取不覆盖当前页面。
 6. 停止确认选择取消，服务继续；显式确认后才退出。关闭页面或收起浮层不会退出节点。
 
-真实 WebView2 的[行为测试](../../../../internal/quickinput/surface_behavior_windows_test.go)验证主题/选区、IME 快照、隐藏恢复、错误代次、外源与禁网；[初始化测试](../../../../internal/quickinput/surface_windows_test.go)确保新桥模块在独立虚拟 HTTPS 来源中实际加载成功。它们与浏览器冒烟分别记录。
+真实 WebView2 的[行为测试](../../../../internal/inputhost/surface_behavior_windows_test.go)验证主题/选区、IME 快照、隐藏恢复、错误代次、外源与禁网；[初始化测试](../../../../internal/inputhost/surface_windows_test.go)确保新桥模块在独立虚拟 HTTPS 来源中实际加载成功。它们与浏览器冒烟分别记录。
 
 原始命令、工具版本、结果、截图和限制保存到当前运行的忽略输出目录；执行状态用 passed / failed / skipped / blocked，真实双 Windows + OpenClaw + DeepSeek、用户验收、提交和发布各自记录。

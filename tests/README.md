@@ -63,7 +63,7 @@ Web 全部 Node 回归：`$uiTests = Get-ChildItem -LiteralPath tests -Filter '*
 - [Web 页面夹具](web-page-fixture.mjs)供[设备主页交互](web-interactions.test.mjs)、[节点设置](web-node-settings.test.mjs)、[凭据](web-credentials.test.mjs)、[节点组和权限](web-node-group.test.mjs)和[设置并发](web-settings-concurrency.test.mjs)使用。真实开发节点的三标签页回归见[浏览器检查](dev-nodes-browser.mjs)及[运行方法](../scripts/README.md#单机多节点开发与验收)。
 - [协作者夹具](workers-fixture.mjs)供[面板轮询](workers-panel.test.mjs)、[审批](workers-approval.test.mjs)、[提问](workers-questions.test.mjs)、[面板与时间线联动](workers-panel-timeline.test.mjs)、[筛选分页](workers-timeline.test.mjs)、[轮次详情](workers-turn-detail.test.mjs)和[时间线渲染](workers-timeline-render.test.mjs)使用。
 
-在装有 WebView2 的 Windows 交互桌面上，为测试进程设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test -count=1 -run '^TestNativeChat(SendStability|SendIntent|PanelWorkflow)$' ./internal/quickinput`。这些用例用模拟的聊天响应检查真实窗口中的发送、按键和会话切换。测试进程使用中文界面，发送稳定性用例在连接时明确返回已选会话。
+在装有 WebView2 的 Windows 交互桌面上，为测试进程设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test -count=1 -run '^TestNativeChat(SendStability|SendIntent|PanelWorkflow)$' ./internal/inputhost`。这些用例用模拟的聊天响应检查真实窗口中的发送、按键和会话切换。测试进程使用中文界面，发送稳定性用例在连接时明确返回已选会话。
 
 快捷输入新增 `node --test tests/quick-input.test.mjs tests/desktop-settings.test.mjs` 与 `pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory .\out\quick-input-validation -Desktop -Cycles 100`。普通 Go 回归覆盖事务、草稿与 API，JS 覆盖文本与录制异步会话边界，真实热键/WebView2 需显式 Desktop。用例、依赖和人工边界见[快捷输入验证](../docs/development/features/global-hotkey-quick-input/validation.md)。
 

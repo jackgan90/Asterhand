@@ -80,7 +80,7 @@
 ## 规模
 
 - 生成的词表模块（`web/i18n-catalog.mjs`、`internal/quickinput/assets/i18n-catalog.mjs`）为生成代码，不计入规模评估。
-- 其余变更文件均低于 1000 行（最大为 `web/style.css` 约 770 行、`internal/quickinput/surface_windows.go` 约 460 行、`web/desktop-settings.mjs` 约 470 行）；第一阶段新增函数均低于 100 行。
+- 其余变更文件均低于 1000 行（最大为 `web/style.css` 约 770 行、`internal/webviewhost/surface_windows.go` 约 460 行、`web/desktop-settings.mjs` 约 470 行）；第一阶段新增函数均低于 100 行。
 - 第二阶段：`graph-canvas.mjs` 约 280 行、`graph-editor.mjs` 约 205 行。两者的外层工厂函数（`graphCanvas`、`graphEditor`）超过 100 行软上限：它们沿用本仓库 Web 模块的闭包工厂写法，外层函数只声明共享的视图/选中/锁定状态和若干内部函数，内部函数均低于 100 行。画布的视图变换、步骤卡片、连线手势共享同一组状态（视图、卡片表、拖动中的连线），再拆成多个模块需要把这些状态做成共享对象或大量回调，可读性反而下降；属性面板和右键菜单已独立成模块。后续若加入框选、多选或撤销，再评估把手势处理拆出。
 
 ## 验收条件

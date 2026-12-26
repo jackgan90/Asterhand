@@ -19,4 +19,4 @@
 
 按[浏览器测试说明](../screen-capture/validation.md#工程检查入口)运行 `node tests/chat-capture-browser.mjs`，检查预览中 Esc 的作用范围、草稿保留、八个方向的鼠标命中、图片适应与原比例显示。Windows 交互测试覆盖 `TestNativeChatImageWorkflow`、`TestNativeChatWindowLayout` 和 `TestNativeChatShortcutActivation`。
 
-运行 `go test ./internal/quickinput/... ./internal/desktop ./internal/app`、`node --test tests/*.test.mjs` 和 [前端与桌面验证](../../../../scripts/README.md)。Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1` 后运行 `go test ./internal/quickinput -run 'TestNativeChat|TestChatSurfaceDesignGate|TestNativeCompact|TestNativeCommand|TestNativeLocalCommands' -count=1`，配合上述人工用例。设计见[会话导航](../../../assistant/conversations.md)和[宿主](../../../installation/design.md)。
+运行 `go test ./internal/quickinput/... ./internal/desktop ./internal/app`、`node --test tests/*.test.mjs` 和 [前端与桌面验证](../../../../scripts/README.md)。Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1` 后运行 `go test ./internal/inputhost -run 'TestNativeChat|TestChatSurfaceDesignGate|TestNativeCompact|TestNativeCommand|TestNativeLocalCommands' -count=1`，配合上述人工用例。设计见[会话导航](../../../assistant/conversations.md)和[宿主](../../../installation/design.md)。

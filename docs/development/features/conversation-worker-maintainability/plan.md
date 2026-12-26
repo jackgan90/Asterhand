@@ -21,7 +21,7 @@
 - 按[轮次时间线 WEB-HARNESS-05、聊天历史 WEB-CHAT-04 和 WEB-CHAT-17](../../../web/requirements.md)与[Web 设计](../../../web/design.md)分离轮次数据、增量日志和视图。保持原来的导出、请求顺序、筛选与翻页游标、展开状态、滚动位置和语言切换行为。
 - 按[会话标题决策](../../../assistant/adr/014-chat-history-lazy-creation-and-titles.md)分开标题刷新和历史列表。面板保留草稿、会话选择和发送队列。列表请求和标题定时器各自检查请求是否仍然有效。
 - 按[前端维护计划](../web-ui-maintainability/plan.md)沿用静态资源加载与 WebView2 白名单。按原顺序拆出业务样式，保留主题、窄屏和无障碍规则。按行为分组测试，抽出共享夹具，保留测试对滚动、禁用按钮和元素移除的不同模拟。
-- 纯前端拆分沿用已有业务操作和权限边界。同步[覆盖清单](../../../../contracts/automation-coverage.json)、[Web 嵌入清单](../../../../web/embed.go)和[快捷输入资源清单](../../../../internal/quickinput/surface_resources.go)。
+- 纯前端拆分沿用已有业务操作和权限边界。同步[覆盖清单](../../../../contracts/automation-coverage.json)、[Web 嵌入清单](../../../../web/embed.go)和[快捷输入资源清单](../../../../internal/webviewhost/surface_resources.go)。
 
 ### 编程协作者适配器
 
@@ -59,7 +59,7 @@ HTTP 与自动化入口中，Worker 注册原为 805 行，公共 HTTP 入口、
 
 - [聊天面板](../../../../internal/quickinput/assets/chat-ui.mjs)的 `chatPanel` 负责一次面板会话中的连接、选择、草稿和发送。选择改变时，多处异步回调需要核对同一次选择。[标题刷新](../../../../internal/quickinput/assets/chat-title-refresh.mjs)的 `createTitleRefresh` 统一管理预览、待刷新目标和计时器，避免在面板与列表中分别重试。
 - [轮次控制器](../../../../web/workers-timeline.mjs)的 `createTurnTimeline` 将查询序号、筛选、已加载页与展开集合保留在同一协作者实例内。视图与详情通过回调读取当前状态，切换筛选或关闭后统一丢弃过期响应。
-- [设置并发测试](../../../../tests/web-settings-concurrency.test.mjs)的三组用例依赖同一表单中请求返回、关闭重开与编辑的顺序。[审批防误触](../../../../tests/workers-approval.test.mjs)、[敏感问题卡片](../../../../tests/workers-questions.test.mjs)和[筛选切换](../../../../tests/workers-timeline.test.mjs)各有一个长用例，需要连续观察计时器、输入框或分页状态。[原生聊天工作流](../../../../internal/quickinput/surface_chat_windows_test.go)在同一窗口按操作顺序验证发送、切换与恢复。
+- [设置并发测试](../../../../tests/web-settings-concurrency.test.mjs)的三组用例依赖同一表单中请求返回、关闭重开与编辑的顺序。[审批防误触](../../../../tests/workers-approval.test.mjs)、[敏感问题卡片](../../../../tests/workers-questions.test.mjs)和[筛选切换](../../../../tests/workers-timeline.test.mjs)各有一个长用例，需要连续观察计时器、输入框或分页状态。[原生聊天工作流](../../../../internal/inputhost/surface_chat_windows_test.go)在同一窗口按操作顺序验证发送、切换与恢复。
 
 编程协作者适配器按进程、会话、协议和测试场景分别评估。
 

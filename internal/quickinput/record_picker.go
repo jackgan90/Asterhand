@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/quickinput/recordsend"
+	screenrec "github.com/jackgan90/Asterhand/internal/recording"
 )
 
 const (
@@ -102,7 +103,7 @@ func (c *chatController) startRecordingSend(p *recordingPicker, home string, cho
 		defer cancel()
 		result := recordingReceipt{code: recordSendError}
 		defer func() { done <- result }()
-		f, size, err := openRecordingSource(home, offer.Take, offer.Format)
+		f, size, err := screenrec.OpenSource(home, offer.Take, offer.Format)
 		if err != nil {
 			return
 		}

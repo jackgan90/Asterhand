@@ -133,13 +133,7 @@ func (s *Service) run() {
 	for {
 		s.mu.Lock()
 		s.queue.Advance(time.Now())
-		snapshot := Snapshot{
-			Revision:     s.queue.revision,
-			Cards:        slices.Clone(s.queue.active),
-			Interactions: slices.Clone(s.interactions),
-			Theme:        s.theme,
-			Locale:       s.locale,
-		}
+		snapshot := s.queue.Snapshot(s.interactions, s.theme, s.locale)
 		work := len(s.queue.active)+len(s.queue.pending) > 0
 		hasInteractions := len(s.interactions) > 0
 		apply := s.presenter != nil && failures < 5 && snapshot.Revision != sent && (work || hasInteractions || sent != 0) && time.Now().After(retry)

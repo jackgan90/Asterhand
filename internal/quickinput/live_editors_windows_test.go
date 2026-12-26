@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/editors"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
@@ -31,9 +31,9 @@ func TestPackagedNativeLiveEditor(t *testing.T) {
 	if err = json.Unmarshal(manifest, &bundle); err != nil || bundle.Source == "" {
 		t.Fatal("invalid host manifest", err)
 	}
-	old := config.SourceDigest
-	config.SourceDigest = bundle.Source
-	t.Cleanup(func() { config.SourceDigest = old })
+	old := buildinfo.SourceDigest
+	buildinfo.SourceDigest = bundle.Source
+	t.Cleanup(func() { buildinfo.SourceDigest = old })
 
 	draft := &Draft{text: "unfinished native text", revision: 1}
 	host, err := startRemoteSurface(t.TempDir(), "star", draft, func() (hostProcess, error) { return launchWindowsHostFrom(dir) }, nil)

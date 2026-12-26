@@ -21,8 +21,8 @@
 | 职责 | 归属及复用点 | 只对外提供 |
 |---|---|---|
 | 注册与配置 | [托盘线程](../../internal/desktop/hotkey_windows.go)、[热键规范化](../../internal/quickinput/binding.go)、截图设置存储 | 按动作检查、应用设置和报告真实注册状态 |
-| 发起与恢复 | 节点内独立截图协调器，复用[输入宿主入口](../../internal/quickinput/host_runtime_windows.go)对应的进程管理机制 | 接纳请求、请求临时隐藏、调度宿主、核对结果、一次性恢复 |
-| 取景和原生输出 | Windows 适配层，参考[现有屏幕定位](../../internal/quickinput/surface_placement_windows.go) | 只读帧、显示器几何、像素输出、窗口和本次会话清理 |
+| 发起与恢复 | 节点内独立截图协调器，复用[输入宿主入口](../../internal/inputhost/run_windows.go)对应的进程管理机制 | 接纳请求、请求临时隐藏、调度宿主、核对结果、一次性恢复 |
+| 取景和原生输出 | Windows 适配层，参考[现有屏幕定位](../../internal/webviewhost/surface_placement_windows.go) | 只读帧、显示器几何、像素输出、窗口和本次会话清理 |
 | 画布编辑 | 随包的截图页面，分开维护编辑文档、几何、绘制及 DOM 事件 | 由工具动作改变文档，按固定版本生成合成结果 |
 | 贴图 | 截图宿主内的贴图集合及窗口适配 | 每张的只读成品、位置、缩放和透明度，单独关闭或按节点清空 |
 | 聊天 | [查看器](../../internal/quickinput/assets/image-viewer.mjs)、[草稿](../../internal/quickinput/assets/chat-images.mjs)、[会话图片服务](../../internal/conversation/images.go) | 提交当前可见图片或接纳新附件，服务独自判定归属和配额 |
@@ -137,7 +137,7 @@
 
 - **复制**由宿主写入兼容 Windows 应用的图片格式，验证 PNG 与常用位图粘贴。先完成编码和申请内存，再尝试打开剪贴板。占用时有限重试，失败告知用户并保留编辑。一次提交中的不同格式必须来自同一合成结果，区分未写入与部分写入。
 - **另存为**只接收用户在系统选择器确认的位置。生成默认文件名，覆盖需系统确认。先在同目录写入临时文件，成功关闭后原子发布，失败清理本次临时文件并保留旧文件。取消不退出编辑，不把保存路径回传节点。
-- **贴图**由窗口线程管理独立窗口与合成图。[原生贴图](../../internal/quickinput/capture_pin_windows.go)以图片左上角为原点，[外框、图片和透明输入区域](../../internal/quickinput/capture_pin_layers_windows.go)由同一窗口线程管理。外框为置顶主窗口，区域只覆盖图片外围 2 个物理像素。图片为外框拥有的独立弹窗，只有它使用[分层窗口透明度](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes)。0% 时隐藏图片，在同一区域显示一个[没有重定向位图的窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles)（`WS_EX_NOREDIRECTIONBITMAP`）。它只接收鼠标输入，不绘制内容。恢复非零不透明度时切回图片。三个窗口共用拖动、菜单和滚轮处理，通过 `DeferWindowPos` 同步移动和缩放。锁屏隐藏所有窗口，解锁按原不透明度恢复。窗口绘制不改写 PNG 和剪贴板位图。缩放不复制一套长期像素缓存。关窗取消相关回调，交还位图、菜单和窗口资源。
+- **贴图**由窗口线程管理独立窗口与合成图。[原生贴图](../../internal/capture/pin_windows.go)以图片左上角为原点，[外框、图片和透明输入区域](../../internal/capture/pin_layers_windows.go)由同一窗口线程管理。外框为置顶主窗口，区域只覆盖图片外围 2 个物理像素。图片为外框拥有的独立弹窗，只有它使用[分层窗口透明度](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes)。0% 时隐藏图片，在同一区域显示一个[没有重定向位图的窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles)（`WS_EX_NOREDIRECTIONBITMAP`）。它只接收鼠标输入，不绘制内容。恢复非零不透明度时切回图片。三个窗口共用拖动、菜单和滚轮处理，通过 `DeferWindowPos` 同步移动和缩放。锁屏隐藏所有窗口，解锁按原不透明度恢复。窗口绘制不改写 PNG 和剪贴板位图。缩放不复制一套长期像素缓存。关窗取消相关回调，交还位图、菜单和窗口资源。
 - **贴图焦点**统一交给始终可见的外框窗口。新图首次显示成功后立即请求激活外框，再结束本次钉图。聊天图片查看器直接钉图时，在发送首块数据时允许截图宿主接管前台。恢复临时隐藏的聊天时保留新贴图的焦点。用户在任一层按下左键或右键也可激活外框。解锁恢复、滚轮和切换图片不透明度不主动激活窗口。获得或失去键盘焦点时重绘外框。提亮与 `Esc` 关闭都要求外框是前台窗口且持有键盘焦点。仅处理本窗口收到的首次按键，菜单和对话框优先。与右键“关闭”共用单张贴图的 `WM_CLOSE`，不注册全局按键。
 - **关闭贴图**时，宿主按创建顺序保留本节点的窗口列表。处理 `WM_CLOSE` 的窗口线程标记该图正在关闭，逆序查找上一张仍可用的图，越过最早一张时从最新一张接着找。仅当前图持有前台焦点时，在销毁前把焦点交给目标外框。查找和标记在锁内完成，跨窗口激活和销毁在锁外执行。全部关闭和宿主退出先标记整批窗口，避免中途切换焦点。
 - **添加到聊天**只在原目标确认新附件已加入后关闭编辑。对同一次输出用请求 ID 和输出序号去重。断连先核对原目标。结果未知不得自动再加、再写文件、重建贴图或重写剪贴板。若已无法核对，提示用户查看草稿或实际输出位置。

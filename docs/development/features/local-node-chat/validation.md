@@ -75,7 +75,7 @@ $uiTests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File
 node --test $uiTests.FullName
 ```
 
-相关现有源码：[运行时契约](../../../../internal/executor/contract_test.go)、[存储升级](../../../../internal/store/store_test.go)、[应用生命周期](../../../../internal/app/lifecycle_test.go)、[宿主协议](../../../../internal/quickinput/hostipc/protocol_test.go)、[草稿恢复](../../../../internal/quickinput/host_session_test.go)、[真实 WebView2](../../../../internal/quickinput/surface_behavior_windows_test.go)、[UI 成本](../../../../internal/quickinput/surface_cost_windows_test.go)。
+相关现有源码：[运行时契约](../../../../internal/executor/contract_test.go)、[存储升级](../../../../internal/store/store_test.go)、[应用生命周期](../../../../internal/app/lifecycle_test.go)、[宿主协议](../../../../internal/quickinput/hostipc/protocol_test.go)、[草稿恢复](../../../../internal/quickinput/host_session_test.go)、[真实 WebView2](../../../../internal/inputhost/surface_behavior_windows_test.go)、[UI 成本](../../../../internal/inputhost/surface_cost_windows_test.go)。
 
 原生桌面回归使用已有命令，参数中的路径由验证者选择且必须为独立生成物目录：
 
@@ -93,8 +93,8 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go <go-executable> -OutputDi
 | [面板状态测试](../../../../tests/chat-ui.test.mjs)、[草稿切换](../../../../tests/chat-drafts.test.mjs)、[连接状态测试](../../../../tests/chat-gateway.test.mjs) | 草稿切换取消/过期确认、完成时保留旧页、200 条淘汰锚点、游标 reset、折叠懒加载；重连认证屏障、明确未写出/原生拒绝白名单与写后未知 | LC02、LC04—08、LC15、LC20；DOM fixture 补足确定时序，真实布局仍由桌面验证覆盖 |
 | [消息与客户端测试](../../../../tests/chat-model.test.mjs) | 10,000 条分页、200 条/2 MiB 窗口、Unicode 片段完整性、Go JSON 转义后字节上限、重复/乱序事件、迟到回执 | LC05、LC12、LC15、LC20 的有界展示和通信；不代替运行时大库性能 |
 | [原生运行时测试](../../../../internal/executor/conversation_integration_test.go) | 真实锁定 Gateway + 本地 HTTP 模型夹具：两轮上下文、重复提交、工具列表为空、长正文、重启无 key 读取；生产 DeepSeek 插件无 key 只读启动，安装路径变化不改逻辑绑定 | LC01、LC04—06、LC11、LC17—18 的原生接口；不构成 DeepSeek 计费 API 或完整安装升级验收 |
-| [真实聊天面板](../../../../internal/quickinput/surface_chat_windows_test.go) | Medium 权限 WebView2、生产 JS/CSP、封闭桥与 IPC、发送后继续编辑、脚本组合输入防误发、安全 Markdown、固定和密集长文本 | LC02、LC07、LC12、LC20 的自动化桌面覆盖；实体输入法与跨应用焦点仍需人工 |
-| [原型门槛](../../../../internal/quickinput/surface_chat_gate_windows_test.go) | 原输入编辑器、CSP、浏览器无正文存储与候选长历史展示 | G5 可行性，不替代成品工作流 |
+| [真实聊天面板](../../../../internal/inputhost/surface_chat_windows_test.go) | Medium 权限 WebView2、生产 JS/CSP、封闭桥与 IPC、发送后继续编辑、脚本组合输入防误发、安全 Markdown、固定和密集长文本 | LC02、LC07、LC12、LC20 的自动化桌面覆盖；实体输入法与跨应用焦点仍需人工 |
+| [原型门槛](../../../../internal/inputhost/surface_chat_gate_windows_test.go) | 原输入编辑器、CSP、浏览器无正文存储与候选长历史展示 | G5 可行性，不替代成品工作流 |
 | [真实模型可选测试](../../../../internal/executor/conversation_live_test.go) | 明确授权后最多提交两轮短文本，每轮 45 秒；验证记住口令、重启后移除临时 key 读历史 | LC01 的真实模型补充；调用可能计费，不能由普通工程测试隐式启动 |
 
 原生 Gateway 测试先按安装/构建说明准备依赖清单锁定的 Node/OpenClaw/provider，然后指定其入口：
@@ -105,7 +105,7 @@ $env:ASTERHAND_CHAT_NODE = '<locked-node.exe>'
 $env:ASTERHAND_CHAT_ENTRY = '<locked-openclaw-directory>\openclaw.mjs'
 go test ./internal/executor -run '^TestNativeConversation' -count=1 -v -timeout=4m
 $env:ASTERHAND_CHAT_GATE = '1'
-go test ./internal/quickinput -run 'TestNativeChatPanelWorkflow|TestChatSurfaceDesignGate' -count=1 -v -timeout=3m
+go test ./internal/inputhost -run 'TestNativeChatPanelWorkflow|TestChatSurfaceDesignGate' -count=1 -v -timeout=3m
 ```
 
 真实模型另行设置 `ASTERHAND_CHAT_REAL_MODEL=1` 和 `ASTERHAND_CHAT_CREDENTIAL_HOME=<通过设置表单配置过的测试节点数据目录>`，运行 `go test ./internal/executor -run '^TestRealConversationTwoTurns$' -count=1 -v -timeout=4m`。测试只读指定节点的配置/DPAPI 凭据，把加密测试凭据和运行时数据放在独立临时节点；不输出密钥，不改动源节点，不需要运行源节点。测试结束取消这些环境变量，普通回归保持不调用模型。两轮是应用提交上限，provider 自身重试仍由锁定运行时策略约束。

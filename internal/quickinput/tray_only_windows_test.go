@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
 
 func TestTrayOnlyNativeLaunchFailureLeavesNoHost(t *testing.T) {
@@ -48,7 +50,7 @@ func TestTrayOnlyNativeWarmup(t *testing.T) {
 		t.Fatal("missing prewarmed host")
 	}
 	hwnd := quickInputHostWindow(s.process.(*windowsHostProcess).pid, false)
-	if visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd); hwnd == 0 || visible != 0 {
+	if visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(hwnd); hwnd == 0 || visible != 0 {
 		t.Fatal("expected a hidden native window before first open")
 	}
 	t.Logf("hidden host ready after %s", time.Since(begin))
@@ -62,8 +64,8 @@ func TestTrayOnlyNativeWarmup(t *testing.T) {
 			t.Fatal(err)
 		}
 		for time.Since(click) < 3*time.Second {
-			visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
-			foreground, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
+			visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(hwnd)
+			foreground, _, _ := webviewhost.User32DLL.NewProc("GetForegroundWindow").Call()
 			if visible != 0 && foreground == hwnd {
 				t.Logf("same window visible and foreground after one open in %s", time.Since(click))
 				return

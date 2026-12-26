@@ -35,28 +35,28 @@ Windows 文件选择使用单独的普通用户进程；以下专项实际打开
 
 ```powershell
 $env:ASTERHAND_SCRIPT_PICKER_TEST = '1'
-go test ./internal/quickinput -run '^TestNativeScriptPicker$' -count=1 -timeout=90s -v
+go test ./internal/filepicker -run '^TestNativeScriptPicker$' -count=1 -timeout=90s -v
 Remove-Item Env:ASTERHAND_SCRIPT_PICKER_TEST
 ```
 
-实现及回归入口：[选择器](../../../../internal/quickinput/script_picker_windows.go)、[原生选择测试](../../../../internal/quickinput/script_picker_windows_test.go)。该测试覆盖系统窗口与进程边界，浏览器回填可另用受控选择响应验证；Browse 的本机使用体验已通过用户验收，多屏/DPI 仍单独验证。
+实现及回归入口：[选择器](../../../../internal/filepicker/picker_windows.go)、[原生选择测试](../../../../internal/filepicker/picker_windows_test.go)。该测试覆盖系统窗口与进程边界，浏览器回填可另用受控选择响应验证；Browse 的本机使用体验已通过用户验收，多屏/DPI 仍单独验证。
 
 需 Windows x64、WebView2 Runtime 和允许创建普通用户进程/profile 的桌面。测试使用隔离注册库与真实页面/IPC 编解码，启动回调为计数替身；脚本创建进程由上面的真实启动测试单独覆盖，不称为已安装产品端到端验收。
 
 ```powershell
 $env:ASTERHAND_CHAT_GATE = '1'
 $env:ASTERHAND_COMPOSER_CAPTURE = [IO.Path]::GetFullPath('./out/local-quick-commands/captures')
-go test ./internal/quickinput -run '^TestNativeLocalCommands(Workflow|Scrollbar)$' -count=1 -timeout=150s -v
+go test ./internal/inputhost -run '^TestNativeLocalCommands(Workflow|Scrollbar)$' -count=1 -timeout=150s -v
 Remove-Item Env:ASTERHAND_CHAT_GATE, Env:ASTERHAND_COMPOSER_CAPTURE
 ```
 
-[原生流程测试](../../../../internal/quickinput/surface_commands_windows_test.go)检查十二项列表的溢出滚动、高亮与键盘滚入、一项过滤后无滚动条、中文别名、双主题、合成 IME 保护、鼠标及多次 Enter、按键长按抑制、缺失标记/提示/配置定位、无匹配、Esc 一次隐藏整个窗口、重新呼出保留查询及展开态几何；`TestNativeCommandEscapeHidesSurface` 单独覆盖 `/`、匹配和无匹配时的原生隐藏与输入法保护，运行命令见[命令模式 Esc 计划](../command-mode-escape-hide/plan.md)。截图用于布局复核，合成事件不替代实体输入法和鼠标体验。
+[原生流程测试](../../../../internal/inputhost/surface_commands_windows_test.go)检查十二项列表的溢出滚动、高亮与键盘滚入、一项过滤后无滚动条、中文别名、双主题、合成 IME 保护、鼠标及多次 Enter、按键长按抑制、缺失标记/提示/配置定位、无匹配、Esc 一次隐藏整个窗口、重新呼出保留查询及展开态几何；`TestNativeCommandEscapeHidesSurface` 单独覆盖 `/`、匹配和无匹配时的原生隐藏与输入法保护，运行命令见[命令模式 Esc 计划](../command-mode-escape-hide/plan.md)。截图用于布局复核，合成事件不替代实体输入法和鼠标体验。
 
-其中[行内错误检查](../../../../internal/quickinput/surface_commands_feedback_windows_test.go)验证成功无提示、错误在行内右侧且不增高、深浅主题可辨认、跨刷新/过滤/收起保留，以及其他命令成功不清除、本命令成功清除。
+其中[行内错误检查](../../../../internal/inputhost/surface_commands_feedback_windows_test.go)验证成功无提示、错误在行内右侧且不增高、深浅主题可辨认、跨刷新/过滤/收起保留，以及其他命令成功不清除、本命令成功清除。
 
-[连续呼回逐帧检查](../../../../internal/quickinput/surface_command_reopen_windows_test.go)在单项、多项滚动、无匹配和展开态反复隐藏/呼出，记录每条高度请求及显示后的连续帧。要求未变化的缓存内容不产生临时小高度，任一中间帧均不裁切命令列表或底栏；最终恢复正确高度仍不足以通过该回归。
+[连续呼回逐帧检查](../../../../internal/inputhost/surface_command_reopen_windows_test.go)在单项、多项滚动、无匹配和展开态反复隐藏/呼出，记录每条高度请求及显示后的连续帧。要求未变化的缓存内容不产生临时小高度，任一中间帧均不裁切命令列表或底栏；最终恢复正确高度仍不足以通过该回归。
 
-[布局逐帧测试](../../../../internal/quickinput/surface_commands_scrollbar_windows_test.go)通过[页面夹具](../../../../tests/fixtures/command-scrollbar-regression.js)暂停原生尺寸请求，检查空注册库、一项、三项、十五项、重开和无匹配时的等待帧与尺寸就绪帧。输入区取得焦点，逐帧比较展开前后的高度与下边界，确保焦点下划线不短暂上跳；同时检查临时滚动条。测试还复现旧缩小请求晚于新展开请求的交错，并确认限高后仍能滚动且底栏可见。该测试检查真实 WebView2 的几何和样式，不用固定延时作为产品中的尺寸确认依据。
+[布局逐帧测试](../../../../internal/inputhost/surface_commands_scrollbar_windows_test.go)通过[页面夹具](../../../../tests/fixtures/command-scrollbar-regression.js)暂停原生尺寸请求，检查空注册库、一项、三项、十五项、重开和无匹配时的等待帧与尺寸就绪帧。输入区取得焦点，逐帧比较展开前后的高度与下边界，确保焦点下划线不短暂上跳；同时检查临时滚动条。测试还复现旧缩小请求晚于新展开请求的交错，并确认限高后仍能滚动且底栏可见。该测试检查真实 WebView2 的几何和样式，不用固定延时作为产品中的尺寸确认依据。
 
 ## Web 与用户验收
 

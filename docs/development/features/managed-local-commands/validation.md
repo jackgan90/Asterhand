@@ -11,13 +11,13 @@
 - [运行控制器测试](../../../../internal/localcommands/run_manager_test.go)：并发准入、双流原始字节完整性、结果持久化、编辑保护、超时、中断、旧执行请求、替换、配置清理和恢复时的执行范围确认。
 - [故障与预算回归](../../../../internal/localcommands/managed_regression_test.go)：大量小帧、极限配置快照的序列化预算、清理标记失败后切回托管及重启、活跃耗时。
 - [编码检查点测试](../../../../internal/localcommands/log_encoding_test.go)：通过 Node 的真实文本解码器校验四种编码逐字节跨页、双流交错及 BOM 状态；UTF-8/UTF-16 还覆盖随机无效字节。运行该 Go 测试时 Node 必须在 PATH 中，缺失会明确 skip。
-- [宿主并发测试](../../../../internal/quickinput/log_host_test.go)：读取 worker 饱和后返回 busy，窗口保持可用且停止请求仍可处理。
+- [宿主并发测试](../../../../internal/logwindow/host_test.go)：读取 worker 饱和后返回 busy，窗口保持可用且停止请求仍可处理。
 - [Windows 托管进程测试](../../../../internal/localcommands/managed_windows_test.go)：真实脚本双流重定向、根进程退出后后代仍占用、按执行对象强制停止及退出确认。
 - [原有 Windows 启动测试](../../../../internal/localcommands/launch_windows_test.go)与[应用命令测试](../../../../internal/app/commands_api_windows_test.go)：非托管参数、工作目录、普通用户身份与退出后继续运行回归。
-- [原生日志窗口测试](../../../../internal/quickinput/log_windows_test.go)：独立宿主关闭/重建不结束受管脚本；真实 WebView2 的双语言双主题、纯文本显示和工具栏；[原生编码验证](../../../../internal/quickinput/log_codec_windows_test.go)还校验真实存储页的四种编码上下文，覆盖 GBK 四字节序列和不完整/无效字节边界。它不代替用户目视、DPI 和多屏验收。
+- [原生日志窗口测试](../../../../internal/quickinput/log_windows_test.go)：独立宿主关闭/重建不结束受管脚本；真实 WebView2 的双语言双主题、纯文本显示和工具栏；[原生编码验证](../../../../internal/logwindow/native_surface_windows_test.go)还校验真实存储页的四种编码上下文，覆盖 GBK 四字节序列和不完整/无效字节边界。它不代替用户目视、DPI 和多屏验收。
 - [前端状态与解码测试](../../../../tests/managed-commands.test.mjs)、[注册表单测试](../../../../tests/local-command-management.test.mjs)：跨块双流解码、超时换算、停止可用状态与已有浏览脚本交互。
 - [页面交互回归](../../../../tests/managed-command-ui.test.mjs)：翻页与刷新定时器交错后持续轮询，键盘选择在列表缓存命中时也更新执行按钮。
-- [嵌入模块闭包](../../../../internal/quickinput/surface_assets_windows_test.go)：两个 HTML 入口及唯一声明的共享状态模块别名均可读取；其他来源、路径、查询和写请求继续拒绝。
+- [嵌入模块闭包](../../../../internal/webviewhost/surface_assets_windows_test.go)：两个 HTML 入口及唯一声明的共享状态模块别名均可读取；其他来源、路径、查询和写请求继续拒绝。
 
 从仓库根目录运行（Go 可使用已校验编译器的绝对路径）：
 
@@ -35,7 +35,7 @@ git diff --check
 pwsh -NoProfile -File scripts/build-input-host.ps1 -Go go -OutputDirectory out/managed-command-validation/input-host
 $env:ASTERHAND_DESKTOP_TEST = '1'
 $env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY = (Resolve-Path out/managed-command-validation/input-host).Path
-go test ./internal/quickinput -run TestManagedLog -count=1 -v -timeout=120s
+go test ./internal/quickinput ./internal/logwindow -run TestManagedLog -count=1 -v -timeout=120s
 Remove-Item Env:ASTERHAND_DESKTOP_TEST, Env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY
 ```
 

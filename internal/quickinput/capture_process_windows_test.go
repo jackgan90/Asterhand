@@ -8,44 +8,68 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 	"unsafe"
 
-	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
+	"github.com/jackgan90/Asterhand/internal/capture"
+	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
 
-func TestRecordingPickerLockKeepsReceiptWithoutRestoringWindow(t *testing.T) {
-	var sent []capturePacket
-	s := &nativeSurface{
-		capturePicker: captureReveal{id: "screen-lock", token: "offer-1", hidden: true, paused: true},
-		chatSend:      func(m hostipc.Message) error { sent = append(sent, *m.Capture); return nil },
+func testWindowPID(hwnd uintptr) uint32 {
+	var pid uint32
+	if hwnd != 0 {
+		webviewhost.User32DLL.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 	}
-	s.cancelCaptureOnLock()
-	want := captureReveal{id: "screen-lock", token: "offer-1"}
-	if len(sent) != 1 || sent[0].Op != "record_cancel" || sent[0].ID != want.id || sent[0].Token != want.token {
-		t.Fatalf("missing cancellation: %+v", sent)
-	}
-	if s.capturePicker != want {
-		t.Fatalf("lost receipt or retained visibility: %+v", s.capturePicker)
-	}
-	s.finishCaptureReveal(want.id, false)
-	if s.capturePicker != (captureReveal{}) || s.pausedForCapture != "" || s.contentVisible {
-		t.Fatal("receipt must release the picker without revealing the window")
+	return pid
+}
+
+func requireIsolatedPinBorder(t *testing.T, frame, want uintptr) {
+	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dpi, _, _ := webviewhost.User32DLL.NewProc("GetWindowDpiAwarenessContext").Call(frame)
+	previous, _, _ := webviewhost.User32DLL.NewProc("SetThreadDpiAwarenessContext").Call(dpi)
+	defer webviewhost.User32DLL.NewProc("SetThreadDpiAwarenessContext").Call(previous)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		webviewhost.DwmDLL.NewProc("DwmFlush").Call()
+		dc, _, err := webviewhost.User32DLL.NewProc("GetDC").Call(frame)
+		if dc == 0 {
+			t.Fatal("pin DC", err)
+		}
+		pixel, _, _ := webviewhost.Gdi32DLL.NewProc("GetPixel").Call(dc, 20, 0)
+		webviewhost.User32DLL.NewProc("ReleaseDC").Call(frame, dc)
+		if pixel == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("frame %#x: border COLORREF %#x, want %#x", frame, pixel, want)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-func TestCaptureLockSupersedesTemporaryHide(t *testing.T) {
-	var sent []capturePacket
-	s := &nativeSurface{pausedForCapture: "screen-lock", chatSend: func(m hostipc.Message) error { sent = append(sent, *m.Capture); return nil }}
-	s.cancelCaptureOnLock()
-	if !s.contentVisible || s.pausedForCapture != "" || len(sent) != 1 || sent[0].Op != "cancel" || sent[0].ID != "screen-lock" {
-		t.Fatal("lock failed to convert temporary pause into permanent hide", sent)
+func requireIsolatedPinFocus(t *testing.T, hwnd uintptr, menu bool) {
+	t.Helper()
+	var info struct {
+		size, flags                                    uint32
+		active, focus, capture, menuOwner, move, caret uintptr
+		caretRect                                      webviewhost.NativeRect
 	}
-	s.cancelCaptureOnLock()
-	if len(sent) != 1 {
-		t.Fatal("duplicate cancellation")
+	info.size = uint32(unsafe.Sizeof(info))
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ok, _, err := webviewhost.User32DLL.NewProc("GetGUIThreadInfo").Call(0, uintptr(unsafe.Pointer(&info)))
+		if ok != 0 && info.active == hwnd && info.focus == hwnd && (info.menuOwner == hwnd) == menu {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pin focus not active (ok=%d err=%v active=%#x focus=%#x menu=%#x want=%#x)", ok, err, info.active, info.focus, info.menuOwner, hwnd)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -102,7 +126,7 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 				stopCursorProbe()
 			}
 			hwnd, _ := activationInputState()
-			if activationWindowPID(hwnd) != host.process.(*windowsHostProcess).pid || editor != 0 && editor != hwnd {
+			if testWindowPID(hwnd) != host.process.(*windowsHostProcess).pid || editor != 0 && editor != hwnd {
 				t.Fatal("viewer did not reuse and activate its original editor")
 			}
 			editor = hwnd
@@ -116,11 +140,11 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 		receive("end", id)
 		if op == "pin" {
 			frame, _ := activationInputState()
-			if activationWindowPID(frame) != host.process.(*windowsHostProcess).pid {
+			if testWindowPID(frame) != host.process.(*windowsHostProcess).pid {
 				t.Fatal("direct pin did not activate the capture host")
 			}
-			requirePinFocus(t, frame, false)
-			requirePinBorder(t, frame, pinFocusedBorderColor)
+			requireIsolatedPinFocus(t, frame, false)
+			requireIsolatedPinBorder(t, frame, capture.PinFocusedBorderColor)
 		}
 	}
 	if err := host.Close(); err != nil {
@@ -128,8 +152,6 @@ func TestCaptureIsolatedProcess(t *testing.T) {
 	}
 }
 
-// Observe the two system startup cursors without changing the user's pointer.
-// Record only aggregate counts. Other programs may change the system cursor.
 func sampleCaptureStartupCursor(t *testing.T) func() {
 	t.Helper()
 	var info struct {
@@ -137,8 +159,8 @@ func sampleCaptureStartupCursor(t *testing.T) func() {
 		cursor      uintptr
 		x, y        int32
 	}
-	get := uiDLL.NewProc("GetCursorInfo")
-	load := uiDLL.NewProc("LoadCursorW")
+	get := webviewhost.User32DLL.NewProc("GetCursorInfo")
+	load := webviewhost.User32DLL.NewProc("LoadCursorW")
 	starting, _, _ := load.Call(0, 32650)
 	wait, _, _ := load.Call(0, 32514)
 	if starting == 0 || wait == 0 {
@@ -151,7 +173,6 @@ func sampleCaptureStartupCursor(t *testing.T) func() {
 		ticker := time.NewTicker(time.Millisecond)
 		defer ticker.Stop()
 		for {
-			// GetCursorInfo can overwrite cbSize, even on success.
 			info.size = uint32(unsafe.Sizeof(info))
 			if ok, _, _ := get.Call(uintptr(unsafe.Pointer(&info))); ok != 0 && info.flags&1 != 0 {
 				samples++

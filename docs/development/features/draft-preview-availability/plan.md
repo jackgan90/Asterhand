@@ -15,4 +15,4 @@
 2. 占满普通和优先名额，阻塞远端历史图片读取，检查草稿仍能连续读完多个分块。另一个草稿读取不能并行挤入。关闭、切图、切换目标后旧结果不覆盖当前视图，真实附件错误仍可见。
 3. 让远端列表延迟返回，分别在展开聊天和快捷输入中收到新未读。显隐后复用旧查询，待它返回后补读一次并显示新话题。若其间聊天许可被撤销，旧列表和未读响应不能恢复已清除的数据。复测分页、筛选、重新配对及发送。
 
-运行 `node --test tests/*.test.mjs` 和 `go test ./internal/quickinput/...`。Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1` 后运行 `go test ./internal/quickinput -run TestNativeChatImageWorkflow -count=1`。模拟延迟与双机操作分别验证。
+运行 `node --test tests/*.test.mjs` 和 `go test ./internal/quickinput/...`。Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1` 后运行 `go test ./internal/inputhost -run TestNativeChatImageWorkflow -count=1`。模拟延迟与双机操作分别验证。

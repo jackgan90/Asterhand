@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -35,7 +35,7 @@ func ServeManagedWorkerMCP(ctx context.Context) (handled bool, err error) {
 	if !launch.IsManagedAntigravityWorker() {
 		return false, nil
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "asterhand", Version: config.Version}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "asterhand", Version: buildinfo.Version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	return true, server.Run(ctx, &mcp.StdioTransport{})

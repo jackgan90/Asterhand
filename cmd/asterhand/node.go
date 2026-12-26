@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/jackgan90/Asterhand/internal/app"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/desktop"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
@@ -59,7 +60,7 @@ func runNode(c *config.Manager, open bool) error {
 		return err
 	}
 	defer os.Remove(runtimePath)
-	fmt.Println(i18n.T(i18n.Effective(), "desktop.cli.startup_banner", map[string]string{"version": config.Version, "address": a.Address(), "home": c.Home}))
+	fmt.Println(i18n.T(i18n.Effective(), "desktop.cli.startup_banner", map[string]string{"version": buildinfo.Version, "address": a.Address(), "home": c.Home}))
 	if open {
 		address, openErr := launch.ExistingURL(c.Home)
 		if openErr == nil {

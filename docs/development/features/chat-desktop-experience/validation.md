@@ -26,7 +26,7 @@ go vet ./...
 ```powershell
 $env:ASTERHAND_CHAT_GATE = '1'
 $env:ASTERHAND_CHAT_EXPERIENCE_CAPTURE = [IO.Path]::GetFullPath('./out/chat-desktop-experience/validation')
-go test ./internal/quickinput -run '^TestNativeChat(DesktopWindow|ConstrainedPlacement|MathAndStatus|ShortcutActivation)$' -count=1 -timeout=150s -v
+go test ./internal/inputhost -run '^TestNativeChat(DesktopWindow|ConstrainedPlacement|MathAndStatus|ShortcutActivation)$' -count=1 -timeout=150s -v
 Remove-Item Env:ASTERHAND_CHAT_GATE, Env:ASTERHAND_CHAT_EXPERIENCE_CAPTURE
 ```
 
@@ -34,7 +34,7 @@ Remove-Item Env:ASTERHAND_CHAT_GATE, Env:ASTERHAND_CHAT_EXPERIENCE_CAPTURE
 
 `TestNativeChatShortcutActivation` 覆盖另一个真实顶层窗口遮挡聊天后快捷键呼回、前台再次隐藏、最小化恢复、输入焦点与草稿保留，详见[快捷键焦点修复](../quick-input-shortcut-focus/plan.md)。该回归需要测试窗口取得前台权限；Windows 拒绝自动激活时会等待最多 30 秒，可激活隔离的测试聊天窗口后继续。
 
-公式依赖校验使用 `node scripts/verify-frontend-assets.mjs`；源文件见 [KaTeX 清单](../../../../internal/quickinput/assets/vendor/katex/manifest.json)。公式解析/预算、回复状态及既有聊天恢复用例分别位于 `tests/chat-math.test.mjs`、`tests/chat-status.test.mjs`、`tests/chat-ui.test.mjs`；窗口工作区/DPI 逻辑用例位于 `internal/quickinput/window_layout_test.go`。
+公式依赖校验使用 `node scripts/verify-frontend-assets.mjs`；源文件见 [KaTeX 清单](../../../../internal/quickinput/assets/vendor/katex/manifest.json)。公式解析/预算、回复状态及既有聊天恢复用例分别位于 `tests/chat-math.test.mjs`、`tests/chat-status.test.mjs`、`tests/chat-ui.test.mjs`；窗口工作区/DPI 逻辑用例位于 `internal/webviewhost/window_layout_test.go`。
 
 ## 实体桌面验收
 

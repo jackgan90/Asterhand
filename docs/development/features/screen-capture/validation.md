@@ -38,7 +38,7 @@ V02 分别从全局热键和聊天剪刀进入，在预选时和选区确认后�
 
 V17 分别在窗口最大化和还原时检查主副屏任务栏。鼠标停在任务栏上启动截图，移到窗口内再移回，确认预选范围随之切换。单击任务栏后导出应包含该屏四角和任务栏，不含相邻显示器。直接从任务栏拖动仍按起止点框选。
 
-在交互桌面上按工程检查入口启用原生测试。[窗口测试](../../../../internal/quickinput/capture_targets_windows_test.go)用前后两个测试弹窗验证层级及隐藏，[复用测试](../../../../internal/quickinput/capture_reuse_windows_test.go)更换窗口边界并检查 BMP 回退后的单击选区。可用 `go test ./internal/quickinput -run '^$' -bench '^BenchmarkCaptureWindowList$' -benchtime=50x` 单测本机窗口列表采集耗时。它不读取屏幕像素，测量范围不含实际取景和首帧渲染。
+在交互桌面上按工程检查入口启用原生测试。[窗口测试](../../../../internal/capture/targets_windows_test.go)用前后两个测试弹窗验证层级及隐藏，[复用测试](../../../../internal/capture/reuse_windows_test.go)更换窗口边界并检查 BMP 回退后的单击选区。可用 `go test ./internal/capture -run '^$' -bench '^BenchmarkCaptureWindowList$' -benchtime=50x` 单测本机窗口列表采集耗时。它不读取屏幕像素，测量范围不含实际取景和首帧渲染。
 
 ### 连续截图与画面隔离
 
@@ -55,10 +55,10 @@ V17 分别在窗口最大化和还原时检查主副屏任务栏。鼠标停在�
 
 ## 工程检查入口
 
-在仓库根运行。[位图与消息测试](../../../../internal/quickinput/capture_frame_test.go)检查有符号坐标、颜色方向、大小上限、代次与恢复。[贴图描边测试](../../../../internal/quickinput/capture_pin_windows_test.go)在 Windows 内存位图上核对常态与选中外框颜色、四角像素和导出数据。原生窗口测试检查调整透明度时的外框区域、图片可见性、框内鼠标命中、拖动和恢复，以及新图自动选中、多张贴图切换焦点和 Esc 单张关闭。[聊天草稿测试](../../../../internal/conversation/desktop_images_test.go)和[配对图片测试](../../../../internal/app/desktop_images_test.go)覆盖条件追加和失效。测试设置三入口需要 Windows 本机管道权限。
+在仓库根运行。[位图与消息测试](../../../../internal/quickinput/capture_frame_test.go)检查有符号坐标、颜色方向、大小上限、代次与恢复。[贴图描边测试](../../../../internal/capture/pin_windows_test.go)在 Windows 内存位图上核对常态与选中外框颜色、四角像素和导出数据。原生窗口测试检查调整透明度时的外框区域、图片可见性、框内鼠标命中、拖动和恢复，以及新图自动选中、多张贴图切换焦点和 Esc 单张关闭。[聊天草稿测试](../../../../internal/conversation/desktop_images_test.go)和[配对图片测试](../../../../internal/app/desktop_images_test.go)覆盖条件追加和失效。测试设置三入口需要 Windows 本机管道权限。
 
 ~~~powershell
-go test ./internal/quickinput/... ./internal/conversation/... ./internal/app -run 'Capture|DesktopImage|PeerImageDesktop' -count=1
+go test ./internal/quickinput/... ./internal/capture ./internal/inputhost ./internal/conversation/... ./internal/app -run 'Capture|DesktopImage|PeerImageDesktop' -count=1
 node --test tests/capture-editor.test.mjs tests/capture-shared.test.mjs tests/capture-settings.test.mjs tests/chat-peer-images.test.mjs
 go test ./internal/desktop ./internal/quickinput/... ./internal/chatmedia ./internal/conversation/... ./internal/app
 go test ./internal/app -run 'TestAutomationCoverage|PeerImage' -count=1
@@ -69,11 +69,11 @@ go vet ./...
 node --test tests/*.test.mjs
 ~~~
 
-[原生编辑器与贴图](../../../../internal/quickinput/capture_native_windows_test.go)和[位图取景](../../../../internal/quickinput/capture_desktop_windows_test.go)要求非提权交互桌面和 WebView2。它们会短暂显示测试窗口，使用内存 DC 和合成 PNG，检查跨屏空隙、边界、分块传图和贴图销毁。[宿主进程用例](../../../../internal/quickinput/capture_process_windows_test.go)使用相同源码构建的独立输入宿主，验证受限进程、双向管道、有无贴图时复用同一编辑窗口和退出。测试从宿主启动到首次打开合成 PNG 期间统计系统启动与等待光标的采样次数，其他应用也可能影响系统光标。[复用测试](../../../../internal/quickinput/capture_reuse_windows_test.go)覆盖旧页消息、清空选区、切换入口、同帧 BMP 回退、锁屏和贴图转发期间的空页超时。真实桌面隐藏、剪贴板、另存对话框和热键另按 V01–V08 检查。
+[原生编辑器与贴图](../../../../internal/capture/native_windows_test.go)和[位图取景](../../../../internal/capture/desktop_windows_test.go)要求非提权交互桌面和 WebView2。它们会短暂显示测试窗口，使用内存 DC 和合成 PNG，检查跨屏空隙、边界、分块传图和贴图销毁。[宿主进程用例](../../../../internal/quickinput/capture_process_windows_test.go)使用相同源码构建的独立输入宿主，验证受限进程、双向管道、有无贴图时复用同一编辑窗口和退出。测试从宿主启动到首次打开合成 PNG 期间统计系统启动与等待光标的采样次数，其他应用也可能影响系统光标。[复用测试](../../../../internal/capture/reuse_windows_test.go)覆盖旧页消息、清空选区、切换入口、同帧 BMP 回退、锁屏和贴图转发期间的空页超时。真实桌面隐藏、剪贴板、另存对话框和热键另按 V01–V08 检查。
 
 ~~~powershell
 $env:ASTERHAND_DESKTOP_TEST = '1'
-go test ./internal/quickinput -run TestCaptureNative -count=1 -v
+go test ./internal/capture -run TestCaptureNative -count=1 -v
 pwsh -NoProfile -File ./scripts/build-input-host.ps1 -OutputDirectory ./out/capture-host-test
 $env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY = (Resolve-Path ./out/capture-host-test).Path
 go test ./internal/quickinput -run TestCaptureIsolatedProcess -count=1 -v
@@ -81,17 +81,17 @@ Remove-Item Env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY
 Remove-Item Env:ASTERHAND_DESKTOP_TEST
 ~~~
 
-[选框闪现回归](../../../../internal/quickinput/capture_reopen_windows_test.go)在单屏 4K 交互桌面使用合成纯色底图。先在页面内框选，等桌面合成结果显示选区后触发 Esc，交替执行立即重开和挂起后重开。仅在采样点归属测试窗口时检查该点的颜色。原选区内的亮色表示旧画面，蒙版颜色表示本轮画面。在重新显示到新遮罩出现期间不得采到旧选区。手动验收时还要观察原框线、尺寸提示和工具栏位置。
+[选框闪现回归](../../../../internal/capture/reopen_windows_test.go)在单屏 4K 交互桌面使用合成纯色底图。先在页面内框选，等桌面合成结果显示选区后触发 Esc，交替执行立即重开和挂起后重开。仅在采样点归属测试窗口时检查该点的颜色。原选区内的亮色表示旧画面，蒙版颜色表示本轮画面。在重新显示到新遮罩出现期间不得采到旧选区。手动验收时还要观察原框线、尺寸提示和工具栏位置。
 
-[合成 4K 测试](../../../../internal/quickinput/capture_performance_windows_test.go)需要在已解锁、可交互的 Windows 桌面单独运行，会反复显示真实编辑器。用 3840 × 2160 内存位图逐轮改变像素标记，分别测首次打开、立即重开、挂起后恢复 50 次及空闲 40 秒后恢复。计时从宿主内等待桌面合成开始，包含位图复制和编辑器初始化。另记页面可见后的两次动画帧回调及桌面合成等待，在页面内模拟首次拖动，检查底图标记并采样测试进程树内存。私有工作集统计需要系统提供 `PROCESS_MEMORY_COUNTERS_EX2`。
+[合成 4K 测试](../../../../internal/capture/performance_windows_test.go)需要在已解锁、可交互的 Windows 桌面单独运行，会反复显示真实编辑器。用 3840 × 2160 内存位图逐轮改变像素标记，分别测首次打开、立即重开、挂起后恢复 50 次及空闲 40 秒后恢复。计时从宿主内等待桌面合成开始，包含位图复制和编辑器初始化。另记页面可见后的两次动画帧回调及桌面合成等待，在页面内模拟首次拖动，检查底图标记并采样测试进程树内存。私有工作集统计需要系统提供 `PROCESS_MEMORY_COUNTERS_EX2`。
 
 该测试不含热键派发、启动进程、聊天隐藏、跨进程请求和实际桌面读取。动画帧回调和合成等待会计入脚本调用开销。实际屏幕显示时刻和实体鼠标响应按 V16 单独测量。
 
 ~~~powershell
 $env:ASTERHAND_DESKTOP_TEST = '1'
 $env:ASTERHAND_CAPTURE_PERF = '1'
-go test ./internal/quickinput -run '^TestCaptureNativeReopen$' -count=1 -v
-go test ./internal/quickinput -run '^TestCapturePerformance4K$' -count=1 -v -timeout 4m
+go test ./internal/capture -run '^TestCaptureNativeReopen$' -count=1 -v
+go test ./internal/capture -run '^TestCapturePerformance4K$' -count=1 -v -timeout 4m
 Remove-Item Env:ASTERHAND_CAPTURE_PERF
 Remove-Item Env:ASTERHAND_DESKTOP_TEST
 ~~~

@@ -158,7 +158,7 @@ function Get-DevBuild {
     [IO.Directory]::CreateDirectory($build) | Out-Null
     $building = -not (Test-Path -LiteralPath $receipt)
     if ($building) {
-        $flags = "-s -w -X github.com/jackgan90/Asterhand/internal/config.SourceDigest=$digest"
+        $flags = "-s -w -X github.com/jackgan90/Asterhand/internal/buildinfo.SourceDigest=$digest"
         & $Go -C $repo build -trimpath -ldflags $flags -o $exe ./cmd/asterhand
         if ($LASTEXITCODE -ne 0) { throw 'Failed to build the development node.' }
     } elseif (-not (Test-DevApplicationDigest $receipt $exe)) {

@@ -43,7 +43,7 @@ Web UI 可复用是保留技术路线的依据；具体复用比例、其他平�
 1. [主入口](../../../../web/app.js)同时持有请求、CSRF、全局数据、定时器、DOM 渲染与设置事件，初始化和后续更新缺少统一的资源所有者。
 2. `start()` 创建的 EventSource 和节点刷新定时器没有成对的停止入口；模型检查轮询、通知计时器各自管理，难以检查重复初始化和迟到回调。
 3. 任务刷新直接查询回答框的 DOM 焦点决定是否暂停；任务提交与回答的去重状态嵌在事件处理器中，测试难以覆盖完整交互顺序。
-4. [快捷输入页面](../../../../internal/quickinput/assets/input.js)将草稿编辑与 `window.chrome.webview` 收发写在一起。新增桥模块还会涉及[原生资源白名单](../../../../internal/quickinput/surface_content_windows.go)，仅移动 JS 文件会导致模块被拒绝加载。
+4. [快捷输入页面](../../../../internal/quickinput/assets/input.js)将草稿编辑与 `window.chrome.webview` 收发写在一起。新增桥模块还会涉及[原生资源白名单](../../../../internal/webviewhost/surface_content_windows.go)，仅移动 JS 文件会导致模块被拒绝加载。
 5. 现有 [Web 交互测试](../../../../tests/web-interactions.test.mjs)、[桌面设置测试](../../../../tests/desktop-settings.test.mjs)和[草稿模型测试](../../../../tests/quick-input.test.mjs)覆盖局部逻辑；主页面生命周期、输入保护和真实静态模块加载需要补齐验证。
 
 ## 实施清单

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/capture"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
@@ -322,7 +323,7 @@ func (r *captureRouter) complete(code string) {
 		_ = a.recipient.sendCapture(p)
 	}
 	if a.origin == nil && code != "" && !r.controller.isStopping() {
-		reportCaptureError(code)
+		capture.ReportError(code)
 	}
 }
 

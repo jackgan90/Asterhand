@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,7 +47,7 @@ func TestIsolatedHostLifecycleAndDraftRecovery(t *testing.T) {
 		if err := windows.OpenProcessToken(p.process, windows.TOKEN_QUERY, &token); err != nil {
 			t.Fatal(err)
 		}
-		if err := verifyHostToken(token); err != nil {
+		if err := userprocess.VerifyToken(token); err != nil {
 			token.Close()
 			t.Fatal(err)
 		}

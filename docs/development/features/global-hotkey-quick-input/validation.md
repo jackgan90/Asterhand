@@ -27,8 +27,8 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory .\out
 |---|---|
 | [控制器与草稿](../../../../internal/quickinput/controller_test.go) | 新组合冲突、旧组合仍有效、候选消息屏蔽、写入失败回滚、释放失败后新配置权威、清理期间禁用、幂等重试、CAS、无效配置保全恢复、录制所有权与到期、禁用快照失败、UTF-8 上限与过期版本 |
 | [原生快捷键](../../../../internal/desktop/hotkey_windows_test.go) | 子进程真实占用/退出释放；Ctrl+Alt+J 的 WM_HOTKEY 派发、录制回送和 MOD_NOREPEAT |
-| [真实 WebView2](../../../../internal/quickinput/surface_behavior_windows_test.go) | Unicode 草稿、快照、组合输入状态、主题保留选区、错误代次/字段拒绝、外部导航和网络拒绝、Web 存储未使用、关闭后隔离 profile 中无测试草稿 |
-| [私有 profile](../../../../internal/quickinput/surface_windows_test.go) | 纯 Go 宿主、可信页面 ready、实际 Runtime 版本、BrowserProcessExited 与文件锁释放 |
+| [真实 WebView2](../../../../internal/inputhost/surface_behavior_windows_test.go) | Unicode 草稿、快照、组合输入状态、主题保留选区、错误代次/字段拒绝、外部导航和网络拒绝、Web 存储未使用、关闭后隔离 profile 中无测试草稿 |
+| [私有 profile](../../../../internal/inputhost/surface_windows_test.go) | 纯 Go 宿主、可信页面 ready、实际 Runtime 版本、BrowserProcessExited 与文件锁释放 |
 | [API](../../../../internal/app/desktop_api_test.go) | 认证、Origin/CSRF、保存主题不修改模型与节点配置；[静态模块](../../../../internal/app/web_assets_test.go)验证入包及 MIME/nosniff |
 | [JS 文本](../../../../tests/quick-input.test.mjs) | 16,000 ASCII 字节、5,333 中文、4,000 emoji 边界，非法 Unicode、LF、粘贴选择区替换，无截断 |
 | [桌面设置异步交互](../../../../tests/desktop-settings.test.mjs) | 旧录制的迟到回复不覆盖或取消新录制；开始请求返回前失焦，释放迟到租约且不重新录制 |
@@ -40,7 +40,7 @@ composition 事件自动化检查状态机，物理中文候选窗口仍需真�
 
 ## 资源成本协议
 
-[成本测试](../../../../internal/quickinput/surface_cost_windows_test.go)适用于普通 Windows x64 开发桌面、Evergreen Runtime、单个独立 profile。冷初始化从 STA 启动计时到页面 ready 和初始草稿发送；热指标是已加载页面的快照桥往返，不将隐藏页面指标称为前台可编辑延迟。
+[成本测试](../../../../internal/inputhost/surface_cost_windows_test.go)适用于普通 Windows x64 开发桌面、Evergreen Runtime、单个独立 profile。冷初始化从 STA 启动计时到页面 ready 和初始草稿发送；热指标是已加载页面的快照桥往返，不将隐藏页面指标称为前台可编辑延迟。
 
 冻结工程预算：冷初始化 P95 ≤10 秒，桥往返 P95 ≤200 毫秒，自有进程树增量 private commit ≤350 MiB，隐藏两秒采样 CPU ≤单核 1%，100 次完成后遗留自有子进程为 0。实际环境、原始样本与结果写入生成物；失败保留原值，不修改预算宣称通过。
 
@@ -52,7 +52,7 @@ surface-cost.json 包含次数、P95、内存、CPU、遗留进程与预算。�
 
 使用隔离基础节点且保持模型未配置，实际完成：进入设置、录制新组合、保存、刷新/重启保留组合与主题、禁用/启用、恢复默认、检查占用。另开页面验证版本冲突与录制互斥；正常停止测试节点后再运行默认键测试，避免测试节点自己占用。
 
-[视觉捕获](../../../../internal/quickinput/surface_capture_windows_test.go)同时设置 ASTERHAND_DESKTOP_TEST=1 与 ASTERHAND_SURFACE_CAPTURE 输出目录，运行 TestNativeSurfaceVisualCapture，短暂显示测试窗口并生成两种主题 PNG。它使用真实 compositor，未给产品桥增加执行脚本或写文件权限。
+[视觉捕获](../../../../internal/inputhost/surface_capture_windows_test.go)同时设置 ASTERHAND_DESKTOP_TEST=1 与 ASTERHAND_SURFACE_CAPTURE 输出目录，运行 TestNativeSurfaceVisualCapture，短暂显示测试窗口并生成两种主题 PNG。它使用真实 compositor，未给产品桥增加执行脚本或写文件权限。
 
 ## 专项验证范围
 

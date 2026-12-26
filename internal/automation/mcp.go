@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/operations"
@@ -163,7 +164,7 @@ func NewMCPHostWithCLIPath(client Caller, principal Principal, definitions []Def
 	if inst := mcpInstructions(principal, cliPath); inst != "" {
 		opts = &mcp.ServerOptions{Instructions: inst}
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "asterhand", Version: config.Version}, opts)
+	server := mcp.NewServer(&mcp.Implementation{Name: "asterhand", Version: buildinfo.Version}, opts)
 	byName := make(map[string]Definition, len(definitions))
 	for _, d := range definitions {
 		byName[d.Name] = d

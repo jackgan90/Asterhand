@@ -25,6 +25,9 @@ const (
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalImports = map[string][]string{
 	// Pure leaf packages: zero internal dependencies.
+	"internal/buildinfo":                nil,
+	"internal/notifications/wire":       nil,
+	"internal/quickinput/assets":        nil,
 	"internal/operations":               nil,
 	"internal/model":                    nil,
 	"internal/i18n":                     nil,
@@ -65,6 +68,9 @@ var allowedInternalImports = map[string][]string{
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalDeps = map[string][]string{
 	// Pure leaf packages: zero internal dependencies.
+	"internal/buildinfo":                nil,
+	"internal/notifications/wire":       nil,
+	"internal/quickinput/assets":        nil,
 	"internal/operations":               nil,
 	"internal/model":                    nil,
 	"internal/i18n":                     nil,
@@ -144,8 +150,54 @@ var forbiddenDeps = []forbiddenDepRule{
 		forbiddenSubtrees: []string{
 			"internal/quickinput",
 			"internal/quickinput/hdr",
+			"internal/webviewhost",
+			"internal/inputhost",
+			"internal/capture",
+			"internal/recording",
+			"internal/logwindow",
+			"internal/noticehost",
+			"internal/filepicker",
 			"web",
 			"github.com/wailsapp/go-webview2",
+		},
+	},
+	{
+		name: "input-host-and-desktop-core-no-parent-business-layers",
+		sources: []string{
+			"cmd/asterhand-input-host",
+			"internal/inputhost",
+			"internal/webviewhost",
+			"internal/quickinput/hostipc",
+			"internal/capture",
+			"internal/recording",
+			"internal/logwindow",
+			"internal/noticehost",
+		},
+		forbiddenExact: []string{
+			"internal/localcommands",
+			"internal/notifications",
+			"internal/quickinput",
+			"internal/conversation",
+		},
+		forbiddenSubtrees: []string{
+			"internal/config",
+			"internal/llm",
+			"internal/roleidentity",
+			"internal/hotkey",
+			"internal/app",
+			"internal/desktop",
+			"internal/launch",
+			"internal/store",
+			"internal/peer",
+			"internal/roles",
+			"internal/executor",
+			"internal/workspace",
+			"internal/workers",
+			"internal/harnesses",
+			"internal/contexts",
+			"internal/automation",
+			"internal/automation/core",
+			"internal/operations",
 		},
 	},
 	{
@@ -217,6 +269,13 @@ var forbiddenDeps = []forbiddenDepRule{
 		forbiddenSubtrees: []string{
 			"internal/quickinput",
 			"internal/quickinput/hdr",
+			"internal/webviewhost",
+			"internal/inputhost",
+			"internal/capture",
+			"internal/recording",
+			"internal/logwindow",
+			"internal/noticehost",
+			"internal/filepicker",
 			"web",
 			"github.com/wailsapp/go-webview2",
 			"internal/desktop",

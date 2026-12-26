@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/store"
@@ -31,7 +31,7 @@ func (a *App) registerAutomationNodes(r *automation.Registry) {
 	}
 	automation.Register(r, automation.Definition{Name: "node_status", Description: "Read this node instance's status without starting it or making a model call", Role: "read", ScopeFamily: automation.ScopeNode, DataSchema: nodeStatusSchema}, nil, func(p automation.Principal, v automation.Empty) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
-			return automation.Outcome{Data: map[string]any{"node_id": r.Node, "instance_id": r.Instance, "running": true, "stopping": a.Stopping(), "version": config.Version}}, nil
+			return automation.Outcome{Data: map[string]any{"node_id": r.Node, "instance_id": r.Instance, "running": true, "stopping": a.Stopping(), "version": buildinfo.Version}}, nil
 		})
 	automation.Register(r, automation.Definition{Name: "node_stop", Description: "Stop this exact node instance; active work requires explicit stop_active_work", Role: "execute", Write: true, Control: true, ScopeFamily: automation.ScopeNode, DataSchema: nodeStatusSchema}, func(v automation.NodeStop) string { return r.Node }, func(p automation.Principal, v automation.NodeStop) error { return p.Require("node", r.Node) },
 		func(ctx context.Context, call automation.Call, v automation.NodeStop) (automation.Outcome, error) {
@@ -53,7 +53,7 @@ func (a *App) automationNode(id string) (map[string]any, error) {
 	c := a.Config.Get()
 	if id == c.NodeID {
 		roles, rolesRev := a.activeWireRoles()
-		return map[string]any{"node_id": c.NodeID, "roles": roles, "roles_revision": rolesRev, "name": c.Name, "version": config.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "automation_api": automation.APIVersion}, nil
+		return map[string]any{"node_id": c.NodeID, "roles": roles, "roles_revision": rolesRev, "name": c.Name, "version": buildinfo.Version, "online": true, "checked_at": model.Now(), "capabilities": executor.ConfiguredCapabilities(a.Config, c), "automation_api": automation.APIVersion}, nil
 	}
 	peer, err := a.Peers.Get(id)
 	if err != nil || peer.Revoked {

@@ -1,6 +1,6 @@
 # Local preparation helpers. Every output lives below a fresh release workspace.
 function Get-ReleaseVersion([string]$RepositoryRoot) {
-    $source = Get-Content (Join-Path $RepositoryRoot 'internal/config/config.go') -Raw
+    $source = Get-Content (Join-Path $RepositoryRoot 'internal/buildinfo/buildinfo.go') -Raw
     if ($source -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
     return $Matches[1]
 }

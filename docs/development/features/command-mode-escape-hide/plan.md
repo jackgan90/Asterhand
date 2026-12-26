@@ -22,7 +22,7 @@
 - 输入法组合期间 Esc 不隐藏；组合结束后正常 Esc 隐藏。
 - 列表方向键、Enter 和鼠标启动、普通文本 Esc 保持可用。
 
-自动化入口为[编辑器与桥接回归](../../../../tests/quick-input-bridge.test.mjs)、[输入按键模型](../../../../tests/quick-input.test.mjs)、[命令界面回归](../../../../tests/managed-command-ui.test.mjs)和[真实窗口命令流程](../../../../internal/quickinput/surface_commands_windows_test.go)：
+自动化入口为[编辑器与桥接回归](../../../../tests/quick-input-bridge.test.mjs)、[输入按键模型](../../../../tests/quick-input.test.mjs)、[命令界面回归](../../../../tests/managed-command-ui.test.mjs)和[真实窗口命令流程](../../../../internal/inputhost/surface_commands_windows_test.go)：
 
 ```powershell
 node --test tests/quick-input.test.mjs tests/quick-input-bridge.test.mjs tests/local-commands.test.mjs tests/managed-command-ui.test.mjs
@@ -30,13 +30,13 @@ pwsh -NoProfile -File scripts/check-i18n.ps1
 go test ./internal/quickinput -count=1
 go vet ./internal/quickinput
 $env:ASTERHAND_CHAT_GATE = '1'
-go test ./internal/quickinput -run '^TestNative(CommandEscapeHidesSurface|CommandReopenFrames|LocalCommandsWorkflow|LocalCommandsScrollbar)$' -count=1 -timeout=150s -v
+go test ./internal/inputhost -run '^TestNative(CommandEscapeHidesSurface|CommandReopenFrames|LocalCommandsWorkflow|LocalCommandsScrollbar)$' -count=1 -timeout=150s -v
 Remove-Item Env:ASTERHAND_CHAT_GATE
 ```
 
 原生回归需要 Windows 交互桌面、非提权 UI 进程和符合依赖清单的 WebView2 Runtime，使用隔离配置和受控命令响应。检查真实窗口可见性与草稿，不执行用户脚本。合成 IME 事件验证保护条件，实体输入法仍按[本地命令验收](../local-quick-commands/validation.md)检查。原始命令、环境和结果保存在忽略输出目录，工程验证与日常安装用户验收分别记录。
 
-[逐帧呼回回归](../../../../internal/quickinput/surface_command_reopen_windows_test.go)加载[中间帧记录场景](../../../../tests/fixtures/command-reopen-regression.js)，在每次呼回前开始记录所有高度请求，并在显示消息后记录连续渲染帧，检查内容区高度、底栏和命令列表边界。即使先缩小再恢复且最终尺寸正确，也必须判定失败。
+[逐帧呼回回归](../../../../internal/inputhost/surface_command_reopen_windows_test.go)加载[中间帧记录场景](../../../../tests/fixtures/command-reopen-regression.js)，在每次呼回前开始记录所有高度请求，并在显示消息后记录连续渲染帧，检查内容区高度、底栏和命令列表边界。即使先缩小再恢复且最终尺寸正确，也必须判定失败。
 
 ## 规模评估
 

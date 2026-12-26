@@ -15,7 +15,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build-progress.ps1')
 if (-not $OutputDir) { $OutputDir = Join-Path $repo 'dist' }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$versionSource = Get-Content (Join-Path $repo 'internal\config\config.go') -Raw
+$versionSource = Get-Content (Join-Path $repo 'internal\buildinfo\buildinfo.go') -Raw
 if ($versionSource -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
 $version = $Matches[1]
 if (-not $ReleaseTag) { $ReleaseTag = 'v' + $version }

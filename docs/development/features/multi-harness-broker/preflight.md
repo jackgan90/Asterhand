@@ -85,7 +85,7 @@
 | **DeepSeek Harness (`dsh 0.2.2-rc.5`)** | 核对 `dsh --help`、`--dump-default-config` 并抓取 `session/update(tool_call)` 与 `session/request_permission` 原始 JSON | ① 仅有 `read-only` / `workspace-write` / `danger-full-access` 三档，无内置审单子代理且 ACP 无提问 RPC；② `session/request_permission` 仅携带 `toolCall.toolCallId` 而不重复 `rawInput`（完整 `command` / `justification` / `description` 在先到的 `tool_call` 通知中） | `harnesses_list/get` 如实声明 `supports_auto_approval: false`，`auto` 回落 `ask_human`；`DeepSeekAdapter` 按 `toolCallId` 缓存 `tool_call.rawInput` 供 `session/request_permission` 关联解析（并兜底解析 `pwsh:` 标题），确保区外与硬底线命令 100% 命中 `EvaluateInteractionRisk` |
 
 ### 6.2 Windows 右下角交互浮窗置顶与焦点策略核对（参考历史修复 `d6e4b7b`）
-- 历史修复 `d6e4b7b` 已在 [notification_surface_windows.go](../../../../internal/quickinput/notification_surface_windows.go) 证实：Windows 上隐藏窗口直接调 `SetWindowPos(HWND_TOPMOST)` + `ShowWindow(SW_SHOWNOACTIVATE)` 可能静默不晋升 `WS_EX_TOPMOST`；必须先在隐藏态重置 `HWND_BOTTOM`，再调用 `SetWindowPos(HWND_TOPMOST, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_SHOWWINDOW)` 并以 `IsWindowVisible && WS_EX_TOPMOST` 复核，后续移动仅传 `SWP_NOACTIVATE|SWP_NOZORDER`。
+- 历史修复 `d6e4b7b` 已在 [notification_surface_windows.go](../../../../internal/noticehost/surface_windows.go) 证实：Windows 上隐藏窗口直接调 `SetWindowPos(HWND_TOPMOST)` + `ShowWindow(SW_SHOWNOACTIVATE)` 可能静默不晋升 `WS_EX_TOPMOST`；必须先在隐藏态重置 `HWND_BOTTOM`，再调用 `SetWindowPos(HWND_TOPMOST, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_SHOWWINDOW)` 并以 `IsWindowVisible && WS_EX_TOPMOST` 复核，后续移动仅传 `SWP_NOACTIVATE|SWP_NOZORDER`。
 - 与旧通知不同，M4 交互浮窗在「协作者提问」模式下需支持自由文本与中文 IME 输入，不能挂永久 `WS_EX_NOACTIVATE`（否则鼠标点击也无法获焦打字）；应复用上述 Z 序晋升与校验逻辑，同时弹出时使用 `SWP_NOACTIVATE` 防抢焦点，用户主动点击浮窗内部后正常激活输入。
 
 ## 7. 双 Agent 实时协作增强预检结论（运行中 `steer` 插话与中间 `commentary` 反馈）

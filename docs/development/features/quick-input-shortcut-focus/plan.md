@@ -22,11 +22,11 @@
 - 在屏幕 A 呼出聊天，切换到屏幕 B 的其他窗口后按快捷键：同一聊天窗口迁移到屏幕 B 并获得焦点；再次按键才隐藏。
 - 聊天接收 Esc 时隐藏；再次呼出后草稿仍在。
 
-Windows x64 原生回归入口为 [快捷键焦点测试](../../../../internal/quickinput/surface_shortcut_windows_test.go)，使用隔离 WebView2 profile 和测试覆盖窗口，不调用模型。需有交互桌面及符合依赖清单的 WebView2 Runtime；若 Windows 拒绝后台测试进程激活，测试会等待最多 30 秒，需在交互桌面激活隔离的测试聊天窗口后继续：
+Windows x64 原生回归入口为 [快捷键焦点测试](../../../../internal/inputhost/surface_shortcut_windows_test.go)，使用隔离 WebView2 profile 和测试覆盖窗口，不调用模型。需有交互桌面及符合依赖清单的 WebView2 Runtime；若 Windows 拒绝后台测试进程激活，测试会等待最多 30 秒，需在交互桌面激活隔离的测试聊天窗口后继续：
 
 ```powershell
 $env:ASTERHAND_CHAT_GATE = '1'
-go test ./internal/quickinput -run '^TestNativeChat(ShortcutActivation|DesktopWindow|ConstrainedPlacement)$' -count=1 -timeout=150s -v
+go test ./internal/inputhost -run '^TestNativeChat(ShortcutActivation|DesktopWindow|ConstrainedPlacement)$' -count=1 -timeout=150s -v
 Remove-Item Env:ASTERHAND_CHAT_GATE
 go test ./internal/quickinput ./internal/desktop
 go vet ./internal/quickinput ./internal/desktop

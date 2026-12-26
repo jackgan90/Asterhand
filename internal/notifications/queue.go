@@ -6,16 +6,39 @@ import (
 	"time"
 )
 
+type queuedCard struct {
+	Card
+	remaining time.Duration
+	exited    bool
+}
+
 // Queue has no timers, threads or platform calls. Its owner serializes access.
 // The producer publishes each terminal run once; queued duplicates are also
 // rejected, while UI retries use notification IDs rather than re-enqueueing.
 type Queue struct {
-	pending, active          []Card
+	pending, active          []queuedCard
 	sequence, revision       uint64
 	capacity                 int
 	duration                 time.Duration
 	available, paused, hover bool
 	last, admitted           time.Time
+}
+
+func (q *Queue) Snapshot(interactions []WorkerInteraction, theme, locale string) Snapshot {
+	var cards []Card
+	if q.active != nil {
+		cards = make([]Card, len(q.active))
+		for i, item := range q.active {
+			cards[i] = item.Card
+		}
+	}
+	return Snapshot{
+		Revision:     q.revision,
+		Cards:        cards,
+		Interactions: slices.Clone(interactions),
+		Theme:        theme,
+		Locale:       locale,
+	}
 }
 
 func (q *Queue) Enqueue(c Completion, now time.Time) {
@@ -24,7 +47,7 @@ func (q *Queue) Enqueue(c Completion, now time.Time) {
 		math.IsNaN(c.Elapsed) || math.IsInf(c.Elapsed, 0) || c.Elapsed < 0 {
 		return
 	}
-	for _, list := range [][]Card{q.active, q.pending} {
+	for _, list := range [][]queuedCard{q.active, q.pending} {
 		for _, item := range list {
 			if item.RunID == c.RunID {
 				return
@@ -32,7 +55,7 @@ func (q *Queue) Enqueue(c Completion, now time.Time) {
 		}
 	}
 	q.sequence++
-	item := Card{Completion: c, ID: q.sequence, Phase: "entering"}
+	item := queuedCard{Card: Card{Completion: c, ID: q.sequence, Phase: "entering"}}
 	if item.Ended.IsZero() {
 		item.Ended = now
 	}
@@ -50,7 +73,7 @@ func (q *Queue) Enqueue(c Completion, now time.Time) {
 	q.revision++
 }
 
-func (q *Queue) summarize(item Card) {
+func (q *Queue) summarize(item queuedCard) {
 	count, failed := item.Count, item.Failed
 	if count == 0 {
 		count = 1
@@ -71,13 +94,13 @@ func (q *Queue) summarize(item Card) {
 		}
 		return
 	}
-	q.pending = append(q.pending, Card{ID: item.ID, Phase: "entering", Count: count, Failed: failed,
-		Completion: Completion{Ended: item.Ended}})
+	q.pending = append(q.pending, queuedCard{Card: Card{ID: item.ID, Phase: "entering", Count: count, Failed: failed,
+		Completion: Completion{Ended: item.Ended}}})
 }
 
 func (q *Queue) expire(now time.Time) {
-	retained := make([]Card, 0, len(q.pending))
-	expired := []Card{}
+	retained := make([]queuedCard, 0, len(q.pending))
+	expired := []queuedCard{}
 	for _, item := range q.pending {
 		if item.Count == 0 && now.Sub(item.Ended) >= MaxAge {
 			expired = append(expired, item)
@@ -92,7 +115,7 @@ func (q *Queue) expire(now time.Time) {
 	for _, item := range expired {
 		q.summarize(item)
 	}
-	slices.SortFunc(q.pending, func(a, b Card) int {
+	slices.SortFunc(q.pending, func(a, b queuedCard) int {
 		if a.ID < b.ID {
 			return -1
 		}
@@ -117,7 +140,7 @@ func (q *Queue) Advance(now time.Time) {
 		return
 	}
 	before := len(q.active)
-	q.active = slices.DeleteFunc(q.active, func(c Card) bool { return c.exited })
+	q.active = slices.DeleteFunc(q.active, func(c queuedCard) bool { return c.exited })
 	if len(q.active) != before {
 		q.revision++
 	}
@@ -193,7 +216,7 @@ func (q *Queue) Disconnected() {
 	q.revision++
 	// A lost closing acknowledgement cannot keep a slot forever. Remaining
 	// cards retain identity/time and restore without a second entrance.
-	q.active = slices.DeleteFunc(q.active, func(c Card) bool { return c.Phase == "exiting" })
+	q.active = slices.DeleteFunc(q.active, func(c queuedCard) bool { return c.Phase == "exiting" })
 }
 
 func (q *Queue) Action(id uint64) (Card, bool) {
@@ -203,7 +226,7 @@ func (q *Queue) Action(id uint64) (Card, bool) {
 			item.Opening = true
 			item.ErrorKey = ""
 			q.revision++
-			return *item, true
+			return item.Card, true
 		}
 	}
 	return Card{}, false

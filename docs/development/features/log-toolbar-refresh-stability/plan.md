@@ -29,11 +29,11 @@ pwsh -NoProfile -File scripts/check-i18n.ps1
 node scripts/verify-frontend-assets.mjs
 ```
 
-真实 WebView2 回归 [TestNativeLogToolbarRefresh](../../../../internal/quickinput/log_toolbar_windows_test.go) 在隔离宿主加载真实日志模块、样式及[受控轮询场景](../../../../tests/fixtures/log-toolbar-stability.js)，覆盖两种主题和两种语言，检查按钮 DOM 不重复改写、读取期间透明度保持不变、焦点保留及有/无新输出。需要 Windows 交互桌面及符合依赖清单的 WebView2 Runtime：
+真实 WebView2 回归 [TestNativeLogToolbarRefresh](../../../../internal/inputhost/log_toolbar_windows_test.go) 在隔离宿主加载真实日志模块、样式及[受控轮询场景](../../../../tests/fixtures/log-toolbar-stability.js)，覆盖两种主题和两种语言，检查按钮 DOM 不重复改写、读取期间透明度保持不变、焦点保留及有/无新输出。需要 Windows 交互桌面及符合依赖清单的 WebView2 Runtime：
 
 ```powershell
 $env:ASTERHAND_DESKTOP_TEST = '1'
-go test ./internal/quickinput -run '^TestNativeLogToolbarRefresh$' -count=1 -timeout=90s -v
+go test ./internal/inputhost -run '^TestNativeLogToolbarRefresh$' -count=1 -timeout=90s -v
 Remove-Item Env:ASTERHAND_DESKTOP_TEST
 go test ./internal/quickinput -count=1
 go vet ./internal/quickinput

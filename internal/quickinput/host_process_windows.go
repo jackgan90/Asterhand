@@ -10,15 +10,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
+	"github.com/jackgan90/Asterhand/internal/webviewhost"
 	"golang.org/x/sys/windows"
 )
 
@@ -56,16 +56,16 @@ func launchWindowsHostMode(directory string, logs bool) (hostProcess, error) {
 }
 
 func launchWindowsHostKind(directory, mode string) (hostProcess, error) {
-	if err := checkInteractiveSession(); err != nil {
+	if err := webviewhost.CheckInteractiveSession(); err != nil {
 		return nil, err
 	}
-	guard, err := hostbundle.Verify(directory, config.Version, config.SourceDigest)
+	guard, err := hostbundle.Verify(directory, buildinfo.Version, buildinfo.SourceDigest)
 	if err != nil {
 		key, args, _ := i18n.ErrorDetails(err)
 		return nil, &RegistrationError{Code: "host_bundle_invalid", Detail: err.Error(), Key: key, Args: args}
 	}
 	defer guard.Close()
-	token, err := restrictedHostToken()
+	token, err := userprocess.OrdinaryToken()
 	if err != nil {
 		args := map[string]string{"err": err.Error()}
 		return nil, &RegistrationError{Code: "host_token_failed", Detail: i18n.T(i18n.Effective(), "err.quickinput.host_token_create", args), Key: "err.quickinput.host_token_create", Args: args}
@@ -170,7 +170,7 @@ func (p *windowsHostProcess) createKind(path string, token windows.Token, comman
 	var actual windows.Token
 	err = windows.OpenProcessToken(info.Process, windows.TOKEN_QUERY, &actual)
 	if err == nil {
-		err = verifyHostToken(actual)
+		err = userprocess.VerifyToken(actual)
 		actual.Close()
 	}
 	if err == nil {
@@ -211,7 +211,7 @@ func (p *windowsHostProcess) GrantForeground() error {
 		return i18n.Err("err.quickinput.host_exited")
 	default:
 	}
-	ok, _, _ := uiDLL.NewProc("AllowSetForegroundWindow").Call(uintptr(p.pid))
+	ok, _, _ := webviewhost.User32DLL.NewProc("AllowSetForegroundWindow").Call(uintptr(p.pid))
 	if ok == 0 {
 		return &RegistrationError{Code: "focus_denied", Detail: i18n.T(i18n.Effective(), "err.quickinput.focus_denied_tray"), Key: "err.quickinput.focus_denied_tray"}
 	}
@@ -243,20 +243,4 @@ func (p *windowsHostProcess) Stop() error {
 		go func() { <-p.exited; windows.CloseHandle(p.process) }()
 	})
 	return p.stopErr
-}
-
-func inheritedPipe(value string, name string) (*os.File, error) {
-	raw, err := strconv.ParseUint(value, 10, 64)
-	if err != nil || raw == 0 {
-		return nil, i18n.Err("err.quickinput.missing_parent_pipes")
-	}
-	h := windows.Handle(raw)
-	kind, err := windows.GetFileType(h)
-	if err != nil || kind != windows.FILE_TYPE_PIPE {
-		return nil, i18n.Err("err.quickinput.invalid_host_channel")
-	}
-	if err = windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, 0); err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(h), strings.TrimSpace(name)), nil
 }

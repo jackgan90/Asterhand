@@ -15,5 +15,5 @@
 
 - 同一次呼出的授权、宿主收包与窗口采样可按 `session` 和 `request` 查询。授权拒绝、宿主激活返回失败、短暂激活后失焦、中心被置顶窗口覆盖均有不同的记录。
 - IPC 只接受来自宿主的有界诊断。测试用普通窗口在不改变前台的情况下遮住聊天，检查调整后中心命中聊天且未永久置顶。再切换到其他窗口并等待采样完成，确认焦点和遮挡关系保持，覆盖真正的置顶窗口、正常显示和激活失败。
-- 运行 `go test ./internal/quickinput/... ./internal/desktop` 和 `go vet ./internal/quickinput/... ./internal/desktop`。在装有 WebView2 的 Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test ./internal/quickinput -run '^TestNativeChatShortcut(Activation|ZOrder)$' -count=1 -timeout=150s -v`。窗口与权限前提见[快捷键焦点验证](../quick-input-shortcut-focus/plan.md#验收与验证)。
+- 运行 `go test ./internal/quickinput/... ./internal/desktop` 和 `go vet ./internal/quickinput/... ./internal/desktop`。在装有 WebView2 的 Windows 交互桌面设置 `ASTERHAND_CHAT_GATE=1`，执行 `go test ./internal/inputhost -run '^TestNativeChatShortcut(Activation|ZOrder)$' -count=1 -timeout=150s -v`。窗口与权限前提见[快捷键焦点验证](../quick-input-shortcut-focus/plan.md#验收与验证)。
 - 在本机及配对话题分别从普通应用呼出聊天，检查当前视图和草稿。呼出后立即切回原应用，等待一秒以上，确认聊天保持打开且不回到前面。参照[故障排查](../../../installation/quickstart.md#快捷输入窗口出现在其他应用后面)核对日志。

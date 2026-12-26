@@ -4,7 +4,8 @@ package quickinput
 
 import (
 	"time"
-	"unsafe"
+
+	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
 
 type windowsActivation struct {
@@ -14,17 +15,11 @@ type windowsActivation struct {
 }
 
 func lastInputTick() uint32 {
-	var info struct{ Size, Time uint32 }
-	info.Size = uint32(unsafe.Sizeof(info))
-	if ok, _, _ := uiDLL.NewProc("GetLastInputInfo").Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
-		return 0
-	}
-	return info.Time
+	return webviewhost.LastInputTick()
 }
 
 func activationInputState() (uintptr, uint32) {
-	window, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
-	return window, lastInputTick()
+	return webviewhost.ActivationInputState()
 }
 
 func captureActivation() activationIntent {
@@ -33,7 +28,7 @@ func captureActivation() activationIntent {
 }
 
 func (a windowsActivation) valid() bool {
-	window, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
+	window, _, _ := webviewhost.User32DLL.NewProc("GetForegroundWindow").Call()
 	if window != a.window || a.window == 0 || time.Since(a.created) > hostStartTimeout {
 		return false
 	}

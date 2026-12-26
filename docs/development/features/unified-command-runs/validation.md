@@ -19,7 +19,7 @@
 
 沿用 [原托管命令验证](../managed-local-commands/validation.md)的真实 Job/普通用户令牌、输出编码、超时、停止、子进程与窗口检查，fixture 使用新图配置。新增至少两个同命令实例：分别读日志、停止一个、另一个正常完成，再次启动检查旧轮失效；窗口关闭重开后仍能读取当前轮全部记录。
 
-设置 `ASTERHAND_DESKTOP_TEST=1`，运行 `go test ./internal/quickinput -run '^TestManagedLogNativeSurfaceThemesAndText$' -count=1 -v`，验证真实 WebView2 的双主题双语言、跨实例三分屏、按实例停止和九组存储分页解码。设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test ./internal/quickinput -run '^TestNativeLocalCommandsWorkflow$' -count=1 -v`，验证快捷列表重复执行、错误提示、缺失脚本和隐藏恢复。截图可选设置 `ASTERHAND_COMPOSER_CAPTURE` 为本次验证产物目录。测试需可交互 Windows 桌面及可用的普通用户令牌。
+设置 `ASTERHAND_DESKTOP_TEST=1`，运行 `go test ./internal/logwindow -run '^TestManagedLogNativeSurfaceThemesAndText$' -count=1 -v`，验证真实 WebView2 的双主题双语言、跨实例三分屏、按实例停止和九组存储分页解码。设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test ./internal/inputhost -run '^TestNativeLocalCommandsWorkflow$' -count=1 -v`，验证快捷列表重复执行、错误提示、缺失脚本和隐藏恢复。截图可选设置 `ASTERHAND_COMPOSER_CAPTURE` 为本次验证产物目录。测试需可交互 Windows 桌面及可用的普通用户令牌。
 
 实体使用验证：默认三节点图保存和执行、同命令多次触发、状态计数、跨实例/节点固定多选和自动分屏、单屏翻页不跳动、停止全部、退出后重开。安装后人工验收与工程自动化分开记录；未实际运行的桌面、睡眠或多屏条件不得记为通过。
 

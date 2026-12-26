@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/app"
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/environment"
 	"github.com/jackgan90/Asterhand/internal/executor"
@@ -39,7 +40,7 @@ func run() error {
 		args = args[1:]
 	}
 	if command == "version" {
-		fmt.Println(config.Version)
+		fmt.Println(buildinfo.Version)
 		return nil
 	}
 	if command == "dev-node" {

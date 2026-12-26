@@ -15,7 +15,11 @@ try {
         $env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY = Join-Path $OutputDirectory 'input-host'
         & (Join-Path $PSScriptRoot 'build-input-host.ps1') -Go $Go -OutputDirectory $env:ASTERHAND_INPUT_HOST_TEST_DIRECTORY
     }
-    & $Go -C $repo test ./internal/quickinput ./internal/desktop -count=1 -timeout=30m -json | Tee-Object -FilePath (Join-Path $OutputDirectory 'go-desktop.jsonl')
+    $goTestArgs = @('-C', $repo, 'test', './internal/quickinput', './internal/webviewhost', './internal/inputhost', './internal/capture', './internal/recording', './internal/logwindow', './internal/noticehost', './internal/filepicker', './internal/desktop', '-count=1', '-timeout=30m', '-json')
+    if ($Desktop) {
+        $goTestArgs += '-p=1'
+    }
+    & $Go @goTestArgs | Tee-Object -FilePath (Join-Path $OutputDirectory 'go-desktop.jsonl')
     if ($LASTEXITCODE -ne 0) { throw 'Quick input Go tests failed.' }
     & node --test (Join-Path $repo 'tests/quick-input.test.mjs') (Join-Path $repo 'tests/quick-input-bridge.test.mjs') (Join-Path $repo 'tests/desktop-settings.test.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Quick input text tests failed.' }

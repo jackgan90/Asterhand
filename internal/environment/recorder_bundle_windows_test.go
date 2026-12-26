@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
 )
@@ -32,7 +32,7 @@ func TestBundleRequiresRecorderBeforeRuntimeChecks(t *testing.T) {
 	host := []byte("input host fixture")
 	hash := sha256.Sum256(host)
 	identity, err := json.Marshal(hostbundle.Identity{
-		Schema: 1, Version: config.Version, Source: config.SourceDigest, SHA256: hex.EncodeToString(hash[:]),
+		Schema: 1, Version: buildinfo.Version, Source: buildinfo.SourceDigest, SHA256: hex.EncodeToString(hash[:]),
 	})
 	if err != nil {
 		t.Fatal(err)

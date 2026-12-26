@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
@@ -28,13 +28,13 @@ func (a *App) infoFor(locale string) map[string]any {
 		"node_id":             c.NodeID,
 		"name":                c.Name,
 		"name_default":        c.NameDefault,
-		"version":             config.Version,
+		"version":             buildinfo.Version,
 		"ready":               c.ModelVerified,
 		"capabilities":        executor.ConfiguredCapabilities(a.Config, c).Localize(locale),
 		"endpoint":            c.Endpoint,
 		"model":               c.LLM.Model,
 		"agent_runtime":       c.AgentRuntime,
-		"source_sha256":       config.SourceDigest,
+		"source_sha256":       buildinfo.SourceDigest,
 		"bundle_identity":     executor.BundleIdentity(),
 		"network_warning":     warning,
 		"network_warning_key": warningKey,

@@ -17,11 +17,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
-const Version = "0.1.0-alpha.2"
-
-// SourceDigest is supplied by the candidate builder and binds live evidence to source.
-var SourceDigest = "development"
-
 type Config struct {
 	ConfigVersion          int                        `json:"config_version,omitempty"`
 	PeerProtocol           int                        `json:"peer_protocol,omitempty"`

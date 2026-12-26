@@ -38,7 +38,7 @@ go test ./internal/executor -run '^TestNativeConversation(QueuedStartupAndHistor
 
 [停止回复专项](../../../../internal/executor/conversation_stop_queue_integration_test.go)阻塞第一轮模型输出，在确认接收后请求停止，验证第二条已提交消息自动执行；原生历史保留两条用户消息、第二轮正常回复，模型调用计数不重复。
 
-真实 Windows WebView2 验证设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test ./internal/quickinput -run '^TestNativeChat(SendIntent|PanelWorkflow|SendStability)$' -count=1 -timeout=150s -v`。[发送语义专项](../../../../internal/quickinput/surface_send_intent_windows_test.go)使用[受控传输夹具](../../../../tests/fixtures/chat-send-intent.js)验证真实 DOM、按钮、气泡错误和停止后的新发送；设置 `ASTERHAND_COMPOSER_CAPTURE` 可保存深浅主题截图。传输为测试替身，真实原生调用由上述 OpenClaw 专项单独验证。
+真实 Windows WebView2 验证设置 `ASTERHAND_CHAT_GATE=1`，运行 `go test ./internal/inputhost -run '^TestNativeChat(SendIntent|PanelWorkflow|SendStability)$' -count=1 -timeout=150s -v`。[发送语义专项](../../../../internal/inputhost/surface_send_intent_windows_test.go)使用[受控传输夹具](../../../../tests/fixtures/chat-send-intent.js)验证真实 DOM、按钮、气泡错误和停止后的新发送；设置 `ASTERHAND_COMPOSER_CAPTURE` 可保存深浅主题截图。传输为测试替身，真实原生调用由上述 OpenClaw 专项单独验证。
 
 ## 桌面验收边界
 

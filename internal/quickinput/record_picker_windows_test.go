@@ -14,6 +14,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
+	screenrec "github.com/jackgan90/Asterhand/internal/recording"
 )
 
 type pickerTransport struct {
@@ -58,7 +59,7 @@ func TestRecordingPickerDispatchesOnce(t *testing.T) {
 	c.SetConversationClient(transport)
 	defer c.chat.close()
 	take := "take-712"
-	dir := filepath.Join(c.home, recordingCache, take)
+	dir := filepath.Join(c.home, screenrec.CacheDir, take)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -71,8 +71,8 @@ try { & $launcher -Group fixture -Headless -Go Invoke-FixtureBuild; throw 'build
 catch { if ($_.Exception.Message -ne 'fixture interrupted') { throw } }
 if ($env:GOOS -ne 'plan9' -or $env:GOARCH -ne 'arm' -or $null -ne $env:GOAMD64) { throw 'caller environment changed' }
 . $launcher -Group fixture -Action Status
-[void][IO.Directory]::CreateDirectory('internal/config')
-[IO.File]::WriteAllText('internal/config/config.go','const Version = "example"')
+[void][IO.Directory]::CreateDirectory('internal/buildinfo')
+[IO.File]::WriteAllText('internal/buildinfo/buildinfo.go','const Version = "example"')
 $digest='a'*64
 $build=Join-Path $root ('builds/'+$digest.Substring(0,16))
 [void][IO.Directory]::CreateDirectory($build)
@@ -155,8 +155,8 @@ if ($ready.Id -ne 321 -or $script:polls -ne 2) { throw 'startup did not wait for
 
 func TestDevelopmentLauncherRejectsChangedHostInputs(t *testing.T) {
 	runLauncherFixture(t, launcherFixture+`
-[void][IO.Directory]::CreateDirectory('internal/config')
-[IO.File]::WriteAllText('internal/config/config.go','const Version = "example"')
+[void][IO.Directory]::CreateDirectory('internal/buildinfo')
+[IO.File]::WriteAllText('internal/buildinfo/buildinfo.go','const Version = "example"')
 [IO.File]::WriteAllText('scripts/build-input-host.ps1', @'
 param($Go,$OutputDirectory,$SourceDigest)
 $binary=Join-Path $OutputDirectory 'AsterhandInputHost.exe'

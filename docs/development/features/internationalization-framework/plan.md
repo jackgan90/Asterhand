@@ -23,8 +23,8 @@
    - `en-US`：主界面与桌面弹窗品牌精简为纯英文 `Asterhand`（不展示中文副标题与分隔符；快捷面板窗口标题为 `Asterhand Quick Input`），内置主题译为 `Starcore`（`Deep space neon`）与 `Frost`（`Bright & crisp`）。
 3. **运行期文本全量覆盖**：
    - **主 Web 管理控制台**：[index.html](../../../../web/index.html)、[app.js](../../../../web/app.js)、[desktop-settings.mjs](../../../../web/desktop-settings.mjs)、[node-controller.mjs](../../../../web/node-controller.mjs)、[node-settings.mjs](../../../../web/node-settings.mjs)、[local-commands.mjs](../../../../web/local-commands.mjs)、`task-view.mjs`、`view-model.mjs`、[ui.mjs](../../../../web/ui.mjs)、[api-client.mjs](../../../../web/api-client.mjs) 中的静态文案、表单属性、状态徽标、通知、确认框与日期时间本地化。
-   - **快捷输入与持续聊天浮层**：[assets/index.html](../../../../internal/quickinput/assets/index.html)、[input.js](../../../../internal/quickinput/assets/input.js)、[chat-ui.mjs](../../../../internal/quickinput/assets/chat-ui.mjs)、[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs)、[chat-model.mjs](../../../../internal/quickinput/assets/chat-model.mjs)、[chat-outbox.mjs](../../../../internal/quickinput/assets/chat-outbox.mjs)、[chat-connection.mjs](../../../../internal/quickinput/assets/chat-connection.mjs)、[command-ui.mjs](../../../../internal/quickinput/assets/command-ui.mjs) 及原生窗口标题 [surface_window_windows.go](../../../../internal/quickinput/surface_window_windows.go)。
-   - **Windows 原生桌面交互与启动器**：系统托盘菜单与悬停提示（[tray_menu_windows.go](../../../../internal/desktop/tray_menu_windows.go)、[desktop.go](../../../../internal/desktop/desktop.go)、[presentation.go](../../../../internal/quickinput/presentation.go)）、错误诊断与忙时退出确认弹窗（[open_windows.go](../../../../internal/desktop/open_windows.go)）、本地命令脚本选择窗口标题与过滤器（[script_picker_windows.go](../../../../internal/quickinput/script_picker_windows.go)）、启动器面向用户的失败诊断（[cmd/asterhand-launcher/main.go](../../../../cmd/asterhand-launcher/main.go)、[internal/launch/run.go](../../../../internal/launch/run.go)、[platform_windows.go](../../../../internal/launch/platform_windows.go)）。
+   - **快捷输入与持续聊天浮层**：[assets/index.html](../../../../internal/quickinput/assets/index.html)、[input.js](../../../../internal/quickinput/assets/input.js)、[chat-ui.mjs](../../../../internal/quickinput/assets/chat-ui.mjs)、[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs)、[chat-model.mjs](../../../../internal/quickinput/assets/chat-model.mjs)、[chat-outbox.mjs](../../../../internal/quickinput/assets/chat-outbox.mjs)、[chat-connection.mjs](../../../../internal/quickinput/assets/chat-connection.mjs)、[command-ui.mjs](../../../../internal/quickinput/assets/command-ui.mjs) 及原生窗口标题 [surface_window_windows.go](../../../../internal/webviewhost/surface_window_windows.go)。
+   - **Windows 原生桌面交互与启动器**：系统托盘菜单与悬停提示（[tray_menu_windows.go](../../../../internal/desktop/tray_menu_windows.go)、[desktop.go](../../../../internal/desktop/desktop.go)、[presentation.go](../../../../internal/quickinput/presentation.go)）、错误诊断与忙时退出确认弹窗（[open_windows.go](../../../../internal/desktop/open_windows.go)）、本地命令脚本选择窗口标题与过滤器（[script_picker_windows.go](../../../../internal/filepicker/picker_windows.go)）、启动器面向用户的失败诊断（[cmd/asterhand-launcher/main.go](../../../../cmd/asterhand-launcher/main.go)、[internal/launch/run.go](../../../../internal/launch/run.go)、[platform_windows.go](../../../../internal/launch/platform_windows.go)）。
    - **运行期后端与聊天桥接公开状态/错误**：[http.go](../../../../internal/app/http.go)、[api.go](../../../../internal/app/api.go)、[desktop_api.go](../../../../internal/app/desktop_api.go)、`outbox.go`、[listener.go](../../../../internal/network/listener.go)、[tailscale.go](../../../../internal/network/tailscale.go)、[availability.go](../../../../internal/executor/availability.go)、[openclaw_availability.go](../../../../internal/executor/openclaw_availability.go)、[chatbridge/main.mjs](../../../../internal/executor/chatbridge/main.mjs)、[chatbridge/gateway.mjs](../../../../internal/executor/chatbridge/gateway.mjs)、[localcommands/service.go](../../../../internal/localcommands/service.go)、[conversation/service.go](../../../../internal/conversation/service.go)、[conversation/wire/protocol.go](../../../../internal/conversation/wire/protocol.go)、`tasks/engine.go`、[peer/peer.go](../../../../internal/peer/peer.go)、[config/config.go](../../../../internal/config/config.go) 等在展示边界呈现给用户的状态说明与业务错误。
 4. **统一翻译表与分层静态国际化守卫**：集中维护词表与单一规则配置，接入构建脚本、单测与提交前检查。
 
@@ -37,8 +37,8 @@
 
 ### 依赖和约束
 
-- 快捷输入浮层在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 中执行 `connect-src 'none'` CSP，禁止运行时 `fetch` JSON 词表，仅允许加载精确白名单内的本地静态 ES module。
-- 主 Web 与快捷输入浮层通过 [web/embed.go](../../../../web/embed.go) 和 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 独立 `//go:embed`，受 [modules.go](../../../../internal/testutil/webmodules/modules.go) 静态 import 闭包检查与 `node --test` 原生文件解析约束。
+- 快捷输入浮层在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 中执行 `connect-src 'none'` CSP，禁止运行时 `fetch` JSON 词表，仅允许加载精确白名单内的本地静态 ES module。
+- 主 Web 与快捷输入浮层通过 [web/embed.go](../../../../web/embed.go) 和 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 独立 `//go:embed`，受 [modules.go](../../../../internal/testutil/webmodules/modules.go) 静态 import 闭包检查与 `node --test` 原生文件解析约束。
 - 语言保存必须与热键注册、WebView2 宿主可用性、录制租约及任务执行锁完全解耦；语言切换不得覆盖表单/任务回答未提交编辑或清空聊天正文缓存。
 
 ## 架构与设计方案
@@ -106,7 +106,7 @@
 
 #### 3.3 原生子进程窄参数传递
 
-- **本地命令脚本选择器（`pick-local-script`）**：由父进程在 [script_picker_windows.go](../../../../internal/quickinput/script_picker_windows.go) 拉起 helper 时直接传入经注册表白名单校验的 `--locale <effective-locale>` 参数；受限令牌子进程无需定位或读取节点私有数据目录。
+- **本地命令脚本选择器（`pick-local-script`）**：由父进程在 [script_picker_windows.go](../../../../internal/filepicker/picker_windows.go) 拉起 helper 时直接传入经注册表白名单校验的 `--locale <effective-locale>` 参数；受限令牌子进程无需定位或读取节点私有数据目录。
 - **桌面启动器（`AsterhandLauncher.exe`）**：基于已知 `installation.json` 数据目录只读尝试解析 `desktop-settings.json` 的 `locale` 字段；文件不存在、读取受限或值为 `"auto"` 时，直接调用本机系统 UI 语言探测并回退 `en-US`。
 
 ### 4. 无损局部展示刷新契约（保留编辑草稿、DOM 选区与公式缓存）
@@ -163,7 +163,7 @@
 
 ### 实施步骤
 
-1. **词表、注册表与生成守卫基础设施**：建立 `internal/i18n`（`manifest.json`、中英词表、三级匹配、系统语言窄平台适配、结构化消息辅助）、`scripts/sync-i18n.mjs`、`internal/i18n/guard-rules.json` 及前端 `i18n.mjs`，接入 [web/embed.go](../../../../web/embed.go)、[surface_resources.go](../../../../internal/quickinput/surface_resources.go) 与两处构建脚本。
+1. **词表、注册表与生成守卫基础设施**：建立 `internal/i18n`（`manifest.json`、中英词表、三级匹配、系统语言窄平台适配、结构化消息辅助）、`scripts/sync-i18n.mjs`、`internal/i18n/guard-rules.json` 及前端 `i18n.mjs`，接入 [web/embed.go](../../../../web/embed.go)、[surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 与两处构建脚本。
 2. **独立语言更新路径与跨进程接线**：扩展 [preferences.go](../../../../internal/quickinput/preferences.go)、新增 `Controller.SetLocale` 与 `POST /api/desktop/locale`（隔离热键/宿主/录制副作用）、扩展 `/health`、快捷输入 IPC `init`/`locale` 及 `pick-local-script --locale`。
 3. **结构化错误/状态契约与后端/桌面迁移**：为公开错误与 `Job`/`Outbox` 补充可选 `message_key`/`error_key` 与兜底文本，完成托盘、启动器、脚本选择器、后端公开状态及 `chatbridge` 迁移，实现 `NameDefault` / `NameCustom` 兼容逻辑。
 4. **前端双界面与无损 `relocalize()` 改造**：迁移 [web/](../../../../web/index.html) 与 [quickinput/assets/](../../../../internal/quickinput/assets/index.html) 全部文案，实现任务回答草稿保留、未保存设置保留与聊天消息外壳原位刷新。

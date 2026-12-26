@@ -8,13 +8,13 @@
 
 - [布局组件测试](../../../../tests/composer-layout.test.mjs)验证当前行数驱动的增长/回缩、0/1 额外行、十行上限、目标高度与实际视口分离、确认区、按帧合并、隐藏及销毁。几何 fixture 只验证事件与策略，真实折行由原生用例验证。
 - [编辑器桥测试](../../../../tests/quick-input-bridge.test.mjs)验证首次 resize 在 initialized 之前，IME、快照、提交暂时清空、拒绝恢复和迟到 ACK 保持草稿修订边界。
-- [窗口布局测试](../../../../internal/quickinput/window_layout_test.go)和[桥与原生专项](../../../../internal/quickinput/surface_composer_windows_test.go)验证 128—800 DIP 请求范围、代次拒绝、DPI、工作区与真实编辑区/窗口尺寸。
+- [窗口布局测试](../../../../internal/webviewhost/window_layout_test.go)和[桥与原生专项](../../../../internal/inputhost/surface_composer_windows_test.go)验证 128—800 DIP 请求范围、代次拒绝、DPI、工作区与真实编辑区/窗口尺寸。
 - `TestNativeCompactComposerHeight` 使用生产 HTML/CSS/编辑器与真实 WebView2，覆盖空白初始布局、真实单行折行边界、逐行增减、十行溢出、中英/emoji/URL、尾部换行、双主题、提交清空/恢复、确认区、展开态与最大字节草稿。
 - `TestNativeCompactComposerLifecycle` 覆盖被动重测保留输入滚动位置、合成 IME 临时文本不提交、组合结束快照、隐藏恢复、额外一行策略及私有测量层清理。
 - `TestNativeCompactComposerPlacement` 验证工作区底部增长时原生限幅，隐藏不写回受约束位置，删除缩回后恢复首选锚点。
 - `TestNativeCompactComposerEditCaret` 使用浏览器原生编辑、撤销和重做，配合[独立全文光标几何夹具](../../../../tests/fixtures/compact-caret-regression.js)，验证英文整词跨行时短视口中部插字保持光标可见，以及原生长文编辑滚动；不依靠合成 input 事件判断浏览器编辑滚动。
-- [滚动条原生回归](../../../../internal/quickinput/surface_composer_scrollbar_windows_test.go)与[逐帧夹具](../../../../tests/fixtures/compact-scrollbar-regression.js)在真实 WebView2 中延后窗口 resize，连续验证 1→10 行实际软换行的每个等待帧均无内外滚动条闪现；同时验证超过十行滚动、删除/清空移除滚动条，以及少于十行但宿主确认真实限高时仍可滚动。已限高的 4→5 行换行在新请求的等待帧中持续显示滚动条，确认同一限高不闪动，空间恢复后才移除。组件与桥测试另覆盖迟到/错误代次确认及确认早于浏览器 viewport 更新的顺序。
-- [文本扩高原生回归](../../../../internal/quickinput/surface_composer_text_windows_test.go)记录同一实际软换行序列每帧 scrollTop，验证 1→10 行等待期间保持顶部，不闪现残缺上一行；刻意触发迟到自动滚动后仍恢复锚定，记录未完成扩高的真实截图；长文本末尾插入在扩高等待期间不提前滚动，十行视口就绪后继续跟随末尾。组件测试同时验证确认限高后释放锚定、隐藏移除 scroll 监听，以及外部视口缩小不误判为新的输入扩高。
+- [滚动条原生回归](../../../../internal/inputhost/surface_composer_scrollbar_windows_test.go)与[逐帧夹具](../../../../tests/fixtures/compact-scrollbar-regression.js)在真实 WebView2 中延后窗口 resize，连续验证 1→10 行实际软换行的每个等待帧均无内外滚动条闪现；同时验证超过十行滚动、删除/清空移除滚动条，以及少于十行但宿主确认真实限高时仍可滚动。已限高的 4→5 行换行在新请求的等待帧中持续显示滚动条，确认同一限高不闪动，空间恢复后才移除。组件与桥测试另覆盖迟到/错误代次确认及确认早于浏览器 viewport 更新的顺序。
+- [文本扩高原生回归](../../../../internal/inputhost/surface_composer_text_windows_test.go)记录同一实际软换行序列每帧 scrollTop，验证 1→10 行等待期间保持顶部，不闪现残缺上一行；刻意触发迟到自动滚动后仍恢复锚定，记录未完成扩高的真实截图；长文本末尾插入在扩高等待期间不提前滚动，十行视口就绪后继续跟随末尾。组件测试同时验证确认限高后释放锚定、隐藏移除 scroll 监听，以及外部视口缩小不误判为新的输入扩高。
 
 文本专项还通过浏览器真实删除/重输排队“缩小→增高”，仅应用旧缩小并观察三个等待帧，要求新请求持续顶部锚定；释放新增长后跟随末尾。该用例和组件测试共同防止旧大视口暂时可容纳时提前消费等待状态。
 
@@ -36,7 +36,7 @@ $evidenceDirectory = [IO.Path]::GetFullPath('./dist/audit/compact-input-auto-hei
 $env:ASTERHAND_CHAT_GATE = '1'
 $env:ASTERHAND_COMPOSER_CAPTURE = Join-Path $evidenceDirectory 'captures'
 try {
-    go test ./internal/quickinput -run '^TestNativeCompactComposer(Height|Lifecycle|Placement|EditCaret|Scrollbar|TextGrowth)$' -count=1 -timeout=180s -v
+    go test ./internal/inputhost -run '^TestNativeCompactComposer(Height|Lifecycle|Placement|EditCaret|Scrollbar|TextGrowth)$' -count=1 -timeout=180s -v
 } finally {
     Remove-Item Env:ASTERHAND_CHAT_GATE, Env:ASTERHAND_COMPOSER_CAPTURE
 }

@@ -59,7 +59,7 @@
         "internal/app/automation_message_preview_test.go",
         "internal/app/automation_chat_images_test.go",
         "internal/conversation/images_test.go",
-        "internal/quickinput/surface_chat_windows_test.go",
+        "internal/inputhost/surface_chat_windows_test.go",
         "tests/live-editors.test.mjs",
         "tests/chat-images.test.mjs",
         "internal/executor/conversation_history_integration_test.go",

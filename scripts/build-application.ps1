@@ -13,7 +13,7 @@ if ($SourceDigest -ne (Get-SourceFingerprint $repo)) { throw 'Source changed bef
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Application output must be a new directory.' }
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
-$versionSource = Get-Content -LiteralPath (Join-Path $repo 'internal/config/config.go') -Raw
+$versionSource = Get-Content -LiteralPath (Join-Path $repo 'internal/buildinfo/buildinfo.go') -Raw
 if ($versionSource -notmatch 'const Version = "([^"]+)"') { throw 'Cannot resolve application version.' }
 $version = $Matches[1]
 $savedEnvironment = @{}
@@ -70,7 +70,7 @@ try {
         @{name='asterhand-cli';file='asterhand-cli.exe';gui=$false},
         @{name='asterhand-launcher';file='AsterhandLauncher.exe';gui=$true},
         @{name='asterhand-input-host';file='AsterhandInputHost.exe';gui=$true})) {
-        $flags = "-s -w -X github.com/jackgan90/Asterhand/internal/config.SourceDigest=$SourceDigest"
+        $flags = "-s -w -X github.com/jackgan90/Asterhand/internal/buildinfo.SourceDigest=$SourceDigest"
         if ($target.gui) { $flags += ' -H=windowsgui' }
         $binary = Join-Path $OutputDirectory $target.file
         Invoke-BuildProcess ("Build " + $target.file) $Go @('-C',$repo,'build','-trimpath','-ldflags',$flags,'-o',$binary,('./cmd/'+$target.name))

@@ -4,19 +4,25 @@ package quickinput
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/localcommands"
 	commandswire "github.com/jackgan90/Asterhand/internal/localcommands/wire"
+	"github.com/jackgan90/Asterhand/internal/logwindow"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
+	"github.com/jackgan90/Asterhand/internal/webviewhost"
 	"golang.org/x/sys/windows"
 )
 
@@ -33,16 +39,59 @@ func (w logTestOutput) Write(data []byte) (int, error) {
 	return w.writer.Write(data)
 }
 
-func desktopLogHost(t *testing.T, home, commandID string) (*logHost, <-chan struct{}) {
+type isolatedLogFixture struct {
+	mu      sync.Mutex
+	records []localcommands.RunRecord
+}
+
+func newIsolatedLogFixture(command string) *isolatedLogFixture {
+	f := &isolatedLogFixture{}
+	node := model.ID()
+	for i := 1; i <= 2; i++ {
+		f.records = append(f.records, localcommands.RunRecord{
+			Version: 1, ID: model.ID(), RoundID: "native-round", Sequence: uint64(i),
+			Command: localcommands.Command{ID: command, Name: "parallel_demo"}, Phase: "running", Started: time.Now(), LogComplete: true,
+			Nodes: []localcommands.NodeRecord{{NodeID: node, Kind: "script", Name: "build", Phase: "running", LogComplete: true}},
+		})
+	}
+	return f
+}
+
+func (f *isolatedLogFixture) reply(request commandswire.Request) commandswire.Response {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if request.Action == "runs" {
+		data, _ := json.Marshal(localcommands.RunList{RoundID: "native-round", LatestID: f.records[len(f.records)-1].ID, Runs: f.records})
+		return commandswire.Response{Runs: data}
+	}
+	for i := range f.records {
+		record := &f.records[i]
+		if record.ID != request.RunID {
+			continue
+		}
+		if request.Action == "status" {
+			data, _ := json.Marshal(record)
+			return commandswire.Response{Run: data}
+		}
+		chunks := []localcommands.LogChunk{}
+		if request.Action == "tail_log" || request.Cursor == 0 {
+			chunks = append(chunks, localcommands.LogChunk{NodeID: record.Nodes[0].NodeID, Stream: "stdout", Data: []byte(fmt.Sprintf("native-log %d\n", record.Sequence))})
+		}
+		data, _ := json.Marshal(localcommands.LogPage{Run: record, Start: 0, Next: 100, End: true, Chunks: chunks})
+		return commandswire.Response{Log: data}
+	}
+	return commandswire.Response{Error: commandswire.FailKey("conflict", "err.localcmd.run_changed")}
+}
+
+func desktopLogHost(t *testing.T, home, commandID string) (*logwindow.ManagedHost, <-chan struct{}) {
 	t.Helper()
 	directory := os.Getenv("ASTERHAND_INPUT_HOST_TEST_DIRECTORY")
 	if os.Getenv("ASTERHAND_DESKTOP_TEST") != "1" || directory == "" {
 		t.Skip("requires isolated host and interactive Windows desktop")
 	}
-	// The page requests status only after the runs list identifies a run.
-	fixture := newNativeLogFixture(commandID)
+	fixture := newIsolatedLogFixture(commandID)
 	status := make(chan struct{}, 64)
-	h := newLogWindowHost(home, func(_ context.Context, request commandswire.Request) commandswire.Response {
+	h := logwindow.NewHost(home, func(_ context.Context, request commandswire.Request) commandswire.Response {
 		if request.Action == "status" {
 			select {
 			case status <- struct{}{}:
@@ -50,7 +99,7 @@ func desktopLogHost(t *testing.T, home, commandID string) (*logHost, <-chan stru
 			}
 		}
 		return fixture.reply(request)
-	}, func() (hostProcess, error) { return launchWindowsHostMode(directory, true) }).(*logHost)
+	}, func() (logwindow.Process, error) { return launchWindowsHostMode(directory, true) }).(*logwindow.ManagedHost)
 	t.Cleanup(func() {
 		if err := h.Close(); err != nil {
 			t.Error(err)
@@ -59,11 +108,9 @@ func desktopLogHost(t *testing.T, home, commandID string) (*logHost, <-chan stru
 	return h, status
 }
 
-func visibleLogWindow(t *testing.T, h *logHost) uintptr {
+func visibleLogWindow(t *testing.T, h *logwindow.ManagedHost) uintptr {
 	t.Helper()
-	h.mu.Lock()
-	p := h.connection.process.(*windowsHostProcess)
-	h.mu.Unlock()
+	p := h.ActiveProcess().(*windowsHostProcess)
 	result := quickInputHostWindow(p.pid, true)
 	if result == 0 {
 		t.Fatal("Open succeeded without a visible native window")
@@ -75,29 +122,29 @@ func quickInputHostWindow(hostPID uint32, visibleOnly bool) uintptr {
 	var result uintptr
 	callback := windows.NewCallback(func(hwnd, _ uintptr) uintptr {
 		var pid uint32
-		uiDLL.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+		webviewhost.User32DLL.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 		if pid != hostPID {
 			return 1
 		}
 		var name [256]uint16
-		uiDLL.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&name[0])), 256)
-		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
+		webviewhost.User32DLL.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&name[0])), 256)
+		visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(hwnd)
 		if (!visibleOnly || visible != 0) && strings.HasPrefix(windows.UTF16ToString(name[:]), "Asterhand.QuickInput.") {
 			result = hwnd
 			return 0
 		}
 		return 1
 	})
-	uiDLL.NewProc("EnumWindows").Call(callback, 0)
+	webviewhost.User32DLL.NewProc("EnumWindows").Call(callback, 0)
 	return result
 }
 
-func openDesktopLog(t *testing.T, h *logHost, id string, anchor *hostipc.WindowAnchor) uintptr {
+func openDesktopLog(t *testing.T, h *logwindow.ManagedHost, id string, anchor *hostipc.WindowAnchor) uintptr {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if anchor != nil {
-		ctx = context.WithValue(ctx, logAnchorContextKey{}, *anchor)
+		ctx = logwindow.WithAnchor(ctx, *anchor)
 	}
 	start := time.Now()
 	if err := h.Open(ctx, id); err != nil {
@@ -109,10 +156,10 @@ func openDesktopLog(t *testing.T, h *logHost, id string, anchor *hostipc.WindowA
 
 func waitLogHidden(t *testing.T, hwnd uintptr) {
 	t.Helper()
-	uiDLL.NewProc("PostMessageW").Call(hwnd, 0x0010, 0, 0)
+	webviewhost.User32DLL.NewProc("PostMessageW").Call(hwnd, 0x0010, 0, 0)
 	deadline := time.Now().Add(time.Second)
 	for {
-		visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
+		visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(hwnd)
 		if visible == 0 {
 			return
 		}
@@ -142,22 +189,22 @@ func TestManagedLogReusesWindowAndRestoresMinimized(t *testing.T) {
 			t.Fatal("warm open exceeded one second")
 		}
 	}
-	anchor := logAnchorForWindow(hwnd)
-	monitor, ok := monitorDetails(logMonitor(anchor))
+	anchor := logwindow.AnchorForWindow(hwnd)
+	monitor, ok := webviewhost.MonitorDetails(logwindow.MonitorForAnchor(anchor))
 	if !ok {
 		t.Fatal("no target monitor")
 	}
-	want := fitLogWindow(monitor.work, monitor.dpi, windowPoint{1000, 700}, &windowPoint{monitor.work.Left + 80, monitor.work.Top + 100})
-	uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(want.Left), uintptr(want.Top), uintptr(want.Right-want.Left), uintptr(want.Bottom-want.Top), 0x14)
-	uiDLL.NewProc("ShowWindow").Call(hwnd, 6)
+	want := logwindow.FitWindow(monitor.Work, monitor.DPI, webviewhost.WindowPoint{X: 1000, Y: 700}, &webviewhost.WindowPoint{X: monitor.Work.Left + 80, Y: monitor.Work.Top + 100})
+	webviewhost.User32DLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(want.Left), uintptr(want.Top), uintptr(want.Right-want.Left), uintptr(want.Bottom-want.Top), 0x14)
+	webviewhost.User32DLL.NewProc("ShowWindow").Call(hwnd, 6)
 	if next := openDesktopLog(t, h, id, anchor); next != hwnd {
 		t.Fatal("minimized window replaced")
 	}
-	if minimized, _, _ := uiDLL.NewProc("IsIconic").Call(hwnd); minimized != 0 {
+	if minimized, _, _ := webviewhost.User32DLL.NewProc("IsIconic").Call(hwnd); minimized != 0 {
 		t.Fatal("still minimized")
 	}
-	var restored nativeRect
-	uiDLL.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&restored)))
+	var restored webviewhost.NativeRect
+	webviewhost.User32DLL.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&restored)))
 	if restored != want {
 		t.Fatalf("lost restored bounds: want=%+v got=%+v", want, restored)
 	}
@@ -176,7 +223,7 @@ func TestManagedLogInitializationFailureCanRebuild(t *testing.T) {
 	id := model.ID()
 	h, status := desktopLogHost(t, home, id)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = h.Open(ctx, id) // The error may race the native-show ACK; both must be prompt.
+	_ = h.Open(ctx, id)
 	cancel()
 	hwnd := visibleLogWindow(t, h)
 	wait := time.NewTimer(5 * time.Second)
@@ -195,7 +242,6 @@ failed:
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
-	// A failed surface is retired on Close; replacement never shares its profile.
 	waitLogHidden(t, hwnd)
 	next := openDesktopLog(t, h, id, nil)
 	if next == hwnd {
@@ -214,13 +260,13 @@ func TestManagedLogFollowsRealMonitors(t *testing.T) {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	previous, _, _ := uiDLL.NewProc("SetThreadDpiAwarenessContext").Call(^uintptr(3))
+	previous, _, _ := webviewhost.User32DLL.NewProc("SetThreadDpiAwarenessContext").Call(^uintptr(3))
 	if previous != 0 {
-		defer uiDLL.NewProc("SetThreadDpiAwarenessContext").Call(previous)
+		defer webviewhost.User32DLL.NewProc("SetThreadDpiAwarenessContext").Call(previous)
 	}
 	var monitors []uintptr
 	callback := windows.NewCallback(func(monitor, _, _, _ uintptr) uintptr { monitors = append(monitors, monitor); return 1 })
-	uiDLL.NewProc("EnumDisplayMonitors").Call(0, 0, callback, 0)
+	webviewhost.User32DLL.NewProc("EnumDisplayMonitors").Call(0, 0, callback, 0)
 	if len(monitors) < 2 {
 		t.Skip("requires two physical display work areas")
 	}
@@ -228,26 +274,26 @@ func TestManagedLogFollowsRealMonitors(t *testing.T) {
 	h, _ := desktopLogHost(t, t.TempDir(), id)
 	var hwnd uintptr
 	for _, index := range []int{1, 0, 1} {
-		info, ok := monitorDetails(monitors[index])
+		info, ok := webviewhost.MonitorDetails(monitors[index])
 		if !ok {
 			t.Fatal("monitor details unavailable")
 		}
-		anchor := &hostipc.WindowAnchor{X: (info.work.Left + info.work.Right) / 2, Y: (info.work.Top + info.work.Bottom) / 2}
+		anchor := &hostipc.WindowAnchor{X: (info.Work.Left + info.Work.Right) / 2, Y: (info.Work.Top + info.Work.Bottom) / 2}
 		next := openDesktopLog(t, h, id, anchor)
 		if hwnd != 0 && hwnd != next {
 			t.Fatal("moving across monitors recreated window")
 		}
 		hwnd = next
-		actual, _, _ := uiDLL.NewProc("MonitorFromWindow").Call(hwnd, 2)
-		var rect nativeRect
-		uiDLL.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
-		if actual != monitors[index] || rect.Left < info.work.Left || rect.Top < info.work.Top || rect.Right > info.work.Right || rect.Bottom > info.work.Bottom {
-			t.Fatalf("window %+v outside target %+v", rect, info.work)
+		actual, _, _ := webviewhost.User32DLL.NewProc("MonitorFromWindow").Call(hwnd, 2)
+		var rect webviewhost.NativeRect
+		webviewhost.User32DLL.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+		if actual != monitors[index] || rect.Left < info.Work.Left || rect.Top < info.Work.Top || rect.Right > info.Work.Right || rect.Bottom > info.Work.Bottom {
+			t.Fatalf("window %+v outside target %+v", rect, info.Work)
 		}
-		if got := logAnchorForWindow(hwnd); got == nil || *got != *anchor {
+		if got := logwindow.AnchorForWindow(hwnd); got == nil || *got != *anchor {
 			t.Fatal("native input monitor capture disagrees", got, anchor)
 		}
-		t.Logf("target work area=%+v DPI=%d window=%+v", info.work, info.dpi, rect)
+		t.Logf("target work area=%+v DPI=%d window=%+v", info.Work, info.DPI, rect)
 		waitLogHidden(t, hwnd)
 	}
 }

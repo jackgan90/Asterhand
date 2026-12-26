@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
-	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 
 	"github.com/jackgan90/Asterhand/internal/editors"
@@ -165,7 +165,7 @@ func (a *App) registerAutomationCore(r *automation.Registry) {
 		DataSchema:  resultObject("version api_version platform source_digest", "", "", nil),
 	}, nil, nil,
 		func(ctx context.Context, call automation.Call, v automation.Empty) (automation.Outcome, error) {
-			return automation.Outcome{Data: map[string]any{"version": config.Version, "api_version": automation.APIVersion, "platform": runtime.GOOS, "source_digest": config.SourceDigest}}, nil
+			return automation.Outcome{Data: map[string]any{"version": buildinfo.Version, "api_version": automation.APIVersion, "platform": runtime.GOOS, "source_digest": buildinfo.SourceDigest}}, nil
 		})
 }
 

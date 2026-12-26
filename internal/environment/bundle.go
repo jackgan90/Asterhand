@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
@@ -25,12 +26,12 @@ func CheckBundle(ctx context.Context, base string) error {
 		return i18n.Err("err.env.manifest_mismatch")
 	}
 	if runtime.GOOS == "windows" {
-		host, err := hostbundle.Verify(base, config.Version, config.SourceDigest)
+		host, err := hostbundle.Verify(base, buildinfo.Version, buildinfo.SourceDigest)
 		if err != nil {
 			return err
 		}
 		host.Close()
-		recorder, err := hostbundle.VerifyRecorder(base, config.Version, config.SourceDigest)
+		recorder, err := hostbundle.VerifyRecorder(base, buildinfo.Version, buildinfo.SourceDigest)
 		if err != nil {
 			return err
 		}

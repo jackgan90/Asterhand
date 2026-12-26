@@ -16,7 +16,7 @@
 - **本次实现**：
   - **跨端共享 Markdown 与表格内核（单一事实源）**：
     - 将原快捷输入私有模块下沉并统一为 `web/` 下的零依赖共享资源：[markdown-markup.mjs](../../../../web/markdown-markup.mjs)、[markdown-table.mjs](../../../../web/markdown-table.mjs)、[markdown-render.mjs](../../../../web/markdown-render.mjs) 与 [markdown.css](../../../../web/markdown.css)，全部纳入 [web/embed.go](../../../../web/embed.go)。
-    - 在 [surface_resources.go](../../../../internal/quickinput/surface_resources.go) 精确白名单中放行 `/web/markdown-markup.mjs`、`/web/markdown-table.mjs`、`/web/markdown-render.mjs` 与 `/web/markdown.css`，同步更新 [surface_assets_windows_test.go](../../../../internal/quickinput/surface_assets_windows_test.go) 静态闭包校验；原 `internal/quickinput/assets/chat-markup.mjs`、`chat-table.mjs` 改为薄 re-export，[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs) 与 [index.html](../../../../internal/quickinput/assets/index.html) / [chat.css](../../../../internal/quickinput/assets/chat.css) 直接复用同一内核与样式，聊天端外部行为、类名与安全策略保持完全不变。
+    - 在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 精确白名单中放行 `/web/markdown-markup.mjs`、`/web/markdown-table.mjs`、`/web/markdown-render.mjs` 与 `/web/markdown.css`，同步更新 [surface_assets_windows_test.go](../../../../internal/webviewhost/surface_assets_windows_test.go) 静态闭包校验；原 `internal/quickinput/assets/chat-markup.mjs`、`chat-table.mjs` 改为薄 re-export，[chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs) 与 [index.html](../../../../internal/quickinput/assets/index.html) / [chat.css](../../../../internal/quickinput/assets/chat.css) 直接复用同一内核与样式，聊天端外部行为、类名与安全策略保持完全不变。
     - `markupTokens(text, {parseMath = true})` 增加可选 `parseMath` 开关：聊天端默认 `true`（保留 KaTeX 公式词法保护），编程协作者端传 `false`（不依赖 KaTeX，同时避免 Shell/PowerShell/代码中的 `$env:PATH`、`$1` 等变量被误识别为数学公式）。
   - **Web「编程协作者」接入**：
     - 新增 [workers-markdown.mjs](../../../../web/workers-markdown.mjs) 适配 `renderMarkdown`：
@@ -44,22 +44,22 @@
 
 - **实施步骤**：
   1. 编写本功能计划并同步更新 Web 需求、Web 设计、覆盖清单、路线图与文档导航。
-  2. 将 `chat-markup.mjs`、`chat-table.mjs` 及共享渲染逻辑/样式抽离为 `web/markdown-markup.mjs`、`web/markdown-table.mjs`、`web/markdown-render.mjs` 与 `web/markdown.css`，登记 `web/embed.go` 与 `internal/quickinput/surface_resources.go`，重构 `chat-renderer.mjs` / `chat.css` 复用共享内核。
+  2. 将 `chat-markup.mjs`、`chat-table.mjs` 及共享渲染逻辑/样式抽离为 `web/markdown-markup.mjs`、`web/markdown-table.mjs`、`web/markdown-render.mjs` 与 `web/markdown.css`，登记 `web/embed.go` 与 `internal/webviewhost/surface_resources.go`，重构 `chat-renderer.mjs` / `chat.css` 复用共享内核。
   3. 新增 `web/workers-markdown.mjs` 与对应 `web.workers.*` 双语词条，接入 `web/app.js`、`web/workers-panel.mjs`、`web/workers-timeline.mjs`、`web/workers.css` 与 `web/index.html`。
-  4. 新增 `tests/workers-markdown.test.mjs`，同步更新 `tests/workers-timeline.test.mjs` 与 `internal/quickinput/surface_assets_windows_test.go`，运行全套 Node/Go/i18n/WebView2 回归测试并核对文档链接与文件规模。
+  4. 新增 `tests/workers-markdown.test.mjs`，同步更新 `tests/workers-timeline.test.mjs` 与 `internal/webviewhost/surface_assets_windows_test.go`，运行全套 Node/Go/i18n/WebView2 回归测试并核对文档链接与文件规模。
 - **必须更新的领域文档及实质内容**：
   - [Web 需求](../../../web/requirements.md)：在 `WEB-HARNESS-05` 补充说明并新增 `WEB-HARNESS-08`，明确编程协作者任务说明/结果正文/部分输出的 GFM 表格与轻量 Markdown 安全渲染、高度契约与工作树快照边界。
   - [Web 设计](../../../web/design.md)：更新“持续聊天面板 → 组件、安全与可扩展性”与“Coding Harness 设置与 Worker 观测”，记录 `web/markdown-*.mjs` / `web/markdown.css` 跨端共享架构及 `web/workers-markdown.mjs` 预算与复制语义。
   - [日常操作覆盖清单](../../../automation/coverage.md)：注明编程协作者 Markdown/表格渲染与表格复制属纯前端展示增强，结构化原文读取继续由公共 `workers_result`（`part=answer|prompt`）提供。
   - [开发路线图](../../roadmap.md) 与 [文档导航](../../../README.md)：登记本功能入口与验证状态。
 - **契约、配置、安装、测试和用户说明变化**：
-  - 新增共享静态资源入 `web/embed.go` 与 `internal/quickinput/surface_resources.go` 白名单；新增 `web.workers.*` 渲染与复制双语词条；无 API、配置或安装器变化。
+  - 新增共享静态资源入 `web/embed.go` 与 `internal/webviewhost/surface_resources.go` 白名单；新增 `web.workers.*` 渲染与复制双语词条；无 API、配置或安装器变化。
 - **日常操作与自动化覆盖一致性**：
   - 属于纯前端展示增强，不新增或改变任何业务操作；原文读取等价接口继续为公共 `workers_result`。
 
 ## 规模与拆分评估
 
-- 所有新增与修改的手写产品及测试文件均低于 1000 物理行软阈值，未触发超限文件拆分：`web/markdown-markup.mjs`（`91` 行）、`web/markdown-table.mjs`（`204` 行）、`web/markdown-render.mjs`（`245` 行）、`web/markdown.css`（`81` 行）、`web/workers-markdown.mjs`（`79` 行）、`web/workers-timeline.mjs`（`987` 行）、`web/workers-panel.mjs`（`568` 行）、`web/workers.css`（`137` 行）、`internal/quickinput/assets/chat-markup.mjs`（`1` 行）、`internal/quickinput/assets/chat-table.mjs`（`10` 行）、`internal/quickinput/assets/chat-renderer.mjs`（`295` 行，较抽离前减少 `174` 行）、`internal/quickinput/assets/chat.css`（`214` 行，较抽离前减少 `47` 行）、`internal/quickinput/surface_resources.go`（`95` 行）、`internal/quickinput/surface_assets_windows_test.go`（`73` 行）、`tests/workers-markdown.test.mjs`（`345` 行）、`tests/workers-timeline.test.mjs`（`996` 行）。
+- 所有新增与修改的手写产品及测试文件均低于 1000 物理行软阈值，未触发超限文件拆分：`web/markdown-markup.mjs`（`91` 行）、`web/markdown-table.mjs`（`204` 行）、`web/markdown-render.mjs`（`245` 行）、`web/markdown.css`（`81` 行）、`web/workers-markdown.mjs`（`79` 行）、`web/workers-timeline.mjs`（`987` 行）、`web/workers-panel.mjs`（`568` 行）、`web/workers.css`（`137` 行）、`internal/quickinput/assets/chat-markup.mjs`（`1` 行）、`internal/quickinput/assets/chat-table.mjs`（`10` 行）、`internal/quickinput/assets/chat-renderer.mjs`（`295` 行，较抽离前减少 `174` 行）、`internal/quickinput/assets/chat.css`（`214` 行，较抽离前减少 `47` 行）、`internal/webviewhost/surface_resources.go`（`95` 行）、`internal/webviewhost/surface_assets_windows_test.go`（`73` 行）、`tests/workers-markdown.test.mjs`（`345` 行）、`tests/workers-timeline.test.mjs`（`996` 行）。
 - 本次新增与修改函数均控制在 100 物理行以内（最长新增函数 `formattedBlocks` 为 `68` 行）；既有闭包工厂 `createTurnTimeline` / `workersPanel` 沿用[编程协作者轮次时间线计划](../worker-turn-timeline/plan.md#规模与拆分评估)既有例外说明；扁平国际化词表 `zh-CN.json` / `en-US.json` 与生成的 `i18n-catalog.mjs` 沿用既有生成代码与扁平词表例外。
 
 ## 验证与维护
@@ -82,7 +82,7 @@
   - 快捷输入原生 WebView2 表格渲染与双主题验证（需交互式桌面与 WebView2）：
     ~~~powershell
     $env:ASTERHAND_CHAT_GATE = '1'
-    go test ./internal/quickinput -run '^TestNativeChatMarkdownTables$' -count=1 -v
+    go test ./internal/inputhost -run '^TestNativeChatMarkdownTables$' -count=1 -v
     Remove-Item Env:\ASTERHAND_CHAT_GATE
     ~~~
 - **前置环境和未覆盖平台**：

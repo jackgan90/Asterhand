@@ -1,5 +1,6 @@
 #pragma once
 #include "mp4.h"
+#include <bit>
 #include <ks.h>
 #include <ksmedia.h>
 
@@ -21,21 +22,66 @@ struct Stereo {
 struct SampleFormat {
     int rate{}, channels{}, bytes{};
     bool fp{};
+    std::array<Stereo, 32> gains{};
+
+    static Stereo gain(DWORD speaker) {
+        switch (speaker) {
+        case SPEAKER_FRONT_LEFT: return {1, 0};
+        case SPEAKER_FRONT_RIGHT: return {0, 1};
+        case SPEAKER_FRONT_CENTER: return {.7071f, .7071f};
+        case SPEAKER_LOW_FREQUENCY: return {};
+        case SPEAKER_BACK_LEFT:
+        case SPEAKER_SIDE_LEFT:
+        case SPEAKER_FRONT_LEFT_OF_CENTER:
+        case SPEAKER_TOP_FRONT_LEFT:
+        case SPEAKER_TOP_BACK_LEFT: return {.5f, 0};
+        case SPEAKER_BACK_RIGHT:
+        case SPEAKER_SIDE_RIGHT:
+        case SPEAKER_FRONT_RIGHT_OF_CENTER:
+        case SPEAKER_TOP_FRONT_RIGHT:
+        case SPEAKER_TOP_BACK_RIGHT: return {0, .5f};
+        default: return {.5f, .5f}; // Rear/height center, or unspecified.
+        }
+    }
+
+    void layout(DWORD mask) {
+        if (channels <= 2)
+            return;
+        if (std::popcount(mask) != channels) {
+            // Legacy formats have no mask. Prefer common layouts by count.
+            mask = channels == 4 ? KSAUDIO_SPEAKER_QUAD :
+                   channels == 5 ? KSAUDIO_SPEAKER_5POINT0 : KSAUDIO_SPEAKER_5POINT1;
+        }
+        // Interleaved samples follow the set bits from low to high. Compute
+        // coefficients once per endpoint, outside the resampling loop.
+        for (int i = 0; i < channels; ++i) {
+            if (mask) {
+                gains[i] = gain(1UL << std::countr_zero(mask));
+                mask &= mask - 1;
+            } else {
+                gains[i] = gain(i % 2 ? SPEAKER_SIDE_RIGHT : SPEAKER_SIDE_LEFT);
+            }
+        }
+    }
+
     void load(const WAVEFORMATEX *type) {
         rate = int(type->nSamplesPerSec);
         channels = type->nChannels;
         bytes = type->wBitsPerSample / 8;
         bool pcm = type->wFormatTag == WAVE_FORMAT_PCM;
         fp = type->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+        DWORD mask = 0;
         if (type->wFormatTag == WAVE_FORMAT_EXTENSIBLE && type->cbSize >= 22) {
-            auto &fmt = reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(type)->SubFormat;
-            fp = fmt == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-            pcm = fmt == KSDATAFORMAT_SUBTYPE_PCM;
+            auto &fmt = *reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(type);
+            fp = fmt.SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+            pcm = fmt.SubFormat == KSDATAFORMAT_SUBTYPE_PCM;
+            mask = fmt.dwChannelMask;
         }
         if (rate < 8000 || rate > 384000 || channels < 1 || channels > 32 ||
             bytes * 8 != type->wBitsPerSample || bytes * channels != type->nBlockAlign ||
             !(fp && bytes == 4 || pcm && bytes >= 2 && bytes <= 4))
             check(E_INVALIDARG, "audio format");
+        layout(mask);
     }
     float value(const BYTE *p) const {
         if (fp) {
@@ -51,15 +97,14 @@ struct SampleFormat {
         if (!input)
             return {};
         auto p = input + size_t(index) * channels * bytes;
-        float l = value(p), r = channels > 1 ? value(p + bytes) : l;
-        if (channels > 2) {
-            const float center = .7071f * value(p + 2 * bytes);
-            l += center;
-            r += center;
-            for (int i = 4; i < channels; ++i)
-                (i % 2 ? r : l) += .5f * value(p + i * bytes);
+        if (channels <= 2) {
+            float l = value(p);
+            return {l, channels == 2 ? value(p + bytes) : l};
         }
-        return {l, r};
+        Stereo result;
+        for (int i = 0; i < channels; ++i)
+            result = result + gains[i] * value(p + i * bytes);
+        return result;
     }
 };
 

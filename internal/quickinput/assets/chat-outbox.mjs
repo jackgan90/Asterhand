@@ -83,6 +83,7 @@ export class ChatOutbox {
     if (item.text !== undefined) entry.text = item.text;
     if (item.images?.length) {
       entry.images = item.images;
+      entry.receivedImages = true;
       entry.needsReceipt = false;
     }
     this.observe(item.turn);
@@ -131,7 +132,10 @@ export class ChatOutbox {
     const previews = entries.filter(entry => (entry.text || entry.images?.length) && !messages.some(message => this.matches(entry, message)))
       .map(entry => decorate({id: 'pending-' + entry.operation, role: 'user', timestamp: entry.timestamp,
         pending_local:entry.pendingLocal, ...entry.author,
-        blocks: [...(entry.images ?? []).map(image => ({type:image.kind==='file'?'file':'image',image})),
+        // A queued item can already carry target IDs, but file_read needs
+        // the conversation reference created when dispatching the turn.
+        blocks: [...(entry.images ?? []).map(image => image.kind==='file' ?
+          {type:'file',image,unarchived:entry.delivery!=='accepted' || !entry.receivedImages} : {type:'image',image}),
           {type: 'text', text: entry.text}]}, entry));
     const live = result.findIndex(message => message.transient);
     result.splice(live < 0 ? result.length : live, 0, ...previews);

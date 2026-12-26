@@ -17,6 +17,7 @@
   "quickinput.record.sending": "Sending…",
   "quickinput.record.cancelling": "Canceling…",
   "quickinput.record.error.send": "Could not send the recording. Try again or save it as a file.",
+  "quickinput.record.error.caption_slash": "A caption cannot start with /. Add a description before the path or command.",
   "quickinput.record.error.send_limit": "Recordings over 1 GiB cannot be sent directly. Save this recording as a file.",
   "quickinput.record.error.send_unknown": "Delivery is unconfirmed. Check the destination chat before sending again.",
   "quickinput.record.error.clipboard": "Could not copy to the clipboard. Try again.",

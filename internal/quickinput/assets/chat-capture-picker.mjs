@@ -39,6 +39,7 @@ export function capturePicker({query,listen,client,people,state,access,title}) {
     else if (row.shared && address.node_id===client.local && !current()) reason='quickinput.people.join_hint';
     else if (current() && access.locked()) reason='quickinput.people.view';
     else if (recording && !validDraft(caption.value)) reason='quickinput.input_over_limit';
+    else if (recording && /^\p{White_Space}*\//u.test(caption.value)) reason='quickinput.record.error.caption_slash';
     notice.textContent=reason ? t(reason) : '';
     accept.disabled=Boolean(reason);
     topic.title=topic.selectedOptions?.[0]?.textContent || '';

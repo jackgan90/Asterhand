@@ -106,6 +106,26 @@ test('save writes each range before requesting more and aborts partial contents 
   assert.deepEqual(events,['abort']);
 });
 
+test('outbox files require both target attachment IDs and accepted delivery for download',()=>{
+  const box=new ChatOutbox();
+  const ref={operation_id:'op',conversation_id:'chat'};
+  const turn={...ref,id:'turn',delivery:'queued',run:'queued'};
+  const receipt={...ref,kind:'send',state:'queued',images:[{...original(0),id:'file_receiver'}],turn};
+  const card=()=>box.merge([],'chat')[0].blocks[0];
+  box.begin('op','chat','',[original(0)],true);
+  assert.equal(card().unarchived,true);
+  box.queued(receipt);
+  assert.equal(card().image.id,'file_receiver');
+  assert.equal(card().unarchived,true);
+  box.observe({...turn,delivery:'accepted',run:'running'});
+  assert.equal(card().unarchived,false);
+  box.begin('op','chat','',[original(0)],true);
+  box.observe({...turn,delivery:'accepted',run:'running'});
+  assert.equal(card().unarchived,true);
+  box.queued(receipt);
+  assert.equal(card().unarchived,false);
+});
+
 test('queued mixed attachment order survives message expansion and a safe preflight refusal drops the unsent bubble',()=>{
   const outbox=new ChatOutbox();
   outbox.begin('op','conversation','text',[original(0),{id:'image'}]);

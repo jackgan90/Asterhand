@@ -83,8 +83,10 @@ func (s *nativeSurface) cancelCaptureOnLock() {
 	if s.pausedForCapture != "" {
 		s.contentVisible = true
 	} else if s.capturePicker.token != "" {
+		// A global recording has no input origin to receive "end". Keep
+		// the token for record_result so the page can close its dialog.
+		// interruptCapture drops the pre-lock visibility state below.
 		s.captureInput(&capturePacket{Op: "record_cancel", ID: s.capturePicker.id, Token: s.capturePicker.token})
-		s.capturePicker = captureReveal{}
 	} else if id := s.capturePicker.id; id != "" {
 		s.captureInput(&capturePacket{Op: "cancel", ID: id})
 	}

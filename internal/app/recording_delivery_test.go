@@ -51,6 +51,18 @@ func recordingPackets(t *testing.T, a *App, target wire.Target, size int, format
 	return offer, answer
 }
 
+func TestRecordingChecksCaptionBeforeUpload(t *testing.T) {
+	a, b, _ := peerImageFixture(t)
+	offer, choice := recordingPackets(t, a, b.Chat.Target(), 4, "mp4")
+	choice.Text = " \n\u3000/api/reports 页面会闪烁"
+	c := &recordingTransport{desktopChatRouter: desktopChatRouter{a}}
+	src := strings.NewReader("demo")
+	id, code := recordsend.Send(t.Context(), t.Context(), c, offer, choice, src, func(int) bool { return true })
+	if id != "" || code != "quickinput.record.error.caption_slash" || src.Len() != 4 || len(c.actions) != 0 {
+		t.Fatalf("invalid caption reached transfer: %q %q %v", id, code, c.actions)
+	}
+}
+
 func TestRecordingDirectSend(t *testing.T) {
 	for _, format := range []string{"gif", "mp4"} {
 		t.Run(format, func(t *testing.T) {

@@ -53,6 +53,9 @@ func Send(ctx, lifetime context.Context, client wire.Transport, offer, choice ho
 		!offer.Valid(true) || !choice.Valid(true) {
 		return "", SendError
 	}
+	if wire.StartsWithSlashCommand(choice.Text) {
+		return "", "quickinput.record.error.caption_slash"
+	}
 	d := recordingDelivery{offer: offer, choice: choice, client: client, owner: "recording-" + model.ID(), progress: progress}
 	if err := d.stage(ctx, source); err != nil {
 		d.discard()

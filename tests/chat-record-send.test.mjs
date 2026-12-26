@@ -43,6 +43,29 @@ test('a cold input window acknowledges promptly and does not reopen a cancelled 
   assert.equal(h.elements.get('capture-picker').open,true);
 });
 
+test('a slash-prefixed recording caption stays editable before any transfer',async t=>{
+  const h=imageHarness(t), get=id=>h.elements.get('capture-'+id);
+  await h.open();
+  h.receive(offer);
+  await flush();
+  for (const text of ['/api/reports 页面会闪烁',' \n\u3000/test']) {
+    get('caption').value=text;
+    await get('caption').fire('input');
+    await get('accept').fire('click');
+    assert.equal(get('accept').disabled,true);
+    assert.match(get('notice').textContent,/\//);
+    assert.equal(get('caption').value,text);
+    assert.equal(get('picker').open,true);
+    assert.deepEqual(h.capture,[{op:'record_ready',...recording}]);
+  }
+  get('caption').value='看看 /api/reports';
+  await get('caption').fire('input');
+  assert.equal(get('accept').disabled,false);
+  assert.equal(get('notice').textContent,'');
+  await get('accept').fire('click');
+  assert.equal(h.capture.at(-1).text,'看看 /api/reports');
+});
+
 test('recording sends only confirmed caption to the local conversation and retains unrelated files',async t=>{
   const h=imageHarness(t), get=id=>h.elements.get('capture-'+id);
   await h.open();

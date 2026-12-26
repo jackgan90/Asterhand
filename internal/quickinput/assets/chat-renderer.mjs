@@ -92,7 +92,7 @@ function messageBody(message, copy, expand, math, getGroup, imageView) {
       body.append(group);
     } else if (segment.type === 'file') {
       const file = segment.file ?? segment.image;
-      if (file?.kind === 'file' && imageView) body.append(imageView(file,[]));
+      if (file?.kind === 'file' && imageView) body.append(imageView(file,[],segment.unarchived));
       else {
         const missing=element('span',t('quickinput.file.missing'));
         missing.setAttribute('data-i18n-role','file-missing');

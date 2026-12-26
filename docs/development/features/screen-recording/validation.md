@@ -15,9 +15,9 @@ pwsh -NoProfile -File ./tests/recording/engine-build.ps1
 node tests/recording/engine-test.mjs
 ```
 
-- [Go 测试](../../../../internal/quickinput/record_windows_test.go)核对单屏选区、负坐标、越界窗口修正、截图热键找回与退出后重新取景、参数白名单、设备序号、控制应答、自动停止、锁屏和换屏、文件发布、缓存清理、剪贴板格式、预览字节范围和本机 COM 子流。
+- [Go 测试](../../../../internal/quickinput/record_windows_test.go)核对单屏选区、负坐标、越界窗口修正、截图热键找回与退出后重新取景、参数白名单、设备序号、控制应答、自动停止、锁屏和换屏、锁屏取消时选择框匹配回执、文件发布、缓存清理、剪贴板格式、预览字节范围和本机 COM 子流。
 - [缩略图测试](../../../../tests/recording-filmstrip.test.mjs)检查真实黑帧、透明画布、定位超时、原位重试、分段补抽及退出清理。浏览器中模拟前三格首次绘制未写入像素，检查每格实际像素和播放位置。另测确认界面的拖动、Esc、直接另存、取消另存与放弃。
-- [原生测试](../../../../tests/recording/engine-test.mjs)驱动带[合成输入](../../../../tests/recording/engine-synthetic.cpp)的同一录制循环，用可解码文件验证尺寸、时长、帧率、双路混合频谱、暂停恢复与漂移，检查取消、断管、拒绝覆盖和参数错误。输出目录由脚本打印。
+- [原生测试](../../../../tests/recording/engine-test.mjs)驱动带[合成输入](../../../../tests/recording/engine-synthetic.cpp)的同一录制循环，用逐声道脉冲验证四角、环绕、5.0、5.1 和 7.1 输入的左右分配，再用可解码文件验证尺寸、时长、帧率、双路混合频谱、暂停恢复与漂移，检查取消、断管、拒绝覆盖和参数错误。输出目录由脚本打印。
 - [浏览器测试](../../../../tests/recording-ui.test.mjs)使用[截图浏览器环境](../screen-capture/validation.md)，设置 `ASTERHAND_PLAYWRIGHT_MODULE` 和 `ASTERHAND_BROWSER_EXECUTABLE`。将 `ASTERHAND_RECORD_MP4` 指向至少两秒的本机合成样片，例如[对照实验](plan.md#复现与验收)生成的 `pattern.mp4`。运行 `node --test --test-concurrency=1 tests/recording-ui.test.mjs tests/capture-browser.test.mjs tests/capture-editor.test.mjs tests/capture-shared.test.mjs tests/automation-coverage.test.mjs`。缺少依赖时单独记录跳过项。
 
 ## 显式交互桌面测试
@@ -53,5 +53,5 @@ node tests/chat-capture-browser.mjs
 ```
 
 - [窗口协议](../../../../internal/quickinput/record_picker_test.go)和[成片文件](../../../../internal/quickinput/record_send_windows_test.go)验证仅当前窗口能确认、请求不可重放、文件不可替换及取消保留预览。
-- [选择器](../../../../tests/chat-record-send.test.mjs)验证独立说明、原草稿、新建和已有目标、冷启动、回退与进度。[投递测试](../../../../internal/app/recording_delivery_test.go)核对本机和配对端收到的字节、失效配对、取消和丢失回执。
+- [选择器](../../../../tests/chat-record-send.test.mjs)验证独立说明、斜杠开头的说明保留并禁止上传、原草稿、新建和已有目标、冷启动、回退与进度。[投递测试](../../../../internal/app/recording_delivery_test.go)核对本机和配对端收到的字节、失效配对、取消和丢失回执。
 - 人工验收时，在聊天框先放入文字和附件，从全局取景和聊天取景分别录制。选择发送，取消后检查播放位置和另存功能。对本机角色、另一台 Windows 的配对角色分别发送 MP4 和 GIF，确认原消息草稿未变化、目标会话仅一条新消息，下载后与原件摘要相同。另测超出单文件上限仍可另存。

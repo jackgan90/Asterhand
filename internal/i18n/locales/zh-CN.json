@@ -17,6 +17,7 @@
   "quickinput.record.sending": "正在发送…",
   "quickinput.record.cancelling": "正在取消…",
   "quickinput.record.error.send": "录屏发送失败，请重试或另存为文件。",
+  "quickinput.record.error.caption_slash": "说明不能以 / 开头，请在路径或命令前加上描述。",
   "quickinput.record.error.send_limit": "录屏超过 1 GiB，无法直接发送，请另存为文件。",
   "quickinput.record.error.send_unknown": "录屏发送结果待确认，请在目标会话核对，勿重复发送。",
   "quickinput.record.error.clipboard": "无法复制到剪贴板，请重试。",

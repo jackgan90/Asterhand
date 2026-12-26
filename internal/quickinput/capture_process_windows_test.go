@@ -16,6 +16,26 @@ import (
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 )
 
+func TestRecordingPickerLockKeepsReceiptWithoutRestoringWindow(t *testing.T) {
+	var sent []capturePacket
+	s := &nativeSurface{
+		capturePicker: captureReveal{id: "screen-lock", token: "offer-1", hidden: true, paused: true},
+		chatSend:      func(m hostipc.Message) error { sent = append(sent, *m.Capture); return nil },
+	}
+	s.cancelCaptureOnLock()
+	want := captureReveal{id: "screen-lock", token: "offer-1"}
+	if len(sent) != 1 || sent[0].Op != "record_cancel" || sent[0].ID != want.id || sent[0].Token != want.token {
+		t.Fatalf("missing cancellation: %+v", sent)
+	}
+	if s.capturePicker != want {
+		t.Fatalf("lost receipt or retained visibility: %+v", s.capturePicker)
+	}
+	s.finishCaptureReveal(want.id, false)
+	if s.capturePicker != (captureReveal{}) || s.pausedForCapture != "" || s.contentVisible {
+		t.Fatal("receipt must release the picker without revealing the window")
+	}
+}
+
 func TestCaptureLockSupersedesTemporaryHide(t *testing.T) {
 	var sent []capturePacket
 	s := &nativeSurface{pausedForCapture: "screen-lock", chatSend: func(m hostipc.Message) error { sent = append(sent, *m.Capture); return nil }}

@@ -24,6 +24,7 @@ function bridge({locale,theme}) {
   const target={node_id:'local-fixture-node',role_id:'default'};
   const topic='fixture-conversation';
   const files=new Map();
+  let item;
   window.actions=[];
   window.showSaveFilePicker=async ({suggestedName})=>({
     async createWritable() {
@@ -41,7 +42,8 @@ function bridge({locale,theme}) {
     if (kind==='ready') post({kind:'init',generation:'example',revision:1,locale,theme,text:''});
     if (kind==='initialized') post({kind:'focus'});
     if (kind!=='chat') return;
-    const response={target,queue:{entries:[],failures:[],revision:1},can_send:true};
+    const queue={entries:[],failures:[],revision:1};
+    const response={target,queue,can_send:true};
     window.actions.push(chat.action);
     const tr=chat.transfer;
     const reply={response};
@@ -62,18 +64,27 @@ function bridge({locale,theme}) {
         const images=chat.image_ids.map(id=>files.get(id).image);
         window.sent=images.map(image=>image.name);
         response.turn={id:'fixture-turn',operation_id:chat.operation_id,conversation_id:topic,delivery:'queued',run:'queued'};
-        response.queue_item={kind:'send',operation_id:chat.operation_id,conversation_id:topic,turn:response.turn,images};
+        item=response.queue_item={kind:'send',state:'queued',operation_id:chat.operation_id,conversation_id:topic,turn:response.turn,images};
         reply.clear_sequence=chat.draft_revision;
         reply.clear_image_ids=chat.image_ids;
         break;
       }
+      case 'queue_item': response.queue_item=item;break;
       case 'file_read': {
+        if (!window.archived) throw new Error('file_read before archive');
         const file=files.get(tr.id);
         const data=file.parts.get(tr.offset);
         const next=tr.offset+atob(data).length;
         response.media={id:tr.id,next,data,done:next===file.image.size};
         break;
       }
+    }
+    if (item && !window.archived) {
+      queue.entries=[item];
+      queue.revision=2;
+    } else if (item) {
+      queue.active={...item.turn,delivery:'accepted',run:'running'};
+      queue.revision=3;
     }
     post({kind:'chat_result',id,reply});
   };
@@ -109,6 +120,10 @@ async function exercise(browser,locale,theme,width) {
     assert.ok(await page.locator('.chat-actions').evaluate(n=>n.scrollWidth<=n.clientWidth));
     assert.ok(await page.locator('#image-draft .file-card').first().evaluate(n=>n.scrollWidth<=n.clientWidth));
     await page.locator('#chat-send').click();
+    await page.waitForFunction(()=>window.sent);
+    await page.locator('#chat-messages .file-card').first().waitFor();
+    assert.equal(await page.locator('#chat-messages .file-card button').count(),0);
+    await page.evaluate(()=>{window.archived=true;});
     await page.locator('#chat-messages .file-card button').first().click();
     await page.waitForFunction(()=>window.saved);
     const {actions,saved,sent}=await page.evaluate(()=>({actions:window.actions,saved:window.saved,sent:window.sent}));

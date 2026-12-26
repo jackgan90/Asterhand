@@ -13,6 +13,7 @@ const exe = join(dir, 'engine-synthetic.exe');
 const opts = {cwd,windowsHide:true,timeout:20000};
 console.log(cwd);
 execFileSync(exe,['--test-clock'],opts);
+execFileSync(exe,['--test-layouts'],opts);
 
 async function record(name, fps, action, audio=false, width=640, height=360, cursor=1) {
   const file=join(cwd,name);

@@ -426,13 +426,19 @@ func (r Request) Validate() error {
 		if strings.TrimSpace(r.Text) == "" && len(r.ImageIDs) == 0 || len(r.Text) > MaxInputBytes || !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, '\r') {
 			return FailKey("invalid_text", "err.conv.wire.invalid_text")
 		}
-		if strings.HasPrefix(strings.TrimSpace(r.Text), "/") {
+		if StartsWithSlashCommand(r.Text) {
 			return FailKey("command_not_allowed", "err.conv.wire.slash_not_allowed")
 		}
 	default:
 		return FailKey("unsupported", "err.conv.unsupported_action")
 	}
 	return nil
+}
+
+// StartsWithSlashCommand also lets attachment senders preflight captions
+// before transferring the file to another node.
+func StartsWithSlashCommand(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), "/")
 }
 
 type Transport interface {

@@ -750,10 +750,10 @@ function Read-LocalInstallCandidate([string]$Application, [string]$Runtime, [str
     Assert-LocalApplicationInventory $Application $app.files
     if (Test-Path -LiteralPath (Join-Path $Application 'runtime')) { throw 'Application input must not supply a runtime directory.' }
     foreach ($required in @('asterhand.exe','asterhand-mcp.exe','asterhand-cli.exe','AsterhandLauncher.exe','AsterhandInputHost.exe','input-host.json',
-        'AsterhandRecorder.exe','recorder.json','packaging/dependencies.json','packaging/runtime-lock.json','packaging/start.ps1','packaging/configure-firewall.ps1')) {
+        'AsterhandRecorder.exe','recorder.json','AsterhandMediaDecoder.exe','media-decoder.json','packaging/dependencies.json','packaging/runtime-lock.json','packaging/start.ps1','packaging/configure-firewall.ps1')) {
         if ($required -notin @($app.files.path)) { throw "Missing local application entry: $required" }
     }
-    foreach ($manifest in @('input-host.json','recorder.json')) {
+    foreach ($manifest in @('input-host.json','recorder.json','media-decoder.json')) {
         $identity = Get-Content -LiteralPath (Join-Path $Application $manifest) -Raw | ConvertFrom-Json
         if ($identity.schema -ne 1 -or $identity.version -ne $app.version -or $identity.source_sha256 -ne $app.source_sha256) {
             throw "Local application identity does not match $manifest."

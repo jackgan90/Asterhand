@@ -1,10 +1,11 @@
 //go:build windows
 
-package hostbundle
+package bundleverify
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 func openGuard(path string) (*os.File, error) {

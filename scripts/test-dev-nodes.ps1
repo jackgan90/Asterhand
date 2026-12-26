@@ -149,6 +149,53 @@ function Test-DevChatAccess($SourceNode, $TargetNode, [bool]$Allowed) {
     }
 }
 
+function Test-DevMediaDecoderHDR($SourceNode, $TargetNode) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $executable = (Get-Process -Id $SourceNode.PID).Path
+    $buildDir = Split-Path -Parent $executable
+    Assert-DevTest (Test-Path -LiteralPath (Join-Path $buildDir 'AsterhandMediaDecoder.exe') -PathType Leaf) 'headless dev build includes AsterhandMediaDecoder.exe'
+    Assert-DevTest (Test-Path -LiteralPath (Join-Path $buildDir 'media-decoder.json') -PathType Leaf) 'headless dev build includes media-decoder.json'
+
+    $header = [Text.Encoding]::ASCII.GetBytes("#?RADIANCE`nFORMAT=32-bit_rle_rgbe`n`n-Y 1 +X 1`n")
+    $pixel = [byte[]]@(128, 64, 32, 130)
+    $rgbe = New-Object byte[] ($header.Length + $pixel.Length)
+    [Array]::Copy($header, 0, $rgbe, 0, $header.Length)
+    [Array]::Copy($pixel, 0, $rgbe, $header.Length, $pixel.Length)
+
+    $opId = (& $executable automation new-id | ConvertFrom-Json).operation_id
+    Assert-DevTest ($LASTEXITCODE -eq 0 -and $opId) 'generate operation id for HDR upload'
+
+    $uploadReq = @{
+        target_node_id = $TargetNode.ID
+        role_id        = 'default'
+        transfer       = @{
+            name  = 'probe.hdr'
+            final = $true
+            data  = [Convert]::ToBase64String($rgbe)
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $up = $uploadReq | & $executable automation node_chat_image_upload --home $SourceNode.Data --operation-id $opId --input - | ConvertFrom-Json
+    Assert-DevTest ($LASTEXITCODE -eq 0 -and $up.data.done -and $up.data.id -and $up.data.image.format -ceq 'hdr' -and $up.data.image.hdr -and $up.data.image.width -eq 1 -and $up.data.image.height -eq 1) "headless HDR upload via isolated media decoder (exit $LASTEXITCODE)"
+
+    $pickReq = @{
+        target_node_id = $TargetNode.ID
+        role_id        = 'default'
+        action         = 'image_read'
+        draft          = $true
+        transfer       = @{
+            id      = $up.data.id
+            variant = 'pixel'
+            x       = 0
+            y       = 0
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    $px = $pickReq | & $executable automation node_chat_read --home $SourceNode.Data --input - | ConvertFrom-Json
+    $rgba = @($px.data.media.rgba)
+    Assert-DevTest ($LASTEXITCODE -eq 0 -and $px.data.media.sample_format -ceq 'float' -and $rgba.Count -eq 4 -and
+        [Math]::Abs([double]$rgba[0] - 2.0) -lt 0.01 -and [Math]::Abs([double]$rgba[1] - 1.0) -lt 0.01 -and
+        [Math]::Abs([double]$rgba[2] - 0.5) -lt 0.01 -and [Math]::Abs([double]$rgba[3] - 1.0) -lt 0.001) "headless HDR pixel pick via isolated media decoder (exit $LASTEXITCODE)"
+}
+
 function Test-DevPermissions($A, $B) {
     $before = Get-TestPeer $B $A
     Assert-DevTest ($before.online -and $before.allow_chat -and -not $before.allow_execute) 'default B inbound access'
@@ -199,6 +246,7 @@ try {
     }
     Test-DevWorkerAccess $a $b
     $id = Test-DevGroup $a $b $c
+    Test-DevMediaDecoderHDR $a $b
     Test-DevPermissions $a $b
     $previous = $b
     & $launcher @params -Action Stop -Node B

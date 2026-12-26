@@ -67,7 +67,8 @@ try {
         @{name='asterhand-mcp';file='asterhand-mcp.exe';gui=$false},
         @{name='asterhand-cli';file='asterhand-cli.exe';gui=$false},
         @{name='asterhand-launcher';file='AsterhandLauncher.exe';gui=$true},
-        @{name='asterhand-input-host';file='AsterhandInputHost.exe';gui=$true})) {
+        @{name='asterhand-input-host';file='AsterhandInputHost.exe';gui=$true},
+        @{name='asterhand-media-decoder';file='AsterhandMediaDecoder.exe';gui=$false})) {
         $flags = "-s -w -X github.com/jackgan90/Asterhand/internal/buildinfo.SourceDigest=$SourceDigest"
         if ($target.gui) { $flags += ' -H=windowsgui' }
         $binary = Join-Path $OutputDirectory $target.file
@@ -76,6 +77,8 @@ try {
     }
     @{schema=1;version=$version;source_sha256=$SourceDigest;sha256=(Get-FileHash -LiteralPath (Join-Path $OutputDirectory 'AsterhandInputHost.exe')).Hash.ToLowerInvariant()} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'input-host.json') -Encoding utf8NoBOM
+    @{schema=1;version=$version;source_sha256=$SourceDigest;sha256=(Get-FileHash -LiteralPath (Join-Path $OutputDirectory 'AsterhandMediaDecoder.exe')).Hash.ToLowerInvariant()} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'media-decoder.json') -Encoding utf8NoBOM
     Copy-ApplicationLicenses
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $OutputDirectory
     Copy-Item -LiteralPath (Join-Path $repo 'docs/installation/quickstart.md') -Destination (Join-Path $OutputDirectory 'INSTALL.md')

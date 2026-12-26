@@ -62,6 +62,12 @@ try {
         if ((Get-FileHash -LiteralPath $recorder).Hash -ne $identity.sha256) { throw 'Installed recorder failed verification.' }
         'verified'
     } else { 'not_in_release' }
+    $decoder = Join-Path (Split-Path -Parent $installation.executable) 'AsterhandMediaDecoder.exe'
+    $report.media_decoder = if (Test-Path -LiteralPath $decoder -PathType Leaf) {
+        $identity = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $decoder) 'media-decoder.json') -Raw | ConvertFrom-Json
+        if ((Get-FileHash -LiteralPath $decoder).Hash -ne $identity.sha256) { throw 'Installed media decoder failed verification.' }
+        'verified'
+    } else { 'not_in_release' }
     $catalog = Get-Content (Join-Path (Split-Path -Parent $installation.executable) 'packaging/dependencies.json') -Raw | ConvertFrom-Json
     if (-not (Test-Path -LiteralPath $vcLibrary)) { throw 'Microsoft VC++ runtime is missing after installation.' }
     $report.vc_runtime_after = (Get-Item -LiteralPath $vcLibrary).VersionInfo.FileVersion

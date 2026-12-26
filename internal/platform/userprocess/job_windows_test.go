@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -32,6 +33,39 @@ func TestJobDrainZeroAndEmptyHandle(t *testing.T) {
 	}
 	if err := TerminateAndWaitJob(job, 1, time.Second, 10*time.Millisecond); err != nil {
 		t.Fatalf("TerminateAndWaitJob(empty job) = %v, want nil", err)
+	}
+}
+
+func TestNewMemoryBoundedJobConfiguresProcessMemoryLimit(t *testing.T) {
+	const limitBytes = uintptr(1 << 30)
+	job, err := NewMemoryBoundedJob("", limitBytes, 0)
+	if err != nil {
+		t.Fatalf("NewMemoryBoundedJob: %v", err)
+	}
+	defer windows.CloseHandle(job)
+
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	var retLen uint32
+	if err := windows.QueryInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+		&retLen,
+	); err != nil {
+		t.Fatalf("QueryInformationJobObject: %v", err)
+	}
+	if info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0 {
+		t.Fatalf("LimitFlags=%#x missing JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", info.BasicLimitInformation.LimitFlags)
+	}
+	if info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY == 0 {
+		t.Fatalf("LimitFlags=%#x missing JOB_OBJECT_LIMIT_PROCESS_MEMORY", info.BasicLimitInformation.LimitFlags)
+	}
+	if info.ProcessMemoryLimit != limitBytes {
+		t.Fatalf("ProcessMemoryLimit=%d, want %d", info.ProcessMemoryLimit, limitBytes)
+	}
+	if err := WaitJobDrained(context.Background(), job, 10*time.Millisecond); err != nil {
+		t.Fatalf("WaitJobDrained(memory bounded job) = %v", err)
 	}
 }
 

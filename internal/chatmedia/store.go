@@ -1,11 +1,12 @@
 package chatmedia
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
@@ -37,19 +39,23 @@ type upload struct {
 }
 
 type Store struct {
-	root       string
-	once       sync.Once
-	mu         sync.Mutex
-	drafts     map[string]*upload
-	live       map[string]bool
-	jobs       chan struct{}
-	largeFloat chan struct{}
-	removed    map[string]struct{}
-	cacheMu    sync.Mutex
-	trimMu     sync.Mutex
-	objectMu   sync.Mutex
-	onPersist  func(conv, imageID, hash string) error
-	previews   map[string]*mediaWork
+	root                   string
+	once                   sync.Once
+	mu                     sync.Mutex
+	drafts                 map[string]*upload
+	live                   map[string]bool
+	jobs                   chan struct{}
+	largeFloat             chan struct{}
+	removed                map[string]struct{}
+	cacheMu                sync.Mutex
+	trimMu                 sync.Mutex
+	objectMu               sync.Mutex
+	onPersist              func(conv, imageID, hash string) error
+	previews               map[string]*mediaWork
+	decoderMu              sync.RWMutex
+	decoderBinary          string
+	decoderDir             string
+	onBeforeLargeFloatWait func()
 }
 
 // SetPersistRefHook registers a callback invoked under objectMu whenever a
@@ -108,9 +114,12 @@ func (s *Store) acquire(ctx context.Context) (*decodeJob, error) {
 // The codec knows the decoded dimensions only after validating the header.
 // Bound simultaneous large RGBA32F buffers, including the caller's use of
 // the pixels. Keep the ordinary slot while waiting to bound raw inputs too.
-func (job *decodeJob) reserveFloat(width, height int) error {
-	if int64(width)*int64(height)*16 < 128<<20 {
+func (job *decodeJob) reserveLargeFloat() error {
+	if job.large {
 		return nil
+	}
+	if hook := job.store.onBeforeLargeFloatWait; hook != nil {
+		hook()
 	}
 	select {
 	case job.store.largeFloat <- struct{}{}:
@@ -119,6 +128,13 @@ func (job *decodeJob) reserveFloat(width, height int) error {
 	case <-job.ctx.Done():
 		return job.ctx.Err()
 	}
+}
+
+func (job *decodeJob) reserveFloat(width, height int) error {
+	if int64(width)*int64(height)*16 < 128<<20 {
+		return nil
+	}
+	return job.reserveLargeFloat()
 }
 
 func (job *decodeJob) release() {
@@ -376,27 +392,50 @@ func (s *Store) inspect(ctx context.Context, id, name, path string) (File, error
 		return File{}, err
 	}
 	defer job.release()
+	header, digest, size, err := readFileDigestAndHeader(path)
+	if err != nil {
+		if isLimitErr(err) {
+			return File{}, err
+		}
+		return File{}, invalid()
+	}
+	if isExternalTextureHeader(header, name) {
+		return s.inspectExternal(job, id, name, path, header, digest, size)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return File{}, invalid()
 	}
-	var im image.Image
-	var kind string
-	var meta wire.Image
-	if bytes.HasPrefix(data, []byte("DDS ")) {
-		im, kind, err = job.ddsView(data, wire.ImageTransfer{}, &meta)
-	} else if isFloatFormat(data) {
-		im, kind, err = job.rawTexture(data, wire.ImageTransfer{})
-		meta.HDR = true
-	} else {
-		im, kind, err = job.decode(data, name)
-	}
+	im, kind, err := job.decode(data, name)
 	if err != nil {
 		return File{}, err
 	}
-	meta.ID, meta.Name, meta.Format, meta.Size = id, name, kind, len(data)
-	meta.Width, meta.Height = im.Bounds().Dx(), im.Bounds().Dy()
-	return File{Image: meta, Hash: model.Digest(data), Path: path}, nil
+	meta := wire.Image{
+		ID: id, Name: name, Format: kind, Size: len(data),
+		Width: im.Bounds().Dx(), Height: im.Bounds().Dy(),
+	}
+	return File{Image: meta, Hash: digest, Path: path}, nil
+}
+
+func (s *Store) inspectExternal(job *decodeJob, id, name, path string, header []byte, digest string, size int) (File, error) {
+	if err := job.reserveFloatForHeader(header, 0); err != nil {
+		return File{}, err
+	}
+	resp, err := s.runDecoder(job.ctx, decoderRequest{
+		Op:        decoderOpInspect,
+		InputPath: path,
+		Name:      name,
+	})
+	if err != nil {
+		return File{}, err
+	}
+	meta := wire.Image{
+		ID: id, Name: name, Format: resp.Format, Size: size,
+		Width: resp.Width, Height: resp.Height,
+		HDR: resp.HDR, Texture: resp.Texture,
+		Mips: resp.Mips, Layers: resp.Layers, Faces: resp.Faces, Depth: resp.Depth,
+	}
+	return File{Image: meta, Hash: digest, Path: path}, nil
 }
 
 func (s *Store) Resolve(owner string, ids []string) ([]File, error) {
@@ -517,11 +556,58 @@ func (s *Store) file(owner, conv, id string) (File, error) {
 }
 
 func (s *Store) Decode(ctx context.Context, f File, fn func(image.Image) error) error {
-	return s.decodeView(ctx, f, wire.ImageTransfer{}, func(src image.Image) error { return fn(render(src, 0)) })
-}
-func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn func(image.Image) error) error {
 	if f.Image.Kind == "file" {
 		return invalidFile()
+	}
+	if isExternalTextureFile(f) {
+		return s.decodeExternalModelInput(ctx, f, fn)
+	}
+	return s.decodeWebView(ctx, f, wire.ImageTransfer{}, fn)
+}
+
+func (s *Store) decodeExternalModelInput(ctx context.Context, f File, fn func(image.Image) error) error {
+	s.once.Do(s.initDirs)
+	job, err := s.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer job.release()
+	srcPath, header, cleanup, err := s.resolveVerifiedSource(f)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := job.reserveFloatForHeader(header, 0); err != nil {
+		return err
+	}
+	temp := filepath.Join(s.root, "cache", "model-"+model.ID()+".png.part")
+	defer os.Remove(temp)
+	if _, err := s.runDecoder(ctx, decoderRequest{
+		Op:         decoderOpModelInput,
+		InputPath:  srcPath,
+		Name:       f.Image.Name,
+		OutputPath: temp,
+	}); err != nil {
+		return err
+	}
+	outFile, err := os.Open(temp)
+	if err != nil {
+		return invalid()
+	}
+	im, decErr := png.Decode(outFile)
+	_ = outFile.Close()
+	if decErr != nil {
+		return invalid()
+	}
+	return fn(im)
+}
+
+func (s *Store) decodeWebView(ctx context.Context, f File, t wire.ImageTransfer, fn func(image.Image) error) error {
+	if f.Image.Kind == "file" {
+		return invalidFile()
+	}
+	if t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "" {
+		return invalid()
 	}
 	job, err := s.acquire(ctx)
 	if err != nil {
@@ -536,19 +622,45 @@ func (s *Store) decodeView(ctx context.Context, f File, t wire.ImageTransfer, fn
 	if err != nil || model.Digest(data) != f.Hash {
 		return invalid()
 	}
-	var im image.Image
-	if f.Image.Format == "dds" || f.Image.HDR {
-		im, _, err = job.rawTexture(data, t)
-	} else {
-		if t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "" {
-			return invalid()
-		}
-		im, _, err = job.decode(data, f.Image.Name)
-	}
+	im, _, err := job.decode(data, f.Image.Name)
 	if err != nil {
 		return err
 	}
 	return fn(im)
+}
+
+func (s *Store) readExternalPixel(ctx context.Context, f File, t wire.ImageTransfer) (wire.ImageResult, error) {
+	if f.Image.Format != "dds" && (t.Mip != 0 || t.Layer != 0 || t.Slice != 0 || t.Face != "") {
+		return wire.ImageResult{}, invalid()
+	}
+	job, err := s.acquire(ctx)
+	if err != nil {
+		return wire.ImageResult{}, err
+	}
+	defer job.release()
+	srcPath, header, cleanup, err := s.resolveVerifiedSource(f)
+	if err != nil {
+		return wire.ImageResult{}, err
+	}
+	defer cleanup()
+	if err := job.reserveFloatForHeader(header, t.Mip); err != nil {
+		return wire.ImageResult{}, err
+	}
+	resp, err := s.runDecoder(ctx, decoderRequest{
+		Op:        decoderOpPixel,
+		InputPath: srcPath,
+		Name:      f.Image.Name,
+		X:         t.X,
+		Y:         t.Y,
+		Mip:       t.Mip,
+		Layer:     t.Layer,
+		Face:      t.Face,
+		Slice:     t.Slice,
+	})
+	if err != nil {
+		return wire.ImageResult{}, err
+	}
+	return wire.ImageResult{ID: t.ID, Image: &f.Image, RGBA: resp.RGBA, SampleFormat: resp.SampleFormat, Done: true}, nil
 }
 
 // Import resolves a runtime-owned snapshot only when the user opens or scrolls to it.
@@ -616,7 +728,10 @@ func (s *Store) read(ctx context.Context, owner, conv string, t wire.ImageTransf
 		return out, invalidFile()
 	}
 	if t.Variant == "pixel" {
-		err = s.decodeView(ctx, f, t, func(src image.Image) error {
+		if isExternalTextureFile(f) {
+			return s.readExternalPixel(ctx, f, t)
+		}
+		err = s.decodeWebView(ctx, f, t, func(src image.Image) error {
 			values, err := pixel(src, t.X, t.Y)
 			out = wire.ImageResult{ID: t.ID, Image: &f.Image, RGBA: values, SampleFormat: sampleFormat(src), Done: true}
 			return err
@@ -636,6 +751,12 @@ func (s *Store) read(ctx context.Context, owner, conv string, t wire.ImageTransf
 		}
 	}
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return out, err
+		}
+		if key, _, ok := i18n.ErrorDetails(err); ok && key == "err.chatimage.decoder_bundle_invalid" {
+			return out, err
+		}
 		return out, invalid()
 	}
 	defer file.Close()

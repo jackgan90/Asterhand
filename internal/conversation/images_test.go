@@ -173,3 +173,26 @@ func TestImageFailureEvictionReleasesOnlyUnreferencedOwnerUploads(t *testing.T) 
 		t.Fatal("unrelated owner image discarded")
 	}
 }
+
+func TestConversationServiceIsolatedHDRUploadAndPixelRead(t *testing.T) {
+	s, _ := imageService(t)
+	rgbe := append([]byte("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n"), 128, 64, 32, 130)
+	up := queueCallOK(t, s, Request{
+		Action: "image_upload",
+		Transfer: &ImageTransfer{
+			Name:  "probe.hdr",
+			Data:  base64.StdEncoding.EncodeToString(rgbe),
+			Final: true,
+		},
+	})
+	if up.Media == nil || up.Media.Image == nil || !up.Media.Image.HDR || up.Media.Image.Format != "hdr" {
+		t.Fatalf("unexpected hdr upload: %+v", up.Media)
+	}
+	pix := queueCallOK(t, s, Request{
+		Action:   "image_read",
+		Transfer: &ImageTransfer{ID: up.Media.ID, Variant: "pixel", X: 0, Y: 0},
+	})
+	if pix.Media == nil || pix.Media.SampleFormat != "float" || len(pix.Media.RGBA) != 4 || pix.Media.RGBA[0] != 2 {
+		t.Fatalf("unexpected hdr pixel read: %+v", pix.Media)
+	}
+}

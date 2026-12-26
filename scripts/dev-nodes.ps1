@@ -98,12 +98,26 @@ function Get-DevHelperIdentity([string]$Build, [string]$ManifestName, [string]$E
     } catch { return }
 }
 
-function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy) {
+function Test-DevMediaDecoder([string]$Build, [string]$Digest) {
+    $decoder = Get-DevHelperIdentity $Build 'media-decoder.json' 'AsterhandMediaDecoder.exe'
+    if (-not $decoder) { return $false }
+    if ($Digest) {
+        . (Join-Path $PSScriptRoot 'release-prepare.ps1')
+        return $decoder.version -ceq (Get-ReleaseVersion $repo) -and $decoder.source -ceq $Digest
+    }
+    return $true
+}
+
+function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy, [switch]$AllowWithoutDecoder) {
     $inputIdentity = Get-DevHelperIdentity $Build 'input-host.json' 'AsterhandInputHost.exe'
     if (-not $inputIdentity) { return $false }
     if ($Legacy) { return $true } # Only for cleaning stopped builds created before the recorder.
     $recorder = Get-DevHelperIdentity $Build 'recorder.json' 'AsterhandRecorder.exe'
     if (-not $recorder -or $recorder.version -cne $inputIdentity.version -or $recorder.source -cne $inputIdentity.source) { return $false }
+    if (-not $AllowWithoutDecoder) {
+        $decoder = Get-DevHelperIdentity $Build 'media-decoder.json' 'AsterhandMediaDecoder.exe'
+        if (-not $decoder -or $decoder.version -cne $inputIdentity.version -or $decoder.source -cne $inputIdentity.source) { return $false }
+    }
     if ($Digest) {
         . (Join-Path $PSScriptRoot 'release-prepare.ps1')
         return $inputIdentity.version -ceq (Get-ReleaseVersion $repo) -and $inputIdentity.source -ceq $Digest
@@ -117,7 +131,12 @@ function Get-DevApplication {
             try { $live = Get-DevProcess $instance }
             catch { Write-Warning "$($instance.Name): $_"; continue }
             if ($live) {
-                if (-not $Headless -and -not (Test-DevInputHost (Split-Path $live.Path) '')) {
+                $liveDir = Split-Path $live.Path
+                if (-not (Test-DevMediaDecoder $liveDir '')) {
+                    Write-Warning "No valid media decoder in the running build of $($instance.Name)."
+                    continue
+                }
+                if (-not $Headless -and -not (Test-DevInputHost $liveDir '')) {
                     Write-Warning "No valid input host in the running build of $($instance.Name)."
                     continue
                 }
@@ -164,15 +183,21 @@ function Get-DevBuild {
     } elseif (-not (Test-DevApplicationDigest $receipt $exe)) {
         throw "Application digest mismatch in $build"
     }
+    $pendingDecoder = $null
     $pendingHost = $null
     try {
+        if (-not (Test-DevMediaDecoder $build $digest)) {
+            $pendingDecoder = Join-Path $build 'media-decoder.json'
+            & (Join-Path $PSScriptRoot 'build-media-decoder.ps1') -Go $Go -OutputDirectory $build -SourceDigest $digest | Out-Host
+            if (-not (Test-DevMediaDecoder $build $digest)) { throw 'Built media decoder failed validation.' }
+        }
         if (-not $Headless -and -not (Test-DevInputHost $build $digest)) {
             $pendingHost = Join-Path $build 'input-host.json'
-            & (Join-Path $PSScriptRoot 'build-input-host.ps1') -Go $Go -OutputDirectory $build -SourceDigest $digest | Out-Host
+            & (Join-Path $PSScriptRoot 'build-input-host.ps1') -Go $Go -OutputDirectory $build -SourceDigest $digest -SkipMediaDecoder | Out-Host
             if (-not (Test-DevInputHost $build $digest)) { throw 'Built input host failed validation.' }
         }
         if ($digest -ne (Get-SourceFingerprint $repo)) {
-            if (-not $Headless) { throw 'Source changed during the build. Run again.' }
+            if (-not $Headless -or -not $building) { throw 'Source changed during the build. Run again.' }
             Write-Warning 'Source changed during the headless build. Both nodes will share the same binary without caching this build.'
         } elseif ($building) {
             $temporary = "$receipt.tmp"
@@ -180,9 +205,14 @@ function Get-DevBuild {
             [IO.File]::WriteAllText($temporary,(Get-FileHash -LiteralPath $exe).Hash)
             [IO.File]::Move($temporary,$receipt,$true)
         }
+        $pendingDecoder = $null
         $pendingHost = $null
     } finally {
-        if ($pendingHost) {
+        if ($pendingDecoder -and (Test-Path -LiteralPath $pendingDecoder)) {
+            Assert-DevPath $pendingDecoder
+            [IO.File]::Delete($pendingDecoder)
+        }
+        if ($pendingHost -and (Test-Path -LiteralPath $pendingHost)) {
             Assert-DevPath $pendingHost
             [IO.File]::Delete($pendingHost)
         }
@@ -319,15 +349,25 @@ function Get-DevCacheFiles($Directory) {
     $build = $Directory.FullName
     Assert-DevPath $build
     $files = @(Get-ChildItem -LiteralPath $build -Force)
-    if ($files.Count -notin @(2,4,6)) { return }
-    $names = @('asterhand.exe','application.sha256')
-    if ($files.Count -ge 4) { $names += 'AsterhandInputHost.exe','input-host.json' }
-    if ($files.Count -eq 6) { $names += 'AsterhandRecorder.exe','recorder.json' }
     foreach ($file in $files) {
-        if ($file.PSIsContainer -or $file.Name -cnotin $names -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+        if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
     }
+    $actual = (@($files | ForEach-Object Name | Sort-Object)) -join '|'
+    $shapes = @{
+        legacy2   = (@('asterhand.exe','application.sha256') | Sort-Object) -join '|'
+        headless4 = (@('asterhand.exe','application.sha256','AsterhandMediaDecoder.exe','media-decoder.json') | Sort-Object) -join '|'
+        legacy4   = (@('asterhand.exe','application.sha256','AsterhandInputHost.exe','input-host.json') | Sort-Object) -join '|'
+        legacy6   = (@('asterhand.exe','application.sha256','AsterhandInputHost.exe','input-host.json','AsterhandRecorder.exe','recorder.json') | Sort-Object) -join '|'
+        desktop8  = (@('asterhand.exe','application.sha256','AsterhandInputHost.exe','input-host.json','AsterhandRecorder.exe','recorder.json','AsterhandMediaDecoder.exe','media-decoder.json') | Sort-Object) -join '|'
+    }
+    $matched = $shapes.GetEnumerator() | Where-Object { $_.Value -ceq $actual } | Select-Object -First 1
+    if (-not $matched) { return }
+    $shape = $matched.Key
     if (-not (Test-DevApplicationDigest (Join-Path $build 'application.sha256') (Join-Path $build 'asterhand.exe'))) { return }
-    if ($files.Count -ge 4 -and -not (Test-DevInputHost $build '' -Legacy:($files.Count -eq 4))) { return }
+    if ($shape -eq 'headless4' -and -not (Test-DevMediaDecoder $build '')) { return }
+    if ($shape -eq 'legacy4' -and -not (Test-DevInputHost $build '' -Legacy)) { return }
+    if ($shape -eq 'legacy6' -and -not (Test-DevInputHost $build '' -AllowWithoutDecoder)) { return }
+    if ($shape -eq 'desktop8' -and -not (Test-DevInputHost $build '')) { return }
     return $files
 }
 

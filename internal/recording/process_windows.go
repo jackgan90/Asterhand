@@ -16,7 +16,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/model"
-	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
 	"golang.org/x/sys/windows"
 )
@@ -27,7 +27,7 @@ func StartRecorder(ctx context.Context, plan Plan, path string) (*exec.Cmd, io.W
 	if err != nil {
 		return nil, nil, nil, "unavailable"
 	}
-	guard, err := hostbundle.VerifyRecorder(filepath.Dir(exe), buildinfo.Version, buildinfo.SourceDigest)
+	guard, err := bundleverify.VerifyRecorder(filepath.Dir(exe), buildinfo.Version, buildinfo.SourceDigest)
 	if err != nil {
 		return nil, nil, nil, "unavailable"
 	}

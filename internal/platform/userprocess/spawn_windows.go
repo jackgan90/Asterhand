@@ -43,6 +43,14 @@ type SpawnResult struct {
 // NewKillOnCloseJob creates a Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 // plus optional extra extended limit flags.
 func NewKillOnCloseJob(name string, extraFlags uint32) (windows.Handle, error) {
+	return NewMemoryBoundedJob(name, 0, extraFlags)
+}
+
+// NewMemoryBoundedJob creates a Job Object configured with
+// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, optional per-process memory cap
+// (JOB_OBJECT_LIMIT_PROCESS_MEMORY when processMemoryLimit > 0), and any extra
+// extended limit flags.
+func NewMemoryBoundedJob(name string, processMemoryLimit uintptr, extraFlags uint32) (windows.Handle, error) {
 	var ptr *uint16
 	if name != "" {
 		var err error
@@ -56,6 +64,10 @@ func NewKillOnCloseJob(name string, extraFlags uint32) (windows.Handle, error) {
 	}
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | extraFlags
+	if processMemoryLimit > 0 {
+		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY
+		limits.ProcessMemoryLimit = processMemoryLimit
+	}
 	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		_ = windows.CloseHandle(job)
 		return 0, err

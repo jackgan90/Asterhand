@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/chatmedia/chatmediatest"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/testutil/runtimefixture"
 	"github.com/jackgan90/Asterhand/packaging"
@@ -29,7 +30,14 @@ func TestMain(m *testing.M) {
 		fixtureCLI(filepath.Base(os.Args[1]))
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	cleanup, err := chatmediatest.EnsureEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "executor TestMain: %v\n", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 func TestRuntimeDiagnosisRejectsProviderVersionDrift(t *testing.T) {

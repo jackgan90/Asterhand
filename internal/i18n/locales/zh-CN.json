@@ -329,6 +329,7 @@
   "err.chatimage.limit": "每条最多 4 张，合计 160 MiB。单张上限 80 MiB、2500 万像素、单边 8192 像素",
   "err.chatimage.transfer": "图片传输中断，消息未发送。已保留草稿，请检查与对方节点的连接后重试。",
   "err.chatimage.vision": "当前模型无法看图，请在设置中切换视觉模型或移除图片。已保留草稿",
+  "err.chatimage.decoder_bundle_invalid": "媒体解码程序缺失、版本不匹配或文件损坏，请重新构建或安装。",
   "quickinput.image.add": "添加图片",
   "quickinput.file.add": "添加文件（保留原件）",
   "quickinput.file.remove": "移除文件",

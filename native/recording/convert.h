@@ -10,17 +10,33 @@ struct Convert {
     com_ptr<ID3D11ShaderResourceView> view;
     int w, h;
     struct Constants {
-        int x, y, index, synthetic;
+        int x, y;
+#ifdef ASTERHAND_RECORDING_TEST
+        int index, synthetic;
+#else
+        int pad0, pad1;
+#endif
         float white;
         int fp, width, height;
         int outputWidth, outputHeight, cursorX, cursorY;
     };
+    static_assert(sizeof(Constants) == 48 && sizeof(Constants) % 16 == 0,
+                  "cbuffer Params must be 16-byte aligned");
     POINT cursor{-1000, -1000};
 
     static com_ptr<ID3DBlob> shader(const char *entry, const char *model) {
         // Fixed, continuous shoulder derived from the screenshot curve. No per-frame peak switching.
-        static const char src[] = R"(
+        static const char src[] =
+#ifdef ASTERHAND_RECORDING_TEST
+            R"(
 cbuffer Params { int2 origin; int index; int synthetic; float white; int fp; int2 size; int2 outputSize; int2 cursor; };
+)"
+#else
+            R"(
+cbuffer Params { int2 origin; int2 reserved; float white; int fp; int2 size; int2 outputSize; int2 cursor; };
+)"
+#endif
+            R"(
 Texture2D<float4> frame;
 float4 vs(uint i:SV_VertexID):SV_POSITION {
     return float4((i==2?3:-1),(i==1?3:-1),0,1);
@@ -34,6 +50,9 @@ float3 tone(float3 c) {
     return lerp(12.92*c,1.055*pow(c,1.0/2.4)-.055,step(.0031308,c));
 }
 float3 basePixel(int2 p) {
+)"
+#ifdef ASTERHAND_RECORDING_TEST
+            R"(
     if (synthetic) {
         if (p.x < 96 && p.y < 96) return (index%60>=15 && index%60<21) ? 1 : 0;
         if (p.y < 128) {
@@ -43,6 +62,9 @@ float3 basePixel(int2 p) {
         }
         return float3(frac(float(p.x+index*10)/size.x),float(p.y)/size.y,0.45);
     }
+)"
+#endif
+            R"(
     float3 c = frame.Load(int3(p+origin,0)).rgb;
     return fp ? tone(c/white) : c;
 }
@@ -102,10 +124,19 @@ float2 UV(float4 p:SV_POSITION):SV_Target {
     void paint(ID3D11Texture2D *target, UINT slice, ID3D11Texture2D *src, int index, int x = 0, int y = 0,
                int outputW = 0, int outputH = 0) {
         D3D11_TEXTURE2D_DESC desc{};
+#ifdef ASTERHAND_RECORDING_TEST
         if (src)
             src->GetDesc(&desc);
         Constants p{x, y, index,   !src,    dev.white,     desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT,
                     w, h, outputW, outputH, int(cursor.x), int(cursor.y)};
+#else
+        (void)index;
+        if (!src)
+            check(E_INVALIDARG, "missing frame");
+        src->GetDesc(&desc);
+        Constants p{x, y, 0,       0,       dev.white,     desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    w, h, outputW, outputH, int(cursor.x), int(cursor.y)};
+#endif
         auto ctx = dev.ctx.get();
         ctx->UpdateSubresource(params.get(), 0, nullptr, &p, 0, 0);
         auto b = params.get();

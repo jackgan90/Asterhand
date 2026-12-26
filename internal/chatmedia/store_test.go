@@ -59,12 +59,16 @@ func TestSnapshotRestartAndTGA(t *testing.T) {
 	if err != nil || r.Data != base64.StdEncoding.EncodeToString(b) {
 		t.Fatal("original changed")
 	}
-	if _, err = decodeTGA(b[:len(b)-1]); err == nil {
+	if _, err = s.Upload(t.Context(), "alice", wire.ImageTransfer{
+		Name: "partial.tga", Final: true, Data: base64.StdEncoding.EncodeToString(b[:len(b)-1]),
+	}); err == nil {
 		t.Fatal("partial RLE")
 	}
 	b[12], b[13] = 255, 255
-	if _, err = decodeTGA(b); err == nil {
-		t.Fatal("dimensions")
+	if _, err = s.Upload(t.Context(), "alice", wire.ImageTransfer{
+		Name: "oversized.tga", Final: true, Data: base64.StdEncoding.EncodeToString(b),
+	}); !isLimitErr(err) {
+		t.Fatalf("oversized dimensions expected image_too_large, got %v", err)
 	}
 }
 

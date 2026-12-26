@@ -1,3 +1,6 @@
+#ifndef ASTERHAND_RECORDING_TEST
+#error "engine-synthetic.cpp must be compiled with /DASTERHAND_RECORDING_TEST"
+#endif
 #include "../../native/recording/control.h"
 
 // Same protocol, files, graphics, encoders, mixer and pause lifecycle as the

@@ -10,10 +10,10 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/buildinfo"
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 )
 
-func TestBundleRequiresRecorderBeforeRuntimeChecks(t *testing.T) {
+func TestBundleRequiresRecorderAndMediaDecoderBeforeRuntimeChecks(t *testing.T) {
 	base := t.TempDir()
 	catalog, err := os.ReadFile(filepath.Join("..", "..", "packaging", "dependencies.json"))
 	if err != nil {
@@ -28,26 +28,42 @@ func TestBundleRequiresRecorderBeforeRuntimeChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join("packaging", "dependencies.json"), catalog)
-	host := []byte("input host fixture")
-	hash := sha256.Sum256(host)
-	identity, err := json.Marshal(hostbundle.Identity{
-		Schema: 1, Version: buildinfo.Version, Source: buildinfo.SourceDigest, SHA256: hex.EncodeToString(hash[:]),
-	})
-	if err != nil {
-		t.Fatal(err)
+	manifestFor := func(data []byte) []byte {
+		t.Helper()
+		hash := sha256.Sum256(data)
+		identity, err := json.Marshal(bundleverify.Identity{
+			Schema: 1, Version: buildinfo.Version, Source: buildinfo.SourceDigest, SHA256: hex.EncodeToString(hash[:]),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return identity
 	}
-	write(hostbundle.Executable, host)
-	write(hostbundle.Manifest, identity)
-	check := func() {
+	checkKey := func(want string) {
 		t.Helper()
 		err := CheckBundle(t.Context(), base)
-		if key, _, _ := i18n.ErrorDetails(err); key != "err.quickinput.recorder_bundle_invalid" {
-			t.Fatalf("expected recorder diagnosis before runtime discovery, got %v", err)
+		if key, _, _ := i18n.ErrorDetails(err); key != want {
+			t.Fatalf("expected %q diagnosis before runtime discovery, got %v", want, err)
 		}
 	}
-	check()
-	write(hostbundle.RecorderManifest, identity)
-	write(hostbundle.RecorderExecutable, []byte("corrupted recorder"))
-	check()
+
+	write(filepath.Join("packaging", "dependencies.json"), catalog)
+	host := []byte("input host fixture")
+	write(bundleverify.InputHostExecutable, host)
+	write(bundleverify.InputHostManifest, manifestFor(host))
+
+	// Missing and corrupted recorder rejected before runtime discovery.
+	checkKey("err.quickinput.recorder_bundle_invalid")
+	recorder := []byte("recorder fixture")
+	write(bundleverify.RecorderManifest, manifestFor(recorder))
+	write(bundleverify.RecorderExecutable, []byte("corrupted recorder"))
+	checkKey("err.quickinput.recorder_bundle_invalid")
+
+	// Valid recorder, then missing and corrupted media decoder rejected.
+	write(bundleverify.RecorderExecutable, recorder)
+	checkKey("err.chatimage.decoder_bundle_invalid")
+	decoder := []byte("media decoder fixture")
+	write(bundleverify.MediaDecoderManifest, manifestFor(decoder))
+	write(bundleverify.MediaDecoderExecutable, []byte("corrupted decoder"))
+	checkKey("err.chatimage.decoder_bundle_invalid")
 }

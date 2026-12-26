@@ -1,6 +1,8 @@
 # 安装与环境设计
 
-[本地录屏](../development/features/screen-recording/plan.md)复用截图宿主负责取景与窗口，选区和选项经严格校验交给同版本原生进程。按活动录制时间生成视频与重采样后的音频，写入会话私有暂存文件，结束后由用户选择另存、复制或确认发送原件。应用构建和分发包含录制程序，保留 Go 主程序关闭 CGO 的构建方式。
+[本地录屏](../development/features/screen-recording/plan.md)复用截图宿主负责取景与窗口，选区和选项经严格校验交给同版本原生进程。按活动录制时间生成视频与重采样后的音频，写入会话私有暂存文件，结束后由用户选择另存、复制或确认发送原件。应用构建和分发包含录制程序与独立媒体解码程序，保留 Go 主程序关闭 CGO 的构建方式。
+
+[媒体解码进程](../development/features/architecture-refactoring-wave6/plan.md)以同版本独立二进制 `AsterhandMediaDecoder.exe` 与 schema-1 清单 `media-decoder.json` 随应用构建及分发（放在节点可执行文件同目录，保持 `CGO_ENABLED=0`），与 `AsterhandInputHost.exe` / `input-host.json` 及 `AsterhandRecorder.exe` / `recorder.json` 一并经平台层 `internal/platform/bundleverify` 执行真实路径同目录归属校验、版本/源码摘要核对与创建期防替换读锁守卫，并纳入 `bundle-check` 与本地安装候选清单；父进程 `internal/chatmedia` 每次按需在 1 GiB 进程内存上限的独立 Windows Job Object 内拉起该子进程执行 DDS/OpenEXR/Radiance HDR/TGA 解码，节点主程序零编译依赖专业纹理第三方库。
 
 [录屏宿主设计](screen-recording.md)定义 WGC、D3D11、Media Foundation 及独立 GIF 编码的分工、磁盘空间保护、私有预览和复制文件寿命。详见[独立录制进程决策](adr/015-local-screen-recorder.md)。DXGI 对照实验和 FFmpeg 验证工具不进入安装包。
 
@@ -84,11 +86,11 @@ Windows 防火墙程序规则绑定版本目录中的可执行文件。正式安
 
 README 提供 `irm <官方固定入口> -ErrorAction Stop | iex` 一行命令，下载失败立即停止，成功后在内存执行同一 install.ps1，不创建临时脚本文件或改变执行策略。指定版本等参数时用 ScriptBlock.Create 编译同一下载内容，再通过调用运算符传参，保留交互提示与安装契约。
 
-本地 install-local.cmd 通过 PowerShell 7 默认执行 Fast，Full 显式选择完整 ZIP。两者共享三个 EXE、图标、宿主清单、插件及许可证的应用组装；Fast 输出应用目录收据，Full 输出 release manifest、ZIP 与 latest-build 记录，二者不能互作完成证据。输入指纹遍历仓库第一方文件，按实际内容与路径覆盖根文件、新增顶层包、全部内嵌资源、脚本、文档及依赖描述/锁，包含未提交、新增、删除与重命名，不依赖目录或扩展名白名单、Git HEAD。仅跳过明确保留的生成目录、仓库/编辑器/本地助手状态与本地数据目录（例如 out、dist、node_modules、.git、.codex、.gemini、.claude、.cursor、data），这些位置不得存放应用构建输入；第一方文档改动也使缓存失效。固定编译环境，拒绝外部覆盖；构建期间变更时拒绝登记。
+本地 install-local.cmd 通过 PowerShell 7 默认执行 Fast，Full 显式选择完整 ZIP。两者共享主程序、启动器、CLI/MCP 转发器、输入宿主、录制器与媒体解码器及图标、宿主清单、插件和许可证的应用组装；Fast 输出应用目录收据，Full 输出 release manifest、ZIP 与 latest-build 记录，二者不能互作完成证据。输入指纹遍历仓库第一方文件，按实际内容与路径覆盖根文件、新增顶层包、全部内嵌资源、脚本、文档及依赖描述/锁，包含未提交、新增、删除与重命名，不依赖目录或扩展名白名单、Git HEAD。仅跳过明确保留的生成目录、仓库/编辑器/本地助手状态与本地数据目录（例如 out、dist、node_modules、.git、.codex、.gemini、.claude、.cursor、data），这些位置不得存放应用构建输入；第一方文档改动也使缓存失效。固定编译环境，拒绝外部覆盖；构建期间变更时拒绝登记。
 
 Fast 的运行时位于安装目录 local-runtimes 中，以依赖 key 和独立 generation 识别；由正式安装器先检查目录归属与程序/数据实际路径分离，再由开发 helper 在目标缓存锁内准备。第一次导入检查锁、全部已安装包 metadata 和重解析点，保留完整运行时及许可证；热命中只核对收据、Node/根锁/直接组件 metadata 与入口/原生模块摘要，安装时继续 bundle-check 和真实原生模块加载。热命中不遍历全部传递依赖。显式修复或关键缓存损坏时绕过旧 prepared 目录，重新按锁准备新 generation；RepairDependencies 与 PreparedPath 互斥。
 
-应用版本通过 runtime junction 复用本安装内的 generation，不依赖仓库 out。安装身份绑定应用收据、generation 和运行时收据；同源码修复生成新的安装版本，旧版本不改链接。独立 install.ps1 验证目录候选、完整应用文件清单、摘要、链接目标和依赖；应用收据的版本和源码摘要必须与文件清单保护的 input-host.json 一致，不符时在停止旧节点前拒绝。之后复用原有停止、锁、激活与启动逻辑。开发入口在安装锁内、停止前再次核对源码；启动后验证进程/loopback 身份并认证读取源码摘要。构建或校验失败保留旧节点；不自动回退用户数据。首次桌面询问及升级 Auto 保留实际图标状态不变。
+应用版本通过 runtime junction 复用本安装内的 generation，不依赖仓库 out。安装身份绑定应用收据、generation 和运行时收据；同源码修复生成新的安装版本，旧版本不改链接。独立 install.ps1 验证目录候选、完整应用文件清单、摘要、链接目标和依赖；应用收据的版本和源码摘要必须与文件清单保护的 `input-host.json`、`recorder.json` 和 `media-decoder.json` 一致，不符时在停止旧节点前拒绝。之后复用原有停止、锁、激活与启动逻辑。开发入口在安装锁内、停止前再次核对源码；启动后验证进程/loopback 身份并认证读取源码摘要。构建或校验失败保留旧节点；不自动回退用户数据。首次桌面询问及升级 Auto 保留实际图标状态不变。
 
 候选目录通过同卷重命名发布。目录内句柄占用也可能表现为拒绝访问，因此发布对拒绝访问、共享冲突和锁冲突进行短时有限重试。重试耗尽保留发布错误。失败候选清理先检查并移除自身 junction，确认可安全递归后才删除 staging。清理失败单独记录，供后续诊断。
 
@@ -195,7 +197,7 @@ Linux install.sh 保留为实验基础节点源码，不进入当前 Release 附
 
 清单采用 schema 2：components 描述包管理器组件，bundle.targets 描述实际打包的 runtime/provider/model/credential_ref 组合，default_target 指定新节点默认选择。公共 bundle-check 遍历目标并交给各适配器检查，不构造固定厂商配置。准备与锁检查遍历组件，核对完整的直接依赖集合；未知包管理器或缺失/重复目标拒绝。首版组件安装技术仍为 npm + Node；将来其他安装技术需相应实现，而不是在公共脚本中增加厂商分支。
 
-packaging/dependencies.json 是 Node、OpenClaw、模型插件、Go 构建器、Microsoft VC++ 运行库及 Tailscale 的唯一版本来源。Go 直接嵌入同一文件；构建和准备脚本直接读取；安装器从经过 SHA-256 校验的 bundle 读取系统依赖元数据，并执行 `asterhand bundle-check --directory ...`。该命令不打开节点数据、不读取凭据、不访问网络；核对内嵌清单摘要、组件存在性、Node 和各插件独立版本。重复使用已有版本目录也重新执行包检查与原生模块加载检查。
+packaging/dependencies.json 是 Node、OpenClaw、模型插件、Go 构建器、Microsoft VC++ 运行库及 Tailscale 的唯一版本来源。Go 直接嵌入同一文件；构建和准备脚本直接读取；安装器从经过 SHA-256 校验的 bundle 读取系统依赖元数据，并执行 `asterhand bundle-check --directory ...`。该命令不打开节点数据、不读取凭据、不访问网络；核对内嵌清单摘要、Windows 同目录配套助手（`input-host.json`、`recorder.json`、`media-decoder.json` 经 `internal/platform/bundleverify` 校验）、组件存在性、Node 和各插件独立版本。重复使用已有版本目录也重新执行包检查与原生模块加载检查。
 
 `prepare-dependencies.ps1` 只写新的隔离目录。默认按现有锁 npm ci；RefreshLock 根据明确版本重新解析候选 lock，并从 lock 提取来源/integrity 写候选清单。Node archive 必须匹配清单 SHA-256；npm 完整性由 npm ci 校验，生命周期脚本默认禁用。候选清单和 lock 经审查后才替换源码中的对应文件。支持新组件时应补该组件的包布局与验证，不把通用下载器当作兼容性保证。
 

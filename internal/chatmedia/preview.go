@@ -52,8 +52,10 @@ func (s *Store) preview(ctx context.Context, f File, view wire.ImageTransfer) (*
 		if _, err := os.Stat(path); err == nil {
 			return nil
 		}
-		return s.decodeView(ctx, f, view, func(im image.Image) error {
-			im = render(im, view.Exposure)
+		if isExternalTextureFile(f) {
+			return s.renderExternalPreview(ctx, f, view, path)
+		}
+		return s.decodeWebView(ctx, f, view, func(im image.Image) error {
 			if view.Variant == "thumbnail" {
 				im = Resize(im, 320)
 			}
@@ -61,20 +63,61 @@ func (s *Store) preview(ctx context.Context, f File, view wire.ImageTransfer) (*
 			if err != nil {
 				return err
 			}
-			// Publish atomically. Readers must never see a partial PNG.
-			temp := path + ".part"
-			defer os.Remove(temp)
-			if err := os.WriteFile(temp, data, 0600); err != nil {
-				return err
-			}
-			s.trimMu.Lock()
-			defer s.trimMu.Unlock()
-			s.trimCache()
-			return os.Rename(temp, path)
+			return s.publishCachePNG(path, func(temp string) error {
+				return os.WriteFile(temp, data, 0600)
+			})
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return os.Open(path)
+}
+
+func (s *Store) publishCachePNG(path string, write func(temp string) error) error {
+	// Publish atomically. Readers must never see a partial PNG.
+	temp := path + "." + model.ID() + ".part"
+	defer os.Remove(temp)
+	if err := write(temp); err != nil {
+		return err
+	}
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
+	s.trimCache()
+	return os.Rename(temp, path)
+}
+
+func (s *Store) renderExternalPreview(ctx context.Context, f File, view wire.ImageTransfer, path string) error {
+	if f.Image.Format != "dds" && (view.Mip != 0 || view.Layer != 0 || view.Slice != 0 || view.Face != "") {
+		return invalid()
+	}
+	job, err := s.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer job.release()
+	srcPath, header, cleanup, err := s.resolveVerifiedSource(f)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := job.reserveFloatForHeader(header, view.Mip); err != nil {
+		return err
+	}
+	return s.publishCachePNG(path, func(temp string) error {
+		_, err := s.runDecoder(ctx, decoderRequest{
+			Op:         decoderOpPreview,
+			InputPath:  srcPath,
+			Name:       f.Image.Name,
+			OutputPath: temp,
+			Variant:    view.Variant,
+			Exposure:   view.Exposure,
+			Channel:    view.Channel,
+			Mip:        view.Mip,
+			Layer:      view.Layer,
+			Face:       view.Face,
+			Slice:      view.Slice,
+		})
+		return err
+	})
 }

@@ -137,15 +137,15 @@ jobs:
         with:
           node-version: '24.22.1'
 
-      - name: Build native recorder and input host
+      - name: Build native recorder, input host, and media decoder
         run: |
           $ErrorActionPreference = 'Stop'
           $outDir = Join-Path $env:RUNNER_TEMP 'native-build'
           pwsh -NoProfile -File ./scripts/build-input-host.ps1 -Go go -OutputDirectory $outDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($exe in @('AsterhandRecorder.exe', 'AsterhandInputHost.exe')) {
-            $artifact = Join-Path $outDir $exe
+          foreach ($artifactName in @('AsterhandRecorder.exe', 'recorder.json', 'AsterhandInputHost.exe', 'input-host.json', 'AsterhandMediaDecoder.exe', 'media-decoder.json')) {
+            $artifact = Join-Path $outDir $artifactName
             if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
-              throw "Expected native build artifact missing: $artifact"
+              throw "Expected helper build artifact missing: $artifact"
             }
           }

@@ -2,7 +2,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifdef ASTERHAND_RECORDING_TEST
 #include <dwmapi.h>
+#endif
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
@@ -14,7 +16,9 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <mmsystem.h>
+#ifdef ASTERHAND_RECORDING_TEST
 #include <psapi.h>
+#endif
 #include <winrt/base.h>
 #include <algorithm>
 #include <atomic>
@@ -44,17 +48,22 @@ inline void check(HRESULT hr, const char *what) {
 inline double ms(clock_type::time_point start) {
     return std::chrono::duration<double, std::milli>(clock_type::now() - start).count();
 }
+#ifdef ASTERHAND_RECORDING_TEST
 inline void error(const char *stage, const winrt::hresult_error &e) {
     printf("error stage=%s hr=%08x at=%s\n", stage, unsigned(e.code().value),
            winrt::to_string(e.message()).c_str());
 }
+#endif
 
 struct Device {
     com_ptr<IDXGIOutput6> output;
     com_ptr<ID3D11Device> gpu;
     com_ptr<ID3D11DeviceContext> ctx;
     DXGI_OUTPUT_DESC1 screen{};
-    int width = 0, height = 0, hz = 0;
+    int width = 0, height = 0;
+#ifdef ASTERHAND_CAPTURE_PROBE
+    int hz = 0;
+#endif
     bool hdr = false;
     float white = 1;
 
@@ -86,10 +95,12 @@ struct Device {
         auto r = screen.DesktopCoordinates;
         width = r.right - r.left;
         height = r.bottom - r.top;
+#ifdef ASTERHAND_CAPTURE_PROBE
         DEVMODEW dm{};
         dm.dmSize = sizeof dm;
         if (EnumDisplaySettingsW(screen.DeviceName, ENUM_CURRENT_SETTINGS, &dm))
             hz = dm.dmDisplayFrequency;
+#endif
         hdr = screen.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
         if (hdr)
             white = referenceWhite();

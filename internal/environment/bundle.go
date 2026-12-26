@@ -12,7 +12,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/llm"
-	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 	"github.com/jackgan90/Asterhand/packaging"
 )
 
@@ -26,16 +26,21 @@ func CheckBundle(ctx context.Context, base string) error {
 		return i18n.Err("err.env.manifest_mismatch")
 	}
 	if runtime.GOOS == "windows" {
-		host, err := hostbundle.Verify(base, buildinfo.Version, buildinfo.SourceDigest)
+		host, err := bundleverify.VerifyInputHost(base, buildinfo.Version, buildinfo.SourceDigest)
 		if err != nil {
 			return err
 		}
 		host.Close()
-		recorder, err := hostbundle.VerifyRecorder(base, buildinfo.Version, buildinfo.SourceDigest)
+		recorder, err := bundleverify.VerifyRecorder(base, buildinfo.Version, buildinfo.SourceDigest)
 		if err != nil {
 			return err
 		}
 		recorder.Close()
+		decoder, err := bundleverify.VerifyMediaDecoder(base, buildinfo.Version, buildinfo.SourceDigest)
+		if err != nil {
+			return err
+		}
+		decoder.Close()
 	}
 	return checkBundleTargets(ctx, base, packaging.Dependencies(), func(id string) (executor.Runtime, error) {
 		return executor.RuntimeFor(id, nil)

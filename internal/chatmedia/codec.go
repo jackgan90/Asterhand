@@ -1,17 +1,15 @@
-// Package chatmedia owns local snapshots and display codecs. Runtime adapters
-// decide whether and how to convert decoded pixels for a model request.
+// Package chatmedia owns local snapshots and display codecs. Standard web
+// formats decode in-process while professional texture/HDR formats (DDS, EXR,
+// RGBE, TGA) run inside the isolated AsterhandMediaDecoder subprocess.
 package chatmedia
 
 import (
 	"bytes"
-	"encoding/binary"
 	"image"
 	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
-	"path/filepath"
-	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	_ "golang.org/x/image/bmp"
@@ -27,20 +25,10 @@ func invalid() error          { return wire.FailKey("invalid_image", "err.chatim
 func limit() error            { return wire.FailKey("image_too_large", "err.chatimage.limit") }
 func validSize(w, h int) bool { return w > 0 && h > 0 && w <= 8192 && h <= 8192 && w*h <= MaxPixels }
 
-func (job *decodeJob) decode(data []byte, name string) (image.Image, string, error) {
+// decode handles standard web image formats (png, jpeg, webp, gif, bmp) fast in-process.
+func (job *decodeJob) decode(data []byte, _ string) (image.Image, string, error) {
 	if len(data) > MaxBytes {
 		return nil, "", limit()
-	}
-	if bytes.HasPrefix(data, []byte("DDS ")) || isFloatFormat(data) {
-		src, kind, err := job.rawTexture(data, wire.ImageTransfer{})
-		if err != nil {
-			return nil, "", err
-		}
-		return render(src, 0), kind, nil
-	}
-	if strings.EqualFold(filepath.Ext(name), ".tga") {
-		im, err := decodeTGA(data)
-		return im, "tga", err
 	}
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -87,66 +75,41 @@ func hasTransparentColor(p color.Palette) bool {
 	return false
 }
 
-// Decode the first image only. TGA lacks a reliable signature so both the
-// filename and the color map, packing, origin and depth fields are checked.
-func decodeTGA(b []byte) (image.Image, error) {
-	if len(b) < 18 || b[1] != 0 || b[17]&0xc0 != 0 {
-		return nil, invalid()
+func straightColor(c color.Color) color.NRGBA {
+	if v, ok := c.(color.NRGBA64); ok {
+		return color.NRGBA{R: uint8(v.R >> 8), G: uint8(v.G >> 8), B: uint8(v.B >> 8), A: uint8(v.A >> 8)}
 	}
-	typ, depth := b[2], int(b[16])
-	gray := typ == 3 || typ == 11
-	if !(gray && depth == 8 || (typ == 2 || typ == 10) && (depth == 24 || depth == 32)) {
-		return nil, invalid()
+	return color.NRGBAModel.Convert(c).(color.NRGBA)
+}
+
+// NRGBA is required here. Premultiplied RGBA would erase RGB in a fully
+// transparent region, including independent information in packed textures.
+func isolate(src image.Image, channel string) image.Image {
+	if channel == "" || channel == "rgba" {
+		return src
 	}
-	w, h := int(binary.LittleEndian.Uint16(b[12:])), int(binary.LittleEndian.Uint16(b[14:]))
-	if !validSize(w, h) {
-		return nil, limit()
-	}
-	pos, stride := 18+int(b[0]), depth/8
-	if pos > len(b) || typ < 9 && len(b)-pos < w*h*stride {
-		return nil, invalid()
-	}
-	out := image.NewNRGBA(image.Rect(0, 0, w, h))
-	var c color.NRGBA
-	for i := 0; i < w*h; {
-		count, repeat := 1, false
-		if typ >= 9 {
-			if pos >= len(b) {
-				return nil, invalid()
-			}
-			count, repeat = int(b[pos]&127)+1, b[pos]&128 != 0
-			pos++
-		}
-		if count > w*h-i {
-			return nil, invalid()
-		}
-		for n := 0; n < count; n++ {
-			if n == 0 || !repeat {
-				if pos+stride > len(b) {
-					return nil, invalid()
+	b := src.Bounds()
+	dst := image.NewNRGBA(b)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := straightColor(src.At(x, y))
+			if channel != "rgb" {
+				v := c.R
+				switch channel {
+				case "g":
+					v = c.G
+				case "b":
+					v = c.B
+				case "a":
+					v = c.A
 				}
-				if gray {
-					c = color.NRGBA{b[pos], b[pos], b[pos], 255}
-				} else {
-					c = color.NRGBA{b[pos+2], b[pos+1], b[pos], 255}
-					if stride == 4 {
-						c.A = b[pos+3]
-					}
-				}
-				pos += stride
+				c.R, c.G, c.B = v, v, v
 			}
-			x, y := i%w, i/w
-			if b[17]&16 != 0 {
-				x = w - 1 - x
-			}
-			if b[17]&32 == 0 {
-				y = h - 1 - y
-			}
-			out.SetNRGBA(x, y, c)
-			i++
+			c.A = 255
+			dst.SetNRGBA(x, y, c)
 		}
 	}
-	return out, nil
+	return dst
 }
 
 func Resize(src image.Image, side int) image.Image {

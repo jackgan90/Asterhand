@@ -15,7 +15,7 @@ func TestHostIdentityAndDigestAreRequired(t *testing.T) {
 	dir := t.TempDir()
 	contents := []byte("fixture binary")
 	digest := sha256.Sum256(contents)
-	manifest, _ := json.Marshal(Identity{1, "test-version", "test-source", hex.EncodeToString(digest[:])})
+	manifest, _ := json.Marshal(Identity{Schema: 1, Version: "test-version", Source: "test-source", SHA256: hex.EncodeToString(digest[:])})
 	if err := os.WriteFile(filepath.Join(dir, Executable), contents, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestRecorderIsIndependentlyVerifiedAndLocked(t *testing.T) {
 	path := filepath.Join(dir, RecorderExecutable)
 	data := []byte("recording fixture")
 	digest := sha256.Sum256(data)
-	manifest, _ := json.Marshal(Identity{1, "v", "source", hex.EncodeToString(digest[:])})
+	manifest, _ := json.Marshal(Identity{Schema: 1, Version: "v", Source: "source", SHA256: hex.EncodeToString(digest[:])})
 	write := func(name string, content []byte) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0600); err != nil {

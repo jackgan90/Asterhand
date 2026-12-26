@@ -1,6 +1,6 @@
 //go:build !windows
 
-package hostbundle
+package bundleverify
 
 import "os"
 

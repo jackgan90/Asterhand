@@ -159,9 +159,17 @@ try {
     Write-Text (Join-Path $app 'AsterhandRecorder.exe')
     Write-Text (Join-Path $app 'recorder.json') ('{"schema":1,"version":"2.0.0","source_sha256":"'+$source+'"}')
     New-LocalApplicationReceipt $app $source $repaired.key
+    Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Missing local application entry: AsterhandMediaDecoder.exe'
+    Write-Text (Join-Path $app 'AsterhandMediaDecoder.exe')
+    Write-Text (Join-Path $app 'media-decoder.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
+    New-LocalApplicationReceipt $app $source $repaired.key
     Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'identity does not match recorder.json'
     Write-Text (Join-Path $app 'recorder.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
-    $checks.Add('local-recorder-required-and-matches-build')
+    Write-Text (Join-Path $app 'media-decoder.json') ('{"schema":1,"version":"2.0.0","source_sha256":"'+$source+'"}')
+    New-LocalApplicationReceipt $app $source $repaired.key
+    Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'identity does not match media-decoder.json'
+    Write-Text (Join-Path $app 'media-decoder.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
+    $checks.Add('local-recorder-and-media-decoder-required-and-match-build')
     New-LocalApplicationReceipt $app $source $repaired.key
     Save-LocalApplication $workspace $app
     Assert ((Find-LocalApplication $workspace $source $repaired.key) -eq $app) 'Valid app cache missed.'
@@ -186,7 +194,7 @@ try {
         Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Invalid local receipt path'
     }
     [IO.File]::WriteAllText($manifestPath,$original)
-    foreach ($binary in @('AsterhandRecorder.exe','asterhand.exe')) {
+    foreach ($binary in @('AsterhandRecorder.exe','AsterhandMediaDecoder.exe','asterhand.exe')) {
         Write-Text (Join-Path $app $binary) 'broken'
         Assert ($null -eq (Find-LocalApplication $workspace $source $repaired.key)) "Corrupted $binary was reused."
         Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'checksum mismatch'

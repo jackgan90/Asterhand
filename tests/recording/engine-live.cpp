@@ -1,3 +1,6 @@
+#ifndef ASTERHAND_RECORDING_TEST
+#error "engine-live.cpp must be compiled with /DASTERHAND_RECORDING_TEST"
+#endif
 #include "../../native/recording/session.h"
 #include <winrt/Windows.Storage.Streams.h>
 

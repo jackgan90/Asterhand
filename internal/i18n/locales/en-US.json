@@ -329,6 +329,7 @@
   "err.chatimage.limit": "Up to 4 images and 160 MiB per message. Each image can be up to 80 MiB, 25 MP and 8192 px per side.",
   "err.chatimage.transfer": "Image transfer interrupted. Your message was not sent and your draft is saved. Check the connection to the other node and try again.",
   "err.chatimage.vision": "This model cannot view images. Change to a vision model in settings or remove the images. Draft preserved.",
+  "err.chatimage.decoder_bundle_invalid": "Media decoder is missing, incompatible or damaged. Rebuild or reinstall Asterhand.",
   "quickinput.image.add": "Add images",
   "quickinput.file.add": "Attach original files",
   "quickinput.file.remove": "Remove file",

@@ -18,7 +18,9 @@
 
 ## 原生进程
 
-[控制器](../../internal/recording/process_windows.go)通过只读守卫验证同目录录制程序。每次传递固定顺序的矩形、帧率、格式、光标模式、两个音源和输出路径。[设备枚举](../../internal/recording/devices_windows.go)仅查询系统端点友好名称，页面只能选当前列表的序号。默认设备在第一次启用时解析。光标可隐藏、显示或加半透明高亮。未选声音时不打开音频设备。
+[控制器](../../internal/recording/process_windows.go)直接调用共享平台校验包 [bundleverify](../../internal/platform/bundleverify/bundle.go) 的只读守卫（`VerifyRecorder`）验证同目录录制程序。每次传递固定顺序的矩形、帧率、格式、光标模式、两个音源和输出路径。[设备枚举](../../internal/recording/devices_windows.go)仅查询系统端点友好名称，页面只能选当前列表的序号。默认设备在第一次启用时解析。光标可隐藏、显示或加半透明高亮。未选声音时不打开音频设备。
+
+生产录制程序（[main.cpp](../../native/recording/main.cpp)）在零测试宏下编译，仅包含 WGC 采集与正式着色器路径，并通过 `static_assert` 锁定 [convert.h](../../native/recording/convert.h) 的 HLSL 常量缓冲区 16 字节对齐；测试合成图案、DXGI 对比路径、`Source::sample` 回读及探针字段由 `ASTERHAND_RECORDING_TEST` / `ASTERHAND_CAPTURE_PROBE` 宏严格隔离，仅在 [engine-build.ps1](../../tests/recording/engine-build.ps1) 与 [build.ps1](../../tests/recording/build.ps1) 构建测试目标时显式启用，不进入生产二进制。
 
 [协议](../../native/recording/control.h)按行交换短控制消息。启动有 20 秒预算，暂停、恢复与停止等待应答最多 30 秒，正在录制且连续 15 秒没有时钟更新时终止。结束必须收到 `done`、进程正常退出并留下非空文件。启动、设备、编码、空间和写入失败分别报告。原生程序拒绝覆盖已有文件。进程退出、控制管道关闭、用户放弃、桌面锁定和宿主回收均结束采集。
 

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$Go='go', [Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceDigest='development')
+param([string]$Go='go', [Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceDigest='development', [switch]$SkipMediaDecoder)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build-progress.ps1')
@@ -25,6 +25,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Input host build failed.' }
     & (Join-Path $PSScriptRoot 'set-executable-icon.ps1') -Executable $hostPath -Icon (Join-Path $repo 'internal/desktop/assets/application.ico')
     @{schema=1;version=$version;source_sha256=$SourceDigest;sha256=(Get-FileHash -LiteralPath $hostPath).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'input-host.json') -Encoding utf8NoBOM
+    if (-not $SkipMediaDecoder) {
+        & (Join-Path $PSScriptRoot 'build-media-decoder.ps1') -Go $Go -OutputDirectory $OutputDirectory -SourceDigest $SourceDigest
+    }
 } finally {
     $env:GOOS=$savedOS; $env:GOARCH=$savedArch; $env:CGO_ENABLED=$savedCGO
 }

@@ -19,7 +19,7 @@ func runLauncherFixture(t *testing.T, script string) {
 	if err = os.Mkdir(filepath.Join(root, "scripts"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{"dev-nodes.ps1", "dependency-tools.ps1", "release-prepare.ps1"} {
+	for _, file := range []string{"dev-nodes.ps1", "build-media-decoder.ps1", "dependency-tools.ps1", "release-prepare.ps1"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "scripts", file))
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +88,24 @@ $record=Join-Path $build 'recorder.json'
 $identity=$bundle.Clone()
 $identity.sha256=(Get-FileHash $recorder).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($record, ($identity | ConvertTo-Json))
+if (Test-DevInputHost $build $digest) { throw 'missing media decoder accepted' }
+$decoder=Join-Path $build 'AsterhandMediaDecoder.exe'
+$decoderManifest=Join-Path $build 'media-decoder.json'
+[IO.File]::WriteAllText($decoder,'decoder fixture')
+$decoderIdentity=$bundle.Clone()
+$decoderIdentity.sha256=(Get-FileHash $decoder).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($decoderManifest, ($decoderIdentity | ConvertTo-Json))
+if (-not (Test-DevMediaDecoder $build $digest)) { throw 'valid media decoder rejected' }
 if (-not (Test-DevInputHost $build $digest)) { throw 'valid host rejected' }
+[IO.File]::WriteAllText($decoder,'modified decoder')
+if (Test-DevMediaDecoder $build '') { throw 'modified media decoder accepted standalone' }
+if (Test-DevInputHost $build '') { throw 'modified media decoder accepted' }
+[IO.File]::WriteAllText($decoder,'decoder fixture')
+$decoderIdentity.source_sha256=$digest.Substring(0,16)+('c'*48)
+[IO.File]::WriteAllText($decoderManifest, ($decoderIdentity | ConvertTo-Json))
+if (Test-DevInputHost $build '') { throw 'mixed media decoder accepted' }
+$decoderIdentity.source_sha256=$digest
+[IO.File]::WriteAllText($decoderManifest, ($decoderIdentity | ConvertTo-Json))
 [IO.File]::WriteAllText($recorder,'modified')
 if (Test-DevInputHost $build '') { throw 'modified recording helper accepted' }
 [IO.File]::WriteAllText($recorder,'recording fixture')
@@ -157,8 +174,16 @@ func TestDevelopmentLauncherRejectsChangedHostInputs(t *testing.T) {
 	runLauncherFixture(t, launcherFixture+`
 [void][IO.Directory]::CreateDirectory('internal/buildinfo')
 [IO.File]::WriteAllText('internal/buildinfo/buildinfo.go','const Version = "example"')
-[IO.File]::WriteAllText('scripts/build-input-host.ps1', @'
+[IO.File]::WriteAllText('scripts/build-media-decoder.ps1', @'
 param($Go,$OutputDirectory,$SourceDigest)
+$binary=Join-Path $OutputDirectory 'AsterhandMediaDecoder.exe'
+[IO.File]::WriteAllText($binary,'fixture')
+$bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()}
+[IO.File]::WriteAllText("$OutputDirectory/media-decoder.json", ($bundle | ConvertTo-Json))
+'@)
+[IO.File]::WriteAllText('scripts/build-input-host.ps1', @'
+param($Go,$OutputDirectory,$SourceDigest,[switch]$SkipMediaDecoder)
+if (-not $SkipMediaDecoder) { throw 'dev-nodes desktop build should pass -SkipMediaDecoder' }
 $binary=Join-Path $OutputDirectory 'AsterhandInputHost.exe'
 [IO.File]::WriteAllText($binary,'fixture')
 $bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()}
@@ -171,7 +196,41 @@ $prior=New-FixtureBuild (Get-SourceFingerprint $repo)
 try { Get-DevBuild; throw 'source change accepted' }
 catch { if ($_.Exception.Message -notlike 'Source changed during the build*') { throw } }
 if (Test-Path -LiteralPath "$prior/input-host.json") { throw 'dirty host record retained' }
+if (Test-Path -LiteralPath "$prior/media-decoder.json") { throw 'dirty decoder record retained' }
 if (-not (Test-Path -LiteralPath "$prior/application.sha256")) { throw 'valid application receipt removed' }
+`)
+}
+
+func TestDevelopmentLauncherHeadlessDecoderBuildAndReuse(t *testing.T) {
+	runLauncherFixture(t, launcherFixture+`
+[void][IO.Directory]::CreateDirectory('internal/buildinfo')
+[IO.File]::WriteAllText('internal/buildinfo/buildinfo.go','const Version = "example"')
+$Headless=$true
+[IO.File]::WriteAllText('scripts/build-input-host.ps1', 'throw "headless build must never invoke build-input-host.ps1 or MSVC"')
+[IO.File]::WriteAllText('scripts/build-media-decoder.ps1', @'
+param($Go,$OutputDirectory,$SourceDigest)
+$binary=Join-Path $OutputDirectory 'AsterhandMediaDecoder.exe'
+[IO.File]::WriteAllText($binary,'headless decoder')
+$bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()}
+[IO.File]::WriteAllText("$OutputDirectory/media-decoder.json", ($bundle | ConvertTo-Json))
+'@)
+$digest=Get-SourceFingerprint $repo
+$build=New-FixtureBuild $digest
+$got=Get-DevBuild
+if ($got -ne (Join-Path $build 'asterhand.exe')) { throw "unexpected executable: $got" }
+if (-not (Test-DevMediaDecoder $build $digest)) { throw 'headless build did not produce valid media decoder' }
+if (Test-Path -LiteralPath "$build/AsterhandInputHost.exe") { throw 'headless build unexpectedly created input host' }
+
+# Corrupt media-decoder.json causes -UseRunningBuild to reject the running headless build.
+$UseRunningBuild=$true
+function Get-DevProcess($Instance) {
+    if ($Instance.Name -eq 'A') { return [pscustomobject]@{Path="$build/asterhand.exe"} }
+}
+if ((Get-DevApplication) -ne "$build/asterhand.exe") { throw 'valid headless running build rejected' }
+[IO.File]::WriteAllText("$build/media-decoder.json", '{"schema":1,"version":"example","source_sha256":"'+$digest+'","sha256":"'+('0'*64)+'"}')
+$rejected=$false
+try { $null = Get-DevApplication } catch { $rejected=$true }
+if (-not $rejected) { throw 'corrupt media-decoder.json accepted for -UseRunningBuild in headless mode' }
 `)
 }
 
@@ -179,15 +238,24 @@ func TestDevelopmentLauncherCleanOnlyKnownIdleBuilds(t *testing.T) {
 	runLauncherFixture(t, launcherFixture+`
 $current=New-FixtureBuild (Get-SourceFingerprint $repo)
 $old=New-FixtureBuild ('1'*64)
+$headless4=New-FixtureBuild ('9'*64)
+$legacy6=New-FixtureBuild ('8'*64)
 $legacy=New-FixtureBuild ('7'*64)
-foreach ($build in @($old,$legacy)) {
+$h4Bundle=@{schema=1;version='example';source_sha256=('9'*64);sha256=(Get-FileHash "$headless4/asterhand.exe").Hash.ToLowerInvariant()}
+[IO.File]::WriteAllText("$headless4/AsterhandMediaDecoder.exe",'9'*64)
+[IO.File]::WriteAllText("$headless4/media-decoder.json",($h4Bundle | ConvertTo-Json))
+foreach ($build in @($old,$legacy6,$legacy)) {
     $digest=[IO.File]::ReadAllText("$build/asterhand.exe")
     $bundle=@{schema=1;version='example';source_sha256=$digest;sha256=(Get-FileHash "$build/asterhand.exe").Hash.ToLowerInvariant()}
     [IO.File]::WriteAllText("$build/AsterhandInputHost.exe",$digest)
     [IO.File]::WriteAllText("$build/input-host.json",($bundle | ConvertTo-Json))
 }
+[IO.File]::WriteAllText("$legacy6/AsterhandRecorder.exe",'8'*64)
+[IO.File]::WriteAllText("$legacy6/recorder.json",[IO.File]::ReadAllText("$legacy6/input-host.json"))
 [IO.File]::WriteAllText("$old/AsterhandRecorder.exe",'1'*64)
 [IO.File]::WriteAllText("$old/recorder.json",[IO.File]::ReadAllText("$old/input-host.json"))
+[IO.File]::WriteAllText("$old/AsterhandMediaDecoder.exe",'1'*64)
+[IO.File]::WriteAllText("$old/media-decoder.json",[IO.File]::ReadAllText("$old/input-host.json"))
 $pinned=New-FixtureBuild ('2'*64)
 $extra=New-FixtureBuild ('3'*64)
 $invalid=New-FixtureBuild ('4'*64)
@@ -206,7 +274,7 @@ try {
         if (-not $caught -or -not (Test-Path $old)) { throw 'cleaned a locked group' }
     } finally { $lock.Dispose() }
     & ./scripts/dev-nodes.ps1 -Group fixture -Action Clean
-    if ((Test-Path $old) -or (Test-Path $legacy)) { throw 'old builds not cleared' }
+    if ((Test-Path $old) -or (Test-Path $headless4) -or (Test-Path $legacy6) -or (Test-Path $legacy)) { throw 'old builds not cleared' }
     foreach ($path in @($current,$pinned,$extra,$invalid,$recent,$newest)) {
         if (-not (Test-Path "$path/asterhand.exe") -or -not (Test-Path "$path/application.sha256")) {
             throw "removed protected build $path"

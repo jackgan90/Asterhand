@@ -26,7 +26,8 @@ A 的界面或助手 → A 的会话客户端 → 同组节点的双向 TLS 信�
 | 多角色领域服务（`internal/roles`） | 独立的单节点多角色 CRUD、归档/恢复、L1 静态配置门禁协调、宿主↔运行时元数据漂移对账、快捷输入默认角色记忆及可恢复硬删除状态机（零 UI/Web/desktop/顶层 automation 依赖） |
 | Windows 启动器（AsterhandLauncher.exe） | 读取当前安装记录，串行启动或复用节点，确认健康后打开 Web 并退出 |
 | 节点内置托盘 | 当前用户桌面的状态、Web 与日志入口，和节点同生命周期的停止操作 |
-| 本机快捷输入与独立 GUI 宿主 | 父进程 `internal/quickinput` 控制器持有本地快捷键配置、路由与原生内存草稿，托盘线程注册热键；独立非提权 `AsterhandInputHost.exe`（`cmd/asterhand-input-host` → `internal/inputhost`，零父级业务包依赖）经 `internal/webviewhost` 通用 STA/WebView2 内核分别承载快捷输入、`internal/capture`、`internal/recording`、`internal/logwindow` 与 `internal/noticehost`，通过有界 `hostipc` 与线缆包同步；见[宿主隔离 ADR](../installation/adr/007-quick-input-process-isolation.md) |
+| 本机快捷输入与独立 GUI 宿主 | 父进程 `internal/quickinput` 控制器持有本地快捷键配置、路由与原生内存草稿，托盘线程注册热键；独立非提权 `AsterhandInputHost.exe`（`cmd/asterhand-input-host` → `internal/inputhost`，零父级业务包依赖）经 `internal/webviewhost` 通用 STA/WebView2 内核分别承载快捷输入、`internal/capture`、`internal/recording`、`internal/logwindow` 与 `internal/noticehost`，通过有界 `hostipc` 与线缆包同步；同目录配套助手可执行物均经平台层 `internal/platform/bundleverify` 统一完成清单/摘要核验与进程创建期读锁守卫；见[宿主隔离 ADR](../installation/adr/007-quick-input-process-isolation.md) |
+| 独立媒体解码进程（AsterhandMediaDecoder.exe） | 由 `cmd/asterhand-media-decoder` 与零内部依赖内核 `internal/mediadecoder` 构成的短生命周期子进程，承接 DDS、OpenEXR、Radiance RGBE 与 TGA 的检查、预览、像素取样与模型视觉输入渲染，通过 `bundleverify` 校验、60 秒超时及 Windows 1 GiB 内存上限 Job Object 与节点主进程隔离，避免重型第三方纹理解码库与浮点堆峰值进入 `asterhand.exe` |
 | OpenClaw | LLM 工具循环、会话、自然语言、运行时 skills/memory |
 | OpenClaw 执行适配器 | 会话和请求映射、工具调用、流式回复与生命周期核对 |
 | 受限本机工具 | 按当前节点的配置校验参数、路径与执行权限 |

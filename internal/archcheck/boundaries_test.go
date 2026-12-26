@@ -34,6 +34,7 @@ var allowedInternalImports = map[string][]string{
 	"internal/roleidentity":             nil,
 	"internal/executor/workspaceplugin": nil,
 	"internal/automation/core":          nil,
+	"internal/mediadecoder":             nil,
 	"internal/platform/privatedirs":     nil,
 	"internal/platform/winfs":           nil,
 	"internal/platform/winacl":          nil,
@@ -41,9 +42,15 @@ var allowedInternalImports = map[string][]string{
 	"internal/platform/commandtext":     nil,
 
 	// Foundational packages: only internal/i18n allowed.
-	"internal/hotkey":               {"internal/i18n"},
-	"internal/platform/userprocess": {"internal/i18n"},
-	"internal/platform/shellopen":   {"internal/i18n"},
+	"internal/hotkey":                {"internal/i18n"},
+	"internal/platform/bundleverify": {"internal/i18n"},
+	"internal/platform/userprocess":  {"internal/i18n"},
+	"internal/platform/shellopen":    {"internal/i18n"},
+
+	// Isolated media decoder subprocess entrypoint: only internal/mediadecoder allowed.
+	"cmd/asterhand-media-decoder": {
+		"internal/mediadecoder",
+	},
 
 	// Platform text codec: only i18n and embedded encoding tables.
 	"internal/platform/textcodec": {
@@ -90,6 +97,7 @@ var allowedInternalDeps = map[string][]string{
 	"internal/roleidentity":             nil,
 	"internal/executor/workspaceplugin": nil,
 	"internal/automation/core":          nil,
+	"internal/mediadecoder":             nil,
 	"internal/platform/privatedirs":     nil,
 	"internal/platform/winfs":           nil,
 	"internal/platform/winacl":          nil,
@@ -97,9 +105,15 @@ var allowedInternalDeps = map[string][]string{
 	"internal/platform/commandtext":     nil,
 
 	// Foundational packages: only internal/i18n allowed.
-	"internal/hotkey":               {"internal/i18n"},
-	"internal/platform/userprocess": {"internal/i18n"},
-	"internal/platform/shellopen":   {"internal/i18n"},
+	"internal/hotkey":                {"internal/i18n"},
+	"internal/platform/bundleverify": {"internal/i18n"},
+	"internal/platform/userprocess":  {"internal/i18n"},
+	"internal/platform/shellopen":    {"internal/i18n"},
+
+	// Isolated media decoder subprocess entrypoint: only internal/mediadecoder allowed.
+	"cmd/asterhand-media-decoder": {
+		"internal/mediadecoder",
+	},
 
 	// Platform text codec: only i18n and embedded encoding tables.
 	"internal/platform/textcodec": {
@@ -174,6 +188,8 @@ var forbiddenDeps = []forbiddenDepRule{
 			"cmd/asterhand-mcp",
 			"internal/devtool",
 			"cmd/asterhand-dev",
+			"internal/mediadecoder",
+			"cmd/asterhand-media-decoder",
 		},
 		forbiddenSubtrees: []string{
 			"internal/quickinput",
@@ -187,6 +203,24 @@ var forbiddenDeps = []forbiddenDepRule{
 			"internal/filepicker",
 			"web",
 			"github.com/wailsapp/go-webview2",
+		},
+	},
+	{
+		name: "no-professional-texture-decoders-outside-media-decoder",
+		sources: []string{
+			"cmd/asterhand",
+			"internal/chatmedia",
+			"cmd/asterhand-cli",
+			"cmd/asterhand-mcp",
+			"cmd/asterhand-launcher",
+			"cmd/asterhand-input-host",
+			"cmd/asterhand-dev",
+		},
+		forbiddenSubtrees: []string{
+			"github.com/kaiser-chris/dds-go",
+			"github.com/mrjoshuak/go-openexr",
+			"github.com/mrjoshuak/go-jpeg2000",
+			"internal/mediadecoder",
 		},
 	},
 	{

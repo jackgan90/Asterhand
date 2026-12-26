@@ -33,16 +33,16 @@ pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Stop
 
 ### Windows 桌面程序
 
-正式包、快速本地构建和交互开发节点都需要 Visual Studio 2022 或更高版本的桌面 C++ 工具，含 MSVC x64、Windows SDK 10.0.26100.0 或更高版本及 C++/WinRT。无界面的开发节点可用 `-Headless`，跳过桌面组件构建。安装预编译包无需安装 C++ 工具或 FFmpeg。
+正式包、快速本地构建和交互开发节点都需要 Visual Studio 2022 或更高版本的桌面 C++ 工具，含 MSVC x64、Windows SDK 10.0.26100.0 或更高版本及 C++/WinRT。无界面的开发节点可用 `-Headless`，跳过桌面输入宿主与录屏程序构建（零 MSVC 前置），但仍通过纯 Go 脚本[媒体解码器构建](build-media-decoder.ps1)（`CGO_ENABLED=0`）产出同目录 `AsterhandMediaDecoder.exe` 与 `media-decoder.json`。安装预编译包无需安装 C++ 工具或 FFmpeg。
 
-[应用构建](build-application.ps1)与[开发宿主构建](build-input-host.ps1)都会在独立 PowerShell 进程中调用[录屏程序构建](build-recorder.ps1)，Go 保持 `CGO_ENABLED=0`。输出分别为 `AsterhandInputHost.exe`、`input-host.json` 和 `AsterhandRecorder.exe`、`recorder.json`。两对文件放在节点可执行文件同目录。`bundle-check` 检查两份清单的版本、源码指纹及写入图标后的可执行文件摘要。直接开发构建时传入与节点一致的 `-SourceDigest`，默认值为 `development`。
+[应用构建](build-application.ps1)与[开发宿主构建](build-input-host.ps1)都会在独立 PowerShell 进程中调用[录屏程序构建](build-recorder.ps1)，并同时编译独立专业纹理解码子进程 `cmd/asterhand-media-decoder`（独立运行 `build-input-host.ps1` 时默认调用[媒体解码器构建](build-media-decoder.ps1)，`dev-nodes.ps1` 则对 `-Headless` 与桌面模式统一先调用 `build-media-decoder.ps1` 并向 `build-input-host.ps1` 传 `-SkipMediaDecoder` 避免重复构建；Go 保持 `CGO_ENABLED=0`）。输出分别为 `AsterhandInputHost.exe` + `input-host.json`、`AsterhandRecorder.exe` + `recorder.json` 和 `AsterhandMediaDecoder.exe` + `media-decoder.json`。三对文件放在节点可执行文件同目录。`bundle-check` 经平台层 `internal/platform/bundleverify` 检查三份清单的版本、源码指纹及写入图标后的可执行文件摘要。直接开发构建时传入与节点一致的 `-SourceDigest`，默认值为 `development`。
 
 ~~~powershell
 pwsh -NoProfile -File ./scripts/build-input-host.ps1 -Go go -OutputDirectory ./out/desktop-host
 pwsh -NoProfile -File ./scripts/test-fast-local-install.ps1 -OutputDirectory ./out/application-receipts -ApplicationOnly
 ~~~
 
-第二条命令用隔离目录验证源码指纹、录屏程序缺失、清单混用、文件损坏和缓存拒绝。每次指定新目录，不安装应用或启动节点。仅需检查原生编译时可用 `build-recorder.ps1 -OutputDirectory <directory>`。`test-quick-input.ps1 -Desktop` 自动构建隔离测试宿主，100 次生命周期允许 30 分钟超时。录屏实测另见[本地录屏](../docs/development/features/screen-recording/plan.md)。
+第二条命令用隔离目录验证源码指纹、录屏程序/媒体解码程序缺失、清单混用、文件损坏和缓存拒绝。每次指定新目录，不安装应用或启动节点。仅需检查原生录制编译时可用 `build-recorder.ps1 -OutputDirectory <directory>`；原生录制引擎的合成与探针回归使用 [tests/recording/engine-build.ps1](../tests/recording/engine-build.ps1)（生产目标 `AsterhandRecorder.exe` 以零测试宏编译，`engine-synthetic` 与 `engine-live` 显式传入 `/DASTERHAND_RECORDING_TEST`，`probe` 传入 `/DASTERHAND_RECORDING_TEST` 与 `/DASTERHAND_CAPTURE_PROBE`，并在编译前清空外部 `CL`/`_CL_`/`LINK`/`_LINK_` 环境变量），随后运行 `node tests/recording/engine-test.mjs`。`test-quick-input.ps1 -Desktop` 自动构建隔离测试宿主，100 次生命周期允许 30 分钟超时。录屏实测另见[本地录屏](../docs/development/features/screen-recording/plan.md)。
 
 Go 1.27.3：`go test ./...`、`go vet ./...`、`go build ./cmd/asterhand`。完整包在 Windows PowerShell 7 执行。先按 [依赖维护流程](../packaging/upgrade.md) 生成 prepared.json；从该文件读取依赖目录，Go 使用 PATH 中与清单一致的版本：
 

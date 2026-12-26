@@ -35,6 +35,13 @@ export function mergeResults(messages, items, older = false) {
   return rows;
 }
 
+/**
+ * @param {any} client
+ * @param {() => void} changed
+ * @param {() => boolean} [isBusy]
+ * @param {(id: string) => void} [conversationChanged]
+ * @param {(id: string, version: number, seq: number) => void} [caughtUp]
+ */
 export function backgroundResults(client, changed, isBusy = () => false, conversationChanged = () => {}, caughtUp = () => {}) {
   let timer, current, initial, expected;
   const clear = () => { clearTimeout(timer); current = initial = expected = undefined; };

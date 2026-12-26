@@ -64,7 +64,7 @@ function fitCommandList(main, input, editorHeight, expanded, settled) {
     const style = window.getComputedStyle(child);
     if (style.display === 'none') continue;
     if (child === panel) {
-      fixed += panel.querySelector('.command-toolbar').getBoundingClientRect().height + verticalEdges(style) + verticalMargins(style);
+      fixed += (panel.querySelector('.command-toolbar')?.getBoundingClientRect().height ?? 0) + verticalEdges(style) + verticalMargins(style);
     } else if (expanded && child.id === 'chat-panel') fixed += 140 + verticalMargins(style);
     else fixed += child.getBoundingClientRect().height + verticalMargins(style);
   }
@@ -85,6 +85,7 @@ export class ComposerLayout {
     this.lastHeight = 0;
     this.resizeID = 0;
     this.appliedHeight = null;
+    this.compactBase = 0;
     this.awaitingAllocation = false;
     this.confirmedLimit = false;
     this.followEnd = false;
@@ -101,6 +102,7 @@ export class ComposerLayout {
   observe() {
     window.addEventListener('resize', this.onResize);
     this.input.addEventListener('scroll', this.onScroll);
+    if (!this.main) return;
     this.sizeObserver.observe(this.main);
     for (const child of this.main.children) if (child !== this.input) this.sizeObserver.observe(child);
     this.controlsObserver.observe(this.main, {subtree: true, attributes: true, attributeFilter: ['hidden']});

@@ -3,11 +3,21 @@ import {approvalCard} from './chat-approval.mjs';
 const states={queued:'common.workspace.state.queued',started:'common.workspace.state.started',awaiting_approval:'common.workspace.state.awaiting_approval',completed:'common.workspace.state.completed',failed:'common.workspace.state.failed',denied:'common.workspace.state.denied',cancelled:'common.workspace.state.cancelled',unknown:'common.workspace.state.unknown',reconciled:'common.workspace.state.reconciled'};
 const steps={pending:'common.workspace.step.pending',in_progress:'common.workspace.step.in_progress',completed:'common.workspace.step.completed'};
 
+/**
+ * @typedef {HTMLDivElement & {relocalize: () => void, update: (value: any) => void}} ToolActivityElement
+ */
+
 // The owning history message fixes this node's position. A result refresh only
 // changes its status; it never appends the call to a separate activity list.
+/**
+ * @param {any} row
+ * @param {((approvalID: string, decision: string) => any) | undefined} onApprove
+ * @param {{inlineApproval?: boolean}} [options]
+ * @returns {ToolActivityElement}
+ */
 export function toolActivity(row, onApprove, options = {}) {
   const allowInlineApproval = options.inlineApproval !== false;
-  const item = document.createElement('div');
+  const item = /** @type {ToolActivityElement} */ (document.createElement('div'));
   item.className = 'tool-activity';
   const head = document.createElement('div');
   head.className = 'tool-activity-head';
@@ -18,7 +28,9 @@ export function toolActivity(row, onApprove, options = {}) {
   const state = document.createElement('span');
   state.className = 'tool-activity-state';
   item.append(head);
-  let current, signature, hasSummary = null, label, progress, card = null, lines = [];
+  let current, signature, hasSummary = null, label, progress, lines = [];
+  /** @type {ReturnType<typeof approvalCard> | null} */
+  let card = null;
   const space = document.createTextNode(' ');
   const localizeOwn = () => {
     const summary = typeof current.summary === 'string' ? current.summary : '';

@@ -4,9 +4,12 @@ import {localizeError, t} from './i18n.mjs';
 // Selection and deletion receipts are independent of the command editor draft.
 export function commandSelection({post, confirm, locked, lock, beforeDelete, deleted, settled, active}) {
   const chosen = new Set(), pending = new Map();
-  const all = $('#commands-select-all'), count = $('#commands-selection-count');
-  const remove = $('#commands-delete-selected'), output = $('#commands-delete-results');
-  const manage = $('#commands-manage'), toolbar = $('#commands-selection');
+  const all = /** @type {HTMLInputElement} */ ($('#commands-select-all'));
+  const count = /** @type {HTMLElement} */ ($('#commands-selection-count'));
+  const remove = /** @type {HTMLButtonElement} */ ($('#commands-delete-selected'));
+  const output = /** @type {HTMLElement} */ ($('#commands-delete-results'));
+  const manage = /** @type {HTMLButtonElement} */ ($('#commands-manage'));
+  const toolbar = /** @type {HTMLElement} */ ($('#commands-selection'));
   let commands = [], outcomes = [], running = false, managing = false, epoch = 0;
   let renderedResults = '';
 
@@ -18,7 +21,7 @@ export function commandSelection({post, confirm, locked, lock, beforeDelete, del
     manage.disabled = locked();
     toolbar.hidden = !managing;
     output.hidden = !managing || !outcomes.length;
-    for (const input of $('#registered-commands').querySelectorAll('input')) {
+    for (const input of /** @type {HTMLElement} */ ($('#registered-commands')).querySelectorAll('input')) {
       input.hidden = !managing;
       input.checked = chosen.has(input.dataset.commandSelection);
       input.disabled = !managing || locked();

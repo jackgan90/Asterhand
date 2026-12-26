@@ -13,7 +13,7 @@ export function capturePicker({query,listen,client,people,state,access,title}) {
   const more=query('capture-more'), cancelButton=query('capture-cancel');
   const heading=query('capture-picker-title'), info=query('capture-record-info'), caption=query('capture-caption');
   let pending, addresses, address, rows, scope, version=0, offset=0;
-  const current=()=>people.same(address) && (state.selected || (state.quick ? '' : 'new'))===topic.value;
+  const current=()=>people.same(address) && (state.selection.selected || (state.selection.quick ? '' : 'new'))===topic.value;
 
   function render() {
     if (!pending) return;
@@ -81,8 +81,8 @@ export function capturePicker({query,listen,client,people,state,access,title}) {
     put({});
     if (!pending.recording) put({quick:true});
     if (people.same(address)) {
-      if (state.selected) put({id:state.selected,title:title()});
-      topic.value=state.selected || (state.quick && !pending.recording ? '' : 'new');
+      if (state.selection.selected) put({id:state.selection.selected,title:title()});
+      topic.value=state.selection.selected || (state.selection.quick && !pending.recording ? '' : 'new');
     } else topic.value='new';
     render();
     void load();

@@ -85,7 +85,7 @@ export class Overlay {
     this.painter.render(doc, draft, editing);
   }
 
-  selection(region, rect, {active, dragging, preview = false}) {
+  selection(region, rect, {active, dragging = false, preview = false}) {
     this.frame.hidden = !active;
     this.frame.classList.toggle('empty', !region);
     this.frame.classList.toggle('preview', preview && !!region);

@@ -26,7 +26,7 @@ function flashCopied(button, kind, resetMs, isDisposed) {
     button.textContent = t(kind === "table" ? "web.workers.copy_table" : "web.workers.copy_code");
     if (button.dataset) delete button.dataset.copied;
   }, resetMs);
-  timer?.unref?.();
+  /** @type {any} */ (timer)?.unref?.();
   copiedTimers.set(button, timer);
 }
 
@@ -58,7 +58,12 @@ function handleCopy(value, button, kind, {copy, onError, isDisposed, copiedReset
   );
 }
 
-export function renderWorkerMarkdownBlock(text, blockClass, {copy, onError, isDisposed, copiedResetMs = 1500} = {}) {
+/**
+ * @param {string} text
+ * @param {string} blockClass
+ * @param {{copy?: any, onError?: (key: string) => void, isDisposed?: () => boolean, copiedResetMs?: number}} [options]
+ */
+export function renderWorkerMarkdownBlock(text, blockClass, {copy = undefined, onError = undefined, isDisposed = undefined, copiedResetMs = 1500} = {}) {
   const box = node("div", null, `md-body worker-rich-block ${blockClass}`);
   renderMarkdown(String(text ?? ""), {
     target: box,

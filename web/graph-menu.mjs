@@ -31,12 +31,12 @@ export function graphMenu(host) {
     menu.style.top = `${Math.max(0, y)}px`;
     menu.hidden = false;
     open = true;
-    menu.children[0]?.focus?.();
+    /** @type {HTMLElement | undefined} */ (menu.children[0])?.focus?.();
   }
   menu.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     event.preventDefault(); event.stopPropagation(); close();
   });
-  globalThis.document?.addEventListener?.('pointerdown', event => { if (open && !menu.contains(event.target)) close(); });
+  globalThis.document?.addEventListener?.('pointerdown', event => { if (open && !menu.contains(/** @type {Node | null} */ (event.target))) close(); });
   return {show, close, get open() { return open; }};
 }

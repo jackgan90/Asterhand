@@ -70,13 +70,13 @@ export function installWindowLayout({query, listen, editor, bridge, viewport, st
   // wrapping is still available. Keep the same message under the reader.
   let reading;
   function capture() {
-    if (!state.expanded || !scroll.clientHeight) return;
+    if (!state.draft.expanded || !scroll.clientHeight) return;
     const edge = scroll.getBoundingClientRect().top;
     const node = [...query('chat-messages').children].find(el => el.getBoundingClientRect().bottom > edge);
-    reading = {selection:state.selection, latest:viewport.followsLatest(), node, offset:node?.getBoundingClientRect().top - edge};
+    reading = {selection:state.selection.epoch, latest:viewport.followsLatest(), node, offset:node?.getBoundingClientRect().top - edge};
   }
   function restore() {
-    if (!reading || reading.selection !== state.selection || !scroll.clientHeight) return;
+    if (!reading || reading.selection !== state.selection.epoch || !scroll.clientHeight) return;
     if (reading.latest) scroll.scrollTop = scroll.scrollHeight;
     else if (reading.node?.isConnected) {
       scroll.scrollTop += reading.node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - reading.offset;

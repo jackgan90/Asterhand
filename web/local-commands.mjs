@@ -38,12 +38,25 @@ function commandContent(command) {
 }
 
 export function localCommands({api, post, session, listen, guarded, actions, editors}) {
-  const panel = $('#local-commands');
+  const panel = /** @type {HTMLDialogElement | null} */ ($('#local-commands'));
   if (!panel) return {open: async () => {}, relocalize() {}, stop() {}};
-  const form = $('#command-form'), list = $('#registered-commands'), status = $('#commands-status');
-  const search = $('#commands-search');
-  let catalog = {revision:'', commands:[]}, selected = '', dirty = false, busy = false, generation = 0;
-  let picker = null, statusState = null, runStates = {}, stateTimer = null, stateLoading = false, managedAvailable=true;
+  const form = /** @type {HTMLFormElement} */ ($('#command-form'));
+  const list = /** @type {HTMLElement} */ ($('#registered-commands'));
+  const status = /** @type {HTMLElement} */ ($('#commands-status'));
+  const search = /** @type {HTMLInputElement} */ ($('#commands-search'));
+  /** @type {{revision: string, commands: any[]}} */
+  let catalog = {revision:'', commands:[]};
+  let selected = '', dirty = false, busy = false, generation = 0;
+  /** @type {AbortController | null} */
+  let picker = null;
+  /** @type {any} */
+  let statusState = null;
+  /** @type {Record<string, any>} */
+  let runStates = {};
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let stateTimer = null;
+  let stateLoading = false, managedAvailable=true;
+  /** @type {any} */
   let baseline = null;
   const selection = commandSelection({post, confirm:actions.confirm, locked:()=>busy, lock:setBusy,
     active:()=>Boolean(session()?.active), beforeDelete:ids=>!ids.has(selected) || canDiscard(),
@@ -65,7 +78,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
       } catch(error) {if(version===generation && scope?.active)paintStatus({kind:'error',error});}
     },
   });
-  const field = name => form.elements.namedItem(name);
+  const field = name => /** @type {any} */ (form.elements.namedItem(name));
   const editor = graphEditor({container:$('#command-graph-editor'),onChange:updateDirty,browse});
   const live=editors?.register({
     ownsInput:el=>form.contains(el),
@@ -123,9 +136,9 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
   const canDiscard = () => { editor.finishEditing(); updateDirty(); return !dirty || actions.confirm(t('web.commands.discard_confirm')); };
 
   function paintFormTitle() {
-    $('#command-form-title').textContent = selected ? t('web.commands.form_edit') : t('web.commands.form_new');
+    /** @type {HTMLElement} */ ($('#command-form-title')).textContent = selected ? t('web.commands.form_edit') : t('web.commands.form_new');
   }
-  function populate(command = {}) {
+  function populate(command = /** @type {any} */ ({})) {
     live?.invalidate();
     selected = command.id ?? '';
     for (const name of ['name', 'description']) field(name).value = command[name] ?? '';
@@ -134,19 +147,19 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
     field('notify_on_completion').checked=command.notify_on_completion !== false;
     editor.load(command.graph);
     field('timeout').value=command.timeout_seconds ?? '';field('timeout_unit').value='1';
-    $('#command-delete').hidden = !selected;
+    /** @type {HTMLElement} */ ($('#command-delete')).hidden = !selected;
     paintFormTitle();
     markSaved(); paint();
   }
   function lockForm(){
     const locked=busy||runBusy(runStates[selected]);
-    for(const control of form.querySelectorAll('button,input,textarea,select'))control.disabled=locked;
+    for(const control of /** @type {NodeListOf<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement | HTMLSelectElement>} */ (form.querySelectorAll('button,input,textarea,select')))control.disabled=locked;
     editor.setLocked(locked, {allowBrowse: Boolean(picker) && !runBusy(runStates[selected])});
     paintRunBar();
   }
   function paint() {
     const term = search.value.trim().toLocaleLowerCase('en-US');
-    const focused = document.activeElement?.dataset?.commandSelection;
+    const focused = /** @type {HTMLElement | null} */ (document.activeElement)?.dataset?.commandSelection;
     list.replaceChildren();
     selection.sync(catalog.commands);
     const commands = [...catalog.commands].sort((a, b) => a.name.localeCompare(b.name, 'en-US'));
@@ -174,37 +187,38 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
   // The selected command's run state and actions sit above its form. Painted
   // after the form lock so running commands keep their log and stop actions.
   function paintRunBar() {
-    const run = runStates[selected], bar = $('#command-run-bar');
+    const run = runStates[selected], bar = /** @type {HTMLElement} */ ($('#command-run-bar'));
     bar.hidden = !selected || !run?.run_id;
     if (bar.hidden) return;
-    const state = $('#command-run-state');
+    const state = /** @type {HTMLElement} */ ($('#command-run-state'));
     state.textContent = summaryParts(run, t).join(' · ');
     state.dataset.state = runTone(run);
-    $('#command-logs').disabled = busy;
-    $('#command-stop-all').hidden = !runBusy(run);
-    $('#command-stop-all').disabled = busy || !runStoppable(run);
+    /** @type {HTMLButtonElement} */ ($('#command-logs')).disabled = busy;
+    const stopAll = /** @type {HTMLButtonElement} */ ($('#command-stop-all'));
+    stopAll.hidden = !runBusy(run);
+    stopAll.disabled = busy || !runStoppable(run);
   }
   async function runAction(action) {
     const run = runStates[selected], id = selected;
     if (!id || !run?.run_id) return;
-    const control = $(action === 'logs' ? '#command-logs' : '#command-stop-all');
+    const control = /** @type {HTMLButtonElement} */ ($(action === 'logs' ? '#command-logs' : '#command-stop-all'));
     control.disabled = true;
     try { await post('/api/local-commands/'+action, {id, ...(action === 'stop-all' ? {run_ids:[...(run.active_run_ids ?? [])]} : {})}); }
     catch (error) { paintStatus({kind:'error', error}); }
     finally { void refreshStates(); }
   }
   async function refreshStates(){
-    clearTimeout(stateTimer);stateTimer=null;
-    if(stateLoading||!panel.open||!session()?.active)return;
+    clearTimeout(stateTimer ?? undefined);stateTimer=null;
+    if(stateLoading||!panel?.open||!session()?.active)return;
     stateLoading=true;const scope=session(),version=generation;
     try{const result=await api('/api/local-commands/state');if(scope?.active&&version===generation){runStates=result.runs ?? {};managedAvailable=result.managed_available===true;paint();}}
     catch(error){if(scope?.active&&version===generation)paintStatus({kind:'error',error});}
-    finally{stateLoading=false;if(scope?.active&&panel.open)stateTimer=setTimeout(refreshStates,1000);}
+    finally{stateLoading=false;if(scope?.active&&panel?.open)stateTimer=setTimeout(refreshStates,1000);}
   }
   async function refresh(id = selected) {
     const scope = session(), version = ++generation;
     setBusy(true);
-    $('#commands-refresh').setAttribute('aria-busy', 'true');
+    /** @type {HTMLElement} */ ($('#commands-refresh')).setAttribute('aria-busy', 'true');
     try {
       const result = await api('/api/local-commands');
       if (!scope?.active || version !== generation) return;
@@ -214,13 +228,13 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
       paintStatus(id && !command ? {kind: 'deleted_notice'} : null);
     } finally {
       if (version === generation) {
-        $('#commands-refresh').setAttribute('aria-busy', 'false');
+        /** @type {HTMLElement} */ ($('#commands-refresh')).setAttribute('aria-busy', 'false');
         setBusy(false);
       }
     }
   }
   async function open(id = '') {
-    if (busy || panel.open && !canDiscard()) return;
+    if (busy || panel?.open && !canDiscard()) return;
     dialog('#local-commands');
     paintStatus({kind: 'loading'});
     try { await refresh(id); } catch (error) { paintStatus({kind: 'error', error, conflict: false}); }
@@ -236,7 +250,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
   }
   function setBusy(value) {
     busy = value;
-    for (const control of panel.querySelectorAll('button,input,textarea,select')) control.disabled = value;
+    for (const control of /** @type {NodeListOf<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement | HTMLSelectElement>} */ (panel?.querySelectorAll('button,input,textarea,select') ?? [])) control.disabled = value;
     lockForm();
     selection.paint();
   }
@@ -248,7 +262,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
     setBusy(true); paintStatus({kind: 'saving'});
     try {
       let result;
-      if (external) {
+      if (external && command) {
         const {id, revision, ...fields} = command;
         const saved = await editorOperation(post, id ? 'commands_patch' : 'commands_create', external,
           id ? {...fields,command_id:id,expected_revision:revision} : fields);
@@ -262,7 +276,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
       if (remove) populate();
       else {
         selected = result.id;
-        $('#command-delete').hidden = false;
+        /** @type {HTMLElement} */ ($('#command-delete')).hidden = false;
         markSaved(catalog.commands.find(value => value.id === result.id), command); paintFormTitle(); paint();
       }
       paintStatus(remove ? {kind: 'deleted_done'} : {kind: 'saved_done'});
@@ -278,7 +292,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
     picker = request; setBusy(true); paintStatus(null);
     try {
       const result = await api('/api/local-commands/browse', {method:'POST', body:'{}', signal:request.signal});
-      if (!scope?.active || version !== generation || picker !== request || request.signal.aborted || !panel.open || id !== selected || runBusy(runStates[id])) return;
+      if (!scope?.active || version !== generation || picker !== request || request.signal.aborted || !panel?.open || id !== selected || runBusy(runStates[id])) return;
       if (result.path) { apply(result.path); updateDirty(); }
     } catch (error) {
       if (scope?.active && version === generation && !request.signal.aborted) paintStatus({kind: 'error', error, conflict: false});
@@ -308,7 +322,7 @@ export function localCommands({api, post, session, listen, guarded, actions, edi
   listen($('#commands-close'), 'click', () => {if (!busy && canDiscard()) panel.close();});
   listen(panel, 'cancel', event => {if (busy || !canDiscard()) event.preventDefault();});
   // Unfinished canvas gestures never outlive the dialog or the page session.
-  listen(panel, 'close', () => {live?.invalidate();editor.cancelInteraction();selection.leave();paint();});
-  function stop() { clearTimeout(stateTimer);generation++; selection.stop(); $('#commands-refresh').setAttribute('aria-busy', 'false'); picker?.abort(); picker = null; editor.cancelInteraction(); setBusy(false); }
+  listen(panel, 'close', () => {clearTimeout(stateTimer ?? undefined);stateTimer=null;live?.invalidate();editor.cancelInteraction();selection.leave();paint();});
+  function stop() { clearTimeout(stateTimer ?? undefined);stateTimer=null;generation++; selection.stop(); /** @type {HTMLElement} */ ($('#commands-refresh')).setAttribute('aria-busy', 'false'); picker?.abort(); picker = null; editor.cancelInteraction(); setBusy(false); }
   return {open, relocalize, stop};
 }

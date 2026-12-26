@@ -1,6 +1,6 @@
 # Web 维护入口
 
-统一中文页面由 [embed.go](embed.go) 内嵌，无 npm 构建步骤，服务仅监听 loopback。同源、认证、接口和状态契约见 [Web 设计](../docs/web/design.md)。
+统一中文页面由 [embed.go](embed.go) 内嵌，保持零构建原生 ES module 运行（不输出编译产物、无运行期 npm 依赖），服务仅监听 loopback。开发与 CI 通过根部 [package.json](../package.json)（锁定 dev 依赖 `typescript@5.9.3`）、[tsconfig.json](../tsconfig.json) 与按领域组织的 [types/](../types/settings.d.ts) 执行 `npm run typecheck`（`tsc --noEmit`）静态类型检查。同源、认证、接口和状态契约见 [Web 设计](../docs/web/design.md)。
 
 | 模块 | 唯一所有者与职责 |
 |---|---|
@@ -9,8 +9,10 @@
 | [app-lifecycle.mjs](app-lifecycle.mjs) | 连接会话、失效代次、EventSource 与 20 秒节点刷新；pagehide 停止，缓存恢复重建一次 |
 | [node-controller.mjs](node-controller.mjs) | 设备列表、连接状态和配对事务 |
 | [node-settings.mjs](node-settings.mjs) | 节点表单读取/保存与模型检查轮询；关闭/离开使迟到读取失效 |
+| [settings-async.mjs](settings-async.mjs)、[settings-feedback.mjs](settings-feedback.mjs) | 设置控制器共用的请求代次守卫、修订冲突判定、串行写入队列、受保护读写状态与内联反馈/提示清理 |
 | [desktop-settings.mjs](desktop-settings.mjs) | 独立桌面设置操作 ID、修订号、录制租约和轮询 |
 | [ui.mjs](ui.mjs)、[browser-actions.mjs](browser-actions.mjs) | DOM 文本与通知计时器、页面主题应用、设置分页切换、现有 confirm/prompt/clipboard 窄依赖 |
+| [workers-panel.mjs](workers-panel.mjs) | 协作者弹窗主控、按 `worker_id` 复用列表节点并保持焦点/滚动位置、`pagehide` 与关窗轮询清理 |
 | [workers-timeline.mjs](workers-timeline.mjs)、[workers-turn-view.mjs](workers-turn-view.mjs) | 前者维护轮次筛选、分页与展开状态，后者复用列表行和详情节点 |
 | [workers-turn-detail.mjs](workers-turn-detail.mjs)、[workers-turn-logs.mjs](workers-turn-logs.mjs) | 单轮详情缓存、正文续读、日志增量追加和滚动位置维护 |
 | [workers-summary.mjs](workers-summary.mjs)、[workers-timeline-format.mjs](workers-timeline-format.mjs) | 协作者概要更新及时间线共用的状态和时间格式化 |

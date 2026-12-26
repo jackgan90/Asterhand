@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createChatViewport} from '../internal/quickinput/assets/chat-viewport.mjs';
+import {createChatState} from '../internal/quickinput/assets/chat-state.mjs';
 import {ChatWindow} from '../internal/quickinput/assets/chat-model.mjs';
 import {ChatOutbox} from '../internal/quickinput/assets/chat-outbox.mjs';
 import {backgroundResults} from '../internal/quickinput/assets/chat-results.mjs';
 
 test('painting a matching user bubble twice neither consumes the outbox nor starts a subscription', t => {
   const windowState = new ChatWindow(), outbox = new ChatOutbox();
-  const state = {visible:true, expanded:true, ready:true, selected:'topic', selection:1};
+  const state = createChatState();
+  state.showFromReuse();
+  state.draft.expanded = true;
+  state.draft.markReady();
+  state.resetForConversationSwitch('topic');
   const client = {local:'home', call:() => assert.fail('unexpected request')};
   const results = backgroundResults(client, () => {});
   t.after(results.clear);

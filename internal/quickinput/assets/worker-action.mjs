@@ -26,9 +26,11 @@ export function workerActionView({
   bridge,
   document,
   frame = requestAnimationFrame,
+  cancelFrame = frame === globalThis.requestAnimationFrame ? globalThis.cancelAnimationFrame : undefined,
   now = () => Date.now(),
   schedule = setTimeout,
   cancelSchedule = clearTimeout,
+  window: win = globalThis.window,
 }) {
   const byID = id => document.getElementById(id);
   const root = document.documentElement;
@@ -36,6 +38,12 @@ export function workerActionView({
   const collapsedBox = byID('action-collapsed');
   const cardBox = byID('action-card');
   const answerInput = byID('action-answer-input');
+  const cleanup = [];
+  const listen = (target, event, callback) => {
+    if (!target?.addEventListener) return;
+    target.addEventListener(event, callback);
+    cleanup.push(() => target.removeEventListener?.(event, callback));
+  };
 
   let epoch = '';
   let items = [];
@@ -45,12 +53,14 @@ export function workerActionView({
   let composing = false;
   let submittingID = '';
   let renderSeq = 0;
+  let frameID = null;
   let lastLayout = 0;
   let lastReportedHeight = 0;
   let guardUntil = 0;
   let guardTimer = null;
   let resizing = false;
   let resizeTimer = null;
+  let disposed = false;
   const drafts = new Map(); // request_id -> { text, answers: { [qID]: string }, selected: { [qID]: Set<string> } } (never stores secret values or secret option selections)
   const secretInputs = new Map(); // question_id -> HTMLInputElement (type=password)
   const secretSelected = new Map(); // question_id -> Set<string> (current secret card only)
@@ -59,7 +69,7 @@ export function workerActionView({
   let firstInputFocusTarget = null;
   let secretRenderedReqID = '';
 
-  const post = (kind, fields = {}) => bridge.send({version: 1, kind, generation: epoch, ...fields});
+  const post = (kind, fields = {}) => { if (!disposed) bridge.send({version: 1, kind, generation: epoch, ...fields}); };
 
   function clearSecretInputs() {
     for (const input of secretInputs.values()) {
@@ -93,7 +103,7 @@ export function workerActionView({
     guardUntil = now() + INTERACTION_SWITCH_GUARD_MS;
     guardTimer = schedule(() => {
       guardTimer = null;
-      if (items.length) paint();
+      if (!disposed && items.length) paint();
     }, INTERACTION_SWITCH_GUARD_MS);
   }
 
@@ -139,24 +149,33 @@ export function workerActionView({
   }
 
   function reportHeight() {
+    if (disposed) return;
     const seq = ++renderSeq;
-    frame(() => frame(() => {
-      if (seq !== renderSeq || !items.length) return;
-      const activeBox = collapsed ? collapsedBox : cardBox;
-      const boxH = activeBox ? Math.ceil(activeBox.scrollHeight || activeBox.getBoundingClientRect().height || 0) : 0;
-      const mainH = Math.ceil(Math.max(main.scrollHeight || 0, main.getBoundingClientRect().height || 0));
-      const h = Math.max(mainH, boxH > 0 ? boxH + 2 : 0);
-      if (h > 0) {
-        const unchanged = h === lastReportedHeight;
-        lastReportedHeight = h;
-        post('rendered', {layout: lastLayout, height: h});
-        if (unchanged && resizing) frame(() => finishResizeMask());
-      }
-    }));
+    if (frameID != null) {
+      cancelFrame?.(frameID);
+      frameID = null;
+    }
+    frameID = frame(() => {
+      if (disposed || seq !== renderSeq) return;
+      frameID = frame(() => {
+        frameID = null;
+        if (disposed || seq !== renderSeq || !items.length) return;
+        const activeBox = collapsed ? collapsedBox : cardBox;
+        const boxH = activeBox ? Math.ceil(activeBox.scrollHeight || activeBox.getBoundingClientRect().height || 0) : 0;
+        const mainH = Math.ceil(Math.max(main.scrollHeight || 0, main.getBoundingClientRect().height || 0));
+        const h = Math.max(mainH, boxH > 0 ? boxH + 2 : 0);
+        if (h > 0) {
+          const unchanged = h === lastReportedHeight;
+          lastReportedHeight = h;
+          post('rendered', {layout: lastLayout, height: h});
+          if (unchanged && resizing) frame(() => { if (!disposed) finishResizeMask(); });
+        }
+      });
+    });
   }
 
   function paint() {
-    if (!items.length) return;
+    if (disposed || !items.length) return;
     const item = currentItem();
     const idx = currentIndex();
     const approvalCount = items.filter(it => it.kind === 'approval').length;
@@ -473,17 +492,17 @@ export function workerActionView({
     });
   }
 
-  byID('action-collapse-btn').addEventListener('click', () => {
+  listen(byID('action-collapse-btn'), 'click', () => {
     collapsed = true;
     beginResizeMask();
     paint();
   });
-  byID('action-expand-btn').addEventListener('click', () => {
+  listen(byID('action-expand-btn'), 'click', () => {
     collapsed = false;
     beginResizeMask();
     paint();
   });
-  byID('action-prev').addEventListener('click', () => {
+  listen(byID('action-prev'), 'click', () => {
     if (items.length <= 1) return;
     clearSecretInputs();
     const idx = (currentIndex() - 1 + items.length) % items.length;
@@ -492,7 +511,7 @@ export function workerActionView({
     beginResizeMask();
     paint();
   });
-  byID('action-next').addEventListener('click', () => {
+  listen(byID('action-next'), 'click', () => {
     if (items.length <= 1) return;
     clearSecretInputs();
     const idx = (currentIndex() + 1) % items.length;
@@ -501,18 +520,18 @@ export function workerActionView({
     beginResizeMask();
     paint();
   });
-  byID('action-cmd-toggle').addEventListener('click', () => {
+  listen(byID('action-cmd-toggle'), 'click', () => {
     cmdExpanded = !cmdExpanded;
     beginResizeMask();
     paint();
   });
 
-  byID('btn-allow-once').addEventListener('click', () => submitApproval('allow_once'));
-  byID('btn-allow-session').addEventListener('click', () => submitApproval('allow_session'));
-  byID('btn-deny').addEventListener('click', () => submitApproval('deny'));
-  byID('btn-cancel-approval').addEventListener('click', () => submitApproval('cancel_turn'));
-  byID('btn-send-answer').addEventListener('click', submitAnswer);
-  byID('btn-cancel-input').addEventListener('click', () => submitApproval('cancel_turn'));
+  listen(byID('btn-allow-once'), 'click', () => submitApproval('allow_once'));
+  listen(byID('btn-allow-session'), 'click', () => submitApproval('allow_session'));
+  listen(byID('btn-deny'), 'click', () => submitApproval('deny'));
+  listen(byID('btn-cancel-approval'), 'click', () => submitApproval('cancel_turn'));
+  listen(byID('btn-send-answer'), 'click', submitAnswer);
+  listen(byID('btn-cancel-input'), 'click', () => submitApproval('cancel_turn'));
 
   const syncAnswerInput = () => {
     const item = currentItem();
@@ -528,20 +547,21 @@ export function workerActionView({
       }
     }
   };
-  answerInput.addEventListener('compositionstart', () => { composing = true; });
-  answerInput.addEventListener('compositionend', () => {
+  listen(answerInput, 'compositionstart', () => { composing = true; });
+  listen(answerInput, 'compositionend', () => {
     composing = false;
     syncAnswerInput();
   });
-  answerInput.addEventListener('input', syncAnswerInput);
-  answerInput.addEventListener('keydown', event => {
+  listen(answerInput, 'input', syncAnswerInput);
+  listen(answerInput, 'keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
       event.preventDefault();
       submitAnswer();
     }
   });
 
-  bridge.subscribe(message => {
+  const unsubscribe = bridge.subscribe(message => {
+    if (disposed) return;
     if (message.kind === 'init') {
       epoch = message.generation;
       root.dataset.theme = message.theme;
@@ -580,10 +600,10 @@ export function workerActionView({
       applyI18n(document);
       paint();
       if (wasResizing && items.length) {
-        frame(() => finishResizeMask());
+        frame(() => { if (!disposed) finishResizeMask(); });
       }
     } else if (message.kind === 'resized') {
-      if (resizing) frame(() => finishResizeMask());
+      if (resizing) frame(() => { if (!disposed) finishResizeMask(); });
     } else if (message.kind === 'theme') {
       root.dataset.theme = message.theme;
     } else if (message.kind === 'locale') {
@@ -593,7 +613,30 @@ export function workerActionView({
     }
   });
 
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    renderSeq++;
+    if (frameID != null) {
+      cancelFrame?.(frameID);
+      frameID = null;
+    }
+    clearSwitchGuard();
+    finishResizeMask();
+    clearSecretInputs();
+    clearRenderedQuestionControls();
+    drafts.clear();
+    items = [];
+    activeRequestID = '';
+    submittingID = '';
+    unsubscribe?.();
+    for (const remove of cleanup) remove();
+    cleanup.length = 0;
+  }
+
+  listen(win, 'pagehide', dispose);
   post('ready');
+  return {dispose};
 }
 
 if (globalThis.window?.chrome?.webview) workerActionView({bridge: webview2Bridge(), document});

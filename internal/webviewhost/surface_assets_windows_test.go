@@ -54,11 +54,15 @@ func TestInputModuleClosureIsEmbeddedAndAllowed(t *testing.T) {
 			}
 		}
 	}
+	if body, mime, status := InputResource("GET", SurfaceOrigin+"/quick-input/chat-state.mjs"); status != 200 || mime != "application/javascript; charset=utf-8" || len(body) == 0 {
+		t.Fatalf("chat-state.mjs status=%d type=%s", status, mime)
+	}
 	if body, mime, status := InputResource("GET", SurfaceOrigin+"/web/markdown.css"); status != 200 || mime != "text/css; charset=utf-8" || len(body) == 0 {
 		t.Fatalf("shared markdown.css status=%d type=%s", status, mime)
 	}
 	for _, uri := range []string{
-		SurfaceOrigin + "/quick-input/unknown.mjs", SurfaceOrigin + "/quick-input/../app.js",
+		SurfaceOrigin + "/quick-input/unknown.mjs", SurfaceOrigin + "/quick-input/chat-state.mjs?query",
+		SurfaceOrigin + "/quick-input/../app.js",
 		SurfaceOrigin + "/quick-input/webview2-bridge.mjs?query", "https://example.invalid/input.js",
 		SurfaceOrigin + ".evil/quick-input/input.js",
 		SurfaceOrigin + "/web/app.js", SurfaceOrigin + "/web/i18n.mjs",

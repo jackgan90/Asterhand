@@ -1,7 +1,8 @@
 import {credentialSettings} from "./credential-settings.mjs";
 import {hasKey, t, localizeError} from "./i18n.mjs";
 import {editorOperation, newOperationID} from "./live-editors.mjs";
-import {flashSaved, isRevisionConflict, setText, setTone} from "./settings-feedback.mjs";
+import {createRequestGuard, createSerialQueue, isRevisionConflict} from "./settings-async.mjs";
+import {clearSavedFlash, flashSaved, setText, setTone} from "./settings-feedback.mjs";
 import {$, dialog, node} from "./ui.mjs";
 
 function settingsErrorText(error) {
@@ -11,6 +12,9 @@ function settingsErrorText(error) {
   return t("web.settings.save_failed");
 }
 
+/**
+ * @param {any} deps
+ */
 export function nodeSettings({
   api,
   post,
@@ -27,9 +31,9 @@ export function nodeSettings({
   listen,
   confirm,
 }) {
-  const settingsDialog = $("#settings");
-  const closeBtn = $("#settings-close");
-  const nameInput = $("#settings-name");
+  const settingsDialog = /** @type {HTMLDialogElement} */ ($("#settings"));
+  const closeBtn = /** @type {HTMLButtonElement | null} */ ($("#settings-close"));
+  const nameInput = /** @type {HTMLInputElement | null} */ ($("#settings-name"));
   const nameSavedEl = $("#settings-name-saved");
   const nameStatusEl = $("#settings-name-status");
   const providerEl = $("#settings-provider");
@@ -38,25 +42,21 @@ export function nodeSettings({
   const runtimeEl = $("#settings-runtime");
   const runtimeStatusEl = $("#runtime-status");
 
-  let openGeneration = 0;
+  const openGuard = createRequestGuard(session);
+  const readGuard = createRequestGuard(session);
+  const enqueue = createSerialQueue();
+  /** @type {any} */
   let loadedData = null;
   let stateEpoch = 0;
-  let readSeq = 0;
   let nameDirty = false;
   let nameSaving = false;
+  /** @type {{raw: string, seq: number} | null} */
   let pendingName = null;
   let nameEditSeq = 0;
   let nameRevertedByEscape = false;
   let modelSaving = false;
   let renderedDefaultName = "";
-  let writeChain = Promise.resolve();
   const modelRadios = new Map();
-
-  function enqueue(fn) {
-    const next = writeChain.then(fn, fn);
-    writeChain = next.catch(() => {});
-    return next;
-  }
 
   function baselineNameDisplay() {
     if (!loadedData) return "";
@@ -146,12 +146,12 @@ export function nodeSettings({
 
   async function reloadBaseline({preserveNameInput = false} = {}) {
     const scope = session();
-    const generation = openGeneration;
+    const generation = openGuard.current();
     const startEpoch = stateEpoch;
     const nameSeqAtStart = nameEditSeq;
-    const seq = ++readSeq;
+    const seq = readGuard.next();
     const data = await api("/api/settings");
-    if (!scope?.active || generation !== openGeneration || startEpoch !== stateEpoch || seq !== readSeq) return;
+    if (!openGuard.isAlive(scope, generation) || startEpoch !== stateEpoch || !readGuard.isAlive(scope, seq)) return;
     loadedData = data;
     const editedDuringRead = nameEditSeq !== nameSeqAtStart && !nameRevertedByEscape;
     if (!preserveNameInput && !editedDuringRead) {
@@ -186,6 +186,7 @@ export function nodeSettings({
     },
   });
 
+  /** @param {{raw: string, seq: number} | null} [queued] */
   async function commitName(queued = null) {
     if (!loadedData || !nameInput) return;
     const raw = queued ? queued.raw : nameInput.value;
@@ -213,7 +214,7 @@ export function nodeSettings({
       return;
     }
     const scope = session();
-    const generation = openGeneration;
+    const generation = openGuard.current();
     nameSaving = true;
     pendingName = null;
     setText(nameStatusEl, "");
@@ -222,7 +223,7 @@ export function nodeSettings({
     let staleSuccess = false;
     try {
       await enqueue(async () => {
-        if (!loadedData || !scope?.active || generation !== openGeneration) return;
+        if (!loadedData || !openGuard.isAlive(scope, generation)) return;
         stateEpoch++;
         const result = await editorOperation(post, "settings_patch", newOperationID(), {
           settings: "node",
@@ -231,7 +232,7 @@ export function nodeSettings({
         });
         if (!scope?.active) return;
         stateEpoch++;
-        if (generation !== openGeneration) {
+        if (generation !== openGuard.current()) {
           staleSuccess = true;
           if (settingsDialog?.open) await reloadBaseline().catch(() => {});
           return;
@@ -249,11 +250,11 @@ export function nodeSettings({
           nameDirty = nameInput.value !== baselineNameDisplay();
         }
       });
-      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && scope?.active && generation === openGeneration)) {
+      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && openGuard.isAlive(scope, generation))) {
         void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
       }
     } catch (error) {
-      if (!scope?.active || generation !== openGeneration) return;
+      if (!openGuard.isAlive(scope, generation)) return;
       const hasNewerInput = Boolean(pendingName) || (nameEditSeq !== seq && !nameRevertedByEscape);
       if (isRevisionConflict(error)) {
         await reloadBaseline({preserveNameInput: hasNewerInput});
@@ -274,7 +275,7 @@ export function nodeSettings({
       setTone(nameStatusEl, "error");
     } finally {
       nameSaving = false;
-      if (pendingName && scope?.active && generation === openGeneration) {
+      if (pendingName && openGuard.isAlive(scope, generation)) {
         const nextCommit = pendingName;
         pendingName = null;
         void commitName(nextCommit);
@@ -290,7 +291,7 @@ export function nodeSettings({
     }
     if (modelId === loadedData.config.llm.model) return;
     const scope = session();
-    const generation = openGeneration;
+    const generation = openGuard.current();
     modelSaving = true;
     setText(modelStatusEl, "");
     setTone(modelStatusEl, "");
@@ -298,7 +299,7 @@ export function nodeSettings({
     let staleSuccess = false;
     try {
       await enqueue(async () => {
-        if (!loadedData || !scope?.active || generation !== openGeneration) return;
+        if (!loadedData || !openGuard.isAlive(scope, generation)) return;
         stateEpoch++;
         const result = await editorOperation(post, "settings_patch", newOperationID(), {
           settings: "node",
@@ -307,7 +308,7 @@ export function nodeSettings({
         });
         if (!scope?.active) return;
         stateEpoch++;
-        if (generation !== openGeneration) {
+        if (generation !== openGuard.current()) {
           staleSuccess = true;
           if (settingsDialog?.open) await reloadBaseline().catch(() => {});
           return;
@@ -317,12 +318,12 @@ export function nodeSettings({
         succeeded = true;
         paintModelSelection();
       });
-      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && scope?.active && generation === openGeneration)) {
+      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && openGuard.isAlive(scope, generation))) {
         void credential.refreshProbe().catch(() => {});
         void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
       }
     } catch (error) {
-      if (!scope?.active || generation !== openGeneration) return;
+      if (!openGuard.isAlive(scope, generation)) return;
       if (isRevisionConflict(error)) {
         await reloadBaseline();
         setText(modelStatusEl, t("web.settings.conflict_reloaded"));
@@ -372,8 +373,8 @@ export function nodeSettings({
 
   async function openSettings() {
     const scope = session();
-    const generation = ++openGeneration;
-    const seq = ++readSeq;
+    const generation = openGuard.next();
+    const seq = readGuard.next();
     void desktop.open();
     void capture?.open();
     void shortcut?.open?.();
@@ -386,7 +387,7 @@ export function nodeSettings({
     for (let attempt = 0; attempt < 4; attempt++) {
       const epochAtStart = stateEpoch;
       data = await api("/api/settings");
-      if (!scope?.active || generation !== openGeneration || seq !== readSeq) return;
+      if (!openGuard.isAlive(scope, generation) || !readGuard.isAlive(scope, seq)) return;
       if (epochAtStart === stateEpoch) {
         needTrailingReload = false;
         break;
@@ -402,10 +403,7 @@ export function nodeSettings({
     modelSaving = false;
     setText(nameStatusEl, "");
     setTone(nameStatusEl, "");
-    if (nameSavedEl) {
-      nameSavedEl.classList?.remove("show");
-      nameSavedEl.hidden = true;
-    }
+    clearSavedFlash(nameSavedEl);
     setText(modelStatusEl, "");
     setTone(modelStatusEl, "");
     paintName({force: true});
@@ -433,8 +431,9 @@ export function nodeSettings({
   }
 
   function stop() {
-    openGeneration++;
-    readSeq++;
+    openGuard.invalidate();
+    readGuard.invalidate();
+    clearSavedFlash(nameSavedEl);
     nameDirty = false;
     nameSaving = false;
     pendingName = null;

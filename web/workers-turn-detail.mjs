@@ -68,15 +68,17 @@ function fetchIncrementalLogs(api, id, d) {
       appendLogs(d, res.entries, res.has_more);
       if (res.result) {
         const nextRes = pageState(res.result);
-        if (!d.result) {
-          d.result = nextRes;
-          d.bodyRev++;
-        } else if (nextRes.expired && !d.result.expired) {
-          markPageExpired(d.result);
-          d.bodyRev++;
-        } else if (!d.result.loading && !d.result.expired && d.result.text.length < nextRes.text.length && !samePageContent(d.result, nextRes)) {
-          d.result = nextRes;
-          d.bodyRev++;
+        if (nextRes) {
+          if (!d.result) {
+            d.result = nextRes;
+            d.bodyRev++;
+          } else if (nextRes.expired && !d.result.expired) {
+            markPageExpired(d.result);
+            d.bodyRev++;
+          } else if (!d.result.loading && !d.result.expired && d.result.text.length < nextRes.text.length && !samePageContent(d.result, nextRes)) {
+            d.result = nextRes;
+            d.bodyRev++;
+          }
         }
       }
     } finally {

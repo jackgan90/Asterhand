@@ -1,20 +1,26 @@
 import {$} from './ui.mjs';
 import {webSearchSettings} from './web-search-settings.mjs';
 import {t} from './i18n.mjs';
+import {createRequestGuard, isRevisionConflict} from './settings-async.mjs';
 import {setText, setTone} from './settings-feedback.mjs';
 
 // Permission has its own revision and applies immediately.
 export function toolSettings({api,post,listen,session}) {
   const webSearch=webSearchSettings({api,post,listen,session});
-  const input=$('#assistant-tools-enabled'),status=$('#assistant-tools-status'),dialog=$('#settings');
-  const trustBox=$('#assistant-tools-trust'),modeStandard=$('#assistant-tools-mode-standard'),modeTurbo=$('#assistant-tools-mode-turbo');
-  const allowedBox=$('#assistant-tools-allowed'),allowedList=$('#assistant-tools-allowed-list');
+  const input = /** @type {HTMLInputElement} */ ($('#assistant-tools-enabled'));
+  const status = $('#assistant-tools-status');
+  const dialog = /** @type {HTMLDialogElement} */ ($('#settings'));
+  const trustBox = $('#assistant-tools-trust');
+  const modeStandard = /** @type {HTMLInputElement | null} */ ($('#assistant-tools-mode-standard'));
+  const modeTurbo = /** @type {HTMLInputElement | null} */ ($('#assistant-tools-mode-turbo'));
+  const allowedBox = $('#assistant-tools-allowed'), allowedList = $('#assistant-tools-allowed-list');
   const toggleRow=input?.closest?.('.toggle-row');
-  let state=null,viewGen=0,queueGen=0,writeEpoch=0,loading=false,saving=false,toggling=false,desired=false,savingMode='',removingRuleId='';
+  const viewGuard=createRequestGuard(session),queueGuard=createRequestGuard(session);
+  let state=null,writeEpoch=0,loading=false,saving=false,toggling=false,desired=false,savingMode='',removingRuleId='';
   let queuedToggle=null,queuedMode='',activeSaveToken=0;
   let message='web.settings.tools.hint';
   const rows=new Map(),queuedRemovals=[];
-  const qAlive=(scope,qGen)=>scope?.active&&qGen===queueGen;
+  const qAlive=(scope,qGen)=>queueGuard.isAlive(scope,qGen);
   const effectiveAuthorized=()=>queuedToggle!==null?queuedToggle:(toggling?desired:state?.authorized===true);
   const stateMessage=()=>!state?.supported?'web.settings.tools.unsupported':
     state.authorized&&!state.ready?(state.unavailable_reason==='reconciliation_required'?
@@ -83,7 +89,7 @@ export function toolSettings({api,post,listen,session}) {
   }
   async function performToggle(nextEnabled,scope,vGen,qGen){
     desired=nextEnabled;toggling=true;savingMode='';
-    if(scope?.active&&vGen===viewGen)paint();
+    if(viewGuard.isAlive(scope,vGen))paint();
     writeEpoch++;
     try{
       const latest=await post('/api/workspace/permission',{enabled:nextEnabled,expected_revision:state.policy_revision??''});
@@ -106,7 +112,7 @@ export function toolSettings({api,post,listen,session}) {
   }
   async function performTrust(payload,nextMode,scope,vGen,qGen){
     toggling=false;savingMode=nextMode;removingRuleId=payload.remove_rule_id||'';
-    if(scope?.active&&vGen===viewGen)paint();
+    if(viewGuard.isAlive(scope,vGen))paint();
     writeEpoch++;
     try{
       const latest=await post('/api/workspace/permission',payload);
@@ -165,32 +171,32 @@ export function toolSettings({api,post,listen,session}) {
       await drainQueue(scope,vGen,qGen);
     }finally{
       if(activeSaveToken===token){saving=false;toggling=false;savingMode='';removingRuleId='';}
-      if(scope?.active&&vGen===viewGen)paint();
+      if(viewGuard.isAlive(scope,vGen))paint();
       else if(session()?.active&&dialog.open)void open();
     }
   }
   async function open(){
-    const scope=session(),vGen=++viewGen,epochAtStart=writeEpoch;
+    const scope=session(),vGen=viewGuard.next(),epochAtStart=writeEpoch;
     loading=true;paint();
     try{
       const latest=await api('/api/workspace/permission');
-      if(!scope?.active||vGen!==viewGen)return;
+      if(!viewGuard.isAlive(scope,vGen))return;
       if(epochAtStart!==writeEpoch)return;
       state=latest;message=stateMessage();
     }catch{
-      if(!scope?.active||vGen!==viewGen)return;
+      if(!viewGuard.isAlive(scope,vGen))return;
       state=null;message='web.settings.tools.load_failed';
     }finally{
-      if(scope?.active&&vGen===viewGen){
+      if(viewGuard.isAlive(scope,vGen)){
         loading=false;
-        if(!saving&&hasPendingQueue())void runSerialized(scope,vGen,queueGen,async()=>{});
+        if(!saving&&hasPendingQueue())void runSerialized(scope,vGen,queueGuard.current(),async()=>{});
         else paint();
       }
     }
   }
   function failureMessage(error){
     if(error.code==='busy'||error.messageKey==='err.workspace.busy'||error.messageKey==='err.conv.busy_before_model_settings')return 'web.settings.tools.busy';
-    if(error.code==='revision_conflict'||error.messageKey==='err.workspace.conflict')return 'web.settings.tools.conflict';
+    if(isRevisionConflict(error,['err.workspace.conflict']))return 'web.settings.tools.conflict';
     return 'web.settings.tools.save_failed';
   }
   async function toggle(){
@@ -203,8 +209,8 @@ export function toolSettings({api,post,listen,session}) {
       paint();
       return;
     }
-    const vGen=++viewGen;
-    await runSerialized(scope,vGen,queueGen,()=>performToggle(nextEnabled,scope,vGen,queueGen));
+    const vGen=viewGuard.next(),qGen=queueGuard.current();
+    await runSerialized(scope,vGen,qGen,()=>performToggle(nextEnabled,scope,vGen,qGen));
   }
   async function setTrust(payload,nextMode=''){
     const scope=session();
@@ -217,13 +223,13 @@ export function toolSettings({api,post,listen,session}) {
       paint();
       return;
     }
-    const vGen=++viewGen;
-    await runSerialized(scope,vGen,queueGen,()=>performTrust(payload,nextMode,scope,vGen,queueGen));
+    const vGen=viewGuard.next(),qGen=queueGuard.current();
+    await runSerialized(scope,vGen,qGen,()=>performTrust(payload,nextMode,scope,vGen,qGen));
   }
-  function stop(){webSearch.stop();viewGen++;queueGen++;loading=false;toggling=false;savingMode='';removingRuleId='';clearQueue();}
+  function stop(){webSearch.stop();viewGuard.invalidate();queueGuard.invalidate();loading=false;toggling=false;savingMode='';removingRuleId='';clearQueue();}
   listen(input,'change',()=>void toggle());
   if(modeStandard)listen(modeStandard,'change',()=>{if(modeStandard.checked)void setTrust({execution_mode:'standard'},'standard');});
   if(modeTurbo)listen(modeTurbo,'change',()=>{if(modeTurbo.checked)void setTrust({execution_mode:'turbo'},'turbo');});
-  listen(dialog,'close',()=>{viewGen++;loading=false;});
+  listen(dialog,'close',()=>{viewGuard.invalidate();loading=false;});
   return {open(){void webSearch.open();return open();},stop,relocalize:paint};
 }

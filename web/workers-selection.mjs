@@ -33,11 +33,11 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
   const chosen = new Set();
   const pending = new Map();
   const pendingNames = new Map();
-  const manage = $("#workers-manage");
+  const manage = /** @type {HTMLButtonElement | null} */ ($("#workers-manage"));
   const toolbar = $("#workers-selection");
-  const all = $("#workers-select-all");
+  const all = /** @type {HTMLInputElement | null} */ ($("#workers-select-all"));
   const count = $("#workers-selection-count");
-  const archive = $("#workers-archive-selected");
+  const archive = /** @type {HTMLButtonElement | null} */ ($("#workers-archive-selected"));
   const output = $("#workers-archive-results");
   const list = $("#workers-list");
 

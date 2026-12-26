@@ -1,10 +1,21 @@
-import {$, localizeError, node, trapDialogWheel} from "./ui.mjs";
+import {$, localizeError, node, removeChildNode, trapDialogWheel} from "./ui.mjs";
 import {t} from "./i18n.mjs";
+import {createRequestGuard} from "./settings-async.mjs";
+import {setText, setTone} from "./settings-feedback.mjs";
 import {createWorkersInteractionsController} from "./workers-interactions.mjs";
 import {workspaceFolderName} from "./worker-interaction-model.mjs";
 import {createTurnTimeline, createWorkerSummaryUpdater, stateTone} from "./workers-timeline.mjs";
 import {contextBadgeNode, contextMetaNode, contextSnapshotSignature} from "./workers-context.mjs";
 import {workerSelection} from "./workers-selection.mjs";
+
+/**
+ * @typedef {import("../types/workers.d.ts").WorkerInfo} WorkerInfo
+ * @typedef {import("../types/workers.d.ts").WorkerListEntry} WorkerListEntry
+ * @typedef {import("../types/workers.d.ts").WorkerSummary} WorkerSummary
+ * @typedef {import("../types/workers.d.ts").WorkerTimelineController} WorkerTimelineController
+ * @typedef {import("../types/workers.d.ts").WorkersPanelHandle} WorkersPanelHandle
+ * @typedef {import("../types/workers.d.ts").WorkersPanelOptions} WorkersPanelOptions
+ */
 
 const WORKER_STATE_KEYS = {
   idle: "web.workers.state_idle",
@@ -29,44 +40,81 @@ function accessLabel(mode) {
   return t(mode === "workspace_write" ? "web.workers.access_workspace_write" : "web.workers.access_read_only");
 }
 
+function reconcileChildren(parent, desired) {
+  const cur = parent.children || [];
+  if (cur.length === desired.length && desired.every((el, idx) => cur[idx] === el)) {
+    return false;
+  }
+  if (typeof parent.insertBefore !== "function") {
+    parent.replaceChildren(...desired);
+    return true;
+  }
+  const keep = new Set(desired);
+  for (const child of [...cur]) {
+    if (!keep.has(child)) removeChildNode(parent, child);
+  }
+  for (let i = 0; i < desired.length; i++) {
+    const nodeAt = parent.children[i];
+    if (nodeAt !== desired[i]) {
+      parent.insertBefore(desired[i], nodeAt || null);
+    }
+  }
+  return true;
+}
+
+/**
+ * @param {WorkersPanelOptions} options
+ * @returns {WorkersPanelHandle}
+ */
 export function workersPanel({api, post, listen, session, notice, confirm = () => true, copy, now = () => Date.now()}) {
-  const dialog = $("#coding-workers");
-  const openBtn = $("#workers-open");
-  const closeBtn = $("#workers-close");
-  const manageBtn = $("#workers-manage");
-  const selectAllEl = $("#workers-select-all");
-  const archiveSelectedBtn = $("#workers-archive-selected");
-  const refreshBtn = $("#workers-refresh");
-  const includeClosedEl = $("#workers-include-closed");
+  const dialog = /** @type {HTMLDialogElement | null} */ ($("#coding-workers"));
+  const openBtn = /** @type {HTMLButtonElement | null} */ ($("#workers-open"));
+  const closeBtn = /** @type {HTMLButtonElement | null} */ ($("#workers-close"));
+  const manageBtn = /** @type {HTMLButtonElement | null} */ ($("#workers-manage"));
+  const selectAllEl = /** @type {HTMLInputElement | null} */ ($("#workers-select-all"));
+  const archiveSelectedBtn = /** @type {HTMLButtonElement | null} */ ($("#workers-archive-selected"));
+  const refreshBtn = /** @type {HTMLButtonElement | null} */ ($("#workers-refresh"));
+  const includeClosedEl = /** @type {HTMLInputElement | null} */ ($("#workers-include-closed"));
   const statusEl = $("#workers-status");
   const interactionsEl = $("#workers-interactions");
   const listEl = $("#workers-list");
   const detailEl = $("#workers-detail");
 
+  /** @type {WorkerInfo[]} */
   let workers = [];
   let selectedWorkerID = "";
+  /** @type {WorkerInfo | null} */
   let selectedWorker = null;
+  /** @type {WorkerSummary | null} */
   let summary = null;
+  /** @type {WorkerTimelineController | null} */
   let timeline = null;
   let roleHintExpanded = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let pollTimer = null;
   let refreshing = false;
   let refreshSeq = 0;
   let pendingRefresh = false;
   let busyAction = false;
-  let loadSeq = 0;
-  let listSeq = 0;
+  const loadGuard = createRequestGuard(session);
+  const listGuard = createRequestGuard(session);
   let localeRev = 0;
 
-  // Render cache so polling patches the detail pane in place instead of
-  // rebuilding header controls when only summary durations advance.
+  // Render cache so polling patches the list and detail pane in place instead
+  // of recreating surviving DOM nodes or dropping keyboard focus.
+  /** @type {string | null} */
   let lastWorkersSig = null;
   let attachedWorkerID = "";
+  /** @type {HTMLDivElement | null} */
   let headHost = null;
+  /** @type {HTMLDivElement | null} */
   let headBarEl = null;
+  /** @type {string | null} */
   let lastWorkerBarSig = null;
+  /** @type {{el: HTMLElement, update: (w: WorkerInfo | null | undefined, s: WorkerSummary | null | undefined, opts?: {roleHintExpanded?: boolean, localeRev?: number, force?: boolean}) => boolean} | null} */
   let summaryUpdater = null;
-  const listButtons = new Map();
+  /** @type {Map<string, WorkerListEntry>} */
+  const listEntries = new Map();
 
   const interactionsCtrl = createWorkersInteractionsController({
     interactionsEl,
@@ -80,7 +128,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     if (refreshBtn) refreshBtn.disabled = busyAction || refreshing;
     if (includeClosedEl) includeClosedEl.disabled = busyAction;
     if (closeBtn) closeBtn.disabled = busyAction;
-    for (const btn of listButtons.values()) btn.disabled = busyAction;
+    for (const entry of listEntries.values()) entry.btn.disabled = busyAction;
   }
 
   function setBusyAction(value) {
@@ -100,7 +148,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     lock: value => setBusyAction(value),
     active: () => Boolean(session()?.active),
     archived: ids => {
-      listSeq++;
+      listGuard.invalidate();
       const closedSet = new Set(ids);
       if (!includeClosedEl?.checked) {
         workers = workers.filter(w => !closedSet.has(w.worker_id));
@@ -152,9 +200,9 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
   }
 
   function syncListSelection() {
-    for (const [id, btn] of listButtons.entries()) {
-      if (id === selectedWorkerID) btn.dataset.selected = "true";
-      else delete btn.dataset.selected;
+    for (const [id, entry] of listEntries.entries()) {
+      if (id === selectedWorkerID) entry.btn.dataset.selected = "true";
+      else delete entry.btn.dataset.selected;
     }
   }
 
@@ -197,6 +245,56 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     }
   }
 
+  function createWorkerListEntry(w) {
+    const workerID = w.worker_id;
+    const btn = node("button", null, "worker-list-item");
+    btn.type = "button";
+    const top = node("div", null, "worker-item-top");
+    const titleEl = node("strong", "");
+    const badgeEl = node("span", "", "badge");
+    top.append(titleEl, badgeEl);
+
+    const sub = node("div", null, "worker-item-sub");
+    const workspaceEl = node("span", "");
+    const metaEl = node("span", "");
+    sub.append(workspaceEl, metaEl);
+
+    btn.append(top, sub);
+    btn.addEventListener("click", () => {
+      if (!busyAction) void selectWorker(workerID);
+    });
+    const row = node("div", null, "worker-list-row");
+    const checkbox = selection.checkbox(w);
+    row.append(checkbox, btn);
+    return {row, checkbox, btn, titleEl, badgeEl, workspaceEl, metaEl};
+  }
+
+  function patchWorkerListEntry(entry, w) {
+    entry.btn.disabled = busyAction;
+    if (w.worker_id === selectedWorkerID) entry.btn.dataset.selected = "true";
+    else delete entry.btn.dataset.selected;
+    setText(entry.titleEl, w.alias || w.worker_id);
+    setText(entry.badgeEl, workerStateLabel(w.state));
+    setTone(entry.badgeEl, stateTone(w.state));
+    setText(entry.workspaceEl, workspaceFolderName(w.workspace_root));
+    setText(entry.metaEl, `${w.harness_id} · ${accessLabel(w.access_mode)}`);
+  }
+
+  /** @returns {{id: string, part: "btn" | "checkbox"} | null} */
+  function findFocusedListControl() {
+    const activeEl = /** @type {HTMLElement | null} */ (globalThis.document?.activeElement || null);
+    if (!activeEl) return null;
+    for (const [id, entry] of listEntries.entries()) {
+      if (entry.btn === activeEl) return {id, part: "btn"};
+      if (entry.checkbox === activeEl) return {id, part: "checkbox"};
+    }
+    const selectionID = activeEl.dataset?.workerSelection;
+    if (selectionID && listEntries.has(selectionID)) {
+      return {id: selectionID, part: "checkbox"};
+    }
+    return null;
+  }
+
   function renderList(force = false) {
     if (!listEl) return;
     const workersSig = JSON.stringify(workers);
@@ -206,45 +304,41 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
       return;
     }
     lastWorkersSig = workersSig;
-    listButtons.clear();
-    const focused = document.activeElement?.dataset?.workerSelection;
+    const focused = findFocusedListControl();
     const prevScrollTop = listEl.scrollTop;
-    listEl.replaceChildren();
-    selection.sync(workers);
     if (!workers.length) {
-      listEl.append(node("div", t("web.workers.empty_list"), "empty"));
+      listEntries.clear();
+      listEl.replaceChildren(node("div", t("web.workers.empty_list"), "empty"));
+      selection.sync(workers);
       return;
     }
+    const activeIDs = new Set();
+    const desiredRows = [];
     for (const w of workers) {
-      const btn = node("button", null, "worker-list-item");
-      btn.type = "button";
-      btn.disabled = busyAction;
-      if (w.worker_id === selectedWorkerID) btn.dataset.selected = "true";
-
-      const top = node("div", null, "worker-item-top");
-      top.append(node("strong", w.alias || w.worker_id));
-      const stBadge = node("span", workerStateLabel(w.state), "badge");
-      const tone = stateTone(w.state);
-      if (tone) stBadge.dataset.tone = tone;
-      top.append(stBadge);
-
-      const sub = node("div", null, "worker-item-sub");
-      sub.append(
-        node("span", workspaceFolderName(w.workspace_root)),
-        node("span", `${w.harness_id} · ${accessLabel(w.access_mode)}`),
-      );
-      btn.append(top, sub);
-      btn.addEventListener("click", () => {
-        if (!busyAction) void selectWorker(w.worker_id);
-      });
-      listButtons.set(w.worker_id, btn);
-      const row = node("div", null, "worker-list-row");
-      const checkbox = selection.checkbox(w);
-      row.append(checkbox, btn);
-      listEl.append(row);
-      if (focused === w.worker_id) checkbox.focus?.({preventScroll: true});
+      activeIDs.add(w.worker_id);
+      let entry = listEntries.get(w.worker_id);
+      if (!entry) {
+        entry = createWorkerListEntry(w);
+        listEntries.set(w.worker_id, entry);
+      }
+      patchWorkerListEntry(entry, w);
+      desiredRows.push(entry.row);
     }
-    listEl.scrollTop = prevScrollTop;
+    for (const [id, entry] of listEntries.entries()) {
+      if (!activeIDs.has(id)) {
+        removeChildNode(listEl, entry.row);
+        listEntries.delete(id);
+      }
+    }
+    reconcileChildren(listEl, desiredRows);
+    selection.sync(workers);
+    if (listEl.scrollTop !== prevScrollTop) listEl.scrollTop = prevScrollTop;
+    if (focused) {
+      const target = listEntries.get(focused.id)?.[focused.part];
+      if (target && !target.disabled && !target.hidden && globalThis.document?.activeElement !== target) {
+        target.focus?.({preventScroll: true});
+      }
+    }
   }
 
   function buildWorkerHead(w) {
@@ -306,6 +400,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
   }
 
   function syncHeadHost(force = false) {
+    if (!selectedWorker || !headHost) return;
     const barSig = workerBarSignature(selectedWorker);
     let barChanged = false;
     if (force || !headBarEl || barSig !== lastWorkerBarSig) {
@@ -375,7 +470,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
 
   async function selectWorker(workerID, {isPoll = false} = {}) {
     const scope = session();
-    const seq = ++loadSeq;
+    const seq = loadGuard.next();
     selectedWorkerID = workerID;
     syncListSelection();
 
@@ -393,8 +488,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     // timeline instance, never selectedWorkerID (which updates optimistically
     // before the async fetch settles and may outpace timeline after an error or
     // overlapping refresh).
-    const reuseTimeline = Boolean(timeline && timeline.workerID === workerID);
-    const tl = reuseTimeline ? timeline : newTimeline(workerID);
+    const tl = timeline && timeline.workerID === workerID ? timeline : newTimeline(workerID);
     const token = tl.queryToken();
     const filterQuery = token.filter !== "all" ? `&filter=${encodeURIComponent(token.filter)}` : "";
 
@@ -403,7 +497,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
       // details BEFORE touching detailEl, so switching workers swaps the right
       // pane atomically in a single paint with no intermediate empty frame.
       const res = await api(`/api/workers/get?worker_id=${encodeURIComponent(workerID)}${filterQuery}`);
-      if (!scope?.active || seq !== loadSeq || selectedWorkerID !== workerID) {
+      if (!loadGuard.isAlive(scope, seq) || selectedWorkerID !== workerID) {
         if (tl !== timeline) tl.dispose();
         return;
       }
@@ -411,7 +505,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
         throw new Error("worker_mismatch");
       }
       await tl.applyFirstPage(res, token);
-      if (!scope?.active || seq !== loadSeq || selectedWorkerID !== workerID) {
+      if (!loadGuard.isAlive(scope, seq) || selectedWorkerID !== workerID) {
         if (tl !== timeline) tl.dispose();
         return;
       }
@@ -428,7 +522,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
       schedulePoll();
     } catch (err) {
       if (tl !== timeline) tl.dispose();
-      if (!scope?.active || seq !== loadSeq) return;
+      if (!loadGuard.isAlive(scope, seq)) return;
       if (attachedWorkerID && attachedWorkerID !== workerID) {
         timeline?.dispose();
         timeline = null;
@@ -447,7 +541,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
   async function refresh({isPoll = false} = {}) {
     const scope = session();
     if (!scope?.active) return;
-    const seq = ++listSeq;
+    const seq = listGuard.next();
     const refToken = ++refreshSeq;
     refreshing = true;
     if (refreshBtn && !isPoll) {
@@ -457,7 +551,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     try {
       const inc = includeClosedEl?.checked ? "true" : "false";
       const res = await api(`/api/workers/list?include_closed=${inc}`);
-      if (!scope?.active || seq !== listSeq) return;
+      if (!listGuard.isAlive(scope, seq)) return;
       workers = Array.isArray(res.items) ? res.items : [];
       interactionsCtrl.setItems(res.interactions);
       setStatus("");
@@ -468,7 +562,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
       renderList();
       await selectWorker(nextWorkerID, {isPoll});
     } catch (err) {
-      if (!scope?.active || seq !== listSeq) return;
+      if (!listGuard.isAlive(scope, seq)) return;
       if (!isPoll) {
         setStatus("web.workers.load_failed", true);
         notice?.(localizeError(err));
@@ -520,10 +614,15 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
 
   function stop() {
     clearPoll();
-    listSeq++;
-    loadSeq++;
+    listGuard.invalidate();
+    loadGuard.invalidate();
+    refreshSeq++;
+    refreshing = false;
+    pendingRefresh = false;
     busyAction = false;
+    lastWorkersSig = null;
     syncBusyControls();
+    if (refreshBtn) refreshBtn.title = t("web.workers.refresh");
     selection.stop();
     interactionsCtrl.stop();
     if (dialog?.open) dialog.close();
@@ -538,7 +637,12 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
   if (includeClosedEl) listen(includeClosedEl, "change", () => { if (!busyAction) void refresh(); });
   if (dialog) {
     listen(dialog, "cancel", event => { if (busyAction) event.preventDefault(); });
-    listen(dialog, "close", () => { clearPoll(); selection.leave(); interactionsCtrl.stop(); });
+    listen(dialog, "close", () => {
+      clearPoll();
+      pendingRefresh = false;
+      selection.leave();
+      interactionsCtrl.stop();
+    });
     trapDialogWheel(dialog, listen);
   }
 

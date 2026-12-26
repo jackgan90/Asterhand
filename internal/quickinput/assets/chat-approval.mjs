@@ -59,8 +59,19 @@ function approvalElements(remoteNode) {
   return {box, head, title, reason, note, details, summary, pre, actions, error};
 }
 
+/**
+ * @typedef {HTMLDivElement & {relocalize: () => void, update: (value: any) => void}} ApprovalCardElement
+ */
+
+/**
+ * @param {any} initialApproval
+ * @param {((id: string, decision: string) => any) | undefined} onDecision
+ * @param {string} [remoteNode]
+ * @returns {ApprovalCardElement}
+ */
 export function approvalCard(initialApproval, onDecision, remoteNode = '') {
-  const {box, head, title, reason, note, details, summary, pre, actions, error} = approvalElements(remoteNode);
+  const {box: rawBox, head, title, reason, note, details, summary, pre, actions, error} = approvalElements(remoteNode);
+  const box = /** @type {ApprovalCardElement} */ (rawBox);
   let current = initialApproval;
   let submitting = false;
   let pillSignature = null;

@@ -1,5 +1,5 @@
 import {t} from "./i18n.mjs";
-import {setText, setTone} from "./settings-feedback.mjs";
+import {clearSavedFlash, setText, setTone} from "./settings-feedback.mjs";
 import {
   archivedDisplayName,
   computeRoleMerge,
@@ -11,9 +11,7 @@ import {
 } from "./roles-form-state.mjs";
 
 export function hideSavedMark(el) {
-  if (!el) return;
-  el.classList?.remove("show");
-  el.hidden = true;
+  clearSavedFlash(el);
 }
 
 export function createRolesView({

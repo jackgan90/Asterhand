@@ -72,7 +72,9 @@ export function logGraphView({byID, createPane, changed = () => {}}) {
   const modes = {merged: byID('log-view-all'), active: byID('log-view-active'), selected: byID('log-view-custom')};
   const runPicker = byID('log-run-picker'), runField = byID('log-run-field'), limit = byID('log-limit');
   const selection = runLogSelection(), chips = new Map(), panes = new Map(), runOptions = new Map();
-  let list = {runs: []}, records = new Map(), nodeIdentity = '', visible = true;
+  /** @type {{round_id?: string, latest_run_id?: string, runs: any[]}} */
+  let list = {runs: []};
+  let records = new Map(), nodeIdentity = '', visible = true;
 
   function update() { render(); refresh(); changed(); }
   // A chip click enters the fixed mode, keeping the panes already on screen.
@@ -155,6 +157,10 @@ export function logGraphView({byID, createPane, changed = () => {}}) {
     get inspected() { return selection.inspected; },
     target(id) { selection.target(id); },
     required(next) { selection.reset(next); return selection.required(next); },
+    /**
+     * @param {{round_id?: string, latest_run_id?: string, runs: any[]} | null} [next]
+     * @param {Map<string, any>} [nextRecords]
+     */
     metadata(next = {runs: []}, nextRecords = new Map()) {
       if (!next) selection.clear();
       list = next || {runs: []}; records = nextRecords; selection.reset(list); render();
@@ -163,5 +169,13 @@ export function logGraphView({byID, createPane, changed = () => {}}) {
     setVisible(value) { visible = value; for (const pane of panes.values()) pane.setVisible(value); },
     setEncoding(value) { for (const pane of panes.values()) void pane.setEncoding(value); },
     relocalize() { render(); for (const pane of panes.values()) pane.relocalize(); },
+    dispose() {
+      for (const pane of panes.values()) pane.dispose();
+      panes.clear();
+      chips.clear();
+      runOptions.clear();
+      for (const button of Object.values(modes)) if (button) button.onclick = null;
+      if (runPicker) runPicker.onchange = null;
+    },
   };
 }

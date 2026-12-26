@@ -1,55 +1,56 @@
 import {$} from "./ui.mjs";
+import {createRequestGuard} from "./settings-async.mjs";
 import {createRolesView, hideSavedMark} from "./roles-view.mjs";
 import {createRolesActions} from "./roles-actions.mjs";
 
 function collectRoleElements() {
   return {
-    dialog: $("#settings"),
+    dialog: /** @type {HTMLDialogElement | null} */ ($("#settings")),
     activeList: $("#roles-active-list"),
-    archivedDetails: $("#roles-archived-details"),
+    archivedDetails: /** @type {HTMLDetailsElement | null} */ ($("#roles-archived-details")),
     archivedSummary: $("#roles-archived-summary"),
     archivedList: $("#roles-archived-list"),
-    newBtn: $("#roles-new-btn"),
+    newBtn: /** @type {HTMLButtonElement | null} */ ($("#roles-new-btn")),
     syncBanner: $("#roles-sync-banner"),
     syncText: $("#roles-sync-text"),
-    syncAdoptBtn: $("#roles-sync-adopt"),
-    syncKeepBtn: $("#roles-sync-keep"),
-    form: $("#roles-form"),
-    nameInput: $("#role-name"),
+    syncAdoptBtn: /** @type {HTMLButtonElement | null} */ ($("#roles-sync-adopt")),
+    syncKeepBtn: /** @type {HTMLButtonElement | null} */ ($("#roles-sync-keep")),
+    form: /** @type {HTMLFormElement | null} */ ($("#roles-form")),
+    nameInput: /** @type {HTMLInputElement | null} */ ($("#role-name")),
     nameSaved: $("#role-name-saved"),
     nameStatus: $("#role-name-status"),
-    modelSelect: $("#role-model-override"),
+    modelSelect: /** @type {HTMLSelectElement | null} */ ($("#role-model-override")),
     modelSaved: $("#role-model-saved"),
     modelStatus: $("#role-model-status"),
     createToolsRow: $("#role-create-tools-row"),
-    createToolsCheck: $("#role-create-tools-enabled"),
+    createToolsCheck: /** @type {HTMLInputElement | null} */ ($("#role-create-tools-enabled")),
     createActions: $("#role-create-actions"),
-    createSubmitBtn: $("#role-create-submit-btn"),
-    createCancelBtn: $("#role-create-cancel-btn"),
-    advancedDetails: $("#role-advanced-details"),
-    descInput: $("#role-description"),
-    personaInput: $("#role-persona"),
+    createSubmitBtn: /** @type {HTMLButtonElement | null} */ ($("#role-create-submit-btn")),
+    createCancelBtn: /** @type {HTMLButtonElement | null} */ ($("#role-create-cancel-btn")),
+    advancedDetails: /** @type {HTMLDetailsElement | null} */ ($("#role-advanced-details")),
+    descInput: /** @type {HTMLInputElement | null} */ ($("#role-description")),
+    personaInput: /** @type {HTMLTextAreaElement | null} */ ($("#role-persona")),
     advancedActions: $("#role-advanced-actions"),
-    advancedSaveBtn: $("#role-advanced-save-btn"),
-    advancedCancelBtn: $("#role-advanced-cancel-btn"),
+    advancedSaveBtn: /** @type {HTMLButtonElement | null} */ ($("#role-advanced-save-btn")),
+    advancedCancelBtn: /** @type {HTMLButtonElement | null} */ ($("#role-advanced-cancel-btn")),
     advancedSaved: $("#role-advanced-saved"),
     advancedStatus: $("#role-advanced-status"),
     status: $("#role-status"),
     toolsSection: $("#role-tools-section"),
-    toolsEnabled: $("#role-tools-enabled"),
+    toolsEnabled: /** @type {HTMLInputElement | null} */ ($("#role-tools-enabled")),
     toolsStatus: $("#role-tools-status"),
     toolsTrust: $("#role-tools-trust"),
-    toolsModeStandard: $("#role-tools-mode-standard"),
-    toolsModeTurbo: $("#role-tools-mode-turbo"),
+    toolsModeStandard: /** @type {HTMLInputElement | null} */ ($("#role-tools-mode-standard")),
+    toolsModeTurbo: /** @type {HTMLInputElement | null} */ ($("#role-tools-mode-turbo")),
     toolsAllowed: $("#role-tools-allowed"),
     toolsAllowedList: $("#role-tools-allowed-list"),
     lifecycleSection: $("#role-lifecycle-section"),
-    archiveBtn: $("#role-archive-btn"),
-    unarchiveBtn: $("#role-unarchive-btn"),
+    archiveBtn: /** @type {HTMLButtonElement | null} */ ($("#role-archive-btn")),
+    unarchiveBtn: /** @type {HTMLButtonElement | null} */ ($("#role-unarchive-btn")),
     deleteBox: $("#role-delete-box"),
     deleteHint: $("#role-delete-hint"),
-    deleteConfirmInput: $("#role-delete-confirm-input"),
-    deleteBtn: $("#role-delete-btn"),
+    deleteConfirmInput: /** @type {HTMLInputElement | null} */ ($("#role-delete-confirm-input")),
+    deleteBtn: /** @type {HTMLButtonElement | null} */ ($("#role-delete-btn")),
   };
 }
 
@@ -58,8 +59,11 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
   if (!pane) return {open() {}, stop() {}, relocalize() {}};
 
   const ui = collectRoleElements();
+  const readGuard = createRequestGuard(session);
+  const writeGuard = createRequestGuard(session);
+  /** @type {any} */
   const state = {
-    readGen: 0, writeGen: 0, items: [], models: [], defaultModel: "", toolsSupported: false,
+    items: [], models: [], defaultModel: "", toolsSupported: false,
     selectedId: "default", creating: false, lifecycleBusy: false, toolsBusy: false,
     nameSaving: false, inFlightName: null, advancedSaving: false,
     nameEditSeq: 0, pendingName: null, nameRevertedByEscape: false, modelChangeSeq: 0,
@@ -82,9 +86,12 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
     if (ui.deleteConfirmInput) ui.deleteConfirmInput.value = "";
   };
   const setMsg = (key, msg = "", tone = "") => { feedback[key].msg = msg; feedback[key].tone = tone; };
+  const hideSavedMarks = () => {
+    hideSavedMark(ui.nameSaved); hideSavedMark(ui.modelSaved); hideSavedMark(ui.advancedSaved);
+  };
   const clearMessages = () => {
     for (const k of Object.keys(feedback)) setMsg(k);
-    hideSavedMark(ui.nameSaved); hideSavedMark(ui.modelSaved); hideSavedMark(ui.advancedSaved);
+    hideSavedMarks();
   };
   const resetTransientEdits = () => {
     state.nameEditSeq++; state.modelChangeSeq++; state.pendingName = null; state.nameRevertedByEscape = false;
@@ -93,13 +100,15 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
     clearMessages();
   };
   const closeDialogState = () => {
-    state.readGen++; state.creating = false; state.pendingName = null;
+    readGuard.invalidate(); state.creating = false; state.pendingName = null;
     clearDeleteConfirm();
+    hideSavedMarks();
   };
   const resetSession = () => {
-    state.readGen++; state.writeGen++; state.creating = false; state.pendingName = null; state.inFlightName = null;
+    readGuard.invalidate(); writeGuard.invalidate(); state.creating = false; state.pendingName = null; state.inFlightName = null;
     state.nameSaving = false; state.advancedSaving = false; state.lifecycleBusy = false; state.toolsBusy = false;
     clearDeleteConfirm();
+    hideSavedMarks();
   };
   const isAdvancedDirty = () => {
     if (state.creating || !state.formBaseline || state.formBaseline.role_id !== state.selectedId) return false;
@@ -126,7 +135,7 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
   });
   actions = createRolesActions({
     api, post, patch, del, session, refreshPeers, ui, state, view,
-    bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
+    readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
   });
 
   const on = (el, ev, fn) => { if (el) listen(el, ev, fn); };
@@ -157,7 +166,7 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
     if (state.creating || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") { event.preventDefault(); void actions.commitName(); return; }
     const baseRaw = state.formBaseline?.role_id === state.selectedId ? state.formBaseline.raw_name : (currentRole()?.name || "");
-    if (event.key === "Escape" && (ui.nameInput.value !== baseRaw || state.pendingName || state.nameSaving || feedback.name.msg)) {
+    if (event.key === "Escape" && ui.nameInput && (ui.nameInput.value !== baseRaw || state.pendingName || state.nameSaving || feedback.name.msg)) {
       event.preventDefault();
       event.stopPropagation();
       state.nameEditSeq++;
@@ -181,17 +190,17 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
   on(ui.syncKeepBtn, "click", () => void actions.resolveSync("keep_host"));
   on(ui.toolsEnabled, "change", () => {
     const role = currentRole();
-    if (!role) return;
+    if (!role || !ui.toolsEnabled) return;
     const rev = role.workspace_status?.policy_revision ?? role.tools?.revision ?? "";
     void actions.updateRoleWorkspace(role.role_id, {enabled: Boolean(ui.toolsEnabled.checked), expected_revision: rev});
   });
   on(ui.toolsModeStandard, "change", () => {
     const role = currentRole();
-    if (role && ui.toolsModeStandard.checked) void actions.updateRoleWorkspace(role.role_id, {execution_mode: "standard"});
+    if (role && ui.toolsModeStandard?.checked) void actions.updateRoleWorkspace(role.role_id, {execution_mode: "standard"});
   });
   on(ui.toolsModeTurbo, "change", () => {
     const role = currentRole();
-    if (role && ui.toolsModeTurbo.checked) void actions.updateRoleWorkspace(role.role_id, {execution_mode: "turbo"});
+    if (role && ui.toolsModeTurbo?.checked) void actions.updateRoleWorkspace(role.role_id, {execution_mode: "turbo"});
   });
   on(ui.archiveBtn, "click", () => void actions.setArchived(true));
   on(ui.unarchiveBtn, "click", () => void actions.setArchived(false));

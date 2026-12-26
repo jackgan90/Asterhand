@@ -1,5 +1,6 @@
 import {$} from './ui.mjs';
 import {t} from './i18n.mjs';
+import {createSettingsTracker, isRevisionConflict} from './settings-async.mjs';
 import {setText, setTone} from './settings-feedback.mjs';
 
 const endpoint = '/api/workspace/web-search';
@@ -9,14 +10,25 @@ export function webSearchSettings({api, post, listen, session}) {
   const section = $('#web-search-settings');
   if (!section) return {show() {}, open() {}, stop() {}, relocalize() {}};
 
-  const provider = $('#web-search-provider'), keyBox = $('#web-search-key-box'), key = $('#web-search-key');
-  const urlBox = $('#web-search-url-box'), url = $('#web-search-url'), save = $('#web-search-save');
-  const clear = $('#web-search-clear'), status = $('#web-search-status'), dialog = $('#settings');
-  let state, generation = 0, pending = false, visible = false, message = '';
+  const sectionEl = section;
+  const provider = /** @type {HTMLSelectElement} */ ($('#web-search-provider'));
+  const keyBox = /** @type {HTMLElement} */ ($('#web-search-key-box'));
+  const key = /** @type {HTMLInputElement} */ ($('#web-search-key'));
+  const urlBox = /** @type {HTMLElement} */ ($('#web-search-url-box'));
+  const url = /** @type {HTMLInputElement} */ ($('#web-search-url'));
+  const save = /** @type {HTMLButtonElement} */ ($('#web-search-save'));
+  const clear = /** @type {HTMLButtonElement} */ ($('#web-search-clear'));
+  const status = /** @type {HTMLElement} */ ($('#web-search-status'));
+  const dialog = /** @type {HTMLDialogElement} */ ($('#settings'));
+  const tracker = createSettingsTracker(session);
+  /** @type {any} */
+  let state;
+  let visible = false, message = '';
 
   function paint() {
-    section.hidden = !visible;
-    section.setAttribute('aria-busy', String(pending));
+    const pending = tracker.isPending();
+    sectionEl.hidden = !visible;
+    sectionEl.setAttribute('aria-busy', String(pending));
     const selected = provider.value;
     const active = state?.provider === selected;
     keyBox.hidden = !keyProviders.has(selected);
@@ -32,10 +44,6 @@ export function webSearchSettings({api, post, listen, session}) {
     setTone(status, message && message !== 'web.settings.web_search.loading' && message !== 'web.settings.web_search.saved' ? 'error' : '');
   }
 
-  function alive(scope, epoch) {
-    return Boolean(scope?.active && epoch === generation);
-  }
-
   function accept(latest) {
     state = latest;
     provider.value = latest.provider;
@@ -43,70 +51,62 @@ export function webSearchSettings({api, post, listen, session}) {
     url.value = '';
   }
 
-  async function open() {
-    const scope = session(), epoch = ++generation;
-    pending = true;
-    message = 'web.settings.web_search.loading';
-    paint();
-    try {
-      const latest = await api(endpoint);
-      if (alive(scope, epoch)) {
+  function open() {
+    return tracker.runGuardedLoad({
+      before() {
+        message = 'web.settings.web_search.loading';
+        paint();
+      },
+      load: () => api(endpoint),
+      onSuccess(latest) {
         accept(latest);
         message = '';
-      }
-    } catch {
-      if (alive(scope, epoch)) {
+      },
+      onError() {
         state = null;
         message = 'web.settings.web_search.load_failed';
-      }
-    } finally {
-      if (alive(scope, epoch)) {
-        pending = false;
-        paint();
-      }
-    }
+      },
+      onSettled: paint,
+    });
   }
 
   async function update(clearKey = false) {
-    const scope = session(), epoch = generation;
-    if (!alive(scope, epoch) || !visible || !state || pending) return;
     const selected = provider.value;
-    const payload = {expected_revision: state.revision, provider: selected};
-    if (clearKey) payload.clear_api_key = true;
-    else if (keyProviders.has(selected) && key.value.trim()) payload.api_key = key.value;
-    else if (selected === 'searxng' && url.value.trim()) payload.base_url = url.value;
-    pending = true;
-    message = 'web.settings.web_search.loading';
-    paint();
-    try {
-      const latest = await post(endpoint, payload);
-      if (alive(scope, epoch)) {
+    /** @type {Record<string, any>} */
+    let payload;
+    await tracker.runGuardedSave({
+      canRun: () => Boolean(visible && state),
+      before() {
+        payload = {expected_revision: state.revision, provider: selected};
+        if (clearKey) payload.clear_api_key = true;
+        else if (keyProviders.has(selected) && key.value.trim()) payload.api_key = key.value;
+        else if (selected === 'searxng' && url.value.trim()) payload.base_url = url.value;
+        message = 'web.settings.web_search.loading';
+        paint();
+      },
+      save: () => post(endpoint, payload),
+      onSuccess(latest) {
         accept(latest);
         message = 'web.settings.web_search.saved';
-      }
-    } catch (error) {
-      if (!alive(scope, epoch)) return;
-      if (error.code === 'revision_conflict' || error.messageKey === 'err.web_search.conflict') {
-        await open();
-        if (alive(scope, epoch + 1) && state) {
-          message = 'web.settings.web_search.conflict';
-          paint();
+      },
+      async onError(error, {scope}) {
+        if (isRevisionConflict(error, ['err.web_search.conflict'])) {
+          const reloaded = await open();
+          if (!reloaded.stale && tracker.guard.isAlive(scope, reloaded.gen) && state) {
+            message = 'web.settings.web_search.conflict';
+            paint();
+          }
+        } else {
+          message = error.messageKey === 'err.web_search.invalid_endpoint'
+            ? 'web.settings.web_search.invalid_endpoint' : 'web.settings.web_search.save_failed';
         }
-      } else {
-        message = error.messageKey === 'err.web_search.invalid_endpoint'
-          ? 'web.settings.web_search.invalid_endpoint' : 'web.settings.web_search.save_failed';
-      }
-    } finally {
-      if (alive(scope, epoch)) {
-        pending = false;
-        paint();
-      }
-    }
+      },
+      onSettled: paint,
+    });
   }
 
   function stop() {
-    generation++;
-    pending = false;
+    tracker.reset();
     state = null;
     message = '';
     key.value = '';

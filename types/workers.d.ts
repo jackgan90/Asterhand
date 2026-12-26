@@ -1,0 +1,237 @@
+// Coding collaborators (Workers) domain types for Web panel & desktop action surface.
+
+import type {SessionProvider} from "./settings.d.ts";
+
+export type WorkerState = "idle" | "running" | "reconciliation_required" | "closed" | string;
+export type WorkerAccessMode = "read_only" | "workspace_write" | string;
+export type WorkerApprovalMode = "auto" | "ask_human" | "strict_deny" | string;
+export type WorkerMemoryMode = "default" | "disabled" | string;
+
+export interface WorkerContextSnapshot {
+  status?: "pending" | "dispatched" | "delivered" | "delivery_uncertain" | "expired" | string;
+  source?: string;
+  source_kind?: string;
+  window_count?: number;
+  bytes?: number;
+  truncated?: boolean;
+  warnings?: string[];
+  [key: string]: any;
+}
+
+export interface WorkerVCSSnapshot {
+  vcs: string;
+  branch?: string;
+  head_commit?: string;
+  dirty_baseline?: boolean;
+  external_changes_possible?: boolean;
+  staged_count?: number;
+  unstaged_count?: number;
+  untracked_count?: number;
+  changed_count?: number;
+  changed_count_lower_bound?: boolean;
+  changed_files?: string[];
+}
+
+export interface WorkerInfo {
+  worker_id: string;
+  workspace_id?: string;
+  workspace_root: string;
+  worktree_key?: string;
+  alias?: string;
+  harness_id: string;
+  access_mode: WorkerAccessMode;
+  approval_mode?: WorkerApprovalMode;
+  effective_approval_mode?: WorkerApprovalMode;
+  memory_mode?: WorkerMemoryMode;
+  session_auto_approve?: boolean;
+  protection_level?: string;
+  role_hint?: string;
+  model?: string;
+  reasoning_effort?: string;
+  state: WorkerState;
+  session_epoch?: number;
+  native_session_id?: string;
+  native_defaults_captured?: boolean;
+  native_default_model?: string;
+  native_default_reasoning_effort?: string;
+  active_turn_id?: string;
+  last_turn_seq?: number;
+  operation_id?: string;
+  actor_id?: string;
+  created_at?: string;
+  updated_at?: string;
+  closed_at?: string | null;
+  warnings?: string[];
+  context_snapshot?: WorkerContextSnapshot | null;
+  details_omitted?: string[];
+}
+
+export interface WorkerSummary {
+  turn_count?: number;
+  state_counts?: Record<string, number>;
+  attention_count?: number;
+  first_started_at?: string | null;
+  last_finished_at?: string | null;
+  turns_seconds?: number;
+  wall_seconds?: number;
+  partial?: boolean;
+}
+
+export interface WorkerTurnListItem {
+  turn_id: string;
+  worker_id?: string;
+  turn_seq?: number;
+  turn_seq_derived?: boolean;
+  state?: string;
+  prompt_preview?: string;
+  prompt_bytes?: number;
+  started_at?: string;
+  finished_at?: string | null;
+  elapsed_seconds?: number;
+  answer_available?: boolean;
+  result_bytes?: number;
+  error_code?: string;
+  error_code_truncated?: boolean;
+  changed_files?: number;
+  changed_files_lower_bound?: boolean;
+}
+
+export interface WorkerTurn extends WorkerTurnListItem {
+  workspace_id?: string;
+  harness_id?: string;
+  session_epoch?: number;
+  operation_id?: string;
+  actor_id?: string;
+  caller_id?: string;
+  client_correlation_id?: string;
+  native_session_id?: string;
+  native_turn_id?: string;
+  access_mode?: WorkerAccessMode;
+  model?: string;
+  reasoning_effort?: string;
+  revocation_requested?: boolean;
+  revocation_reason?: string;
+  answer_source?: string;
+  partial_output?: string;
+  result_truncated?: boolean;
+  progress?: string;
+  error_message?: string;
+  git_ref?: string;
+  diff_base?: string;
+  baseline_vcs?: WorkerVCSSnapshot | null;
+  after_vcs?: WorkerVCSSnapshot | null;
+  updated_at?: string;
+  idle_seconds?: number;
+  stream_events?: number;
+  stream_bytes?: number;
+  latest_commentary_seq?: number;
+  pending_interaction?: WorkerInteraction | null;
+  write_lock_retained?: boolean;
+  write_lock_root?: string;
+  write_lock_key?: string;
+  write_lock_reason?: string;
+  has_secret_input?: boolean;
+  context_notice?: string;
+}
+
+export interface WorkerLogEntry {
+  seq: number;
+  timestamp?: string;
+  kind?: string;
+  item_id?: string;
+  phase?: string;
+  summary?: string;
+  truncated?: boolean;
+}
+
+export interface WorkerOption {
+  label?: string;
+  value?: string;
+  description?: string;
+  [key: string]: any;
+}
+
+export interface WorkerQuestion {
+  id?: string;
+  question?: string;
+  header?: string;
+  is_secret?: boolean;
+  required?: boolean;
+  multiple?: boolean;
+  options?: WorkerOption[];
+  [key: string]: any;
+}
+
+export interface WorkerInteraction {
+  request_id: string;
+  worker_id?: string;
+  worker_alias?: string;
+  harness_id?: string;
+  kind: "approval" | "question" | string;
+  summary?: string;
+  command?: string;
+  workspace_root?: string;
+  risk_level?: string;
+  hard_redline?: boolean;
+  outside_workspace?: boolean;
+  allow_session_ok?: boolean;
+  explicit_required?: boolean;
+  escalation_note?: string;
+  expires_at?: string;
+  questions?: WorkerQuestion[];
+  [key: string]: any;
+}
+
+export interface WorkerInteractionDecision {
+  request_id: string;
+  decision?: string;
+  text?: string;
+  answers?: Record<string, string[]>;
+  [key: string]: any;
+}
+
+export interface WorkerListEntry {
+  row: HTMLDivElement;
+  checkbox: HTMLInputElement;
+  btn: HTMLButtonElement;
+  titleEl: HTMLElement;
+  badgeEl: HTMLSpanElement;
+  workspaceEl: HTMLSpanElement;
+  metaEl: HTMLSpanElement;
+}
+
+export interface WorkerTimelineQueryToken {
+  epoch: number;
+  filter: string;
+  headSeq: number;
+}
+
+export interface WorkerTimelineController {
+  readonly workerID: string;
+  readonly root: HTMLElement;
+  queryToken(): WorkerTimelineQueryToken;
+  applyFirstPage(response: any, token: WorkerTimelineQueryToken): Promise<void>;
+  render(force?: boolean): void;
+  hasActive(): boolean;
+  turnCount(): number;
+  invalidateLocale(): void;
+  dispose(): void;
+}
+
+export interface WorkersPanelOptions {
+  api: (path: string, options?: RequestInit) => Promise<any>;
+  post: (path: string, data?: any) => Promise<any>;
+  listen: (target: EventTarget, event: string, handler: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
+  session: SessionProvider;
+  notice?: (message: string) => void;
+  confirm?: (message: string) => boolean;
+  copy?: (text: string) => Promise<void> | void;
+  now?: () => number;
+}
+
+export interface WorkersPanelHandle {
+  open(): Promise<void>;
+  stop(): void;
+  refreshIfOpen(): Promise<void>;
+  relocalize(): void;
+}

@@ -42,7 +42,8 @@ export function graphIssue(graph) {
   if(!Number.isInteger(graph.parallelism)||graph.parallelism<1||graph.parallelism>graphLimits.parallelism) return issue('err.graph.parallelism');
   const starts=graph.nodes.filter(n=>n.kind==='start'),ends=graph.nodes.filter(n=>n.kind==='end');
   if(starts.length!==1||ends.length!==1) return issue('err.graph.endpoints');
-  const seen=new Set(),accepted={nodes:graph.nodes,edges:[]};
+  const seen=new Set();
+  const accepted={nodes:graph.nodes,edges:/** @type {any[]} */ ([])};
   for(const n of graph.nodes){
     if(!/^[a-zA-Z0-9_-]{16,64}$/.test(n.id)||seen.has(n.id)) return issue('err.graph.identity',n.name);
     seen.add(n.id);

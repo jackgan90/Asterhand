@@ -33,6 +33,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
+          cache: 'npm'
+
+      - name: Install pinned TypeScript dev dependency
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure ASTERHAND_CHAT_NODE
         run: |
@@ -41,6 +47,11 @@ jobs:
           "ASTERHAND_CHAT_NODE=$nodePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
           Write-Host "Go: $(go version)"
           Write-Host "Node: $(node -v) ($nodePath)"
+
+      - name: Frontend typecheck (tsc --noEmit)
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Go vet
         run: |

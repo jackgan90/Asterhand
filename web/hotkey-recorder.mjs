@@ -25,14 +25,27 @@ export function sameBinding(a, b) {
 
 // Both forms use the same exclusive server recorder. A WM_HOTKEY for an
 // already registered key arrives through poll instead of a browser keydown.
+/**
+ * @param {{
+ *   prefix: string,
+ *   fields: any,
+ *   listen: any,
+ *   run: any,
+ *   post: any,
+ *   onStart?: () => void,
+ *   onRecorded: (binding: any) => any,
+ * }} options
+ */
 export function hotkeyRecorder({prefix, fields, listen, run, post, onStart, onRecorded}) {
-  const recordInput = document.querySelector(`#${prefix}-record`);
-  const recordStatus = document.querySelector(`#${prefix}-record-status`);
-  const recordCancel = document.querySelector(`#${prefix}-record-cancel`);
+  const recordInput = /** @type {HTMLInputElement} */ (document.querySelector(`#${prefix}-record`));
+  const recordStatus = /** @type {HTMLElement} */ (document.querySelector(`#${prefix}-record-status`));
+  const recordCancel = /** @type {HTMLButtonElement} */ (document.querySelector(`#${prefix}-record-cancel`));
   const page = crypto.randomUUID();
-  let recording, poll, recordingGeneration = 0, recordMode = "idle";
+  let recording, poll, recordingGeneration = 0;
+  /** @type {string | {error: any}} */
+  let recordMode = "idle";
   let cancellation = Promise.resolve();
-  const key = document.querySelector(`#${prefix}-key`);
+  const key = /** @type {HTMLSelectElement} */ (document.querySelector(`#${prefix}-key`));
   for (const name of [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map(c => "Key" + c)
     .concat([..."0123456789"].map(c => "Digit" + c),
       Array.from({length: 11}, (_, i) => "F" + (i + 1)),

@@ -1,4 +1,5 @@
 import {t, hasKey} from "./i18n.mjs";
+import {createSerialQueue} from "./settings-async.mjs";
 import {flashSaved} from "./settings-feedback.mjs";
 import {
   isArchivedError,
@@ -11,20 +12,19 @@ import {
 
 export function createRolesActions({
   api, post, patch, del, session, refreshPeers, ui, state, view,
-  bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
+  readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
 }) {
-  let writeChain = Promise.resolve();
-  const enqueue = (fn) => { const next = writeChain.then(fn, fn); writeChain = next.catch(() => {}); return next; };
+  const enqueue = createSerialQueue();
 
   async function refreshRoleDetail(roleID, checkSync = false, mergeOpts = {}) {
     const scope = session();
-    const gen = state.readGen;
+    const gen = readGuard.current();
     const seq = bumpDetailSeq(roleID);
     try {
       const detail = await (checkSync
         ? api(`/api/roles/${encodeURIComponent(roleID)}?check_sync=1`)
         : api(`/api/roles/${encodeURIComponent(roleID)}`));
-      if (!scope?.active || gen !== state.readGen || state.detailSeq.get(roleID) !== seq) return;
+      if (!readGuard.isAlive(scope, gen) || state.detailSeq.get(roleID) !== seq) return;
       upsertRole(detail);
       if (state.selectedId === roleID && !state.creating) {
         view.mergeRoleIntoForm(detail, mergeOpts);
@@ -39,11 +39,11 @@ export function createRolesActions({
 
   async function open() {
     const scope = session();
-    const gen = ++state.readGen;
+    const gen = readGuard.next();
     resetTransientEdits();
     try {
       const data = await api("/api/roles?include_archived=1");
-      if (!scope?.active || gen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, gen)) return;
       state.items = Array.isArray(data.items) ? data.items : [];
       state.models = Array.isArray(data.models) ? data.models : [];
       state.defaultModel = data.default_model || "";
@@ -54,7 +54,7 @@ export function createRolesActions({
       view.paint();
       if (!state.creating && state.selectedId) void refreshRoleDetail(state.selectedId, true);
     } catch (error) {
-      if (!scope?.active || gen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, gen)) return;
       setMsg("status", roleErrorText(error), "error");
       view.paint();
     }
@@ -63,18 +63,18 @@ export function createRolesActions({
   async function runQueuedPatch({roleID, wGen, rGen, capturedRev, buildPayload, onApplied}) {
     const scope = session();
     await enqueue(async () => {
-      if (!scope?.active || wGen !== state.writeGen) return;
-      const latestBase = rGen === state.readGen && state.formBaseline?.role_id === roleID ? state.formBaseline : null;
+      if (!writeGuard.isAlive(scope, wGen)) return;
+      const latestBase = rGen === readGuard.current() && state.formBaseline?.role_id === roleID ? state.formBaseline : null;
       const latestRole = state.items.find((r) => r.role_id === roleID);
       if (!latestRole || latestRole.archived) return;
       const body = buildPayload(latestBase, latestRole);
       if (!body) return;
       body.expected_revision = latestBase ? latestBase.revision : (capturedRev || latestRole.revision);
       const updated = await patch(`/api/roles/${encodeURIComponent(roleID)}`, body);
-      if (!scope?.active || wGen !== state.writeGen) return;
+      if (!writeGuard.isAlive(scope, wGen)) return;
       bumpDetailSeq(updated.role_id);
       upsertRole(updated);
-      if (rGen === state.readGen) onApplied(updated);
+      if (rGen === readGuard.current()) onApplied(updated);
       else if (ui.dialog?.open) void refreshRoleDetail(roleID, false);
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
     });
@@ -101,6 +101,7 @@ export function createRolesActions({
     }
   }
 
+  /** @param {{roleID: string, raw: string, seq: number, capturedRev: string} | null} [queued] */
   async function commitName(queued = null) {
     const scope = session();
     if (!scope?.active || (!queued && state.creating) || !ui.nameInput) return;
@@ -129,8 +130,8 @@ export function createRolesActions({
       if (viewingThis && state.nameEditSeq === seq && ui.nameInput.value !== trimmed) ui.nameInput.value = trimmed;
       return;
     }
-    const rGen = state.readGen;
-    const wGen = state.writeGen;
+    const rGen = readGuard.current();
+    const wGen = writeGuard.current();
     state.nameSaving = true;
     state.inFlightName = {roleID, raw};
     state.pendingName = null;
@@ -157,7 +158,7 @@ export function createRolesActions({
         },
       });
     } catch (error) {
-      if (!scope?.active || rGen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, rGen)) return;
       const hasNewer = Boolean(state.pendingName?.roleID === roleID) || (!state.creating && state.selectedId === roleID && state.nameEditSeq !== seq && !state.nameRevertedByEscape);
       await handleInstantFieldError({
         field: "name", roleID, error, mergeKey: "forceName", isLatest: !hasNewer,
@@ -169,7 +170,7 @@ export function createRolesActions({
     } finally {
       state.nameSaving = false;
       state.inFlightName = null;
-      if (state.pendingName && scope?.active && rGen === state.readGen) {
+      if (state.pendingName && readGuard.isAlive(scope, rGen)) {
         const nextCommit = state.pendingName;
         state.pendingName = null;
         void commitName(nextCommit);
@@ -185,8 +186,8 @@ export function createRolesActions({
     const nextModel = ui.modelSelect.value || "";
     const baseModel = state.formBaseline?.role_id === roleID ? state.formBaseline.model_override : (role.model_override || "");
     if (nextModel === baseModel) return;
-    const rGen = state.readGen;
-    const wGen = state.writeGen;
+    const rGen = readGuard.current();
+    const wGen = writeGuard.current();
     const seq = ++state.modelChangeSeq;
     const capturedRev = state.formBaseline?.role_id === roleID ? state.formBaseline.revision : (role.revision || "");
     setMsg("model");
@@ -212,7 +213,7 @@ export function createRolesActions({
         },
       });
     } catch (error) {
-      if (!scope?.active || rGen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, rGen)) return;
       await handleInstantFieldError({
         field: "model", roleID, error, mergeKey: "forceModel", isLatest: state.modelChangeSeq === seq,
         rollback: () => view.renderModelOptions(state.formBaseline?.role_id === roleID ? state.formBaseline.model_override : baseModel),
@@ -247,8 +248,8 @@ export function createRolesActions({
       view.paintMessages();
       return;
     }
-    const rGen = state.readGen;
-    const wGen = state.writeGen;
+    const rGen = readGuard.current();
+    const wGen = writeGuard.current();
     const capturedRev = base ? base.revision : (role.revision || "");
     state.advancedSaving = true;
     setMsg("advanced");
@@ -280,14 +281,14 @@ export function createRolesActions({
         },
       });
     } catch (error) {
-      if (!scope?.active || rGen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, rGen)) return;
       if (!state.creating && state.selectedId === roleID) {
         setMsg("advanced", roleErrorText(error), "error");
         if (isArchivedError(error) || isRoleConflict(error)) await refreshRoleDetail(roleID, true);
       }
     } finally {
       state.advancedSaving = false;
-      if (rGen === state.readGen) { view.syncAdvancedActions(); view.paintMessages(); }
+      if (rGen === readGuard.current()) { view.syncAdvancedActions(); view.paintMessages(); }
     }
   }
 
@@ -300,26 +301,30 @@ export function createRolesActions({
     view.paintMessages();
   }
 
-  async function runLifecycleAction(work, {onError} = {}) {
+  /**
+   * @param {(scope: any, rGen: number, wGen: number) => Promise<void>} work
+   * @param {{onError?: (error: any) => Promise<void> | void}} [options]
+   */
+  async function runLifecycleAction(work, {onError = undefined} = {}) {
     const scope = session();
     if (!scope?.active || state.lifecycleBusy) return;
-    const rGen = state.readGen;
-    const wGen = state.writeGen;
+    const rGen = readGuard.current();
+    const wGen = writeGuard.current();
     state.lifecycleBusy = true;
     setMsg("status");
     view.paint({preserveForm: true});
     try {
       await enqueue(async () => {
-        if (!scope?.active || wGen !== state.writeGen) return;
+        if (!writeGuard.isAlive(scope, wGen)) return;
         await work(scope, rGen, wGen);
       });
     } catch (error) {
-      if (!scope?.active || rGen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, rGen)) return;
       setMsg("status", roleErrorText(error), "error");
       if (onError) await onError(error);
     } finally {
       state.lifecycleBusy = false;
-      if (rGen === state.readGen) view.paint({preserveForm: true});
+      if (rGen === readGuard.current()) view.paint({preserveForm: true});
     }
   }
 
@@ -345,15 +350,15 @@ export function createRolesActions({
       tools_enabled: Boolean(ui.createToolsCheck?.checked),
     };
     await runLifecycleAction(async (scope, rGen, wGen) => {
-      if (!state.creating || rGen !== state.readGen) return;
+      if (!state.creating || rGen !== readGuard.current()) return;
       const created = await post("/api/roles", payload);
-      if (!scope?.active || wGen !== state.writeGen) return;
+      if (!writeGuard.isAlive(scope, wGen)) return;
       state.creating = false;
       bumpDetailSeq(created.role_id);
       upsertRole(created);
       state.selectedId = created.role_id;
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
-      if (rGen === state.readGen) {
+      if (rGen === readGuard.current()) {
         resetTransientEdits();
         setMsg("status", t("web.roles.created_notice"), "ok");
         view.paint();
@@ -364,14 +369,14 @@ export function createRolesActions({
   async function updateRoleWorkspace(roleID, payload) {
     const scope = session();
     if (!scope?.active) return;
-    const rGen = state.readGen;
-    const wGen = state.writeGen;
+    const rGen = readGuard.current();
+    const wGen = writeGuard.current();
     state.toolsBusy = true;
     setMsg("tools");
     view.renderTools(currentRole());
     try {
       await enqueue(async () => {
-        if (!scope?.active || wGen !== state.writeGen) return;
+        if (!writeGuard.isAlive(scope, wGen)) return;
         const reqPayload = {...payload};
         if ("enabled" in reqPayload) {
           const latest = state.items.find((r) => r.role_id === roleID);
@@ -380,11 +385,11 @@ export function createRolesActions({
           }
         }
         const res = await post(`/api/roles/${encodeURIComponent(roleID)}/workspace/permission`, reqPayload);
-        if (!scope?.active || wGen !== state.writeGen) return;
+        if (!writeGuard.isAlive(scope, wGen)) return;
         if (res?.role) {
           bumpDetailSeq(res.role.role_id);
           upsertRole(res.role);
-          if (rGen === state.readGen && state.formBaseline && state.formBaseline.role_id === res.role.role_id) {
+          if (rGen === readGuard.current() && state.formBaseline && state.formBaseline.role_id === res.role.role_id) {
             if (roleMatchesBaseline(res.role, state.formBaseline)) {
               state.formBaseline.revision = res.role.revision || state.formBaseline.revision;
             } else {
@@ -392,15 +397,15 @@ export function createRolesActions({
             }
           }
         }
-        if (rGen === state.readGen) setMsg("tools", t("web.roles.tools_saved"));
+        if (rGen === readGuard.current()) setMsg("tools", t("web.roles.tools_saved"));
       });
     } catch (error) {
-      if (!scope?.active || rGen !== state.readGen) return;
+      if (!readGuard.isAlive(scope, rGen)) return;
       setMsg("tools", roleErrorText(error), "error");
       if (isArchivedError(error)) await refreshRoleDetail(roleID, true);
     } finally {
       state.toolsBusy = false;
-      if (rGen === state.readGen) view.paint({preserveForm: true});
+      if (rGen === readGuard.current()) view.paint({preserveForm: true});
     }
   }
 
@@ -415,13 +420,13 @@ export function createRolesActions({
         expected_source_hash: sync.observed_source_hash || "",
         expected_sync_revision: sync.sync_revision || "",
       });
-      if (!scope?.active || wGen !== state.writeGen) return;
+      if (!writeGuard.isAlive(scope, wGen)) return;
       if (res?.role) {
         bumpDetailSeq(res.role.role_id);
         upsertRole(res.role);
-        if (rGen === state.readGen) view.mergeRoleIntoForm(res.role, {forceName: true});
+        if (rGen === readGuard.current()) view.mergeRoleIntoForm(res.role, {forceName: true});
       }
-      if (rGen === state.readGen) setMsg("status", t("web.roles.sync_resolved"), "ok");
+      if (rGen === readGuard.current()) setMsg("status", t("web.roles.sync_resolved"), "ok");
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
     }, {onError: () => refreshRoleDetail(role.role_id, true)});
   }
@@ -434,11 +439,11 @@ export function createRolesActions({
       const updated = await (archived
         ? post(`/api/roles/${encodeURIComponent(role.role_id)}/archive`, {expected_revision: latest.revision})
         : post(`/api/roles/${encodeURIComponent(role.role_id)}/unarchive`, {expected_revision: latest.revision}));
-      if (!scope?.active || wGen !== state.writeGen) return;
+      if (!writeGuard.isAlive(scope, wGen)) return;
       bumpDetailSeq(updated.role_id);
       upsertRole(updated);
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
-      if (rGen === state.readGen) {
+      if (rGen === readGuard.current()) {
         resetTransientEdits();
         setMsg("status", t(archived ? "web.roles.archived_notice" : "web.roles.unarchived_notice"), "ok");
         view.paint();
@@ -456,12 +461,12 @@ export function createRolesActions({
         expected_revision: role.revision,
         confirm_name: confirmName,
       });
-      if (!scope?.active || wGen !== state.writeGen) return;
+      if (!writeGuard.isAlive(scope, wGen)) return;
       bumpDetailSeq(role.role_id);
       state.items = state.items.filter((r) => r.role_id !== role.role_id);
       state.selectedId = "default";
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
-      if (rGen === state.readGen) {
+      if (rGen === readGuard.current()) {
         resetTransientEdits();
         setMsg("status", t("web.roles.deleted_notice"), "ok");
         view.paint();

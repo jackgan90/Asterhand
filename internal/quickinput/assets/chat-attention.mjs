@@ -179,7 +179,9 @@ function remoteApprovalCards({client, approve, nodeName, assistant, current}) {
   function focus(item) {
     requested = item?.target?.node_id !== client.local ? item : undefined;
     if (!host || !requested) return;
-    const card = Array.from(host.children).find(el => el.dataset.approvalId === item.approval_id);
+    const card = /** @type {(HTMLElement & {relocalize?: () => void}) | undefined} */ (
+      Array.from(host.children).find(el => /** @type {HTMLElement} */ (el).dataset.approvalId === item.approval_id)
+    );
     if (card) {
       requested = undefined;
       card.scrollIntoView?.({block:'nearest'});
@@ -223,6 +225,6 @@ function remoteApprovalCards({client, approve, nodeName, assistant, current}) {
   }
 
   return {show, clear, focus, relocalize() {
-    if (host) for (const card of host.children) card.relocalize();
+    if (host) for (const card of /** @type {HTMLCollectionOf<HTMLElement & {relocalize: () => void}>} */ (host.children)) card.relocalize();
   }};
 }

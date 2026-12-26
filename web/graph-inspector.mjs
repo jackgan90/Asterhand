@@ -36,7 +36,9 @@ export function graphInspector({text, button, label, onEdit, onBrowse, onFinish 
       onFinish(); rows.splice(rows.indexOf(entry), 1); row.remove(); onEdit('arguments', values()); onFinish();
     };
   }
-  for (const [input, field] of [[name, 'name'], [script, 'script'], [directory, 'directory']]) {
+  /** @type {Array<[HTMLInputElement, string]>} */
+  const textFields = [[name, 'name'], [script, 'script'], [directory, 'directory']];
+  for (const [input, field] of textFields) {
     input.oninput = () => { if (!locked) onEdit(field, input.value, input); };
     input.addEventListener('blur', onFinish);
   }

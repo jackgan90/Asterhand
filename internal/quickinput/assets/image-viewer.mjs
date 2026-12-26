@@ -59,6 +59,7 @@ export async function rotatedView(blob,turns) {
     canvas.width=turns%2 ? h : w;
     canvas.height=turns%2 ? w : h;
     const ctx=canvas.getContext('2d');
+    if (!ctx) throw new Error(t('quickinput.image.export_error'));
     // Exact integer transforms, independent of CSS fit and display DPI.
     if (turns===1) ctx.setTransform(0,1,-1,0,h,0);
     if (turns===2) ctx.setTransform(-1,0,0,-1,w,h);
@@ -74,30 +75,34 @@ export async function rotatedView(blob,turns) {
 }
 
 export function imageViewer(call,read,report,signal,viewAction) {
-  const dialog = document.getElementById('image-viewer');
-  const grips = document.getElementById('resize-grips');
-  const surface = document.getElementById('image-stage');
-  const pic = document.getElementById('image-full');
-  const caption = document.getElementById('image-caption');
-  const zoom = document.getElementById('image-zoom');
-  const channel = document.getElementById('image-channel');
-  const feedback = document.getElementById('image-feedback');
-  const copy = document.getElementById('image-copy');
-  const save = document.getElementById('image-save');
+  const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('image-viewer'));
+  const grips = /** @type {HTMLElement} */ (document.getElementById('resize-grips'));
+  const surface = /** @type {HTMLElement} */ (document.getElementById('image-stage'));
+  const pic = /** @type {HTMLImageElement} */ (document.getElementById('image-full'));
+  const caption = /** @type {HTMLElement} */ (document.getElementById('image-caption'));
+  const zoom = /** @type {HTMLElement} */ (document.getElementById('image-zoom'));
+  const channel = /** @type {HTMLSelectElement} */ (document.getElementById('image-channel'));
+  const feedback = /** @type {HTMLElement} */ (document.getElementById('image-feedback'));
+  const copy = /** @type {HTMLButtonElement} */ (document.getElementById('image-copy'));
+  const save = /** @type {HTMLButtonElement} */ (document.getElementById('image-save'));
   for (const c of ['rgba','rgb','r','g','b','a']) channel.add(new Option(c.toUpperCase(),c));
-  const controls=document.getElementById('image-views');
-  const attachView=document.getElementById('image-attach-view');
-  const rotate=document.getElementById('image-rotate');
-  const edit=document.getElementById('image-edit');
-  const pin=document.getElementById('image-pin');
-  const forward=document.getElementById('image-forward');
-  const buttons=[rotate,edit,pin,forward,attachView,copy,save].filter(Boolean);
-  let current,view={},sampleID=0,turns=0,reading=false,exporting=false;
+  const controls=/** @type {HTMLElement} */ (document.getElementById('image-views'));
+  const attachView=/** @type {HTMLButtonElement} */ (document.getElementById('image-attach-view'));
+  const rotate=/** @type {HTMLButtonElement | null} */ (document.getElementById('image-rotate'));
+  const edit=/** @type {HTMLButtonElement | null} */ (document.getElementById('image-edit'));
+  const pin=/** @type {HTMLButtonElement | null} */ (document.getElementById('image-pin'));
+  const forward=/** @type {HTMLButtonElement | null} */ (document.getElementById('image-forward'));
+  const buttons=/** @type {HTMLButtonElement[]} */ ([rotate,edit,pin,forward,attachView,copy,save].filter(Boolean));
+  /** @type {Record<string, any>} */
+  let view={};
+  let current,sampleID=0,turns=0,reading=false,exporting=false;
   function configure(image) {
     controls.replaceChildren();
     const labels={mip:'MIP',face:t('quickinput.image.face'),layer:t('quickinput.image.layer'),
       slice:t('quickinput.image.slice'),exposure:t('quickinput.image.exposure')};
-    for(const [field,options] of Object.entries(textureOptions(image,view.mip||0))) {
+    for(const [field,rawOptions] of Object.entries(textureOptions(image,view.mip||0))) {
+      /** @type {Array<string | number>} */
+      const options = rawOptions;
       if (!options.includes(view[field])) {
         if (field==='face' && options.length) view.face=options[0];
         else delete view[field];
@@ -248,7 +253,10 @@ export function imageViewer(call,read,report,signal,viewAction) {
     feedback.textContent=t('quickinput.image.processing');
     try {
       if (action==='save') {
-        await saveOriginal(options=>window.showSaveFilePicker(options),image,
+        await saveOriginal(options=>{
+          if (!window.showSaveFilePicker) throw new Error(t('quickinput.image.export_error'));
+          return window.showSaveFilePicker(options);
+        },image,
           ()=>read(call,source,image.id,'original',active));
         if(active())feedback.textContent=t('quickinput.image.saved');
         return;
@@ -279,17 +287,17 @@ export function imageViewer(call,read,report,signal,viewAction) {
   const move = n=>{if (images.length>1) void display(index+n);};
   dialog.addEventListener('keydown',event=>{
     if (event.key==='Escape') {event.preventDefault();event.stopPropagation();close();}
-    if (event.target.closest('select,input')) return;
+    if (/** @type {HTMLElement | null} */ (event.target)?.closest?.('select,input')) return;
     if (event.key==='ArrowLeft') move(-1);
     if (event.key==='ArrowRight') move(1);
   },{signal});
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();},{signal});
-  document.getElementById('image-close').onclick=close;
-  const prevButton = document.getElementById('image-prev');
-  const nextButton = document.getElementById('image-next');
+  /** @type {HTMLElement} */ (document.getElementById('image-close')).onclick=close;
+  const prevButton = /** @type {HTMLButtonElement} */ (document.getElementById('image-prev'));
+  const nextButton = /** @type {HTMLButtonElement} */ (document.getElementById('image-next'));
   prevButton.onclick=()=>move(-1);
   nextButton.onclick=()=>move(1);
-  document.getElementById('image-fit').onclick=()=>fit();
+  /** @type {HTMLElement} */ (document.getElementById('image-fit')).onclick=()=>fit();
   zoom.onclick=()=>fit(true);
   surface.onclick=event=>{if(event.target===surface)close();};
   pic.ondblclick=()=>fit(scale!==1);

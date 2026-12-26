@@ -1,4 +1,5 @@
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {createRequestGuard} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
 import {applyTheme} from "./ui.mjs";
 import {hotkeyRecorder, sameBinding} from "./hotkey-recorder.mjs";
@@ -29,15 +30,34 @@ function snapshotBaseline(desired) {
   };
 }
 
+/**
+ * @param {any} api
+ * @param {any} post
+ * @param {{listen?: any, session?: any}} [options]
+ */
 export function desktopSettings(api, post, {listen = (target, event, callback) => target.addEventListener(event, callback), session = () => ({active: true})} = {}) {
-  const form = document.querySelector("#desktop-form"), fields = form.elements;
-  const state = document.querySelector("#desktop-state");
-  const manualApplyBtn = document.querySelector("#desktop-manual-apply");
-  const themeStatus = document.querySelector("#theme-status");
-  const themeRadios = [...(document.querySelectorAll?.('input[name="ui-theme"]') ?? [])];
-  let current, formBaseline = null, pending, pendingLocale = null, busy, activeSave = null, themeError = null, pendingTheme = null;
-  let pageGeneration = 0, localeGeneration = 0;
+  const form = /** @type {HTMLFormElement} */ (document.querySelector("#desktop-form"));
+  const fields = /** @type {any} */ (form.elements);
+  const state = /** @type {HTMLElement} */ (document.querySelector("#desktop-state"));
+  const manualApplyBtn = /** @type {HTMLButtonElement | null} */ (document.querySelector("#desktop-manual-apply"));
+  const themeStatus = /** @type {HTMLElement | null} */ (document.querySelector("#theme-status"));
+  const themeRadios = /** @type {HTMLInputElement[]} */ ([...(document.querySelectorAll?.('input[name="ui-theme"]') ?? [])]);
+  let current;
+  /** @type {any} */
+  let formBaseline = null;
+  let pending;
+  /** @type {any} */
+  let pendingLocale = null;
+  let busy;
+  /** @type {any} */
+  let activeSave = null;
+  /** @type {any} */
+  let themeError = null;
+  /** @type {any} */
+  let pendingTheme = null;
+  const pageGuard = createRequestGuard(session), localeGuard = createRequestGuard(session);
   let requestClock = 0, latestAppliedClock = 0, manualEditSeq = 0;
+  /** @type {any} */
   let stateOverride = null;
   const {binding, label, setBinding, recordInput, paintRecordStatus, endRecording} = hotkeyRecorder({
     prefix:"desktop", fields, listen, run, post,
@@ -91,9 +111,9 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     paintState();
     paintTheme();
     const usable = value.registration === "registered" && value.surface === "ready" && value.effective_binding;
-    document.querySelector("#desktop-retry").hidden = !value.supported || (!value.cleanup_pending && (usable || !value.desired.enabled));
+    /** @type {HTMLElement} */ (document.querySelector("#desktop-retry")).hidden = !value.supported || (!value.cleanup_pending && (usable || !value.desired.enabled));
     applyTheme(value.desired.theme_id);
-    document.querySelector("#desktop-fields").disabled = !value.supported;
+    /** @type {HTMLFieldSetElement} */ (document.querySelector("#desktop-fields")).disabled = !value.supported;
     if (fill) {
       formBaseline = snapshotBaseline(value.desired);
       fields.enabled.checked = value.desired.enabled; fields.theme.value = value.desired.theme_id;
@@ -123,8 +143,11 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     themeSaved(pendingTheme.base, pendingTheme.confirmed);
     pendingTheme = null;
   }
-  const isCurrent = (generation, scope) => generation === pageGeneration && scope?.active;
-  async function fetchSettings({allowError = false, generation = pageGeneration, scope = session(), valid = () => true} = {}) {
+  const isCurrent = (generation, scope) => pageGuard.isAlive(scope, generation);
+  /**
+   * @param {{allowError?: boolean, generation?: number, scope?: any, valid?: () => boolean}} [options]
+   */
+  async function fetchSettings({allowError = false, generation = pageGuard.current(), scope = session(), valid = () => true} = {}) {
     const stillValid = () => isCurrent(generation, scope) && valid();
     if (!stillValid()) return {stale: true, value: current};
     const stamp = ++requestClock;
@@ -143,22 +166,34 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     render(value, fill);
   }
   async function refresh(fill = false) {
-    const generation = pageGeneration, scope = session();
+    const generation = pageGuard.current(), scope = session();
     const {stale, value} = await fetchSettings({allowError: true, generation, scope});
     if (!stale && value) render(value, fill);
     return stale ? current : value;
   }
   async function run(fn) {
-    if (busy?.generation === pageGeneration) return;
-    const generation = pageGeneration, scope = session();
+    if (busy?.generation === pageGuard.current()) return;
+    const generation = pageGuard.current(), scope = session();
     if (!scope?.active) return;
     const transaction = busy = {generation};
     try { await fn(); }
     catch (error) { if (isCurrent(generation, scope)) { stateOverride = {kind: "error", error}; paintState(); } }
     finally { if (busy === transaction) busy = undefined; }
   }
+  /**
+   * @param {{
+   *   enabled?: any,
+   *   binding?: any,
+   *   reset?: boolean,
+   *   immediate?: boolean,
+   *   keepManualBinding?: boolean,
+   *   useCurrentBinding?: boolean,
+   *   useCurrentEnabled?: boolean,
+   *   startManualSeq?: number | null,
+   * }} options
+   */
   async function applyRequest({enabled, binding: nextBinding, reset = false, immediate = false, keepManualBinding = false, useCurrentBinding = false, useCurrentEnabled = false, startManualSeq = null}) {
-    const generation = pageGeneration, scope = session();
+    const generation = pageGuard.current(), scope = session();
     await endRecording();
     if (!isCurrent(generation, scope)) return;
     settleTheme();
@@ -256,6 +291,10 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       }
     }
   }
+  /**
+   * @param {any} nextBinding
+   * @param {{fromRecording?: boolean, startManualSeq?: number | null}} [options]
+   */
   async function applyCheckedBinding(nextBinding, {fromRecording = false, startManualSeq = null} = {}) {
     try {
       await post("/api/desktop/check", {binding: nextBinding});
@@ -274,7 +313,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     }
   }
   listen(fields.enabled, "change", () => {
-    if (busy?.generation === pageGeneration || activeSave || !current?.supported) {
+    if (busy?.generation === pageGuard.current() || activeSave || !current?.supported) {
       if (current?.desired) fields.enabled.checked = Boolean(current.desired.enabled);
       return;
     }
@@ -321,19 +360,19 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     return {outcome: "pending", status: snap, pending: pendingLocale};
   }
   async function reconcileLocale(snap = null) {
-    const pGen = pageGeneration, lGen = localeGeneration, scope = session();
+    const pGen = pageGuard.current(), lGen = localeGuard.current(), scope = session();
     if (snap) {
-      if (!isCurrent(pGen, scope) || lGen !== localeGeneration) return {outcome: "stale", status: current};
+      if (!isCurrent(pGen, scope) || !localeGuard.isAlive(scope, lGen)) return {outcome: "stale", status: current};
       latestAppliedClock = ++requestClock;
       return inspectLocaleSnapshot(snap);
     }
-    const {stale, value} = await fetchSettings({generation: pGen, scope, valid: () => lGen === localeGeneration});
-    if (!isCurrent(pGen, scope) || lGen !== localeGeneration || stale) return {outcome: "stale", status: current};
+    const {stale, value} = await fetchSettings({generation: pGen, scope, valid: () => localeGuard.isAlive(scope, lGen)});
+    if (!isCurrent(pGen, scope) || !localeGuard.isAlive(scope, lGen) || stale) return {outcome: "stale", status: current};
     return inspectLocaleSnapshot(value);
   }
   async function setLocalePreference(locale) {
-    const pGen = pageGeneration, lGen = ++localeGeneration, scope = session();
-    const sameLocaleGen = () => lGen === localeGeneration;
+    const pGen = pageGuard.current(), lGen = localeGuard.next(), scope = session();
+    const sameLocaleGen = () => localeGuard.isAlive(scope, lGen);
     if (!scope?.active) return {ok: false, stale: true};
     if (!current?.desired?.revision) {
       const initial = await fetchSettings({allowError: true, generation: pGen, scope, valid: sameLocaleGen});
@@ -390,8 +429,8 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     fields.theme.value = desired.theme_id;
   }
   async function saveTheme(id) {
-    const generation = pageGeneration, scope = session();
-    if (busy?.generation === pageGeneration || !scope?.active) { paintTheme(); return; }
+    const generation = pageGuard.current(), scope = session();
+    if (busy?.generation === generation || !scope?.active) { paintTheme(); return; }
     const transaction = busy = {generation};
     themeError = null;
     try {
@@ -428,7 +467,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     return apply({enabled: current?.desired?.enabled, binding: current?.desired?.binding, reset: true, immediate: true});
   }));
   listen(document.querySelector("#desktop-retry"), "click", () => run(async () => {
-    const generation = pageGeneration, scope = session();
+    const generation = pageGuard.current(), scope = session();
     await endRecording();
     if (!isCurrent(generation, scope)) return;
     const value = await post("/api/desktop/retry");
@@ -436,7 +475,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
   }));
   return {
     open: () => run(async () => {
-      const generation = pageGeneration, scope = session();
+      const generation = pageGuard.current(), scope = session();
       await endRecording();
       if (!isCurrent(generation, scope)) return;
       const fetched = await fetchSettings({allowError: true, generation, scope});
@@ -451,6 +490,14 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     relocalize,
     status: () => current,
     pendingLocale: () => pendingLocale,
-    stop: () => { pageGeneration++; localeGeneration++; latestAppliedClock = ++requestClock; activeSave = null; void endRecording(); },
+    stop: () => {
+      pageGuard.invalidate();
+      localeGuard.invalidate();
+      latestAppliedClock = ++requestClock;
+      activeSave = null;
+      form.setAttribute("aria-busy", "false");
+      syncManualApply();
+      void endRecording();
+    },
   };
 }

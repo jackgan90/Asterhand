@@ -1,3 +1,7 @@
+import {isRevisionConflict} from "./settings-async.mjs";
+
+export {isRevisionConflict};
+
 const flashTimers = new WeakMap();
 
 export function setText(el, text) {
@@ -15,6 +19,17 @@ export function setTone(el, tone) {
   if (el.dataset.tone !== tone) el.dataset.tone = tone;
 }
 
+export function clearSavedFlash(el, clock = globalThis) {
+  if (!el) return;
+  const prev = flashTimers.get(el);
+  if (prev !== undefined) {
+    clock.clearTimeout?.(prev);
+    flashTimers.delete(el);
+  }
+  el.classList?.remove("show");
+  el.hidden = true;
+}
+
 export function flashSaved(el, ms = 1500, clock = globalThis) {
   if (!el) return;
   const prev = flashTimers.get(el);
@@ -27,13 +42,4 @@ export function flashSaved(el, ms = 1500, clock = globalThis) {
     el.hidden = true;
   }, ms);
   if (timer !== undefined) flashTimers.set(el, timer);
-}
-
-export function isRevisionConflict(error) {
-  if (!error) return false;
-  if (error.code === "conflict") return true;
-  if (error.status === 409 && !error.messageKey) {
-    return /^conflict:/i.test(error.rawMessage || error.message || "");
-  }
-  return false;
 }

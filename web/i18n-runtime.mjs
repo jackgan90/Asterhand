@@ -79,6 +79,11 @@ export function createI18nRuntime({catalog, defaultFallback, locales}) {
     return Boolean(fb && Object.hasOwn(fb, key));
   }
 
+  /**
+   * @param {string} key
+   * @param {Record<string, unknown> | null} [args]
+   * @returns {string}
+   */
   function t(key, args = undefined) {
     if (!key || typeof key !== 'string') return '';
     const template = catalog[activeLocale]?.[key] ?? catalog[defaultFallback]?.[key];
@@ -90,12 +95,23 @@ export function createI18nRuntime({catalog, defaultFallback, locales}) {
     });
   }
 
+  /**
+   * @param {string | null | undefined} key
+   * @param {Record<string, unknown> | null} [args]
+   * @param {string} [fallback]
+   * @returns {string}
+   */
   function localizeMessage(key, args, fallback = '') {
     if (key && hasKey(key)) return t(key, args);
     if (fallback) return String(fallback);
     return key ? String(key) : '';
   }
 
+  /**
+   * @param {any} err
+   * @param {string} [fallbackKey]
+   * @returns {string}
+   */
   function localizeError(err, fallbackKey = '') {
     if (!err) return fallbackKey ? t(fallbackKey) : '';
     if (typeof err === 'string') return err;
@@ -127,7 +143,7 @@ export function createI18nRuntime({catalog, defaultFallback, locales}) {
       }
     }
     for (const el of root.querySelectorAll('[data-i18n-brand-sub]')) {
-      el.hidden = !entry.showBrandSubtitle;
+      /** @type {HTMLElement} */ (el).hidden = !entry.showBrandSubtitle;
     }
   }
 

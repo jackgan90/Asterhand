@@ -1,7 +1,26 @@
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {createRequestGuard} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
 import {$} from "./ui.mjs";
 
+/**
+ * @param {{
+ *   api: any,
+ *   post: any,
+ *   listen?: any,
+ *   session?: any,
+ *   endpoint: string,
+ *   fieldSelector: string,
+ *   inputSelector: string,
+ *   statusSelector: string,
+ *   errorDetailKey: string,
+ *   unavailableFallbackKey: string,
+ *   conflictFallbackKey: string,
+ *   hintKey: string,
+ *   extraStatus?: ((current: any) => {text: string, tone?: string} | null) | null,
+ *   dialogSelector?: string,
+ * }} options
+ */
 export function createDesktopToggleController({
   api,
   post,
@@ -23,12 +42,12 @@ export function createDesktopToggleController({
   let queuedDesired = null;
   let pending = null;
   let errorState = null;
-  let viewSeq = 0;
-  let postSeq = 0;
+  const viewGuard = createRequestGuard(session);
+  const postGuard = createRequestGuard(session);
 
   function paint() {
     const field = $(fieldSelector);
-    const input = $(inputSelector);
+    const input = /** @type {HTMLInputElement | null} */ ($(inputSelector));
     const status = $(statusSelector);
     if (!field || !input || !status) return;
     if (!current || !current.supported) {
@@ -95,20 +114,20 @@ export function createDesktopToggleController({
 
   async function open() {
     if (inflight) {
-      viewSeq++;
+      viewGuard.invalidate();
       paint();
       return;
     }
     const scope = session();
-    const seq = ++viewSeq;
-    const postAtStart = postSeq;
+    const seq = viewGuard.next();
+    const postAtStart = postGuard.current();
     try {
       const snapshot = await api(endpoint);
-      if (!scope?.active || seq !== viewSeq || postAtStart !== postSeq || inflight) return;
+      if (!viewGuard.isAlive(scope, seq) || postAtStart !== postGuard.current() || inflight) return;
       errorState = null;
       applySnapshot(snapshot);
     } catch (error) {
-      if (!scope?.active || seq !== viewSeq || postAtStart !== postSeq || inflight) return;
+      if (!viewGuard.isAlive(scope, seq) || postAtStart !== postGuard.current() || inflight) return;
       errorState = error;
       paint();
     }
@@ -126,8 +145,8 @@ export function createDesktopToggleController({
         baselineOp: current?.last_operation || "",
       };
     }
-    const pSeq = ++postSeq;
-    viewSeq++;
+    const pSeq = postGuard.next();
+    viewGuard.invalidate();
     inflight = true;
     errorState = null;
     paint();
@@ -138,8 +157,8 @@ export function createDesktopToggleController({
         operation_id: pending.id,
         enabled: desired,
       });
-      if (!scope?.active || pSeq !== postSeq) return;
-      viewSeq++;
+      if (!postGuard.isAlive(scope, pSeq)) return;
+      viewGuard.invalidate();
       pending = null;
       inflight = false;
       applySnapshot(snapshot);
@@ -148,11 +167,11 @@ export function createDesktopToggleController({
         queuedDesired = null;
       }
     } catch (error) {
-      if (!scope?.active || pSeq !== postSeq) return;
+      if (!postGuard.isAlive(scope, pSeq)) return;
       if (!error?.status && queuedDesired !== null) {
         try {
           const verified = await api(endpoint);
-          if (!scope?.active || pSeq !== postSeq) return;
+          if (!postGuard.isAlive(scope, pSeq)) return;
           nextQueued = queuedDesired;
           const willFollowUp = nextQueued !== null && nextQueued !== Boolean(verified.enabled);
           inflight = willFollowUp;
@@ -167,7 +186,7 @@ export function createDesktopToggleController({
             if (pending && pending.enabled !== nextQueued) pending = null;
           }
         } catch (verifyError) {
-          if (!scope?.active || pSeq !== postSeq) return;
+          if (!postGuard.isAlive(scope, pSeq)) return;
           inflight = false;
           errorState = verifyError;
           queuedDesired = null;
@@ -184,12 +203,12 @@ export function createDesktopToggleController({
         paint();
       }
     }
-    if (nextQueued !== null && scope?.active && pSeq === postSeq && current && nextQueued !== Boolean(current.enabled)) {
+    if (nextQueued !== null && postGuard.isAlive(scope, pSeq) && current && nextQueued !== Boolean(current.enabled)) {
       void submitToggle(nextQueued);
     }
   }
 
-  const toggle = $(inputSelector);
+  const toggle = /** @type {HTMLInputElement | null} */ ($(inputSelector));
   if (toggle?.addEventListener) {
     listen(toggle, "change", () => {
       if (!current?.supported || !current?.available) {
@@ -210,8 +229,8 @@ export function createDesktopToggleController({
   }
 
   function stop() {
-    viewSeq++;
-    postSeq++;
+    viewGuard.invalidate();
+    postGuard.invalidate();
     inflight = false;
     queuedDesired = null;
   }
@@ -219,7 +238,7 @@ export function createDesktopToggleController({
   const settingsDialog = $(dialogSelector);
   if (settingsDialog?.addEventListener) {
     listen(settingsDialog, "close", () => {
-      viewSeq++;
+      viewGuard.invalidate();
     });
   }
 

@@ -1,6 +1,11 @@
 import {createDesktopToggleController} from "./desktop-toggle.mjs";
 
-export function desktopShortcut(api, post, {listen, session} = {}) {
+/**
+ * @param {any} api
+ * @param {any} post
+ * @param {{listen?: any, session?: any}} [options]
+ */
+export function desktopShortcut(api, post, {listen = undefined, session = undefined} = {}) {
   return createDesktopToggleController({
     api,
     post,

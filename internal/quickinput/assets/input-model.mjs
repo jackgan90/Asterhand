@@ -1,7 +1,8 @@
 export const maxDraftBytes = 16000;
 export function validDraft(text) {
-  return typeof text === "string" && !text.includes("\r") &&
-    (typeof text.isWellFormed !== "function" || text.isWellFormed()) &&
+  if (typeof text !== "string" || text.includes("\r")) return false;
+  const candidate = /** @type {string & {isWellFormed?: () => boolean}} */ (text);
+  return (typeof candidate.isWellFormed !== "function" || candidate.isWellFormed()) &&
     new TextEncoder().encode(text).length <= maxDraftBytes;
 }
 export function normalizeNewlines(text) { return text.replace(/\r\n?/g, "\n"); }

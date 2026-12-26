@@ -73,6 +73,7 @@ function renderTextBlock(text, blockClass, {copy, isDisposed, onCopyError, notic
 }
 
 function textSection(heading, page, id, part, actions) {
+  /** @type {HTMLElement[]} */
   const frag = [node("h4", heading)];
   if (!page) return frag;
   if (page.expired) {
@@ -119,6 +120,7 @@ function bodyContent(item, id, d, actions) {
     action("web.harnesses.turn_resolve", "secondary", {action: "resolve", turn_id: trn.turn_id});
   }
   head.append(meta, btns);
+  /** @type {HTMLElement[]} */
   const out = [head];
   if (trn.error_message) out.push(node("p", trn.error_message, "worker-error-line"));
 
@@ -272,9 +274,13 @@ export function createTimelineView({expanded, details, collapseAll, setFilter, l
   let localeRev = 0;
   let headSig = "";
   let footSig = "";
+  /** @type {HTMLHeadingElement | null} */
   let headTitleEl = null;
+  /** @type {HTMLButtonElement | null} */
   let collapseBtn = null;
+  /** @type {HTMLSpanElement | null} */
   let collapseLabelEl = null;
+  /** @type {Array<[string, HTMLButtonElement]> | null} */
   let filterBtns = null;
 
   function renderHead({items, filter}) {
@@ -307,12 +313,12 @@ export function createTimelineView({expanded, details, collapseAll, setFilter, l
       actions.append(collapseBtn, group);
       headEl.replaceChildren(headTitleEl, actions);
     } else {
-      if (headTitleEl.textContent !== title) headTitleEl.textContent = title;
-      if (collapseLabelEl.textContent !== collapseText) collapseLabelEl.textContent = collapseText;
+      if (headTitleEl && headTitleEl.textContent !== title) headTitleEl.textContent = title;
+      if (collapseLabelEl && collapseLabelEl.textContent !== collapseText) collapseLabelEl.textContent = collapseText;
       if (filterBtns[0][1].textContent !== allText) filterBtns[0][1].textContent = allText;
       if (filterBtns[1][1].textContent !== attText) filterBtns[1][1].textContent = attText;
     }
-    collapseBtn.disabled = !hasVisibleExpanded;
+    if (collapseBtn) collapseBtn.disabled = !hasVisibleExpanded;
     for (const [value, btn] of filterBtns) {
       btn.setAttribute("aria-pressed", String(filter === value));
     }

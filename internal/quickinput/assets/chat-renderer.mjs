@@ -224,7 +224,11 @@ function renderStandaloneEntry(timelineEntry, standaloneCache, getGroup) {
   return entry.node;
 }
 
-export function messageRenderer(container, {copy, expand, approve, now, imageView, author}) {
+/**
+ * @param {HTMLElement | null} container
+ * @param {{copy: any, expand: any, approve: any, now?: () => number, imageView?: any, author?: any}} options
+ */
+export function messageRenderer(container, {copy, expand, approve, now = undefined, imageView = undefined, author = undefined}) {
   const caches = {
     cache: new Map(), standaloneCache: new Map(), groupCache: new Map(),
     toolCache: new Map(), approvalCache: new Map(), expandedGroups: new Set(),
@@ -282,8 +286,10 @@ export function messageRenderer(container, {copy, expand, approve, now, imageVie
         entry.meta.groups.forEach((group, groupIndex) => group.update(inlineGroups[groupIndex].tools));
         node = entry.node;
       }
-      const current = container.children[index];
-      if (current !== node) container.insertBefore(node, current ?? null);
+      if (container) {
+        const current = container.children[index];
+        if (current !== node) container.insertBefore(node, current ?? null);
+      }
     });
   };
 

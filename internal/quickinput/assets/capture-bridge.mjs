@@ -66,8 +66,10 @@ function desktopCanvas({width, height}, buffer) {
     // ImageData borrows the read-only bytes. putImageData is the only copy
     // into the background used by the overlay, magnifier and export.
     const ctx = canvas.getContext('2d', {alpha: false});
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
-    if (!ctx.isContextLost?.()) return canvas;
+    if (ctx) {
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
+      if (!ctx.isContextLost?.()) return canvas;
+    }
   } catch {
     // The native host retains this exact BMP until it receives initialized.
   }
@@ -114,7 +116,7 @@ const unsubscribe = bridge.subscribe(message => {
   if (message.generation === generation && message.kind === 'record') editor?.record(message);
 });
 
-const unsubscribeBuffer = bridge.subscribeBuffer((message, buffer) => {
+const unsubscribeBuffer = bridge.subscribeBuffer?.((message, buffer) => {
   if (message?.mode === 'screen' || message?.mode === 'chat') {
     open(message, buffer).catch(() => send('failed'));
   }

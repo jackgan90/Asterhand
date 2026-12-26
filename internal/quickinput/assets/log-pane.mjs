@@ -126,10 +126,12 @@ export function logPane({read, commandID, record, nodeID = '', encoding, stop}) 
     root.setAttribute('aria-busy', String(loading));
   }
 
-  output.addEventListener('wheel', event => { if (event.deltaY < 0) reader.pause(); }, {passive: true});
-  output.addEventListener('scroll', () => {
+  const onWheel = event => { if (event.deltaY < 0) reader.pause(); };
+  const onScroll = () => {
     if (output.scrollHeight - output.scrollTop - output.clientHeight > 40) reader.pause();
-  }, {passive: true});
+  };
+  output.addEventListener('wheel', onWheel, {passive: true});
+  output.addEventListener('scroll', onScroll, {passive: true});
   reader.setRecord(currentNode() ?? run);
   render();
   return {
@@ -139,7 +141,12 @@ export function logPane({read, commandID, record, nodeID = '', encoding, stop}) 
     setEncoding(value) { return reader.setEncoding(value); },
     setVisible: reader.setVisible,
     showAttempt(value) { if (multiple !== value) { multiple = value; render(); } },
-    dispose() { reader.dispose(); root.remove(); },
+    dispose() {
+      output.removeEventListener?.('wheel', onWheel);
+      output.removeEventListener?.('scroll', onScroll);
+      reader.dispose();
+      root.remove();
+    },
     relocalize() {
       render();
       for (const element of output.querySelectorAll('span')) if (element.logPiece) element.textContent = labelledText(element);

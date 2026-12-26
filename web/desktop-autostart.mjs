@@ -1,7 +1,12 @@
 import {createDesktopToggleController} from "./desktop-toggle.mjs";
 import {localizeMessage, t} from "./i18n.mjs";
 
-export function desktopAutoStart(api, post, {listen, session} = {}) {
+/**
+ * @param {any} api
+ * @param {any} post
+ * @param {{listen?: any, session?: any}} [options]
+ */
+export function desktopAutoStart(api, post, {listen = undefined, session = undefined} = {}) {
   return createDesktopToggleController({
     api,
     post,

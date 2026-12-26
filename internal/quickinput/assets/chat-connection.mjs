@@ -35,7 +35,9 @@ const labelKeys = {
 export function connectionView(node, client, isBusy = () => false) {
   let active = false, disposed = false, generation = 0, timer = null, running = false, reconnect = false;
   let currentState = 'connecting';
-  let recovery = '', retryConnect;
+  let recovery = '';
+  /** @type {{promise: Promise<void>, resolve: (value?: void) => void, reject: (reason?: any) => void} | undefined} */
+  let retryConnect;
   let failures = 0, idle = 0, retryDelay = 0;
   function delay() {
     if (currentState === 'unavailable') {
@@ -67,7 +69,8 @@ export function connectionView(node, client, isBusy = () => false) {
   function beginConnect() {
     // Only an explicit connect can reopen a failed runtime. Serialize history
     // behind that first response, including capacity retries and a stale poll.
-    if (recovery === 'failed') retryConnect ??= Promise.withResolvers();
+    const promiseCtor = /** @type {typeof Promise & {withResolvers: <T = void>() => {promise: Promise<T>, resolve: (value?: T) => void, reject: (reason?: any) => void}}} */ (Promise);
+    if (recovery === 'failed') retryConnect ??= promiseCtor.withResolvers();
     retryDelay = 0; reconnect = true; show('connecting'); void read();
   }
   async function read() {

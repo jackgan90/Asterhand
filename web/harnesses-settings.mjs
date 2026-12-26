@@ -1,5 +1,6 @@
 import {$, localizeError, node} from "./ui.mjs";
 import {getLocale, t} from "./i18n.mjs";
+import {createRequestGuard, createSerialQueue} from "./settings-async.mjs";
 
 const workerNames = {
   "codex": "Codex",
@@ -9,13 +10,13 @@ const workerNames = {
 };
 
 function workerConfirmation(listen) {
-  const modal = $("#harness-confirm");
-  const cancelButton = $("#harness-confirm-cancel");
+  const modal = /** @type {HTMLDialogElement} */ ($("#harness-confirm"));
+  const cancelButton = /** @type {HTMLButtonElement} */ ($("#harness-confirm-cancel"));
   let pending;
 
   function paint() {
     if (!pending) return;
-    $("#harness-confirm-title").textContent = t("web.harnesses.dev_confirm_title", {
+    /** @type {HTMLElement} */ ($("#harness-confirm-title")).textContent = t("web.harnesses.dev_confirm_title", {
       nodes: new Intl.ListFormat(getLocale()).format(pending.nodes),
       harness: workerNames[pending.id] || pending.id,
     });
@@ -47,14 +48,16 @@ function workerConfirmation(listen) {
 
 export function harnessesSettings({api, post, listen, session, notice}) {
   const confirmation = workerConfirmation(listen);
-  let panelGeneration = 0;
+  const panelGuard = createRequestGuard(session);
+  const loadGuard = createRequestGuard(session);
+  const enqueueMutation = createSerialQueue();
+  const settingsDialog = /** @type {HTMLDialogElement | null} */ ($("#settings"));
   const statusEl = $("#harnesses-status");
   const listEl = $("#harnesses-list");
   const turnsSection = $("#harnesses-turns-section");
   const turnsEl = $("#harnesses-turns-list");
   const refreshBtn = $("#harnesses-refresh");
   let state = null;
-  let loadGeneration = 0;
   let refreshing = false;
   const pendingSwitches = new Map();
   const pendingIssues = new Set();
@@ -62,7 +65,6 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   const pendingTurns = new Set();
   const cardNodes = new Map();
   let lastTurnsSig = null;
-  let mutationChain = Promise.resolve();
 
   const setTextIfChanged = (el, text) => {
     if (el && el.textContent !== text) el.textContent = text;
@@ -337,31 +339,25 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     renderTurns(force);
   }
 
-  function enqueueMutation(fn) {
-    const next = mutationChain.then(fn, fn);
-    mutationChain = next.catch(() => {});
-    return next;
-  }
-
   async function open() {
     const scope = session();
-    const ver = ++loadGeneration;
+    const ver = loadGuard.next();
     const before = state;
     refreshing = true;
     syncRefreshUI();
     try {
       const latest = await api("/api/harnesses/status");
-      if (!scope?.active || ver !== loadGeneration) return;
+      if (!loadGuard.isAlive(scope, ver)) return;
       if (state !== before) return;
       state = latest;
       setStatus("");
       paint();
     } catch (err) {
-      if (!scope?.active || ver !== loadGeneration || state !== before) return;
+      if (!loadGuard.isAlive(scope, ver) || state !== before) return;
       setStatus("web.harnesses.load_failed", true);
       notice?.(localizeError(err));
     } finally {
-      if (scope?.active && ver === loadGeneration) {
+      if (loadGuard.isAlive(scope, ver)) {
         refreshing = false;
         syncRefreshUI();
       }
@@ -373,13 +369,13 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       try {
         return await post("/api/harnesses/policy", payload);
       } catch (err) {
-        if (!scope.active || generation !== panelGeneration || !$("#settings").open) return;
+        if (!panelGuard.isAlive(scope, generation) || !settingsDialog?.open) return;
         const nodes = err.details?.nodes;
         if (err.status !== 409 || err.details?.code !== "dev_worker_confirmation_required" ||
             !Array.isArray(nodes) || !nodes.length) throw err;
         // If another node joins while the dialog is open, confirm the new list too.
         if (!await confirmation.ask(payload.harness_id, nodes)) return;
-        if (!scope.active || generation !== panelGeneration || !$("#settings").open) return;
+        if (!panelGuard.isAlive(scope, generation) || !settingsDialog?.open) return;
         payload = {...payload, confirmed_nodes: nodes};
       }
     }
@@ -387,7 +383,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
 
   function toggleSwitch(harnessID, field, value, reconcileMCP, input) {
     const scope = session();
-    const generation = panelGeneration;
+    const generation = panelGuard.current();
     const key = `${harnessID}:${field}`;
     pendingSwitches.set(key, (pendingSwitches.get(key) || 0) + 1);
     const entryImmediate = cardNodes.get(harnessID);
@@ -512,7 +508,10 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   }
 
   function stop() {
-    panelGeneration++;
+    panelGuard.invalidate();
+    loadGuard.invalidate();
+    refreshing = false;
+    syncRefreshUI();
     confirmation.cancel();
   }
 

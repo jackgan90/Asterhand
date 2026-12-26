@@ -62,7 +62,7 @@ export function graphCanvas(intents) {
   // Pointer capture keeps a drag alive when the pointer leaves its element.
   // Every running gesture registers a cancel function, so locking, loading
   // another graph or closing the editor can end it without committing.
-  function track(element, event, move, end = () => {}, cancel = () => {}) {
+  function track(element, event, move, end = (/** @type {boolean} */ _moved) => {}, cancel = () => {}) {
     cancelGesture();
     element.setPointerCapture?.(event.pointerId);
     const start = {x: event.clientX, y: event.clientY};
@@ -219,7 +219,7 @@ export function graphCanvas(intents) {
       if (!from || !to) continue;
       // Ends stop outside the port circles so arrowheads stay visible.
       const d = curve(from.x + nodeWidth(from) + portGap, from.y + height / 2, to.x - portGap, to.y + height / 2), key = edgeKey(edge);
-      const group = svgNode('g', {class: 'graph-edge-group'}), hit = svgNode('path', {d, class: 'graph-edge-hit'});
+      const group = /** @type {SVGGElement} */ (svgNode('g', {class: 'graph-edge-group'})), hit = svgNode('path', {d, class: 'graph-edge-hit'});
       const line = svgNode('path', {d, class: 'graph-edge', 'marker-end': 'url(#graph-arrow)'});
       if (selection?.kind === 'edge' && selection.id === key) group.dataset.selected = 'true';
       const title = svgNode('title'); title.textContent = t('web.graph.edge_label', {from: nodeName(from), to: nodeName(to)});
@@ -227,9 +227,10 @@ export function graphCanvas(intents) {
       hit.addEventListener('pointerdown', event => { event.stopPropagation(); viewport.focus?.(); intents.select({kind: 'edge', id: key}); });
       hit.addEventListener('click', () => intents.select({kind: 'edge', id: key}));
       hit.addEventListener('contextmenu', event => {
-        event.preventDefault(); event.stopPropagation();
+        const me = /** @type {MouseEvent} */ (event);
+        me.preventDefault(); me.stopPropagation();
         intents.select({kind: 'edge', id: key});
-        intents.menu({kind: 'edge', id: key}, toHost(event.clientX, event.clientY));
+        intents.menu({kind: 'edge', id: key}, toHost(me.clientX, me.clientY));
       });
       svg.insertBefore(group, connecting?.preview ?? null);
     }

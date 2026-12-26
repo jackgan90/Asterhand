@@ -36,6 +36,8 @@ class Editor {
     this.error = null;
     this.clip = null;
     this.frame = 0;
+    /** @type {Recorder | null} */
+    this.recorder = null;
     this.fit();
     this.pointer = !this.edit && cursor ? display(this.v, {x: cursor.x + 0.5, y: cursor.y + 0.5}) : null;
     this.listen();
@@ -287,6 +289,7 @@ class Editor {
       gesture.pos = {x: pos.x, y: pos.y};
       gesture.manual = bar.manual;
     } else if (type === 'textMove') {
+      if (!this.text) return;
       gesture.pos = {...this.text.mark};
     } else if (!doc.crop) {
       const {monitor, target} = this.selectionAt(pointer);
@@ -357,6 +360,7 @@ class Editor {
 
   advance(event, pointer) {
     const {gesture: g, v, bar} = this;
+    if (!g) return;
     const x = pointer.x - g.start.x;
     const y = pointer.y - g.start.y;
     const dx = Math.round(x / v.sx);
@@ -388,7 +392,7 @@ class Editor {
         const to = sourcePoint({
           x: clamp(at.x + dx, 0, v.bounds.width - 1), y: clamp(at.y + dy, 0, v.bounds.height - 1),
         }, this.source, this.doc.turns);
-        Object.assign(this.text.mark, to);
+        if (this.text) Object.assign(this.text.mark, to);
         break;
       }
       case 'paint':
@@ -423,8 +427,9 @@ class Editor {
 
   abortGesture() {
     const g = this.gesture;
+    if (!g) return;
     this.gesture = null;
-    if (g.type === 'textMove') this.text.mark = g.pos;
+    if (g.type === 'textMove' && this.text) this.text.mark = g.pos;
     if (g.type === 'pan') this.v = g.view;
     if (g.type === 'dock') this.bar.manual = g.manual;
     if (g.target.hasPointerCapture(g.id)) g.target.releasePointerCapture(g.id);
@@ -591,6 +596,7 @@ class Editor {
     cancelAnimationFrame(this.frame);
     this.overlay.dispose();
     this.bar.dock.hidden = true;
-    this.doc = this.text = this.gesture = null;
+    this.doc = /** @type {any} */ (null);
+    this.text = this.gesture = null;
   }
 }

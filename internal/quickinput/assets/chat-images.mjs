@@ -67,12 +67,14 @@ function transferClient(client) {
 }
 
 export function chatImages(client,{cache,conversation,show,changed,report,connect,sending,locked = () => false,viewAction}) {
-  const bar = document.getElementById('image-draft');
-  const picker = document.getElementById('image-picker');
-  if (!bar || !picker || typeof IntersectionObserver === 'undefined') return null;
+  const barEl = document.getElementById('image-draft');
+  const pickerEl = document.getElementById('image-picker');
+  if (!barEl || !pickerEl || typeof IntersectionObserver === 'undefined') return null;
+  const bar = barEl;
+  const picker = /** @type {HTMLInputElement} */ (pickerEl);
   const listeners = new AbortController();
   const signal = listeners.signal;
-  const input = document.getElementById('input');
+  const input = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('input'));
   // A slow history image must not hold the serial queue for local previews.
   const media = transferClient(client);
   const preview = transferClient(client);
@@ -82,9 +84,9 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   const transfers = fileTransfers(client,()=>transferClient(client),report);
   const uploadedTo = new WeakMap();
   const stagedImages = new WeakSet();
-  const generate = document.getElementById('image-generate');
+  const generate = /** @type {HTMLButtonElement | null} */ (document.getElementById('image-generate'));
   const count = document.getElementById('image-draft-count');
-  const select = document.getElementById('image-quality');
+  const select = /** @type {HTMLSelectElement | null} */ (document.getElementById('image-quality'));
   const tiles = new Map();
   const viewer = imageViewer(call,imageBlob,report,signal,viewAction);
   let quality = 'auto';
@@ -92,11 +94,13 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   let items = [], busy = false, revision = 0, initial = true, saving = 0, appending = false;
   let imageInput = false;
   const retryTimers = new WeakMap();
+  const activeRetryTimers = new Set();
   const thumb = async (el,retry=true) => {
     const active=()=>!signal.aborted && el.isConnected && el.dataset.generation===String(client.generation);
     if (!active() || el.dataset.started) return;
     if (el.dataset.thumbnailFailed) {
-      clearTimeout(retryTimers.get(el));
+      const prev = retryTimers.get(el);
+      if (prev !== undefined) { clearTimeout(prev); activeRetryTimers.delete(prev); }
       retryTimers.delete(el);
       delete el.dataset.thumbnailFailed;
     }
@@ -120,7 +124,11 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       el.alt = t('err.chatimage.missing');
       delete el.dataset.started;
       el.dataset.thumbnailFailed = '1';
-      if (retry) retryTimers.set(el,setTimeout(() => void thumb(el,false),1500));
+      if (retry) {
+        const timerID = setTimeout(() => { activeRetryTimers.delete(timerID); void thumb(el,false); }, 1500);
+        activeRetryTimers.add(timerID);
+        retryTimers.set(el, timerID);
+      }
     }
   };
   const observer = new IntersectionObserver(entries=>{
@@ -232,18 +240,18 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       if (remove.title!==title) remove.title=title;
       remove.disabled=busy || locked();
     }
-    generate.disabled=busy || locked() || items.length>=4;
-    select.disabled=busy || locked();
+    if (generate) generate.disabled=busy || locked() || items.length>=4;
+    if (select) select.disabled=busy || locked();
     bar.hidden = !items.length && !busy;
-    count.hidden=!items.length;
-    select.hidden=!items.some(item=>!isFile(item));
+    if (count) count.hidden=!items.length;
+    if (select) select.hidden=!items.some(item=>!isFile(item));
     transfers.relocalize();
     const total=items.length+' / 4';
-    if (count.textContent!==total) count.textContent=total;
-    if (select.value!==quality) select.value=quality;
+    if (count && count.textContent!==total) count.textContent=total;
+    if (select && select.value!==quality) select.value=quality;
     changed();
   }
-  select.addEventListener('change',()=>{ if (busy || locked()) { select.value = quality; return; } quality=select.value; sync(); },{signal});
+  if (select) select.addEventListener('change',()=>{ if (busy || locked()) { select.value = quality; return; } quality=select.value; sync(); },{signal});
   function sync() {
     revision++;
     if (!items.length) quality='auto';
@@ -344,26 +352,26 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       for (const slot of slots) slot.remove();
       busy=false;
       paint();
-      input.focus();
+      input?.focus();
       report(error);
       return;
     }
     busy=false;
     sync();
-    input.focus();
+    input?.focus();
   }
-  generate.addEventListener('click',()=>{
+  if (generate) generate.addEventListener('click',()=>{
     if (client.remote || generate.hidden) return;
-    const prompt=input.value.trim();
+    const prompt=(input?.value ?? '').trim();
     if (!prompt || new TextEncoder().encode(prompt).length>4096) return report(imageError('err.chatimage.prompt'));
     void add([],prompt);
   },{signal});
-  document.getElementById('image-add').addEventListener('click',()=>picker.click(),{signal});
-  picker.addEventListener('change',()=>{void add([...picker.files],'','image');picker.value='';},{signal});
-  const filePicker=document.getElementById('file-picker');
-  document.getElementById('file-add')?.addEventListener('click',()=>filePicker.click(),{signal});
-  filePicker?.addEventListener('change',()=>{void add([...filePicker.files],'','file');filePicker.value='';},{signal});
-  input.addEventListener('paste',event=>{
+  document.getElementById('image-add')?.addEventListener('click',()=>picker.click(),{signal});
+  picker.addEventListener('change',()=>{void add([...(picker.files ?? [])],'','image');picker.value='';},{signal});
+  const filePicker=/** @type {HTMLInputElement | null} */ (document.getElementById('file-picker'));
+  document.getElementById('file-add')?.addEventListener('click',()=>filePicker?.click(),{signal});
+  if (filePicker) filePicker.addEventListener('change',()=>{void add([...(filePicker.files ?? [])],'','file');filePicker.value='';},{signal});
+  input?.addEventListener('paste',event=>{
     const files = [...(event.clipboardData?.files ?? [])];
     if (!files.length) return;
     event.preventDefault();
@@ -372,7 +380,7 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
   },{capture:true,signal});
   document.addEventListener('drop',event=>{
     event.preventDefault();
-    if (document.getElementById('capture-picker')?.open) return;
+    if (/** @type {HTMLDialogElement | null} */ (document.getElementById('capture-picker'))?.open) return;
     void add([...(event.dataTransfer?.files ?? [])]);
   },{signal});
   return {
@@ -380,8 +388,8 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
     syncLocked() {
       const dis = busy || locked();
       for (const {remove} of tiles.values()) remove.disabled = dis;
-      select.disabled = dis;
-      generate.disabled = dis || items.length>=4;
+      if (select) select.disabled = dis;
+      if (generate) generate.disabled = dis || items.length>=4;
     },
     retryFailedThumbnails() {
       // Stable rows survive a history refresh without another intersection.
@@ -418,10 +426,10 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       viewer.close();
       observer.disconnect();
       imageInput=false;
-      generate.hidden=true;
+      if (generate) generate.hidden=true;
     },
     restore(saved,savedQuality,generationEnabled,capabilities){
-      generate.hidden=client.remote || !generationEnabled;
+      if (generate) generate.hidden=client.remote || !generationEnabled;
       imageInput=!!capabilities?.image_input;
       if (!initial) return;
       initial=false;
@@ -464,6 +472,6 @@ export function chatImages(client,{cache,conversation,show,changed,report,connec
       items=items.filter(item=>!ids.includes(item.id));
       sync();
     },
-    paint,dispose(){transfers.cancelAll();observer.disconnect();listeners.abort();viewer.close();},
+    paint,dispose(){for(const id of activeRetryTimers)clearTimeout(id);activeRetryTimers.clear();transfers.cancelAll();observer.disconnect();listeners.abort();viewer.close();},
   };
 }

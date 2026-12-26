@@ -1,7 +1,16 @@
 import {applyI18n, hasKey, t} from './i18n.mjs';
 import {Playback, clock} from './capture-playback.mjs';
 
-const get = id => document.getElementById('record-' + id);
+/**
+ * @param {string} id
+ * @returns {HTMLElement}
+ */
+const get = id => /** @type {HTMLElement} */ (document.getElementById('record-' + id));
+/**
+ * @param {string} id
+ * @returns {HTMLSelectElement}
+ */
+const getSelect = id => /** @type {HTMLSelectElement} */ (document.getElementById('record-' + id));
 const live = state => state === 'recording' || state === 'paused';
 const preview = state => state === 'preview' || state === 'saving' || state === 'sending';
 const paths = {
@@ -65,7 +74,7 @@ export function recordBounds({x, y, width, height}, monitors) {
 export class Recorder {
   constructor(editor, signal) {
     this.editor = editor;
-    this.root = document.getElementById('editor');
+    this.root = /** @type {HTMLElement} */ (document.getElementById('editor'));
     this.setup = get('settings');
     this.controls = get('bar');
     this.preview = get('preview');
@@ -75,18 +84,26 @@ export class Recorder {
     this.rates = {mp4: 30, gif: 15};
     this.flags = {cursor: true, highlight: false, system: false, mic: false, countdown: true};
     this.state = 'idle';
+    this.elapsed = 0;
+    this.since = 0;
+    this.seconds = 0;
     this.setDevices({});
-    for (const node of this.setup.querySelectorAll('[data-format]')) node.textContent = node.dataset.format.toUpperCase();
-    for (const node of this.setup.querySelectorAll('[data-fps]')) node.textContent = node.dataset.fps;
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (this.setup.querySelectorAll('[data-format]'))) {
+      node.textContent = (node.dataset.format || '').toUpperCase();
+    }
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (this.setup.querySelectorAll('[data-fps]'))) {
+      node.textContent = node.dataset.fps || '';
+    }
     for (const edge of [1, 2, 3, 6, 4, 5, 7, 8]) {
       const handle = document.createElement('i');
-      handle.dataset.edge = edge;
+      handle.dataset.edge = String(edge);
       this.preview.append(handle);
     }
     for (const group of [this.setup, this.controls, this.preview, this.dialog]) {
       for (const button of group.querySelectorAll('[data-icon]')) addIcon(button);
       group.addEventListener('click', e => {
-        const button = e.target.closest('button');
+        const target = /** @type {HTMLElement | null} */ (e.target);
+        const button = target?.closest('button');
         if (!button || button.disabled || this.editor.gesture) return;
         if (e.detail && (group === this.controls || group === this.preview)) group.focus({preventScroll: true});
         if (group === this.setup) {
@@ -95,10 +112,11 @@ export class Recorder {
         } else this.action(button.dataset.rec);
       }, {signal});
       group.addEventListener('pointerdown', e => {
+        const target = /** @type {HTMLElement | null} */ (e.target);
         if (!this.active || (this.confirm && group !== this.dialog) ||
-            e.button !== 0 || !e.isPrimary || e.target.closest('button')) return;
-        const edge = Number(e.target.dataset.edge);
-        if (!edge && !e.target.closest('[data-rec-drag]')) return;
+            e.button !== 0 || !e.isPrimary || target?.closest('button')) return;
+        const edge = Number(target?.dataset?.edge);
+        if (!edge && !target?.closest('[data-rec-drag]')) return;
         e.preventDefault();
         editor.record(edge ? {action: 'resize', edge} : {action: 'drag'});
       }, {signal});
@@ -111,14 +129,14 @@ export class Recorder {
 
   appearance() {
     applyI18n(document);
-    for (const button of document.querySelectorAll('button[data-rec]')) {
+    for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('button[data-rec]'))) {
       const name = button.dataset.rec;
-      if (!titles[name]) continue;
+      if (!name || !titles[name]) continue;
       const label = t(titles[name]);
       button.title = [label, toolKeys[name]].filter(Boolean).join('  ·  ');
       button.setAttribute('aria-label', label);
     }
-    for (const source of ['system', 'mic']) get(source).options[0].textContent = t('quickinput.record.default_device');
+    for (const source of ['system', 'mic']) getSelect(source).options[0].textContent = t('quickinput.record.default_device');
     if (this.active) this.render();
   }
 
@@ -137,7 +155,8 @@ export class Recorder {
     this.editor.overlay.surface.focus({preventScroll: true});
   }
 
-  setDevices({systems, mics}) {
+  /** @param {{systems?: any, mics?: any}} [devices] */
+  setDevices({systems, mics} = {}) {
     const update = (select, list) => {
       const previous = select.selectedOptions[0]?.textContent;
       const index = select.selectedIndex;
@@ -146,10 +165,11 @@ export class Recorder {
       list.forEach((label, i) => select.add(new Option(label, String(i + 1))));
       if (index > 0 && list[index - 1] === previous) select.selectedIndex = index;
     };
-    update(get('system'), systems);
-    update(get('mic'), mics);
+    update(getSelect('system'), systems);
+    update(getSelect('mic'), mics);
   }
 
+  /** @param {{format?: string, fps?: string, toggle?: string, rec?: string}} data */
   configure({format, fps, toggle, rec}) {
     if (this.state !== 'setup') return;
     this.error = null;
@@ -169,23 +189,26 @@ export class Recorder {
     if (this.crop !== crop) this.error = null;
     this.crop = crop;
     get('bounds').textContent = region ? t('quickinput.capture.editor.size', region) : '';
-    for (const node of this.setup.querySelectorAll('[data-format]')) {
-      node.setAttribute('aria-pressed', node.dataset.format === this.format);
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (this.setup.querySelectorAll('[data-format]'))) {
+      node.setAttribute('aria-pressed', String(node.dataset.format === this.format));
     }
-    for (const node of this.setup.querySelectorAll('[data-fps]')) {
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (this.setup.querySelectorAll('[data-fps]'))) {
       const rate = Number(node.dataset.fps);
       node.hidden = gif ? rate > 30 : rate < 30;
-      node.setAttribute('aria-pressed', rate === this.rates[this.format]);
+      node.setAttribute('aria-pressed', String(rate === this.rates[this.format]));
     }
-    for (const node of this.setup.querySelectorAll('[data-toggle]')) {
-      const option = node.dataset.toggle;
+    for (const node of /** @type {NodeListOf<HTMLButtonElement>} */ (this.setup.querySelectorAll('[data-toggle]'))) {
+      const option = node.dataset.toggle || '';
       node.disabled = (gif && ['system', 'mic'].includes(option)) || (option === 'highlight' && !this.flags.cursor);
-      node.setAttribute('aria-pressed', !node.disabled && this.flags[option]);
+      node.setAttribute('aria-pressed', String(!node.disabled && this.flags[option]));
     }
-    for (const source of ['system', 'mic']) get(source).parentElement.hidden = gif || !this.flags[source];
+    for (const source of ['system', 'mic']) {
+      const parent = getSelect(source).parentElement;
+      if (parent) parent.hidden = gif || !this.flags[source];
+    }
     get('hint').hidden = !gif;
     get('limit').textContent = t(gif ? 'quickinput.record.limit_gif' : 'quickinput.record.limit_mp4');
-    this.setup.querySelector('[data-rec=start]').disabled = !region;
+    /** @type {HTMLButtonElement} */ (this.setup.querySelector('[data-rec=start]')).disabled = !region;
     const error = !region ? 'quickinput.record.error.region' : this.error;
     get('error').hidden = !error;
     get('error').textContent = error ? t(error) : '';
@@ -198,7 +221,7 @@ export class Recorder {
     const system = format === 'mp4' && flags.system, mic = format === 'mp4' && flags.mic;
     this.spec = {...bounds, format, fps: this.rates[format], cursor: flags.cursor,
       highlight: flags.cursor && flags.highlight, mic, system,
-      systemIndex: system ? get('system').selectedIndex : 0, micIndex: mic ? get('mic').selectedIndex : 0};
+      systemIndex: system ? getSelect('system').selectedIndex : 0, micIndex: mic ? getSelect('mic').selectedIndex : 0};
     this.elapsed = 0;
     this.state = 'requested';
     this.root.inert = true;
@@ -269,8 +292,8 @@ export class Recorder {
 
   time() {
     const ms = this.elapsed + (this.state === 'recording' ? performance.now() - this.since : 0);
-    get('time').querySelector('time').textContent = clock(ms);
-    get('time').querySelector('span').textContent = ' / ' + clock(this.format === 'gif' ? 60000 : 3600000);
+    /** @type {HTMLElement} */ (get('time').querySelector('time')).textContent = clock(ms);
+    /** @type {HTMLElement} */ (get('time').querySelector('span')).textContent = ' / ' + clock(this.format === 'gif' ? 60000 : 3600000);
   }
 
   render() {
@@ -284,14 +307,14 @@ export class Recorder {
     if (confirm) {
       const canSave = state === 'preview' && confirm === 'discard';
       get('confirm-save').hidden = !canSave;
-      this.dialog.querySelector('[data-rec=keep]').textContent = t(canSave ?
+      /** @type {HTMLElement} */ (this.dialog.querySelector('[data-rec=keep]')).textContent = t(canSave ?
         'quickinput.capture.editor.cancel' : 'quickinput.record.keep');
       get('question').textContent = t(canSave ? 'quickinput.record.save_before_close' :
         confirm === 'restart' ? 'quickinput.record.restart_title' : 'quickinput.record.discard_title');
     }
     if (review) {
       this.preview.inert = Boolean(confirm || pending || state !== 'preview');
-      const send = this.preview.querySelector('[data-rec=send]');
+      const send = /** @type {HTMLButtonElement} */ (this.preview.querySelector('[data-rec=send]'));
       send.disabled = Boolean(this.sendBlocked);
       send.title = t(this.sendBlocked ? 'quickinput.record.error.send_unknown' : titles.send);
       get('save-error').textContent = state === 'saving' && pending === 'save'
@@ -305,9 +328,9 @@ export class Recorder {
     const showTime = state === 'connecting' || live(state);
     get('time').hidden = !showTime;
     get('controls').hidden = !live(state);
-    this.controls.querySelector('[data-rec=cancel]').hidden = !['starting', 'connecting'].includes(state);
-    this.controls.querySelector('[data-rec=pause]').hidden = state !== 'recording';
-    this.controls.querySelector('[data-rec=resume]').hidden = state !== 'paused';
+    /** @type {HTMLElement} */ (this.controls.querySelector('[data-rec=cancel]')).hidden = !['starting', 'connecting'].includes(state);
+    /** @type {HTMLElement} */ (this.controls.querySelector('[data-rec=pause]')).hidden = state !== 'recording';
+    /** @type {HTMLElement} */ (this.controls.querySelector('[data-rec=resume]')).hidden = state !== 'paused';
     for (const button of get('controls').querySelectorAll('button')) button.disabled = Boolean(pending);
     if (showTime) this.time();
   }
@@ -346,7 +369,7 @@ export class Recorder {
       this.confirm = key;
       this.editor.record({action: 'show_confirm'});
       this.render();
-      this.dialog.querySelector('[data-rec=keep]').focus();
+      /** @type {HTMLElement} */ (this.dialog.querySelector('[data-rec=keep]')).focus();
       return;
     }
     if (review) {

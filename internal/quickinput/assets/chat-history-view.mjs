@@ -70,7 +70,7 @@ export function fallbackTitlePreview(text) {
     cut--;
     width -= charDisplayWidth(chars[cut]);
   }
-  if (cut > 0 && cut < chars.length && chars[cut - 1].codePointAt(0) < 0x80 && chars[cut].codePointAt(0) < 0x80 && !/\s/.test(chars[cut])) {
+  if (cut > 0 && cut < chars.length && (chars[cut - 1].codePointAt(0) ?? 0x80) < 0x80 && (chars[cut].codePointAt(0) ?? 0x80) < 0x80 && !/\s/.test(chars[cut])) {
     for (let s = cut - 1; s > 0 && cut - s <= 8; s--) {
       if (/\s/.test(chars[s])) {
         cut = s;

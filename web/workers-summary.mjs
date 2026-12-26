@@ -2,6 +2,16 @@ import {node, removeChildNode} from "./ui.mjs";
 import {t} from "./i18n.mjs";
 import {formatDuration} from "./workers-timeline-format.mjs";
 
+/**
+ * @typedef {import("../types/workers.d.ts").WorkerInfo} WorkerInfo
+ * @typedef {import("../types/workers.d.ts").WorkerSummary} WorkerSummary
+ */
+
+/**
+ * @param {string} hint
+ * @param {boolean} expanded
+ * @param {(() => void) | undefined} onToggle
+ */
 function buildRoleHintElement(hint, expanded, onToggle) {
   const wrap = node("div", null, "worker-role-hint");
   const head = node("div", null, "worker-role-hint-head");
@@ -21,18 +31,36 @@ function buildRoleHintElement(hint, expanded, onToggle) {
 
 // In-place Worker summary updater: updates duration counters without replacing
 // role-hint controls or surrounding header buttons.
+/**
+ * @param {() => void} [onToggleRoleHint]
+ */
 export function createWorkerSummaryUpdater(onToggleRoleHint) {
   const el = node("section", null, "worker-summary");
+  /** @type {HTMLDivElement | null} */
   let roleEl = null;
+  /** @type {string | null} */
   let lastRoleSig = null;
+  /** @type {HTMLDivElement | null} */
   let statsEl = null;
+  /** @type {HTMLSpanElement | null} */
   let turnsSpan = null;
+  /** @type {HTMLSpanElement | null} */
   let turnsDurSpan = null;
+  /** @type {HTMLSpanElement | null} */
   let wallDurSpan = null;
+  /** @type {HTMLSpanElement | null} */
   let attSpan = null;
+  /** @type {HTMLElement | null} */
   let partialEl = null;
+  /** @type {string | null} */
   let lastStatsSig = null;
 
+  /**
+   * @param {WorkerInfo | null | undefined} worker
+   * @param {WorkerSummary | null | undefined} summary
+   * @param {{roleHintExpanded?: boolean, localeRev?: number, force?: boolean}} [options]
+   * @returns {boolean}
+   */
   function update(worker, summary, {roleHintExpanded = false, localeRev = 0, force = false} = {}) {
     const langMark = `${localeRev}:${t("web.workers.turns_heading")}`;
     const hint = String(worker?.role_hint || "").trim();
@@ -64,10 +92,10 @@ export function createWorkerSummaryUpdater(onToggleRoleHint) {
           attSpan = null;
           layoutDirty = true;
         }
-        turnsSpan.textContent = t("web.workers.summary_turns", {count: String(summary.turn_count || 0)});
-        turnsDurSpan.textContent = t("web.workers.summary_turns_seconds", {duration: formatDuration(summary.turns_seconds)});
-        wallDurSpan.textContent = t("web.workers.summary_wall_seconds", {duration: formatDuration(summary.wall_seconds)});
-        if (summary.attention_count > 0) {
+        if (turnsSpan) turnsSpan.textContent = t("web.workers.summary_turns", {count: String(summary.turn_count || 0)});
+        if (turnsDurSpan) turnsDurSpan.textContent = t("web.workers.summary_turns_seconds", {duration: formatDuration(summary.turns_seconds)});
+        if (wallDurSpan) wallDurSpan.textContent = t("web.workers.summary_wall_seconds", {duration: formatDuration(summary.wall_seconds)});
+        if ((summary.attention_count || 0) > 0) {
           const attText = t("web.workers.summary_attention", {count: String(summary.attention_count)});
           if (!attSpan) {
             attSpan = node("span", attText, "worker-summary-attention");
@@ -106,7 +134,12 @@ export function createWorkerSummaryUpdater(onToggleRoleHint) {
 }
 
 // Stateless helper retained for standalone callers.
-export function renderWorkerSummary(worker, summary, {roleHintExpanded = false, onToggleRoleHint} = {}) {
+/**
+ * @param {WorkerInfo | null | undefined} worker
+ * @param {WorkerSummary | null | undefined} summary
+ * @param {{roleHintExpanded?: boolean, onToggleRoleHint?: () => void}} [options]
+ */
+export function renderWorkerSummary(worker, summary, {roleHintExpanded = false, onToggleRoleHint = undefined} = {}) {
   const u = createWorkerSummaryUpdater(onToggleRoleHint);
   return u.update(worker, summary, {roleHintExpanded, force: true}) ? u.el : null;
 }

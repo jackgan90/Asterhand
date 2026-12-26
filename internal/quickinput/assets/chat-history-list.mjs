@@ -10,11 +10,16 @@ const pageSize = 50;
 export function createHistoryList({list, button, client, people, getView, onSelect, setExpanded, isVisible, safely, listen, onReveal, preserveReading, drafts, cache}) {
   const query = id => document.getElementById(id);
   const filter = query('chat-filter'), options = query('chat-options');
-  const sidebar = query('chat-sidebar'), search = query('chat-search'), unread = query('chat-unread-only');
+  const sidebar = query('chat-sidebar');
+  const search = /** @type {HTMLInputElement | null} */ (query('chat-search'));
+  const unread = query('chat-unread-only');
   const wide = window.matchMedia?.('(min-width: 620px)');
   let suspended = false, workspace = false, approvals = [], unreadOnly = false, searchText = '';
-  const filters = query('chat-filters'), byNode = query('chat-relation'), byRole = query('chat-role');
-  const membershipOptions = ['', 'current', 'former'].map(value => [value, query('chat-membership-' + (value || 'all'))]);
+  const filters = query('chat-filters');
+  const byNode = /** @type {HTMLSelectElement | null} */ (query('chat-relation'));
+  const byRole = /** @type {HTMLSelectElement | null} */ (query('chat-role'));
+  /** @type {Array<[string, HTMLInputElement | null]>} */
+  const membershipOptions = ['', 'current', 'former'].map(value => [value, /** @type {HTMLInputElement | null} */ (query('chat-membership-' + (value || 'all')))]);
   let membership = '', participantNames = new Map();
   const status = query('chat-list-status'), retry = query('chat-list-retry');
   // A folded sidebar keeps its pages and pending reads. Leaving the workspace
@@ -61,7 +66,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     for (const [value, radio] of membershipOptions) if (radio) radio.checked = membership === value;
     if (!filter) return;
     filter.setAttribute('aria-pressed',String(!!relation || !!role || !!membership));
-    filter.textContent = !options.hidden || !membership ? t('quickinput.nav.filter') :
+    filter.textContent = !options?.hidden || !membership ? t('quickinput.nav.filter') :
       membership === 'former' ? t('quickinput.membership.former') : t('quickinput.membership.current');
   }
 
@@ -82,7 +87,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
   }
 
   function choices() {
-    if (!filters || !shown()) return;
+    if (!filters || !shown() || !byNode || !byRole) return;
     const rows = people.historyTargets ? people.historyTargets() : people.targets();
     byNode.replaceChildren(option('', t('quickinput.people.all')),
       ...(membership === 'former' ? [] : [option(client.local, t('quickinput.people.private'))]),
@@ -130,11 +135,11 @@ export function createHistoryList({list, button, client, people, getView, onSele
     unread?.setAttribute('aria-busy', String(unreadOnly && loading.length > 0));
     const hasMore = !loading.length && sources.some(s => s.more && !s.failed);
     const incomplete = Boolean(loading.length || failed.length);
-    const focused = document.activeElement?.closest?.('.chat-conv-item');
+    const focused = /** @type {HTMLElement | null} */ (document.activeElement?.closest?.('.chat-conv-item') ?? null);
     const empty = incomplete ? '' : membership === 'former' ? t('quickinput.membership.empty') :
       t(searchText || unreadOnly ? 'quickinput.nav.no_match' : 'quickinput.ui.no_conversations');
     renderList({entries, hasMore, busy:sources.some(s => s.more && s.loading), empty}, getView());
-    if (focused?.parentElement === list && document.activeElement !== focused) focused.focus({preventScroll:true});
+    if (focused && focused.parentElement === list && document.activeElement !== focused) focused.focus({preventScroll:true});
     if (status) {
       const names = rows => [...new Set(rows.map(s => people.nodeName(s.address.node_id)))].join(', ');
       const hint = [
@@ -142,7 +147,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
         failed.length ? t('quickinput.people.failed', {nodes:names(failed)}) : '',
       ].filter(Boolean).join(' · ');
       if (status.textContent !== hint) status.title = status.textContent = hint;
-      retry.hidden = !failed.length;
+      if (retry) retry.hidden = !failed.length;
     }
     list.hidden = !entries.length && loading.length > 0;
   }
@@ -322,7 +327,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
     close();
     syncVisibility();
   });
-  if (filter) listen(filter,'click', () => {
+  if (filter && options) listen(filter,'click', () => {
     options.hidden = !options.hidden;
     filter.setAttribute('aria-expanded',String(!options.hidden));
     syncFilter();
@@ -334,9 +339,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
     show();
   });
   if (filters) {
-    listen(byNode, 'change', () => {relation = byNode.value; role = ''; show();});
-    listen(byRole, 'change', () => {role = byRole.value; show();});
-    listen(retry, 'click', () => read(sources.filter(s => s.failed)));
+    if (byNode) listen(byNode, 'change', () => {relation = byNode.value; role = ''; show();});
+    if (byRole) listen(byRole, 'change', () => {role = byRole.value; show();});
+    if (retry) listen(retry, 'click', () => read(sources.filter(s => s.failed)));
   }
   return {close, toggle, updateTitle, markRead,
     forget(address, id) {

@@ -1,5 +1,6 @@
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
-import {isRevisionConflict, setText, setTone} from "./settings-feedback.mjs";
+import {createRequestGuard, isRevisionConflict} from "./settings-async.mjs";
+import {setText, setTone} from "./settings-feedback.mjs";
 import {$} from "./ui.mjs";
 
 const probeKeys = {
@@ -26,24 +27,24 @@ export function credentialSettings({
 }) {
   const viewEl = $("#credential-view");
   const editEl = $("#credential-edit");
-  const inputEl = $("#credential-input");
-  const replaceBtn = $("#credential-replace");
-  const clearBtn = $("#credential-clear");
-  const saveBtn = $("#credential-save");
-  const cancelBtn = $("#credential-cancel");
+  const inputEl = /** @type {HTMLInputElement | null} */ ($("#credential-input"));
+  const replaceBtn = /** @type {HTMLButtonElement | null} */ ($("#credential-replace"));
+  const clearBtn = /** @type {HTMLButtonElement | null} */ ($("#credential-clear"));
+  const saveBtn = /** @type {HTMLButtonElement | null} */ ($("#credential-save"));
+  const cancelBtn = /** @type {HTMLButtonElement | null} */ ($("#credential-cancel"));
   const statusEl = $("#credential-status");
-  const probeBtn = $("#probe");
+  const probeBtn = /** @type {HTMLButtonElement | null} */ ($("#probe"));
   const probeStatusEl = $("#probe-status");
 
   let editing = false;
   let saving = false;
-  let mutationSeq = 0;
-  let activeMutationId = 0;
   let mutationSent = false;
+  /** @type {any} */
   let lastProbe = null;
   let probeTimer;
-  let probeGeneration = 0;
-  let openGeneration = 0;
+  const openGuard = createRequestGuard(session);
+  const probeGuard = createRequestGuard(session);
+  const mutationGuard = createRequestGuard(session);
 
   function paintCard() {
     const baseline = getBaseline();
@@ -75,19 +76,19 @@ export function credentialSettings({
 
   async function refreshProbe() {
     const scope = session();
-    const generation = ++probeGeneration;
-    const dialogGen = openGeneration;
+    const generation = probeGuard.next();
+    const dialogGen = openGuard.current();
     clearTimeout(probeTimer);
     try {
       const result = await api("/api/probe");
-      if (!scope?.active || generation !== probeGeneration || dialogGen !== openGeneration) return;
+      if (!probeGuard.isAlive(scope, generation) || !openGuard.isAlive(scope, dialogGen)) return;
       lastProbe = result;
       paintProbe();
       if (result.state === "running") {
         probeTimer = setTimeout(() => { void refreshProbe(); }, 1500);
       }
     } catch (error) {
-      if (!scope?.active || generation !== probeGeneration || dialogGen !== openGeneration) return;
+      if (!probeGuard.isAlive(scope, generation) || !openGuard.isAlive(scope, dialogGen)) return;
       if (lastProbe?.state === "running") lastProbe = {...lastProbe, state: "failed"};
       setText(probeStatusEl, localizeError(error));
       setTone(probeStatusEl, "error");
@@ -98,9 +99,8 @@ export function credentialSettings({
   async function mutateCredential(payload) {
     if (saving) return;
     const scope = session();
-    const generation = openGeneration;
-    const myId = ++mutationSeq;
-    activeMutationId = myId;
+    const generation = openGuard.current();
+    const myId = mutationGuard.next();
     saving = true;
     mutationSent = false;
     setText(statusEl, "");
@@ -109,16 +109,17 @@ export function credentialSettings({
     let needReload = false;
     let succeeded = false;
     let staleSuccess = false;
+    const stillActive = () => openGuard.isAlive(scope, generation) && mutationGuard.isAlive(scope, myId);
     try {
       await enqueue(async () => {
-        if (!scope?.active || generation !== openGeneration || myId !== activeMutationId) return;
+        if (!stillActive()) return;
         mutationSent = true;
         paintCard();
         markCommitted?.();
         const res = await post("/api/settings/credential", payload);
         if (!scope?.active) return;
         markCommitted?.();
-        if (generation !== openGeneration || myId !== activeMutationId) {
+        if (!stillActive()) {
           staleSuccess = true;
           if (isDialogOpen?.()) await reloadBaseline().catch(() => {});
           return;
@@ -139,12 +140,12 @@ export function credentialSettings({
       });
       if (staleSuccess && scope?.active && isDialogOpen?.()) {
         void refreshProbe().catch(() => {});
-      } else if (succeeded && scope?.active && generation === openGeneration && myId === activeMutationId) {
+      } else if (succeeded && stillActive()) {
         if (needReload) void reloadBaseline().catch(() => {});
         void refreshProbe().catch(() => {});
       }
     } catch (error) {
-      if (!scope?.active || generation !== openGeneration || myId !== activeMutationId) return;
+      if (!stillActive()) return;
       if (isRevisionConflict(error)) {
         await reloadBaseline();
         setText(statusEl, t("web.settings.conflict_reloaded"));
@@ -153,7 +154,7 @@ export function credentialSettings({
       }
       setTone(statusEl, "error");
     } finally {
-      if (generation === openGeneration && myId === activeMutationId) {
+      if (generation === openGuard.current() && myId === mutationGuard.current()) {
         saving = false;
         mutationSent = false;
         paintCard();
@@ -177,7 +178,7 @@ export function credentialSettings({
   function cancelEdit() {
     if (saving && mutationSent) return;
     if (saving && !mutationSent) {
-      activeMutationId = ++mutationSeq;
+      mutationGuard.invalidate();
       saving = false;
       mutationSent = false;
     }
@@ -227,14 +228,14 @@ export function credentialSettings({
   if (clearBtn) listen(clearBtn, "click", () => { void clearKey(); });
   if (probeBtn) {
     listen(probeBtn, "click", () => {
-      const generation = openGeneration;
+      const generation = openGuard.current();
       void (async () => {
         const scope = session();
         try {
           await post("/api/probe");
-          if (scope?.active && generation === openGeneration) await refreshProbe();
+          if (openGuard.isAlive(scope, generation)) await refreshProbe();
         } catch (error) {
-          if (!scope?.active || generation !== openGeneration) return;
+          if (!openGuard.isAlive(scope, generation)) return;
           setText(probeStatusEl, localizeError(error));
           setTone(probeStatusEl, "error");
         }
@@ -244,9 +245,9 @@ export function credentialSettings({
 
   function open() {
     clearTimeout(probeTimer);
-    probeGeneration++;
-    openGeneration++;
-    activeMutationId = ++mutationSeq;
+    probeGuard.invalidate();
+    openGuard.invalidate();
+    mutationGuard.invalidate();
     editing = false;
     saving = false;
     mutationSent = false;
@@ -262,9 +263,9 @@ export function credentialSettings({
   }
 
   function stop() {
-    openGeneration++;
-    probeGeneration++;
-    activeMutationId = ++mutationSeq;
+    openGuard.invalidate();
+    probeGuard.invalidate();
+    mutationGuard.invalidate();
     clearTimeout(probeTimer);
     editing = false;
     saving = false;

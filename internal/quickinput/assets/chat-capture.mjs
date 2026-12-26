@@ -24,12 +24,12 @@ export function captureTransfer(send,onFile) {
     for (let offset=0;offset<file.size;offset+=chunkSize) {
       const bytes=new Uint8Array(await file.slice(offset,offset+chunkSize).arrayBuffer());
       if (!active()) throw failure(changed);
-      await new Promise((resolve,reject)=>{
+      await /** @type {Promise<void>} */ (new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>{outgoing=undefined;reject(failure('quickinput.capture.native.timeout'));},20000);
         outgoing={id,next:offset+bytes.length,resolve:()=>{clearTimeout(timer);resolve();},
           reject:error=>{clearTimeout(timer);reject(error);}};
         send({op,id,total:file.size,offset,data:btoa(String.fromCharCode(...bytes))});
-      });
+      }));
     }
   }
   function receive({op,id,offset=0,total,data}) {
@@ -69,7 +69,7 @@ function captureDrafts({query,editor,images,client,state,people,access,navigatio
   let choosing=false;
   function snapshot() {
     return {
-      selection:state.selection,generation:client.generation,local:client.local,node:client.node,role:client.role,
+      selection:state.selection.epoch,generation:client.generation,local:client.local,node:client.node,role:client.role,
       scope:people.historyScope(people.current()),slot:images.slot,revision:editor.liveState()?.revision,
       images:images.revision,joined:Boolean(access.submission().join_shared),command:commandMode(),
     };
@@ -82,23 +82,23 @@ function captureDrafts({query,editor,images,client,state,people,access,navigatio
     return query('command-panel')?.hidden===false || commandQuery(editor.liveState()?.text)!==null;
   }
   function busy() {
-    return !state.ready || state.sending || state.creatingRequest || pending() || navigation.picking ||
+    return !state.draft.ready || state.submission.sending || state.submission.creatingRequest || pending() || navigation.picking ||
       !editor.liveState() || commandMode() || query('chat-approvals')?.hidden===false;
   }
   async function append(file,before,active) {
     if (busy() || images.busy) throw failure('quickinput.node.busy');
-    if (!active() || state.denied || !unchanged(before) || (state.selected && before.slot!==state.selected) ||
+    if (!active() || state.connection.denied || !unchanged(before) || (state.selection.selected && before.slot!==state.selection.selected) ||
         (client.remote && !before.scope)) throw failure(changed);
     if (access.locked()) throw failure(access.archived ? 'quickinput.people.role_archived' : 'quickinput.people.view');
     await images.appendCopy(file,{scope:before.scope,joined:before.joined,
-      active:()=>active() && unchanged(before) && !state.denied && !busy()});
+      active:()=>active() && unchanged(before) && !state.connection.denied && !busy()});
     return true;
   }
   async function choose(file,active,source) {
     if (choosing) throw failure('quickinput.node.busy');
     choosing=true;
     try {
-      if (!state.started) await connect();
+      if (!state.draft.started) await connect();
       if (!active() || !client.local) throw failure(changed);
       const selection=await picker.choose();
       if (!selection) return false;
@@ -113,8 +113,8 @@ function captureDrafts({query,editor,images,client,state,people,access,navigatio
         before=snapshot();
         if (!await opened) throw failure(changed);
       }
-      if (!people.same(address) || state.selected!==(row.id || '') || scope!==people.historyScope(address) ||
-          Boolean(row.quick)!==state.quick) throw failure(changed);
+      if (!people.same(address) || state.selection.selected!==(row.id || '') || scope!==people.historyScope(address) ||
+          Boolean(row.quick)!==state.selection.quick) throw failure(changed);
       return await append(file,before,active);
     } finally {choosing=false;}
   }
@@ -124,6 +124,7 @@ function captureDrafts({query,editor,images,client,state,people,access,navigatio
 // The native sender owns the recording and enqueues it independently. Only a
 // confirmed destination and the optional caption cross this page's bridge.
 function recordingDelivery({client,connect,state,people,openAddress},picker,send) {
+  /** @type {{id: any, token: any, total: any, choice?: any, selection?: number} | undefined} */
   let active;
   const matches=({id,token})=>active && id===active.id && token===active.token;
   function end(id) {
@@ -134,16 +135,17 @@ function recordingDelivery({client,connect,state,people,openAddress},picker,send
   async function offer({id,token,format,total},busy) {
     if (matches({id,token})) return;
     const cancel=()=>send({op:'record_cancel',id,token});
-    if (active || busy || !state.visible) return cancel();
+    if (active || busy || !state.draft.visible) return cancel();
+    /** @type {{id: any, token: any, total: any, choice?: any, selection?: number}} */
     const request=active={id,token,total};
     send({op:'record_ready',id,token});
     try {
-      const loading=!state.started;
+      const loading=!state.draft.started;
       const opened=picker.record({format,total,cancel,
         send(choice,text) {
           if (active!==request || request.choice) return;
           request.choice=choice;
-          request.selection=state.selection;
+          request.selection=state.selection.epoch;
           const {address,scope,row}=choice;
           send({op:'record_send',id,token,node_id:address.node_id,role_id:address.role_id,
             conversation_id:row.id || '',scope:address.node_id===client.local ? '' : scope,text});
@@ -162,14 +164,14 @@ function recordingDelivery({client,connect,state,people,openAddress},picker,send
     }
   }
   function receive(packet) {
-    if (!matches(packet)) return;
+    if (!active || !matches(packet)) return;
     if (packet.op==='record_progress') {
       if (packet.total===active.total) picker.progress(packet.offset ?? 0);
       return;
     }
     const {choice,selection}=active;
     end(packet.id);
-    if (packet.code || !choice || !packet.conversation_id || !state.visible || selection!==state.selection) return;
+    if (packet.code || !choice || !packet.conversation_id || !state.draft.visible || selection!==state.selection.epoch) return;
     const {address,scope,row}=choice;
     if (scope!==people.historyScope(address) || row.id && row.id!==packet.conversation_id) return;
     openAddress(address,{...row,id:packet.conversation_id},'',{expand:true,latest:true});
@@ -295,10 +297,10 @@ function captureMenu({query,listen,state,people,title,report},send,beginRequest)
     setMenu(false);
     query('input').focus({preventScroll:true});
     const start=()=>{
-      if (!state.visible) return;
+      if (!state.draft.visible) return;
       const id=beginRequest();
       if (!id) return report('quickinput.capture.native.busy');
-      const topic=conversationTitle({id:state.selected,title:state.selected && title()});
+      const topic=conversationTitle({id:state.selection.selected,title:state.selection.selected && title()});
       const label=people.assistant(people.current())+' · '+topic;
       send({op:'start',id,label:[...label.replace(/[\x00-\x1f]/g,' ')].slice(0,256).join('')});
     };

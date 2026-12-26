@@ -133,7 +133,9 @@ export function isPendingApproval(tool) {
 }
 
 export function groupMessageBlocks(blocks = [], fallbackKey = 'inline') {
+  /** @type {any[]} */
   const segments = [];
+  /** @type {{type: 'tool-group', key: string, tools: any[]} | null} */
   let openGroup = null;
   let groupSeq = 0;
   for (const block of blocks) {
@@ -153,7 +155,9 @@ export function groupMessageBlocks(blocks = [], fallbackKey = 'inline') {
 }
 
 export function buildTimelineEntries(messages = []) {
+  /** @type {any[]} */
   const entries = [];
+  /** @type {{type: 'tool-group', key: string, anchorId: string, tools: any[]} | null} */
   let openGroup = null;
   const pushTools = (tools, anchorId) => {
     if (!tools.length) return;
@@ -372,12 +376,35 @@ function syncApprovalCards(tools, approvals, approvalCache, approve) {
   return nextCards;
 }
 
+/**
+ * @typedef {HTMLDivElement & {
+ *   setExpanded: (value: boolean) => void,
+ *   setVisible: (value: boolean) => void,
+ *   update: (tools: any[]) => void,
+ *   relocalize: () => void,
+ *   dispose: () => void,
+ * }} ToolGroupElement
+ */
+
+/**
+ * @param {string} groupKey
+ * @param {{approve?: any, toolCache?: Map<string, any>, approvalCache?: Map<string, any>, expanded?: boolean, visible?: boolean, now?: () => number, onToggle?: (key: string, expanded: boolean) => void}} [options]
+ * @returns {ToolGroupElement}
+ */
 export function toolGroupView(groupKey, options = {}) {
   const {approve, toolCache, approvalCache, expanded: initialExpanded = false, visible: initialVisible = true, now = Date.now, onToggle} = options;
-  const {root, toggle, summaryEl, approvals, list} = createGroupElements(groupKey);
-  let currentTools = [], currentCards = [], currentItems = [];
+  const {root: rawRoot, toggle, summaryEl, approvals, list} = createGroupElements(groupKey);
+  const root = /** @type {ToolGroupElement} */ (rawRoot);
+  /** @type {any[]} */
+  let currentTools = [];
+  /** @type {any[]} */
+  let currentCards = [];
+  /** @type {any[]} */
+  let currentItems = [];
   let expanded = Boolean(initialExpanded), visible = Boolean(initialVisible);
-  let activeStepKey = '', stepStartedAt = 0, tickTimer = null;
+  let activeStepKey = '', stepStartedAt = 0;
+  /** @type {(number & {unref?: () => void}) | null} */
+  let tickTimer = null;
 
   const stopTimer = () => {
     if (tickTimer !== null) {

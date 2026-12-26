@@ -50,19 +50,20 @@ export function mountApp() {
   const settings = nodeSettings({...client, session, desktop, capture, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
   settingsTabs($("#settings"), listen);
   const paintConnection = () => {
+    const connEl = /** @type {HTMLElement} */ ($("#connection"));
     if (onlineState === "unauthenticated") {
-      $("#connection").textContent = t("web.topbar.not_logged_in");
-      $("#connection").dataset.state = "offline";
+      connEl.textContent = t("web.topbar.not_logged_in");
+      connEl.dataset.state = "offline";
       return;
     }
     if (onlineState === null) {
-      $("#connection").textContent = t("web.topbar.connecting");
+      connEl.textContent = t("web.topbar.connecting");
       return;
     }
     const {info} = nodes.selection();
     const label = displayNodeName(info, info?.name || "");
-    $("#connection").textContent = onlineState ? label : t("web.topbar.node_offline", {name: label});
-    $("#connection").dataset.state = onlineState ? "online" : "offline";
+    connEl.textContent = onlineState ? label : t("web.topbar.node_offline", {name: label});
+    connEl.dataset.state = onlineState ? "online" : "offline";
   };
   const connection = online => {
     onlineState = Boolean(online);
@@ -103,7 +104,9 @@ export function mountApp() {
       await client.authenticate(token, () => scope.active);
       if (!scope.active) return;
       locale.markAuthenticated();
-      if (token && $("#login-form").elements.token.value === token) $("#login-form").reset();
+      const loginForm = /** @type {HTMLFormElement} */ ($("#login-form"));
+      const loginElements = /** @type {any} */ (loginForm.elements);
+      if (token && loginElements.token.value === token) loginForm.reset();
       // Theme and locale sync without blocking device rendering if unavailable.
       desktop.reconcileLocale().then(rec => {
         if (scope.active && rec?.outcome !== "stale" && rec?.status) {
@@ -113,10 +116,10 @@ export function mountApp() {
       }, () => {});
       await nodes.refresh({waitPeers: false});
       if (!scope.active) return;
-      $("#login").hidden = true;
-      $("#workspace").hidden = false;
+      /** @type {HTMLElement} */ ($("#login")).hidden = true;
+      /** @type {HTMLElement} */ ($("#workspace")).hidden = false;
       connection(true);
-      $("#version").textContent = `v${nodes.selection().info.version}`;
+      /** @type {HTMLElement} */ ($("#version")).textContent = `v${nodes.selection().info.version}`;
       nodes.resume();
       await settings.resume();
       if(scope.active && typeof window.fetch==='function')editors.attach();
@@ -126,8 +129,8 @@ export function mountApp() {
       }
     } catch (error) {
       if (scope.active) {
-        $("#login").hidden = false;
-        $("#workspace").hidden = true;
+        /** @type {HTMLElement} */ ($("#login")).hidden = false;
+        /** @type {HTMLElement} */ ($("#workspace")).hidden = true;
         onlineState = "unauthenticated";
         paintConnection();
         void locale.calibrateUnauthenticated(() => scope.active);
@@ -150,8 +153,8 @@ export function mountApp() {
       notice(localizeError(error));
     },
   });
-  for (const element of document.querySelectorAll("[data-close]"))
-    listen(element, "click", () => document.getElementById(element.dataset.close).close());
+  for (const element of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("[data-close]")))
+    listen(element, "click", () => /** @type {HTMLDialogElement | null} */ (document.getElementById(element.dataset.close || ""))?.close());
   for (const dlg of document.querySelectorAll("dialog"))
     trapDialogWheel(dlg, listen);
   listen($("#login-form"), "submit", event => {

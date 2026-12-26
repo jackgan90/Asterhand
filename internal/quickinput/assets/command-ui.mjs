@@ -5,27 +5,28 @@ import {commandResults} from './command-results.mjs';
 import {getLocale, localizeError, localizeMessage, t} from './i18n.mjs';
 
 export function commandPanel(bridge, {input, post, changed, sendText, homeError}) {
-  const root = document.getElementById('command-panel');
-  if (!root) return {changed() {}, key() {return false;}, submit() {return false;}, setVisible() {}, relocalize() {}, dispose() {}};
+  const rootEl = document.getElementById('command-panel');
+  if (!rootEl) return {changed() {}, key() {return false;}, submit() {return false;}, setVisible() {}, relocalize() {}, dispose() {}};
+  const root = rootEl;
   const list = document.getElementById('command-list'), message = document.getElementById('command-message');
-  const run = document.getElementById('command-run');
+  const run = /** @type {HTMLButtonElement | null} */ (document.getElementById('command-run'));
   const empty = document.getElementById('command-empty'), chatSend = document.getElementById('chat-send');
   const client = commandClient(bridge, post), results = commandResults(), errorMeta = new Map(), cleanup = [];
   let managedAvailable=false;
   let entries = [], filtered = [], selected = '', ready = false, visible = false, composing = false;
   let loading = false, disposed = false, timer = null, lastText = '', painted = '', messageState = null;
-  const listen = (target, name, callback) => { target.addEventListener(name, callback); cleanup.push(() => target.removeEventListener(name, callback)); };
+  const listen = (target, name, callback) => { target.addEventListener(name, callback); cleanup.push(() => target.removeEventListener?.(name, callback)); };
   const query = () => commandQuery(input.value);
   const active = (show = visible) => ready && show && query() !== null;
   function clearMessage() {
     messageState = null;
-    message.textContent = ''; message.hidden = true;
+    if (message) { message.textContent = ''; message.hidden = true; }
     measure();
   }
   function showError(err, operation = false) {
     messageState = {err, operation};
     const text = localizeError(err);
-    message.textContent = text; message.hidden = !text;
+    if (message) { message.textContent = text; message.hidden = !text; }
     measure();
   }
   function rowErrorText(id) {
@@ -36,16 +37,17 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
   }
   function measure() {
     if (!root.hidden) {
-      const extras = root.querySelector('.command-toolbar').getBoundingClientRect().height + 2;
+      const extras = (root.querySelector('.command-toolbar')?.getBoundingClientRect().height ?? 0) + 2;
       root.dataset.desiredHeight = String(extras + (filtered.length ? Math.min(8, filtered.length) * 56 : 56));
     }
     changed();
   }
   function highlight(scroll = false) {
     const entry = filtered.find(entry => entry.id === selected);
-    run.disabled = !canLaunch(entry) || !managedAvailable;
-    for (const row of list.children) row.setAttribute('aria-selected', String(row.dataset.id === selected));
-    const row = [...list.children].find(node => node.dataset.id === selected);
+    if (run) run.disabled = !canLaunch(entry) || !managedAvailable;
+    const rows = list ? Array.from(/** @type {HTMLCollectionOf<HTMLElement>} */ (list.children)) : [];
+    for (const row of rows) row.setAttribute('aria-selected', String(row.dataset.id === selected));
+    const row = rows.find(node => node.dataset.id === selected);
     if (row) {
       input.setAttribute('aria-activedescendant', row.id);
       if (scroll) row.scrollIntoView({block:'nearest'});
@@ -53,13 +55,13 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
   }
   function paint(scroll = false, show = visible) {
     root.hidden = !active(show);
-    chatSend.hidden = query() !== null;
+    if (chatSend) chatSend.hidden = query() !== null;
     const ownsInput = input.getAttribute('aria-controls') !== 'chat-role-list';
     if (ownsInput) input.setAttribute('aria-expanded', String(!root.hidden));
     if (root.hidden) {
       clearTimeout(timer); timer = null;
       if (ownsInput) input.removeAttribute('aria-activedescendant');
-      delete root.dataset.layoutSettled; list.style.removeProperty('max-height');
+      delete root.dataset.layoutSettled; list?.style.removeProperty('max-height');
       changed(); return;
     }
     filtered = filterCommands(entries, query());
@@ -67,11 +69,12 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
     const signature = JSON.stringify([getLocale(), filtered.map(entry => [entry, rowErrorText(entry.id)])]);
     if (signature === painted) { highlight(scroll); measure(); return; }
     painted = signature;
+    if (!list) { highlight(scroll); measure(); return; }
     const previousScroll = list.scrollTop;
     list.replaceChildren();
     for (const entry of filtered) {
       const row = document.createElement('div');
-      row.type = 'button'; row.className = 'command-option'; row.id = `command-option-${entry.id}`;
+      row.className = 'command-option'; row.id = `command-option-${entry.id}`;
       row.dataset.id = entry.id; row.dataset.state = entry.state; row.setAttribute('role', 'option'); row.tabIndex = -1;
       const info = document.createElement('span'), title = document.createElement('span'), description = document.createElement('small');
       info.className = 'command-info';
@@ -119,8 +122,10 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
       list.append(row);
     }
     list.scrollTop = previousScroll;
-    empty.hidden = Boolean(filtered.length);
-    empty.textContent = t(loading && !entries.length ? 'quickinput.commands_loading' : entries.length ? 'quickinput.commands_no_match' : 'quickinput.commands_empty');
+    if (empty) {
+      empty.hidden = Boolean(filtered.length);
+      empty.textContent = t(loading && !entries.length ? 'quickinput.commands_loading' : entries.length ? 'quickinput.commands_no_match' : 'quickinput.commands_empty');
+    }
     highlight(scroll); measure();
   }
   async function refresh() {
@@ -204,7 +209,7 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
   }
   function relocalize() {
     if (disposed) return;
-    if (messageState) {
+    if (messageState && message) {
       const text = localizeError(messageState.err);
       message.textContent = text;
       message.hidden = !text;
@@ -215,17 +220,24 @@ export function commandPanel(bridge, {input, post, changed, sendText, homeError}
   listen(input, 'compositionstart', () => {composing = true;});
   listen(input, 'compositionend', () => {composing = false; textChanged();});
   listen(input, 'input', textChanged);
-  listen(run, 'click', submit);
+  if (run) listen(run, 'click', submit);
   const home = document.getElementById('open-home');
   if (home) listen(home, 'click', () => settings());
-  listen(document.getElementById('command-as-text'), 'click', sendText);
+  const asText = document.getElementById('command-as-text');
+  if (asText) listen(asText, 'click', sendText);
   const unsubscribe = bridge.subscribe(value => {
     if (value.kind === 'init') { ready = true; textChanged(); }
   });
   function dispose() {
-    disposed = true; clearTimeout(timer); unsubscribe(); client.dispose();
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(timer); timer = null;
+    errorMeta.clear();
+    unsubscribe?.(); client.dispose();
     for (const remove of cleanup) remove();
+    cleanup.length = 0;
   }
+  if (typeof globalThis.window?.addEventListener === 'function') listen(window, 'pagehide', dispose);
   // Measure the cached choices before reveal, without starting hidden polling.
   return {changed: textChanged, key, submit, setVisible, prepare:()=>paint(false,true), relocalize, dispose};
 }

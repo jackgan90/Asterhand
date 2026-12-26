@@ -23,7 +23,15 @@ function browserCandidates(nav = globalThis.navigator) {
   return [];
 }
 
-export function resolveWebLocale({localeMode, effectiveLocale, systemDetected, browserLanguages = browserCandidates()} = {}) {
+/**
+ * @param {{
+ *   localeMode?: string,
+ *   effectiveLocale?: string,
+ *   systemDetected?: boolean,
+ *   browserLanguages?: readonly string[],
+ * }} [options]
+ */
+export function resolveWebLocale({localeMode = "", effectiveLocale = "", systemDetected = false, browserLanguages = browserCandidates()} = {}) {
   if (localeMode && localeMode !== "auto" && validLocale(localeMode)) {
     return localeMode;
   }
@@ -51,8 +59,8 @@ function safeSet(storage, key, value) {
 }
 
 export function localeController({desktop, listen, notice, onRelocalize, fetchHealth = globalThis.fetch}) {
-  const topSelect = $("#locale-select");
-  const settingsSelect = $("#settings-locale");
+  const topSelect = /** @type {HTMLSelectElement | null} */ ($("#locale-select"));
+  const settingsSelect = /** @type {HTMLSelectElement | null} */ ($("#settings-locale"));
   let authenticated = false;
   let preference = "auto";
   let lastHealth = null;
@@ -203,7 +211,7 @@ export function localeController({desktop, listen, notice, onRelocalize, fetchHe
     }
   }
 
-  if (globalThis.window?.addEventListener) {
+  if (typeof globalThis.window?.addEventListener === "function") {
     listen(globalThis.window, "storage", (event) => {
       if (event?.key !== localePrefHintKey && event?.key !== localeHintKey) return;
       if (authenticated) {

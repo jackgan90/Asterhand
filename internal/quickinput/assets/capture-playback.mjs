@@ -1,4 +1,8 @@
-const get = id => document.getElementById('record-' + id);
+/**
+ * @param {string} id
+ * @returns {HTMLElement}
+ */
+const get = id => /** @type {HTMLElement} */ (document.getElementById('record-' + id));
 const pad = value => String(value).padStart(2, '0');
 
 export function clock(ms) {
@@ -51,6 +55,7 @@ export function filmstrip(src, timeline) {
   decoder.muted = true;
   decoder.preload = 'metadata';
   const count = 8;
+  /** @type {Array<{index: number, placeholder?: HTMLSpanElement}>} */
   const queue = Array.from({length: count}, (_, index) => ({index}));
   let stopped = false;
   let step;
@@ -66,7 +71,9 @@ export function filmstrip(src, timeline) {
   const advance = () => {
     if (stopped || !queue.length || !(decoder.duration > 0) || !Number.isFinite(decoder.duration)) return stop();
     decoder.onloadedmetadata = null;
-    const {index, placeholder} = queue.shift();
+    const item = queue.shift();
+    if (!item) return stop();
+    const {index, placeholder} = item;
     const canvas = doc.createElement('canvas');
     canvas.width = 160;
     canvas.height = 90;
@@ -118,13 +125,19 @@ export function filmstrip(src, timeline) {
 export class Playback {
   constructor(signal) {
     const section = get('preview');
-    this.video = section.querySelector('video');
-    this.image = section.querySelector('img');
-    this.error = section.querySelector('p');
+    this.video = /** @type {HTMLVideoElement} */ (section.querySelector('video'));
+    this.image = /** @type {HTMLImageElement} */ (section.querySelector('img'));
+    this.error = /** @type {HTMLParagraphElement} */ (section.querySelector('p'));
     this.playback = get('playback');
-    this.seek = get('timeline').querySelector('input');
-    this.volume = get('volume');
-    this.speed = get('speed');
+    this.seek = /** @type {HTMLInputElement} */ (get('timeline').querySelector('input'));
+    this.volume = /** @type {HTMLInputElement} */ (get('volume'));
+    this.speed = /** @type {HTMLSelectElement} */ (get('speed'));
+    /** @type {{format: string, fps: number, elapsed: number, bytes: number} | null} */
+    this.info = null;
+    /** @type {string | null} */
+    this.src = null;
+    /** @type {(() => void) | null} */
+    this.stopStrip = null;
     const on = (element, name, fn) => element.addEventListener(name, fn, {signal});
     for (const rate of [0.25, 0.5, 1, 1.25, 1.5, 2]) this.speed.add(new Option(rate + '×', String(rate)));
     this.speed.value = '1';
@@ -160,13 +173,13 @@ export class Playback {
   sync() {
     const {video} = this;
     const visible = (key, show) => {
-      this.playback.querySelector('[data-rec="' + key + '"]').hidden = !show;
+      /** @type {HTMLElement} */ (this.playback.querySelector('[data-rec="' + key + '"]')).hidden = !show;
     };
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
-    this.seek.max = duration || 1;
-    this.seek.value = video.currentTime;
+    this.seek.max = String(duration || 1);
+    this.seek.value = String(video.currentTime);
     get('clock').textContent = clock(1000 * video.currentTime) + ' / ' + clock(1000 * duration);
-    this.volume.value = video.muted ? 0 : video.volume;
+    this.volume.value = String(video.muted ? 0 : video.volume);
     visible('play', video.paused);
     visible('halt', !video.paused);
     visible('mute', !video.muted && video.volume > 0);

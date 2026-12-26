@@ -33,7 +33,7 @@ func resourceTypes() map[string]string {
 		"input.js", "window-layout.mjs", "i18n.mjs", "i18n-catalog.mjs", "input-model.mjs", "composer-layout.mjs",
 		"webview2-bridge.mjs", "chat-client.mjs", "chat-capture.mjs", "chat-capture-picker.mjs", "chat-images.mjs",
 		"chat-files.mjs", "image-viewer.mjs", "chat-model.mjs", "chat-renderer.mjs", "chat-history-view.mjs",
-		"chat-history-list.mjs", "chat-title-refresh.mjs", "chat-ui.mjs", "chat-viewport.mjs", "chat-reconcile.mjs",
+		"chat-history-list.mjs", "chat-title-refresh.mjs", "chat-state.mjs", "chat-ui.mjs", "chat-viewport.mjs", "chat-reconcile.mjs",
 		"chat-submission.mjs", "chat-activities.mjs", "chat-tool-group.mjs", "chat-approval.mjs", "live-input.mjs",
 		"chat-outbox.mjs", "chat-status.mjs", "chat-queue.mjs", "chat-connection.mjs", "notification.mjs",
 		"worker-action.mjs", "chat-results.mjs", "chat-attention.mjs", "chat-participants.mjs", "chat-role-sync.mjs",

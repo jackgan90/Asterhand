@@ -21,8 +21,22 @@ function remotePermission(peer) {
 }
 
 export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged}) {
-  let info, peers = [], selected = "", snapshotGeneration = 0, mutationVersion = 0;
-  let switching = false, saving = false, lastList, liveProbe = null, hasPeerSnapshot = false;
+  /** @type {any} */
+  let info;
+  /** @type {any[]} */
+  let peers = [];
+  let selected = "", snapshotGeneration = 0, mutationVersion = 0;
+  let switching = false;
+  /** @type {any} */
+  let saving = false;
+  let lastList;
+  /** @type {any} */
+  let liveProbe = null;
+  let hasPeerSnapshot = false;
+  const el = s => /** @type {HTMLElement} */ ($(s));
+  const inp = s => /** @type {HTMLInputElement} */ ($(s));
+  const sel = s => /** @type {HTMLSelectElement} */ ($(s));
+  const btn = s => /** @type {HTMLButtonElement} */ ($(s));
   const group = nodeGroup({
     post, session, listen, guarded, actions,
     refresh:() => refreshPeers({waitPeers:false}),
@@ -37,8 +51,8 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const key = JSON.stringify([items, selected]);
     if (lastList === key) return;
     lastList = key;
-    const root = $("#nodes");
-    const focusID = document.activeElement?.dataset?.nodeId;
+    const root = el("#nodes");
+    const focusID = /** @type {HTMLElement | null} */ (document.activeElement)?.dataset?.nodeId;
     root.replaceChildren();
     for (const p of items) {
       const card = node("button", null, "node");
@@ -68,43 +82,43 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const choice = devices.find(p => p.id === selected) || devices[0];
     selected = choice.id;
     paintList(devices);
-    const panel = $("#node-warning");
+    const panel = el("#node-warning");
     const warning = info.development && info.peer_listen_state === "listening" ? "" :
       localizeMessage(info.network_warning_key, null, info.network_warning || "");
     panel.textContent = warning || localizeMessage(choice.error_key, choice.error_args, choice.error || "");
     panel.hidden = !panel.textContent;
 
-    $("#node-title").textContent = choice.name;
-    $("#node-kind").textContent = t(choice.local ? "web.node.local_tag" : "web.device.paired");
+    el("#node-title").textContent = choice.name;
+    el("#node-kind").textContent = t(choice.local ? "web.node.local_tag" : "web.device.paired");
     const chat = choice.info?.capabilities?.chat;
     const detail = chat?.available === false ? localizeMessage(chat.message_key, chat.message_args, chat.detail || "") : "";
-    $("#node-summary").textContent = [t(choice.online ? "web.node.online" : "web.node.offline"),
+    el("#node-summary").textContent = [t(choice.online ? "web.node.online" : "web.node.offline"),
       choice.endpoint, choice.online ? detail : ""].filter(Boolean).join(" · ");
-    $('[data-tab-target="hotkey"]').hidden = Boolean(info.development);
-    $("#local-network").hidden = !choice.local;
-    $("#peer-permissions").hidden = Boolean(choice.local);
-    const remote = $("#peer-remote-access");
+    el('[data-tab-target="hotkey"]').hidden = Boolean(info.development);
+    el("#local-network").hidden = !choice.local;
+    el("#peer-permissions").hidden = Boolean(choice.local);
+    const remote = el("#peer-remote-access");
     remote.textContent = remotePermission(choice);
     remote.hidden = !remote.textContent;
     if (choice.local) {
-      const toggle = $("#network-switch");
+      const toggle = inp("#network-switch");
       toggle.hidden = Boolean(info.development);
       toggle.disabled = switching;
       toggle.checked = ["listening", "degraded"].includes(info.peer_listen_state);
-      $("#network-status").textContent = t(info.development ? "web.device.dev" :
+      el("#network-status").textContent = t(info.development ? "web.device.dev" :
         toggle.checked ? "web.device.enabled" : "web.device.disabled");
-      $("#node-chat-hint").textContent = t(info.development ? "web.device.dev_chat" : "web.device.open_chat");
+      el("#node-chat-hint").textContent = t(info.development ? "web.device.dev_chat" : "web.device.open_chat");
     } else {
-      $("#peer-permission-hint").textContent = t("web.device.permission_hint", {name:choice.name});
+      el("#peer-permission-hint").textContent = t("web.device.permission_hint", {name:choice.name});
       const shown = saving && saving.id === choice.id ? saving : choice;
-      $("#peer-access").value = permission(shown);
-      $("#peer-access").disabled = Boolean(saving);
+      sel("#peer-access").value = permission(shown);
+      sel("#peer-access").disabled = Boolean(saving);
       const execution = permission(shown) === "execute";
-      $("#peer-approval-row").hidden = !execution;
-      $("#peer-approval-hint").textContent = t("web.device.approve_hint", {name:choice.name});
-      $("#peer-approve").checked = execution && Boolean(shown.allow_approve);
-      $("#peer-approve").disabled = !execution || Boolean(saving);
-      $("#peer-revoke").disabled = Boolean(saving);
+      el("#peer-approval-row").hidden = !execution;
+      el("#peer-approval-hint").textContent = t("web.device.approve_hint", {name:choice.name});
+      inp("#peer-approve").checked = execution && Boolean(shown.allow_approve);
+      inp("#peer-approve").disabled = !execution || Boolean(saving);
+      btn("#peer-revoke").disabled = Boolean(saving);
     }
   }
 
@@ -248,10 +262,10 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     }
   }
 
-  listen($("#network-switch"), "change", () => guarded(() => switchNetwork($("#network-switch").checked)));
-  listen($("#peer-access"), "change", () => guarded(() => updatePeer($("#peer-access").value)));
-  listen($("#peer-approve"), "change", () => guarded(() => updatePeer("execute", $("#peer-approve").checked)));
-  listen($("#peer-revoke"), "click", () => guarded(() => updatePeer("revoke")));
+  listen(inp("#network-switch"), "change", () => guarded(() => switchNetwork(inp("#network-switch").checked)));
+  listen(sel("#peer-access"), "change", () => guarded(() => updatePeer(sel("#peer-access").value)));
+  listen(inp("#peer-approve"), "change", () => guarded(() => updatePeer("execute", inp("#peer-approve").checked)));
+  listen(btn("#peer-revoke"), "click", () => guarded(() => updatePeer("revoke")));
   return {
     refresh:refreshPeers,
     relocalize:() => { paint(); group.relocalize(); },

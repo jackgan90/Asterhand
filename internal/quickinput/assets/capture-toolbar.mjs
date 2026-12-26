@@ -108,6 +108,7 @@ export class Toolbar {
     this.palette = get('palette');
     this.ranges = this.styles.querySelectorAll('label');
     this.menu = false;
+    /** @type {{x: number, y: number} | null} */
     this.manual = null;
     this.primary = mode === 'chat' ? 'append' : 'copy';
     this.buttons = {};
@@ -190,6 +191,11 @@ export class Toolbar {
     if (tool === 'mosaic') setRange(this.ranges[1], 'block', style.block);
   }
 
+  /**
+   * @param {any} region
+   * @param {any[]} monitors
+   * @param {{x: number, y: number} | null} [pointer]
+   */
   place(region, monitors, pointer = null) {
     const anchor = pointer || this.manual || {x: right(region) - 1, y: bottom(region) - 1};
     const m = nearest(monitors, anchor);

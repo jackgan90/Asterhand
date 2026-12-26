@@ -1,3 +1,8 @@
+/**
+ * @typedef {import("../types/workers.d.ts").WorkerInteraction} WorkerInteraction
+ * @typedef {import("../types/workers.d.ts").WorkerQuestion} WorkerQuestion
+ */
+
 export const INTERACTION_SWITCH_GUARD_MS = 400;
 export const COMMAND_WRAP_THRESHOLD = 140;
 
@@ -54,9 +59,18 @@ export function isPerQuestionMode(questions) {
   return hasSecretQuestions(questions) || (Array.isArray(questions) && questions.length > 1);
 }
 
+/**
+ * @param {{
+ *   item?: WorkerInteraction | null,
+ *   renderedRequestID?: string,
+ *   hasLiveDom?: boolean,
+ *   localeChanged?: boolean,
+ * }} [options]
+ * @returns {boolean}
+ */
 export function shouldPreserveSecretInputs({
-  item,
-  renderedRequestID,
+  item = null,
+  renderedRequestID = '',
   hasLiveDom = true,
   localeChanged = false,
 } = {}) {
@@ -80,8 +94,16 @@ function readTextValue(source, key) {
   return typeof raw === 'string' ? raw : '';
 }
 
+/**
+ * @param {{
+ *   item?: WorkerInteraction | null,
+ *   draft?: {text?: string, selected?: any, answers?: any} | null,
+ *   secretSelected?: Map<string, any> | Record<string, any> | null,
+ *   secretValues?: Map<string, string> | Record<string, string> | null,
+ * }} [options]
+ */
 export function collectAnswers({
-  item,
+  item = null,
   draft = null,
   secretSelected = null,
   secretValues = null,

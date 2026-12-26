@@ -1,15 +1,34 @@
 import {formatDateTime, localizeError, t} from "./i18n.mjs";
 
 export {localizeError};
-export const $ = (selector, root = document) => root.querySelector(selector);
+/**
+ * @template {Element} [T=HTMLElement]
+ * @param {string} selector
+ * @param {ParentNode} [root]
+ * @returns {T | null}
+ */
+export const $ = (selector, root = document) => /** @type {T | null} */ (root.querySelector(selector));
+
+/**
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag
+ * @param {string | null} [text]
+ * @param {string} [className]
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 export function node(tag, text, className) {
   const element = document.createElement(tag);
   if (text != null) element.textContent = text;
   if (className) element.className = className;
   return element;
 }
+/** @param {string | number | Date | null | undefined} value */
 export const date = value => value ? formatDateTime(value) : t("common.unconfirmed");
-export function dialog(id) { if (!$(id).open) $(id).showModal(); }
+/** @param {string} id */
+export function dialog(id) {
+  const el = /** @type {HTMLDialogElement | null} */ ($(id));
+  if (el && !el.open) el.showModal();
+}
 
 // The page follows the quick-input panel theme saved on this node.
 const themeKey = "asterhand-theme";
@@ -25,7 +44,7 @@ export function restoreTheme() {
 
 // Settings panes are CSS-switched; each section manages its own apply semantics.
 export function settingsTabs(root, listen) {
-  const tabs = [...document.querySelectorAll("[data-tab-target]")];
+  const tabs = /** @type {HTMLElement[]} */ ([...document.querySelectorAll("[data-tab-target]")]);
   const select = name => {
     root.dataset.tab = name;
     for (const tab of tabs) tab.setAttribute("aria-selected", String(tab.dataset.tabTarget === name));
@@ -33,9 +52,10 @@ export function settingsTabs(root, listen) {
   for (const tab of tabs) listen(tab, "click", () => select(tab.dataset.tabTarget));
   // A hidden invalid control cannot receive focus, so reveal its pane first.
   listen(root, "invalid", event => {
-    const pane = event.target.closest?.("[data-pane]");
+    const target = /** @type {HTMLElement | null} */ (event.target);
+    const pane = /** @type {HTMLElement | null} */ (target?.closest?.("[data-pane]"));
     if (pane) select(pane.dataset.pane);
-    const disclosure = event.target.closest?.("details");
+    const disclosure = /** @type {HTMLDetailsElement | null} */ (target?.closest?.("details"));
     if (disclosure) disclosure.open = true;
   }, true);
   select(root.dataset.tab || "general");

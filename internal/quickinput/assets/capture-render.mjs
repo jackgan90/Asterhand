@@ -190,11 +190,18 @@ export class Painter {
 
   invalidate() {
     this.revision = -1;
+    /** @type {any} */
     this.pending = null;
     this.samples = new Map();
     this.count = 0;
   }
 
+  /**
+   * @param {any} doc
+   * @param {any} [pending]
+   * @param {number} [editing]
+   * @param {boolean} [force]
+   */
   render(doc, pending = null, editing = -1, force = false) {
     const {crop, turns, revision} = doc;
     if (force || this.revision !== revision || editing !== this.editing ||

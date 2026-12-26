@@ -37,7 +37,8 @@ function encode(bytes) {
 }
 
 function decode(data) {
-  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
+  const uint8 = /** @type {Uint8ArrayConstructor & {fromBase64?: (input: string) => Uint8Array}} */ (Uint8Array);
+  if (uint8.fromBase64) return uint8.fromBase64(data);
   return Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
 }
 
@@ -250,7 +251,9 @@ export function fileTransfers(client,makeCall,report) {
       saving = true;
       const generation = client.generation;
       try {
-        const handle = await window.showSaveFilePicker({suggestedName:file.name});
+        const picker = window.showSaveFilePicker;
+        if (!picker) throw fileError('quickinput.file.save_error');
+        const handle = await picker({suggestedName:file.name});
         if (generation !== client.generation) return;
         await run(file,'quickinput.file.download',(call,p)=>downloadFile(call,conversation,file,handle,p));
       } catch (error) {

@@ -6,16 +6,21 @@ import {commandPanel} from "./command-ui.mjs";
 import {quotedCommand} from "./command-model.mjs";
 import {connectLiveInput} from './live-input.mjs';
 import {applyI18n, localizeMessage, onLocaleChange, setLocale, t} from "./i18n.mjs";
+/**
+ * @param {import('../../../types/ipc.d.ts').WebView2Bridge} bridge
+ * @returns {import('../../../types/chat.d.ts').ChatEditorAdapter}
+ */
 export function inputEditor(bridge) {
   const cleanup = [];
   const listen = (target, event, callback) => {
     target.addEventListener(event, callback);
     cleanup.push(() => target.removeEventListener(event, callback));
   };
-  const input = document.querySelector("#input"), status = document.querySelector("#status");
+  const input = /** @type {HTMLTextAreaElement} */ (document.querySelector("#input"));
+  const status = /** @type {HTMLElement} */ (document.querySelector("#status"));
   input.disabled = true;
   let generation = "", revision = 0, composing = false, previous = "", pendingSnapshot = "";
-  let staged = null, statusState = null;
+  let staged = null, statusState = null, disposed = false;
   let submit = () => {};
   let compositionEndedAt = -Infinity;
   const send = (kind, extra = {}) => bridge.send({version:1,kind,generation,...extra});
@@ -97,8 +102,8 @@ export function inputEditor(bridge) {
   // The image viewer, forward picker and capture menu handle their own Escape.
   const hideOnEscape = event => {
     if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
-    if (document.getElementById('image-viewer')?.open ||
-        document.getElementById('capture-picker')?.open ||
+    if (/** @type {HTMLDialogElement | null} */ (document.getElementById('image-viewer'))?.open ||
+        /** @type {HTMLDialogElement | null} */ (document.getElementById('capture-picker'))?.open ||
         document.getElementById('capture-menu')?.hidden === false) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -149,7 +154,13 @@ export function inputEditor(bridge) {
     if (composing || !validDraft(text)) { setStatusKey("quickinput.ime_or_quote_limit"); return; }
     input.value = text; commit(true); commands.changed(); submit();
   }});
-  function dispose() { unsubscribeLocale(); unsubscribe(); commands.dispose(); layout.dispose(); for (const remove of cleanup) remove(); }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    unsubscribeLocale(); unsubscribe(); commands.dispose(); layout.dispose();
+    for (const remove of cleanup) remove();
+    cleanup.length = 0;
+  }
   listen(window, "pagehide", dispose);
   send("ready");
   return {

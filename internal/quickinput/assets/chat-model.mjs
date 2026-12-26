@@ -13,7 +13,15 @@ const keepLiveTool = (tool, turnID) => tool &&
   (['awaiting_approval','started','queued'].includes(tool.state) || (turnID && tool.turn_id === turnID));
 
 export class ChatWindow {
-  constructor() { this.clear(); }
+  constructor() {
+    /** @type {import('../../../types/chat.d.ts').ChatMessage[]} */
+    this.messages = [];
+    this.cursor = '';
+    this.next = 0;
+    this.hasMore = false;
+    this.reservedBytes = 0;
+    this.restored = false;
+  }
   clear() {
     this.messages = [];
     this.cursor = '';
@@ -51,6 +59,11 @@ export class ChatWindow {
     this.hasMore = snapshot.hasMore;
   }
 
+  /**
+   * @param {any} page
+   * @param {boolean} [older=false]
+   * @param {import('../../../types/chat.d.ts').ChatTurn | null} [currentTurn=null]
+   */
   apply(page, older = false, currentTurn = null) {
     if (page.reset) older = false;
     const transientTools = older ? [] : this.messages.filter(item => item.transient === 'tool');
@@ -64,17 +77,17 @@ export class ChatWindow {
         if (block.type === 'tool' && block.tool?.id) persistedToolIDs.add(block.tool.id);
       }
     }
-    const live = !older && this.messages.find(m => m.transient === true && m.turn_id && m.turn_id === currentTurn?.id);
-    const retainLive = live && (!this.restored || unsettled(currentTurn)) && !base.some(m => m.role === 'assistant' &&
-      (m.turn_id === live.turn_id || m.id === currentTurn.assistant_message_id) && messageText(m).trim());
+    const live = !older ? this.messages.find(m => m.transient === true && m.turn_id && m.turn_id === currentTurn?.id) : undefined;
+    const retainLive = Boolean(live && (!this.restored || unsettled(currentTurn)) && !base.some(m => m.role === 'assistant' &&
+      (m.turn_id === live.turn_id || m.id === currentTurn?.assistant_message_id) && messageText(m).trim()));
     this.restored = false;
     this.messages = [
       ...base,
       ...transientTools.filter(item => {
         const tool = item.blocks?.[0]?.tool;
-        return keepLiveTool(tool, currentTurn?.id) && !persistedToolIDs.has(tool.id);
+        return Boolean(tool) && keepLiveTool(tool, currentTurn?.id) && !persistedToolIDs.has(/** @type {import('../../../types/chat.d.ts').ChatActivity} */ (tool).id);
       }),
-      ...(retainLive ? [live] : []),
+      ...(retainLive && live ? [live] : []),
     ];
     this.cursor = page.cursor;
     this.next = page.next_offset ?? 0;
@@ -153,6 +166,7 @@ export class ChatWindow {
       if (persistedIDs.has(act.id) || existingLiveIDs.has(act.id)) continue;
       if (act.state === 'awaiting_approval' || (activeTurnID && act.turn_id === activeTurnID)) {
         const liveTextIdx = nextMessages.findIndex(m => m.transient === true);
+        /** @type {import('../../../types/chat.d.ts').ChatMessage} */
         const liveToolMsg = {id: 'live-tool-' + act.id, role: 'assistant', turn_id: act.turn_id, transient: 'tool', blocks: [{type: 'tool', tool: act}]};
         if (liveTextIdx >= 0) nextMessages.splice(liveTextIdx, 0, liveToolMsg);
         else nextMessages.push(liveToolMsg);
@@ -176,6 +190,10 @@ export class ChatWindow {
     this.trim(false);
   }
 
+  /**
+   * @param {string} id
+   * @returns {{message?: import('../../../types/chat.d.ts').ChatMessage, block?: import('../../../types/chat.d.ts').ChatContentBlock}}
+   */
   findText(id) {
     for (const message of this.messages) {
       if (message.id === id) return {message};
@@ -189,7 +207,7 @@ export class ChatWindow {
 
   pendingTools() {
     return this.messages.some(message => message.blocks?.some(block => block.type === 'tool' &&
-      ['queued', 'started', 'awaiting_approval', 'unknown'].includes(block.tool?.state)));
+      ['queued', 'started', 'awaiting_approval', 'unknown'].includes(block.tool?.state ?? '')));
   }
 
   makeRoom(id, requestedBytes) {
@@ -209,6 +227,7 @@ export class ChatWindow {
     let bytes = this.messages.reduce((sum, message) => sum + bodyBytes(message), 0);
     while (this.messages.length > MAX_MESSAGES || bytes > MAX_BODY_BYTES - this.reservedBytes) {
       const removed = older ? this.messages.pop() : this.messages.shift();
+      if (!removed) break;
       bytes -= bodyBytes(removed);
     }
   }

@@ -1,8 +1,18 @@
 // This adapter owns the only direct WebView2 API dependency. Protocol and draft
 // state remain in the editor; native source/version/generation checks remain Go.
-export function webview2Bridge(host = window.chrome.webview) {
+
+/**
+ * @typedef {import("../../../types/ipc.d.ts").WebView2Bridge} WebView2Bridge
+ * @typedef {import("../../../types/ipc.d.ts").WebView2Host} WebView2Host
+ */
+
+/**
+ * @param {WebView2Host} [host]
+ * @returns {WebView2Bridge}
+ */
+export function webview2Bridge(host = /** @type {WebView2Host} */ (window.chrome?.webview)) {
   return {
-    send:message => host.postMessage(message),
+    send: message => host.postMessage(message),
     subscribe(callback) {
       const listener = event => callback(event.data);
       host.addEventListener("message", listener);
@@ -12,6 +22,7 @@ export function webview2Bridge(host = window.chrome.webview) {
     // stale messages that the current document ignores.
     subscribeBuffer(callback) {
       if (typeof host.releaseBuffer !== "function") return null;
+      const release = host.releaseBuffer.bind(host);
       const listener = event => {
         let buffer = null;
         try {
@@ -22,7 +33,7 @@ export function webview2Bridge(host = window.chrome.webview) {
         try {
           callback(event.additionalData, buffer);
         } finally {
-          if (buffer) host.releaseBuffer(buffer);
+          if (buffer) release(buffer);
         }
       };
       try {

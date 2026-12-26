@@ -17,6 +17,11 @@ export function isDraftPreview(action, fields) {
   return action === 'image_read' && !fields.conversation_id && fields.transfer?.variant === 'preview';
 }
 
+/**
+ * @param {AbortSignal} signal
+ * @param {number} delay
+ * @returns {Promise<void>}
+ */
 function waitForCapacity(signal, delay) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

@@ -1,4 +1,5 @@
 import {t, localizeError, hasKey} from "./i18n.mjs";
+import {isRevisionConflict} from "./settings-async.mjs";
 
 export function roleErrorText(error) {
   if (error?.messageKey && hasKey(error.messageKey)) return localizeError(error);
@@ -6,7 +7,7 @@ export function roleErrorText(error) {
 }
 
 export function isRoleConflict(error) {
-  return error?.code === "revision_conflict" || error?.messageKey === "err.role.revision_conflict";
+  return isRevisionConflict(error, ["err.role.revision_conflict"]);
 }
 
 export function isArchivedError(error) {

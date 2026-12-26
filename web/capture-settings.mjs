@@ -1,19 +1,26 @@
 import {hotkeyRecorder, sameBinding} from "./hotkey-recorder.mjs";
 import {localizeError, localizeMessage, t} from "./i18n.mjs";
 import {editorOperation, newOperationID} from "./live-editors.mjs";
+import {createRequestGuard} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
 
 const failure = code => Object.assign(new Error(code), {code});
 const select = name => document.querySelector("#capture-" + name);
 
 export function captureSettings({api, post, listen, session, editors}) {
-  const dialog = document.querySelector("#settings");
-  const form = select("form"), fields = form.elements;
-  const state = select("state"), feedback = select("feedback");
-  const controls = select("fields"), apply = select("apply"), reload = select("reload");
-  const retry = select("retry"), reset = select("reset");
+  const dialog = /** @type {HTMLDialogElement} */ (document.querySelector("#settings"));
+  const form = /** @type {HTMLFormElement} */ (select("form"));
+  const fields = /** @type {any} */ (form.elements);
+  const state = /** @type {HTMLElement} */ (select("state"));
+  const feedback = /** @type {HTMLElement} */ (select("feedback"));
+  const controls = /** @type {HTMLFieldSetElement} */ (select("fields"));
+  const apply = /** @type {HTMLButtonElement} */ (select("apply"));
+  const reload = /** @type {HTMLButtonElement} */ (select("reload"));
+  const retry = /** @type {HTMLButtonElement} */ (select("retry"));
+  const reset = /** @type {HTMLButtonElement} */ (select("reset"));
   let current, base, message, saving, pending, starting = false;
-  let generation = 0, readSequence = 0, refreshRequested = false;
+  const recordingGuard = createRequestGuard(session), readGuard = createRequestGuard(session);
+  let refreshRequested = false;
   const recorder = hotkeyRecorder({
     prefix:"capture", fields, post, listen, run:startRecording,
     onRecorded:binding => save({binding}, {recorded:true}),
@@ -91,14 +98,14 @@ export function captureSettings({api, post, listen, session, editors}) {
   }
 
   async function refresh(replace = false) {
-    const scope = session(), sequence = ++readSequence;
+    const scope = session(), sequence = readGuard.next();
     if (!scope?.active) return;
     if (saving) { refreshRequested = true; return; }
     try {
       const value = await api("/api/desktop/capture");
-      if (scope.active && sequence === readSequence) receive(value, replace);
+      if (readGuard.isAlive(scope, sequence)) receive(value, replace);
     } catch (error) {
-      if (scope.active && sequence === readSequence) { message = error; paint(); }
+      if (readGuard.isAlive(scope, sequence)) { message = error; paint(); }
     }
   }
 
@@ -118,14 +125,18 @@ export function captureSettings({api, post, listen, session, editors}) {
     paint();
   }
 
-  async function save(patch, {recorded = false, id = newOperationID(), stillCurrent} = {}) {
+  /**
+   * @param {any} patch
+   * @param {{recorded?: boolean, id?: string, stillCurrent?: () => boolean}} [options]
+   */
+  async function save(patch, {recorded = false, id = newOperationID(), stillCurrent = undefined} = {}) {
     if (saving || pending || !base || !session()?.active) throw failure("busy");
     if (stale()) throw failure("conflict");
     const request = {id, revision:base.revision, patch, recorded,
       retained:patch.reset ? null : read()};
     const active = () => saving === request && session()?.active;
     saving = request;
-    readSequence++;
+    readGuard.invalidate();
     message = null;
     paint();
     try {
@@ -173,11 +184,11 @@ export function captureSettings({api, post, listen, session, editors}) {
 
   async function startRecording(fn) {
     if (starting || saving || pending || stale() || !session()?.active) return;
-    const version = generation;
+    const version = recordingGuard.current();
     starting = true;
     try { await fn(); }
-    catch (error) { if (version === generation) { message = error; paint(); } }
-    finally { if (version === generation) starting = false; }
+    catch (error) { if (version === recordingGuard.current()) { message = error; paint(); } }
+    finally { if (version === recordingGuard.current()) starting = false; }
   }
 
   function submit(patch) {
@@ -225,8 +236,8 @@ export function captureSettings({api, post, listen, session, editors}) {
   });
 
   function stop() {
-    generation++;
-    readSequence++;
+    recordingGuard.invalidate();
+    readGuard.invalidate();
     starting = refreshRequested = false;
     saving = null;
     editor.invalidate();

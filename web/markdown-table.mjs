@@ -64,6 +64,7 @@ function hasUnescapedPipe(lineTokens) {
 }
 
 function splitTableRow(lineTokens) {
+  /** @type {any[][]} */
   const cells = [[]];
   let pipes = 0;
   for (const token of lineTokens) {

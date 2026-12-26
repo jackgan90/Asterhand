@@ -26,9 +26,7 @@ func TestExecQuotaPreservesCompletedSession(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	s.exec.mu.Lock()
-	s.exec.testTempBytes = 512
-	s.exec.mu.Unlock()
+	s.exec.SetTestTempLimits(512, 0)
 	testBeginTurnCall(t, s, scope, "later", "b-later", 0, "exec_command", nil, "script", 0)
 	_, err := s.StartExec(t.Context(), ExecStartRequest{
 		CallID: "later", Command: `[System.IO.File]::WriteAllBytes((Join-Path $env:TEMP 'bloat.bin'), (New-Object byte[] 2048)); Start-Sleep -Seconds 12`,

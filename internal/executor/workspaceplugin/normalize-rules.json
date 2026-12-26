@@ -1,0 +1,143 @@
+{
+  "platform": {
+    "encodingAliases": {
+      "auto": "auto",
+      "": "utf-8",
+      "utf-8": "utf-8",
+      "utf8": "utf-8",
+      "gbk": "gbk",
+      "gb18030": "gbk",
+      "cp936": "gbk",
+      "big5": "big5",
+      "cp950": "big5",
+      "utf-16le": "utf-16le",
+      "utf16le": "utf-16le"
+    },
+    "roleIdDefault": "default",
+    "roleIdPattern": "^r_[0-9a-f]{16}$",
+    "maxObjectKeyBytes": 512,
+    "replyChoices": [
+      "text",
+      "answers",
+      "defer_seconds",
+      "escalate_to_human"
+    ],
+    "conditionalDefaults": {
+      "coding_harnesses_list": {
+        "models_limit": 30,
+        "refresh_models": false
+      },
+      "coding_workers_list": {
+        "limit": 20,
+        "include_closed": false
+      },
+      "coding_worker_create": {
+        "nonWorkspaceWriteApprovalMode": "deny_escalation"
+      }
+    }
+  },
+  "web": {
+    "digestPattern": "^[a-f0-9]{64}$",
+    "url": {
+      "schemes": ["http", "https"],
+      "maxRunes": 2048,
+      "minPort": 1,
+      "maxPort": 65535
+    },
+    "web_search": {
+      "canonicalKeys": ["query", "count", "freshness", "language", "country", "domains"],
+      "aliases": {
+        "count": "max_results",
+        "domains": "domain_filter"
+      },
+      "queryMaxRunes": 500,
+      "count": {
+        "default": 5,
+        "min": 1,
+        "max": 10
+      },
+      "freshnessEnum": ["day", "week", "month", "year"],
+      "languagePattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?$",
+      "countryPattern": "^[A-Za-z]{2}$",
+      "domains": {
+        "maxItems": 10,
+        "maxInputRunes": 254,
+        "maxHostLength": 253,
+        "labelPattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+      }
+    },
+    "web_fetch": {
+      "canonicalKeys": ["url", "extractMode", "maxChars"],
+      "aliases": {
+        "extractMode": "extract_mode",
+        "maxChars": "max_chars"
+      },
+      "extractMode": {
+        "default": "markdown",
+        "enum": ["markdown", "text"]
+      },
+      "maxChars": {
+        "default": 16000,
+        "min": 100,
+        "max": 20000
+      }
+    }
+  },
+  "media": {
+    "read_pdf": {
+      "canonicalKeys": ["path", "pages", "maxPages", "mode", "maxChars"],
+      "aliases": {
+        "path": "file_path",
+        "maxPages": "max_pages",
+        "maxChars": "max_chars"
+      },
+      "maxPages": {
+        "default": 10,
+        "min": 1,
+        "max": 20
+      },
+      "maxChars": {
+        "default": 24000,
+        "min": 500,
+        "max": 40000
+      },
+      "mode": {
+        "default": "auto",
+        "enum": ["auto", "text", "images"]
+      },
+      "pageSpec": {
+        "maxInputLength": 1024,
+        "maxSegments": 50,
+        "minPage": 1,
+        "maxPage": 100000
+      }
+    },
+    "read_image": {
+      "canonicalKeys": ["path", "paths", "detail", "maxSide"],
+      "aliases": {
+        "path": "file_path",
+        "maxSide": "max_side"
+      },
+      "maxPaths": 4,
+      "maxSide": {
+        "min": 256,
+        "max": 2048
+      },
+      "detailDefault": "auto",
+      "details": {
+        "low": {
+          "maxSide": 1024,
+          "byteCap": 307200
+        },
+        "auto": {
+          "maxSide": 1600,
+          "byteCap": 768000
+        },
+        "high": {
+          "maxSide": 2048,
+          "byteCap": 1258291
+        }
+      }
+    }
+  }
+}

@@ -46,7 +46,7 @@ func (s *Service) validateStaticModelCatalogAdapter(q HarnessModelsQuery) (strin
 	if s.harnesses == nil {
 		return "", nil, false, core.Fail("unavailable", "Harnesses service is unavailable")
 	}
-	return harnessID, catalogAdapter, q.IncludeHidden && harnessID == harnesses.HarnessCodex, nil
+	return harnessID, catalogAdapter, q.IncludeHidden && s.descriptorFor(harnessID).SupportsHiddenModels, nil
 }
 
 // Executable resolution and stat may block. Only join or start a probe after
@@ -91,12 +91,15 @@ func (s *Service) prepareModelCatalogCall(ctx context.Context, harnessID string,
 			return nil, nil, false, core.Fail("cancelled", "Model catalog request was cancelled")
 		}
 		if !refresh {
-			if hit, ok := s.lookupModelCacheLocked(key, snap.Epoch, s.now().UTC()); ok {
+			if hit, ok := s.modelCatalog.lookupCacheLocked(key, snap.Epoch, s.now().UTC()); ok {
 				s.mu.Unlock()
 				return &hit, nil, false, nil
 			}
 		}
-		flight, launchLeader = s.joinModelFlightLocked(key, exe, snap, refresh)
+		flight, launchLeader = s.modelCatalog.joinFlightLocked(key, exe, snap, refresh)
+		if launchLeader {
+			s.wg.Add(1)
+		}
 		s.mu.Unlock()
 		return nil, flight, launchLeader, nil
 	}

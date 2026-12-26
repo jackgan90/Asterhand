@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
 const {tools, fields} = JSON.parse(readFileSync(new URL('./platform-schema.json', import.meta.url), 'utf8'));
+const {platform: platformRules} = JSON.parse(readFileSync(new URL('./normalize-rules.json', import.meta.url), 'utf8'));
 export const platformTools = Object.freeze(Object.keys(tools));
 const has = (value, key) => Object.hasOwn(value, key);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -9,6 +10,8 @@ const split = text => text ? text.split(' ') : [];
 const invalid = message => Object.assign(new Error(message), {code: 'invalid_request'});
 const names = values => values.length ? values.join(', ') : 'none';
 const parameterNames = (spec, actionSpec, key) => [...split(spec[key]), ...split(actionSpec?.[key])];
+const roleIDPattern = new RegExp(platformRules.roleIdPattern);
+const maxObjectKeyBytes = platformRules.maxObjectKeyBytes;
 
 const actionDefaults = {
   local_command_run_status: [
@@ -25,13 +28,7 @@ export function defaultPlatformAction(tool, a) {
 }
 
 function toolField(tool, name) {
-  switch (name) {
-    case 'action': return {type: 'string', enum: Object.keys(tools[tool].actions)};
-    case 'part': return {type: 'string', enum: ['answer', 'prompt']};
-    case 'cursor':
-      if (tool === 'coding_worker_wait') return {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
-      break;
-  }
+  if (name === 'action') return {type: 'string', enum: Object.keys(tools[tool].actions)};
   const overrides = tools[tool].fieldOverrides;
   return overrides && has(overrides, name) ? overrides[name] : fields[name];
 }
@@ -47,7 +44,7 @@ function fieldValid(field, value) {
       if (!object(value)) return false;
       const entries = Object.entries(value);
       return entries.length > 0 && entries.length <= field.maxProperties && entries.every(([key, entry]) =>
-        key.length > 0 && key.isWellFormed() && Buffer.byteLength(key) <= 512 && fieldValid(field.additionalProperties, entry));
+        key.length > 0 && key.isWellFormed() && Buffer.byteLength(key) <= maxObjectKeyBytes && fieldValid(field.additionalProperties, entry));
     }
     default: return false;
   }
@@ -63,12 +60,13 @@ function fieldConstraint(field) {
     case 'integer': return 'an integer between ' + field.minimum + ' and ' + field.maximum;
     case 'array': return 'an array of at most ' + field.maxItems + ' items, each ' + fieldConstraint(field.items);
     case 'object': return 'an object with 1 to ' + field.maxProperties +
-      ' non-empty keys of at most 512 UTF-8 bytes and values each matching ' + fieldConstraint(field.additionalProperties);
+      ' non-empty keys of at most ' + maxObjectKeyBytes + ' UTF-8 bytes and values each matching ' + fieldConstraint(field.additionalProperties);
   }
 }
 
 function normalizeOptions(tool, action, a) {
   const rule = tools[tool].actions?.[action]?.rule;
+  const condDefaults = platformRules.conditionalDefaults;
   switch (tool) {
     case 'local_commands_list':
       a.query = (a.query ?? '').trim().replace(/^\/+/, '');
@@ -76,15 +74,10 @@ function normalizeOptions(tool, action, a) {
     case 'local_command_run_status':
       if (has(a, 'encoding')) {
         const encoding = a.encoding.trim().toLowerCase();
-        const options = {
-          auto: 'auto', '': 'utf-8', 'utf-8': 'utf-8', utf8: 'utf-8',
-          gbk: 'gbk', gb18030: 'gbk', cp936: 'gbk', big5: 'big5', cp950: 'big5',
-          'utf-16le': 'utf-16le', utf16le: 'utf-16le',
-        };
-        if (!has(options, encoding)) {
+        if (!has(platformRules.encodingAliases, encoding)) {
           throw invalid('Unsupported encoding. Use auto, utf-8, gbk, big5, or utf-16le.');
         }
-        a.encoding = options[encoding];
+        a.encoding = platformRules.encodingAliases[encoding];
       }
       if (action === 'status' && (a.wait_seconds ?? 0) !== 0 || action === 'wait' && a.wait_seconds === 0) {
         throw invalid('local_command_run_status action "' + action + '". ' + rule);
@@ -93,8 +86,8 @@ function normalizeOptions(tool, action, a) {
     case 'coding_harnesses_list':
       if (a.include_models) {
         if (!a.harness_id) throw invalid('Provide harness_id when include_models=true.');
-        a.models_limit ??= 30;
-        a.refresh_models ??= false;
+        a.models_limit ??= condDefaults.coding_harnesses_list.models_limit;
+        a.refresh_models ??= condDefaults.coding_harnesses_list.refresh_models;
       } else {
         const modelOptions = ['models_cursor', 'models_limit', 'refresh_models'].filter(k => has(a, k));
         if (modelOptions.length) throw invalid('Set include_models=true and provide harness_id to use ' + names(modelOptions) + '.');
@@ -106,8 +99,8 @@ function normalizeOptions(tool, action, a) {
         const listOptions = ['workspace_root', 'include_closed', 'limit', 'cursor'].filter(k => has(a, k));
         if (listOptions.length) throw invalid('Remove ' + names(listOptions) + ' when retrieving a single worker by worker_id.');
       } else {
-        a.limit ??= 20;
-        a.include_closed ??= false;
+        a.limit ??= condDefaults.coding_workers_list.limit;
+        a.include_closed ??= condDefaults.coding_workers_list.include_closed;
       }
       break;
     case 'coding_worker_create':
@@ -116,7 +109,7 @@ function normalizeOptions(tool, action, a) {
       }
       if (a.access_mode !== 'workspace_write') {
         if (a.approval_mode === 'ask_human') throw invalid('approval_mode=ask_human requires access_mode=workspace_write.');
-        a.approval_mode = 'deny_escalation';
+        a.approval_mode = condDefaults.coding_worker_create.nonWorkspaceWriteApprovalMode;
       }
       break;
     case 'coding_worker_send':
@@ -124,7 +117,7 @@ function normalizeOptions(tool, action, a) {
         throw invalid('Use local artifact_paths in the worker workspace. UNC and Windows device paths are disallowed.');
       }
       if (action === 'reply') {
-        const choices = ['text', 'answers', 'defer_seconds', 'escalate_to_human'].filter(k => has(a, k));
+        const choices = platformRules.replyChoices.filter(k => has(a, k));
         if (choices.length !== 1 || choices[0] === 'escalate_to_human' && !a.escalate_to_human ||
           choices[0] === 'text' && !a.text.trim()) throw invalid(rule);
       }
@@ -133,11 +126,10 @@ function normalizeOptions(tool, action, a) {
       if (action === 'wait' && a.wait_seconds === 0 || has(a, 'after_seq') && has(a, 'before_seq')) throw invalid(rule);
       break;
     case 'node_chat_send':
-      if (has(a, 'role_id') && a.role_id !== 'default' && !/^r_[0-9a-f]{16}$/.test(a.role_id)) {
+      if (has(a, 'role_id') && a.role_id !== platformRules.roleIdDefault && !roleIDPattern.test(a.role_id)) {
         throw invalid('Parameter "role_id" for node_chat_send must be "default" or a role ID like "r_<16 hex>".');
       }
       break;
-
   }
 }
 

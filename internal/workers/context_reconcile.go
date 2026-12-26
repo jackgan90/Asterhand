@@ -24,10 +24,7 @@ func (s *Service) resolveTurnWithContext(turnID, workerID, actor, reason string)
 	if err == nil {
 		s.releaseRetainedWriteLockLocked(turnID)
 		if evictResident {
-			if rp, ok := s.residents[workerID]; ok {
-				evicted = rp
-				delete(s.residents, workerID)
-			}
+			evicted = s.residentPool.detachLocked(workerID)
 		}
 	}
 	s.mu.Unlock()
@@ -92,10 +89,7 @@ func (s *Service) commitRevokedMatch(w *Worker, t *Turn, matched NativeTurnRecor
 	var evicted *residentProc
 	if err == nil {
 		s.releaseRetainedWriteLockLocked(curTurn.ID)
-		if rp, ok := s.residents[w.ID]; ok {
-			evicted = rp
-			delete(s.residents, w.ID)
-		}
+		evicted = s.residentPool.detachLocked(w.ID)
 	}
 	s.mu.Unlock()
 	if errors.Is(err, errTurnStateStale) {
@@ -187,14 +181,11 @@ func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnReco
 		s.releaseRetainedWriteLockLocked(curTurn.ID)
 	}
 	if err == nil && workerUpdated {
-		if rp, ok := s.residents[w.ID]; ok {
-			if curTurn.State == TurnCompleted {
-				rp.lastUsedAt = curTurn.UpdatedAt
-			} else {
-				evicted = rp
-				delete(s.residents, w.ID)
-			}
+		action := residentActionEvict
+		if curTurn.State == TurnCompleted {
+			action = residentActionTouch
 		}
+		evicted = s.residentPool.applyCommitActionLocked(w.ID, action, curTurn.UpdatedAt)
 	}
 	s.mu.Unlock()
 	if errors.Is(err, errTurnStateStale) {

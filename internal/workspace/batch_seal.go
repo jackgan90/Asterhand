@@ -1,5 +1,7 @@
 package workspace
 
+import "github.com/jackgan90/Asterhand/internal/workspace/web"
+
 // SealBatch prepares resource claims outside the locks, then checks the
 // batch again before publishing the final arguments and waking waiters.
 func (s *Service) SealBatch(req SealBatch) error {
@@ -88,7 +90,7 @@ func (s *Service) prepareSealPlans(items []SealItem) (map[string]PreparedPlan, m
 			itemFailures[item.ID] = Code(err)
 			continue
 		}
-		if isPlatformTool(item.Tool) && !webDigestPattern.MatchString(item.PlatformDigest) || isWebTool(item.Tool) && !webDigestPattern.MatchString(item.WebDigest) {
+		if isPlatformTool(item.Tool) && !web.DigestValid(item.PlatformDigest) || isWebTool(item.Tool) && !web.DigestValid(item.WebDigest) {
 			itemFailures[item.ID] = "invalid_request"
 			continue
 		}

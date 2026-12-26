@@ -1,4 +1,19 @@
-const domainLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+import {readFileSync} from 'node:fs';
+
+const {web: rules} = JSON.parse(readFileSync(new URL('./normalize-rules.json', import.meta.url), 'utf8'));
+export const webRules = Object.freeze(rules);
+
+const searchRules = rules.web_search;
+const fetchRules = rules.web_fetch;
+const urlRules = rules.url;
+
+const searchAllowedFields = [...searchRules.canonicalKeys, ...Object.values(searchRules.aliases)];
+const fetchAllowedFields = [...fetchRules.canonicalKeys, ...Object.values(fetchRules.aliases)];
+const domainLabel = new RegExp(searchRules.domains.labelPattern);
+const languagePattern = new RegExp(searchRules.languagePattern);
+const countryPattern = new RegExp(searchRules.countryPattern);
+const schemePrefix = new RegExp(`^(?:${urlRules.schemes.join('|')}):\\/\\/[^/?#]+`, 'i');
+const userinfoPrefix = new RegExp(`^(?:${urlRules.schemes.join('|')}):\\/\\/[^/?#]*@`, 'i');
 const control = /[\p{Cc}]/u;
 
 function invalid() {
@@ -29,53 +44,62 @@ function intArg(value, min, max) {
 }
 
 function normalizeDomain(value) {
-  const host = textArg(value, 254).toLowerCase().replace(/\.$/, '');
-  if (host.length > 253 || !host.includes('.') || /^\d+(?:\.\d+)+$/.test(host) ||
+  const host = textArg(value, searchRules.domains.maxInputRunes).toLowerCase().replace(/\.$/, '');
+  if (host.length > searchRules.domains.maxHostLength || !host.includes('.') || /^\d+(?:\.\d+)+$/.test(host) ||
       host.split('.').some(label => !domainLabel.test(label))) invalid();
   return host;
 }
 
 export function normalizeWebSearchArgs(args) {
-  checkObject(args, ['query', 'count', 'max_results', 'freshness', 'language', 'country', 'domains', 'domain_filter']);
+  checkObject(args, searchAllowedFields);
   const normalized = {
-    query: textArg(args.query, 500),
-    count: intArg(pick(args, 'count', 'max_results', 5), 1, 10),
+    query: textArg(args.query, searchRules.queryMaxRunes),
+    count: intArg(pick(args, 'count', searchRules.aliases.count, searchRules.count.default), searchRules.count.min, searchRules.count.max),
   };
   if (Object.hasOwn(args, 'freshness')) {
-    if (!['day', 'week', 'month', 'year'].includes(args.freshness)) invalid();
+    if (!searchRules.freshnessEnum.includes(args.freshness)) invalid();
     normalized.freshness = args.freshness;
   }
   if (Object.hasOwn(args, 'language')) {
-    if (typeof args.language !== 'string' || !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,4})?$/.test(args.language)) invalid();
+    if (typeof args.language !== 'string' || !languagePattern.test(args.language)) invalid();
     normalized.language = args.language.toLowerCase();
   }
   if (Object.hasOwn(args, 'country')) {
-    if (typeof args.country !== 'string' || !/^[a-zA-Z]{2}$/.test(args.country)) invalid();
+    if (typeof args.country !== 'string' || !countryPattern.test(args.country)) invalid();
     normalized.country = args.country.toUpperCase();
   }
-  const domains = pick(args, 'domains', 'domain_filter', []);
-  if (!Array.isArray(domains) || domains.length > 10) invalid();
+  const domains = pick(args, 'domains', searchRules.aliases.domains, []);
+  if (!Array.isArray(domains) || domains.length > searchRules.domains.maxItems) invalid();
   if (domains.length) normalized.domains = Array.from(domains, normalizeDomain);
   return normalized;
 }
 
 export function normalizeWebFetchArgs(args) {
-  checkObject(args, ['url', 'extractMode', 'extract_mode', 'maxChars', 'max_chars']);
-  const url = textArg(args.url, 2048);
+  checkObject(args, fetchAllowedFields);
+  const url = textArg(args.url, urlRules.maxRunes);
   const target = parseHttpURL(url);
   if (!target) invalid();
-  const extractMode = pick(args, 'extractMode', 'extract_mode', 'markdown');
-  if (!['markdown', 'text'].includes(extractMode)) invalid();
-  return {url, extractMode, maxChars: intArg(pick(args, 'maxChars', 'max_chars', 16000), 100, 20000)};
+  const extractMode = pick(args, 'extractMode', fetchRules.aliases.extractMode, fetchRules.extractMode.default);
+  if (!fetchRules.extractMode.enum.includes(extractMode)) invalid();
+  return {
+    url,
+    extractMode,
+    maxChars: intArg(pick(args, 'maxChars', fetchRules.aliases.maxChars, fetchRules.maxChars.default), fetchRules.maxChars.min, fetchRules.maxChars.max),
+  };
 }
 
 export function parseHttpURL(value) {
-  if (typeof value !== 'string' || !/^https?:\/\/[^/?#]+/i.test(value) || control.test(value) || value.includes('\\')) return null;
+  if (typeof value !== 'string' || !schemePrefix.test(value) || control.test(value) || value.includes('\\')) return null;
   // URL.username/password are empty for an explicit empty userinfo component.
-  if (/^https?:\/\/[^/?#]*@/i.test(value)) return null;
+  if (userinfoPrefix.test(value)) return null;
   try {
     const parsed = new URL(value);
-    return parsed.hostname && parsed.port !== '0' ? parsed : null;
+    if (!parsed.hostname) return null;
+    if (parsed.port !== '') {
+      const port = Number(parsed.port);
+      if (!Number.isInteger(port) || port < urlRules.minPort || port > urlRules.maxPort) return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

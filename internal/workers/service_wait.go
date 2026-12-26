@@ -289,33 +289,21 @@ func (s *Service) WaitAny(ctx context.Context, turnIDs []string, expectedWorkspa
 }
 
 func (s *Service) subscribeWaiter(turnID string) chan struct{} {
-	ch := make(chan struct{}, 1)
 	s.mu.Lock()
-	s.waiters[turnID] = append(s.waiters[turnID], ch)
+	ch := s.interactions.subscribeWaiterLocked(turnID)
 	s.mu.Unlock()
 	return ch
 }
 
 func (s *Service) unsubscribeWaiter(turnID string, target chan struct{}) {
 	s.mu.Lock()
-	list := s.waiters[turnID]
-	for i, ch := range list {
-		if ch == target {
-			list = append(list[:i], list[i+1:]...)
-			break
-		}
-	}
-	if len(list) == 0 {
-		delete(s.waiters, turnID)
-	} else {
-		s.waiters[turnID] = list
-	}
+	s.interactions.unsubscribeWaiterLocked(turnID, target)
 	s.mu.Unlock()
 }
 
 func (s *Service) notifyWaiters(turnID string) {
 	s.mu.Lock()
-	list := append([]chan struct{}(nil), s.waiters[turnID]...)
+	list := s.interactions.snapshotWaitersLocked(turnID)
 	s.mu.Unlock()
 	for _, ch := range list {
 		select {

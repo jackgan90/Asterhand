@@ -48,7 +48,7 @@ func (s *acpSession) handleAgyPermissionRequest(proc workerProcess, idVal any, p
 
 	s.mu.Lock()
 	active, sid := s.active, s.sessionID
-	effApproval := firstNonEmpty(s.agyEffectiveApproval, s.openSpec.ApprovalMode)
+	effApproval := firstNonEmpty(s.agyStateLocked().effectiveApproval, s.openSpec.ApprovalMode)
 	wsRoot := s.openSpec.WorkspaceRoot
 	nodeHome := s.openSpec.NodeHome
 	detail := p.ToolCall.Title

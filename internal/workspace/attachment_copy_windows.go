@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
+	"github.com/jackgan90/Asterhand/internal/workspace/media"
 	"golang.org/x/sys/windows"
 )
 
@@ -31,7 +32,7 @@ func (s *Service) publishAttachment(ctx context.Context, id, name, digest string
 	if err != nil {
 		return "", fail("invalid_attachment")
 	}
-	if err = mediaContextError(ctx); err != nil {
+	if err = media.ContextError(ctx); err != nil {
 		return "", err
 	}
 	h, err := hold(s.root, rel, false, true)
@@ -137,7 +138,7 @@ func (s *Service) stageAttachment(ctx context.Context, target *heldFile, src io.
 }
 
 func checkAttachmentPublish(ctx context.Context, f *os.File, beforePublish func() error) error {
-	if err := mediaContextError(ctx); err != nil {
+	if err := media.ContextError(ctx); err != nil {
 		return err
 	}
 	if beforePublish != nil {
@@ -153,7 +154,7 @@ func checkAttachmentPublish(ctx context.Context, f *os.File, beforePublish func(
 	if id.IsReparsePoint() || id.NumberOfLinks != 1 {
 		return fail("unsafe_link")
 	}
-	return mediaContextError(ctx)
+	return media.ContextError(ctx)
 }
 
 func streamAttachment(ctx context.Context, dst io.Writer, src io.Reader, digest string, size int64, mismatch string) error {
@@ -161,7 +162,7 @@ func streamAttachment(ctx context.Context, dst io.Writer, src io.Reader, digest 
 	buf := make([]byte, 128<<10)
 	remaining := size
 	for {
-		if err := mediaContextError(ctx); err != nil {
+		if err := media.ContextError(ctx); err != nil {
 			return err
 		}
 		n, err := src.Read(buf[:min(int64(len(buf)), remaining+1)])
@@ -190,5 +191,5 @@ func streamAttachment(ctx context.Context, dst io.Writer, src io.Reader, digest 
 	if remaining != 0 || hex.EncodeToString(sum.Sum(nil)) != digest {
 		return fail(mismatch)
 	}
-	return mediaContextError(ctx)
+	return media.ContextError(ctx)
 }

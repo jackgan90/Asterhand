@@ -133,7 +133,7 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 		}
 	}
 	steerer, ok := adapter.(SteerAdapter)
-	if !ok {
+	if !ok || !s.descriptorFor(t.HarnessID).SupportsSteering {
 		return Turn{}, core.Fail("unsupported_steer", fmt.Sprintf("Harness %s does not support mid-turn steering; wait for this turn to finish (or cancel it) and call workers_send", t.HarnessID))
 	}
 

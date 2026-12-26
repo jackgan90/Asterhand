@@ -14,11 +14,6 @@ type claudeControlReply struct {
 }
 
 func (s *claudeSession) sendControl(ctx context.Context, req map[string]any) error {
-	s.writeMu.Lock()
-	s.nextReq++
-	reqID := fmt.Sprintf("ctrl_%d", s.nextReq)
-	s.writeMu.Unlock()
-
 	ch := make(chan claudeControlReply, 1)
 	s.mu.Lock()
 	if s.closed {
@@ -28,6 +23,11 @@ func (s *claudeSession) sendControl(ctx context.Context, req map[string]any) err
 		}
 		s.mu.Unlock()
 		return err
+	}
+	s.nextReq++
+	reqID := fmt.Sprintf("ctrl_%d", s.nextReq)
+	if s.pending == nil {
+		s.pending = map[string]chan claudeControlReply{}
 	}
 	s.pending[reqID] = ch
 	s.mu.Unlock()

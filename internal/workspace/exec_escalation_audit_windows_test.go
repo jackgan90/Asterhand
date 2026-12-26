@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
 )
 
 type countingEscalationBackend struct {
@@ -130,7 +131,7 @@ func TestExecEscalationAuditCommandBindingNoCrossHit(t *testing.T) {
 	if res1.Status != "completed" || !strings.Contains(res1.Output, "from-dir1") {
 		t.Fatalf("unexpected tool1 result: %+v", res1)
 	}
-	if len(persisted) != 1 || persisted[0].Kind != "command" || !pathsEqualOS(persisted[0].Pattern, tool1) {
+	if len(persisted) != 1 || persisted[0].Kind != "command" || !wsexec.PathsEqualOS(persisted[0].Pattern, tool1) {
 		t.Fatalf("expected rule bound to canonical path %q, got %+v", tool1, persisted)
 	}
 	s.ConfigureTrust(config.ExecutionModeStandard, "rev-cmd-exact", persisted)
@@ -298,8 +299,8 @@ func testAuditReferencedScriptPreflight(t *testing.T, s *Service, home, ws strin
 
 func TestExecEscalationAuditSingleFlightWaitAndEndCleanup(t *testing.T) {
 	s, _, _, scope := openEscalationTestService(t)
-	counter := &countingEscalationBackend{inner: s.exec.backend}
-	s.exec.backend = counter
+	counter := &countingEscalationBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(counter)
 	extDir := t.TempDir()
 
 	// 1. Concurrent WaitApproval on same ticket must call Backend.Start only once.
@@ -405,7 +406,7 @@ func TestExecEscalationAuditConcurrentApproveCancelAndSanitizeSpeed(t *testing.T
 	// sanitizeApprovalReason on 64 KiB input must stay bounded and linear-time.
 	huge := strings.Repeat("   ", 2000) + strings.Repeat("说明", 16000)
 	start := time.Now()
-	trimmed := sanitizeApprovalReason(huge, "", "", "folder", extDir)
+	trimmed := wsexec.SanitizeApprovalReason(huge, "", "", "folder", extDir)
 	elapsed := time.Since(start)
 	if len(trimmed) == 0 || len(trimmed) > MaxApprovalReasonBytes || !utf8.ValidString(trimmed) {
 		t.Fatalf("invalid sanitized reason len=%d valid=%v", len(trimmed), utf8.ValidString(trimmed))

@@ -63,8 +63,8 @@ func TestModelCatalogOrdinaryWaiterKeepsRefreshAlive(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		svc.mu.Lock()
-		f := svc.modelFlights[key]
-		joined := f != nil && f.waiters == 2 && len(svc.modelFlights) == 1
+		f := svc.modelCatalog.flights[key]
+		joined := f != nil && f.waiters == 2 && len(svc.modelCatalog.flights) == 1
 		svc.mu.Unlock()
 		if joined {
 			break
@@ -76,7 +76,7 @@ func TestModelCatalogOrdinaryWaiterKeepsRefreshAlive(t *testing.T) {
 	}
 	stopCaller(cancelRefresh, refresh)
 	svc.mu.Lock()
-	f := svc.modelFlights[key]
+	f := svc.modelCatalog.flights[key]
 	alive := f != nil && f.waiters == 1 && f.flightCtx.Err() == nil
 	svc.mu.Unlock()
 	if !alive || proc.killCount.Load() != 0 {
@@ -96,7 +96,7 @@ func TestModelCatalogOrdinaryWaiterKeepsRefreshAlive(t *testing.T) {
 	}
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if len(svc.modelFlights) != 0 || len(svc.modelCache) != 0 {
+	if len(svc.modelCatalog.flights) != 0 || len(svc.modelCatalog.cache) != 0 {
 		t.Fatal("cancelled probe left a pending query or cached a result")
 	}
 }
@@ -252,7 +252,7 @@ func TestModelCatalogRefreshDoesNotClobberNormalFlight(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		svc.mu.Lock()
-		rf := svc.modelFlights[modelFlightKey{cache: normalKey, isRefresh: true}]
+		rf := svc.modelCatalog.flights[modelFlightKey{cache: normalKey, isRefresh: true}]
 		svc.mu.Unlock()
 		if rf != nil {
 			break
@@ -280,7 +280,7 @@ func TestModelCatalogRefreshDoesNotClobberNormalFlight(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for {
 		svc.mu.Lock()
-		nf := svc.modelFlights[modelFlightKey{cache: normalKey, isRefresh: false}]
+		nf := svc.modelCatalog.flights[modelFlightKey{cache: normalKey, isRefresh: false}]
 		joined := nf != nil && nf.waiters >= 2
 		svc.mu.Unlock()
 		if joined {

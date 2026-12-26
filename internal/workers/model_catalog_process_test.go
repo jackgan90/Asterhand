@@ -187,8 +187,8 @@ func TestWindowsManagedProbeAdmitDenyAndBlockedPipeKill(t *testing.T) {
 		t.Fatalf("Subcase D UpdatePolicy(false) failed: %v", uErr)
 	}
 	svcD.mu.Lock()
-	activeCountD := len(svcD.activeProbes)
-	stoppingCountD := len(svcD.stoppingProbes)
+	activeCountD := len(svcD.modelCatalog.activeProbes)
+	stoppingCountD := len(svcD.modelCatalog.stoppingProbes)
 	svcD.mu.Unlock()
 	if activeCountD != 0 || stoppingCountD < 1 {
 		t.Fatalf("expected UpdatePolicy revoke to detach probe into stoppingProbes before BeginStop, active=%d stopping=%d", activeCountD, stoppingCountD)

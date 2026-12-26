@@ -195,9 +195,5 @@ func resolveACPPermission(s *acpSession, proc workerProcess, idVal any, sid stri
 }
 
 func (s *acpSession) handleServerRequest(proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
-	if s.adapter != nil && s.adapter.agy != nil {
-		s.handleAgyServerRequest(proc, rawID, method, params)
-		return
-	}
-	s.handleDeepSeekServerRequest(proc, rawID, method, params)
+	s.dialect().handleServerRequest(s, proc, rawID, method, params)
 }

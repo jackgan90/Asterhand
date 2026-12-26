@@ -14,9 +14,7 @@ import (
 
 func TestExecSandboxTempQuotaWatchdog(t *testing.T) {
 	s, scope := testTurnService(t)
-	s.exec.mu.Lock()
-	s.exec.testTempBytes = 512
-	s.exec.mu.Unlock()
+	s.exec.SetTestTempLimits(512, 0)
 
 	bgID := startDetachedScriptForTest(t, s, scope, "qt-1",
 		`[System.IO.File]::WriteAllBytes((Join-Path $env:TEMP 'bloat.bin'), (New-Object byte[] 2048)); Start-Sleep -Seconds 30`, 50)
@@ -198,9 +196,7 @@ func TestExecFourTierStopAndReleaseCleanupFailure(t *testing.T) {
 
 	// Cleanup failure during ReleaseTurn(turn, true) releases s.turn AND sets s.blocked = true.
 	s2, scope2 := testTurnService(t)
-	s2.exec.mu.Lock()
-	lockPath := filepath.Join(s2.exec.tempRoot, "locked.tmp")
-	s2.exec.mu.Unlock()
+	lockPath := filepath.Join(s2.exec.TempRoot(), "locked.tmp")
 	if err := os.WriteFile(lockPath, []byte("lock"), 0600); err != nil {
 		t.Fatal(err)
 	}

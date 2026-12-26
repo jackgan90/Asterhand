@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/platformbridge"
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 )
 
 type testPlatformBridge struct {
@@ -30,7 +33,7 @@ func (b *testPlatformBridge) Call(ctx context.Context, r PlatformRequest) (Platf
 
 func registerPlatformFixture(t *testing.T, s *Service, scope Scope, id, tool, args string) bridgeRequest {
 	t.Helper()
-	_, action, digest, err := normalizePlatformArgs(tool, []byte(args))
+	_, action, digest, _, err := platformbridge.NormalizeArgs(tool, []byte(args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,17 +256,17 @@ func TestPlatformLimitAndBridgePoolIsolation(t *testing.T) {
 			t.Fatalf("%s waited: %s", tool, reason)
 		}
 	}
-	transport := &Transport{ioSlots: make(chan struct{}, 1), waitSlots: make(chan struct{}, 1), controlSlots: make(chan struct{}, 1)}
-	release, ok := transport.acquirePool("platform/call")
+	tr := transport.NewPoolTransport(1, 1, 1)
+	release, ok := tr.AcquirePool("platform/call")
 	if !ok {
 		t.Fatal("platform pool")
 	}
 	defer release()
-	if _, ok := transport.acquirePool("platform/call"); ok {
+	if _, ok := tr.AcquirePool("platform/call"); ok {
 		t.Fatal("platform pool overflow")
 	}
 	for _, action := range []string{"read", "cancel"} {
-		free, ok := transport.acquirePool(action)
+		free, ok := tr.AcquirePool(action)
 		if !ok {
 			t.Fatal(action)
 		}

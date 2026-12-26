@@ -7,24 +7,12 @@ import (
 	"sync/atomic"
 )
 
-const (
-	PhaseRegistered       = "registered"
-	PhaseQueued           = "queued"
-	PhaseAwaitingApproval = "awaiting_approval"
-	PhasePreparing        = "preparing"
-	PhaseRunning          = "running"
-	PhaseDraining         = "draining"
-	PhaseTerminal         = "terminal"
-)
-
 type schedBatch struct {
 	id     string
 	scope  Scope
 	sealed bool
 	ids    []string
 }
-
-const MaxPlatformCalls = 4
 
 type schedEntry struct {
 	platformAction, platformDigest, platformDetail string

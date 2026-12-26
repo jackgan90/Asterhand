@@ -9,73 +9,72 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
-// Both native harnesses speak ACP v1. Their launch, configuration, steering and
-// permission policies differ, while the JSON-RPC transport and lifecycle are shared.
+// acpWorkerAdapter runs any ACP v1 harness, delegating dialect-specific launch,
+// configuration, steering, and permission rules to dialect.
 type acpWorkerAdapter struct {
-	spawn spawnProcessFunc
-	agy   *AntigravityAdapter
+	spawn   spawnProcessFunc
+	dialect acpDialect
+}
+
+func (a *acpWorkerAdapter) effectiveDialect() acpDialect {
+	if a != nil && a.dialect != nil {
+		return a.dialect
+	}
+	return deepseekACPDialect{}
 }
 
 func (a *acpWorkerAdapter) HarnessID() string {
-	if a != nil && a.agy != nil {
-		return harnesses.HarnessAntigravity
-	}
-	return harnesses.HarnessDeepSeek
+	return a.effectiveDialect().harnessID()
+}
+
+func (a *acpWorkerAdapter) Descriptor() AdapterDescriptor {
+	return a.effectiveDialect().descriptor()
 }
 
 func (a *acpWorkerAdapter) localTurnID() string {
-	prefix := "dshturn_"
-	if a.agy != nil {
-		prefix = "agyturn_"
-	}
-	return prefix + model.ID()[:12]
+	return a.effectiveDialect().turnIDPrefix() + model.ID()[:12]
 }
 
 func (a *acpWorkerAdapter) SupportsTurnHistoryInspect() bool { return false }
 
-func (s *acpSession) acpErrorPrefix() string {
-	if s.adapter != nil && s.adapter.agy != nil {
-		return "antigravity"
+func (s *acpSession) dialect() acpDialect {
+	if s == nil {
+		return deepseekACPDialect{}
 	}
-	return "deepseek"
+	return s.adapter.effectiveDialect()
 }
 
-// The session survives a process restart. Each new process gets its own pending map.
+func (s *acpSession) acpErrorPrefix() string {
+	return s.dialect().errorPrefix()
+}
+
+// The session survives a process restart. Each spawned process gets its own transport.
 type acpSession struct {
 	adapter  *acpWorkerAdapter
 	openSpec ThreadOpenSpec
 
-	writeMu sync.Mutex
 	startMu sync.Mutex
-	nextID  int64
 
-	mu                    sync.Mutex
-	proc                  workerProcess
-	stderr                *tailBuffer
-	sessionID             string
-	modelOptions          map[string]string // normalized key -> exact ACP option value
-	effortOptions         map[string]string // normalized key -> exact ACP option value
-	nativeCaptured        bool              // true once initial ACP defaults were captured (or seeded)
-	nativeModel           string            // ACP session initial default model
-	nativeEffort          string            // ACP session initial default reasoning_effort
-	currentModel          string            // ACP session current active model
-	currentEffort         string            // ACP session current active reasoning_effort
-	roleHint              string
-	roleInjected          bool
-	agyModels             map[string]string // legacy variant IDs advertised by the current session
-	agyModes              map[string]bool   // available ACP mode IDs advertised by the current session
-	agyModelDefaultEffort map[string]string // first-observed default thought_level per base model
-	agySystemPromptAppend bool
-	agyEffectiveApproval  string
-	agyApprovalEmitted    bool
-	pending               map[int64]chan rpcReply
-	active                *acpActiveTurn
-	closed                bool
-	closeErr              error
+	mu             sync.Mutex
+	proc           workerProcess
+	transport      *ndjsonRPCTransport
+	sessionID      string
+	modelOptions   map[string]string // normalized key -> exact ACP option value
+	effortOptions  map[string]string // normalized key -> exact ACP option value
+	nativeCaptured bool              // true once initial ACP defaults were captured (or seeded)
+	nativeModel    string            // ACP session initial default model
+	nativeEffort   string            // ACP session initial default reasoning_effort
+	currentModel   string            // ACP session current active model
+	currentEffort  string            // ACP session current active reasoning_effort
+	roleHint       string
+	roleInjected   bool
+	dialectState   any // dialect-owned per-session state, guarded by s.mu
+	active         *acpActiveTurn
+	closed         bool
+	closeErr       error
 }
 
 func (a *acpWorkerAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (ThreadHandle, error) {
@@ -94,7 +93,6 @@ func (a *acpWorkerAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) 
 		nativeEffort:   strings.TrimSpace(spec.NativeDefaultReasoningEffort),
 		roleHint:       strings.TrimSpace(spec.RoleHint),
 		roleInjected:   strings.TrimSpace(spec.NativeSessionID) != "",
-		pending:        map[int64]chan rpcReply{},
 	}
 	if err := sess.spawnAndInit(ctx); err != nil {
 		return ThreadHandle{}, err
@@ -115,58 +113,40 @@ func (a *acpWorkerAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) 
 }
 
 func (s *acpSession) spawnAndInit(ctx context.Context) error {
+	d := s.dialect()
 	spawnFn := s.adapter.spawn
 	if spawnFn == nil {
 		spawnFn = defaultSpawnWorkerProcess
 	}
-	proc, err := s.launchACP(ctx, spawnFn)
+	proc, err := d.launch(ctx, spawnFn, s)
 	if err != nil {
 		return err
 	}
-	stderrBuf := newTailBuffer(4096)
+	tr := newNDJSONRPCTransport(proc, ndjsonTransportConfig{StderrTailBytes: 4096})
 	s.mu.Lock()
 	s.proc = proc
-	s.stderr = stderrBuf
-	s.pending = map[int64]chan rpcReply{}
+	s.transport = tr
 	s.closed = false
 	s.closeErr = nil
 	s.mu.Unlock()
 
-	s.startACPReaders(proc, stderrBuf)
+	s.startACPReaders(proc, tr)
 
-	timeout := 25 * time.Second
-	if s.adapter.agy != nil {
-		timeout = 90 * time.Second // includes per-session worker and MCP startup
-	}
-	initCtx, cancel := context.WithTimeout(ctx, timeout)
+	initCtx, cancel := context.WithTimeout(ctx, d.initTimeout())
 	defer cancel()
 	initResult, err := s.request(initCtx, "initialize", s.acpInitParams())
-	if err == nil && s.adapter.agy != nil {
-		err = s.verifyAgyInit(initResult)
+	if err == nil {
+		err = d.verifyInit(s, initResult)
 	}
 	if err != nil {
 		_ = proc.Kill()
-		return fmt.Errorf("%s acp initialize failed: %w", s.adapter.HarnessID(), err)
+		return fmt.Errorf("%s acp initialize failed: %w", d.harnessID(), err)
 	}
 
-	var rawSession json.RawMessage
-	freshSession := s.sessionID == ""
-	sessionParams := s.acpSessionParams(!freshSession)
-	if !freshSession {
-		rawSession, err = s.request(initCtx, "session/resume", sessionParams)
-		if err != nil {
-			_ = proc.Kill()
-			if errors.Is(err, errAgyLoginRequired) {
-				return fmt.Errorf("%s acp session/resume failed: %w", s.adapter.HarnessID(), err)
-			}
-			return fmt.Errorf("native_session_unrecoverable: %w", err)
-		}
-	} else {
-		rawSession, err = s.request(initCtx, "session/new", sessionParams)
-		if err != nil {
-			_ = proc.Kill()
-			return fmt.Errorf("%s acp session/new failed: %w", s.adapter.HarnessID(), err)
-		}
+	rawSession, freshSession, err := s.openACPSession(initCtx, d)
+	if err != nil {
+		_ = proc.Kill()
+		return err
 	}
 	var sessResp struct {
 		SessionID     string            `json:"sessionId"`
@@ -184,36 +164,37 @@ func (s *acpSession) spawnAndInit(ctx context.Context) error {
 		s.sessionID = strings.TrimSpace(sessResp.SessionID)
 	}
 	s.indexConfigOptions(sessResp.ConfigOptions, freshSession)
-	if s.adapter.agy != nil {
-		err = s.configureAgySession(initCtx, rawSession)
-	} else {
-		err = s.applyDeepSeekOverrides(initCtx, "", "")
-	}
-	if err != nil {
+	if err := d.configureSession(initCtx, s, rawSession); err != nil {
 		_ = proc.Kill()
 		return err
 	}
 	return nil
 }
 
-func (s *acpSession) launchACP(ctx context.Context, spawn spawnProcessFunc) (workerProcess, error) {
-	if s.adapter != nil && s.adapter.agy != nil {
-		return s.adapter.agy.launch(ctx, spawn, s)
+func (s *acpSession) openACPSession(initCtx context.Context, d acpDialect) (json.RawMessage, bool, error) {
+	freshSession := s.sessionID == ""
+	sessionParams := s.acpSessionParams(!freshSession)
+	if !freshSession {
+		raw, err := s.request(initCtx, "session/resume", sessionParams)
+		if err != nil {
+			if d.isFatalResumeError(err) {
+				return nil, false, fmt.Errorf("%s acp session/resume failed: %w", d.harnessID(), err)
+			}
+			return nil, false, fmt.Errorf("native_session_unrecoverable: %w", err)
+		}
+		return raw, false, nil
 	}
-	return launchDeepSeek(spawn, s.openSpec)
+	raw, err := s.request(initCtx, "session/new", sessionParams)
+	if err != nil {
+		return nil, true, fmt.Errorf("%s acp session/new failed: %w", d.harnessID(), err)
+	}
+	return raw, true, nil
 }
 
 func (s *acpSession) acpInitParams() map[string]any {
-	clientCaps := map[string]any{
-		"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
-		"terminal": false,
-	}
-	if s.adapter != nil && s.adapter.agy != nil {
-		clientCaps["elicitation"] = map[string]any{"form": map[string]any{}}
-	}
 	return map[string]any{
 		"protocolVersion":    1,
-		"clientCapabilities": clientCaps,
+		"clientCapabilities": s.dialect().clientCapabilities(),
 		"clientInfo":         map[string]any{"name": "asterhand", "version": "1.0"},
 	}
 }
@@ -226,7 +207,7 @@ func (s *acpSession) acpSessionParams(resume bool) map[string]any {
 	if resume {
 		params["sessionId"] = s.sessionID
 	}
-	if meta := s.agySessionMeta(); meta != nil {
+	if meta := s.dialect().sessionMeta(s); meta != nil {
 		params["_meta"] = meta
 	}
 	return params
@@ -239,8 +220,12 @@ func (a *acpWorkerAdapter) ForceKill(handle ThreadHandle) error {
 	}
 	sess.mu.Lock()
 	proc := sess.proc
+	tr := sess.transport
 	sess.closed = true
 	sess.mu.Unlock()
+	if tr != nil {
+		tr.markClosed(errors.New(a.effectiveDialect().errorPrefix() + " session closed"))
+	}
 	if proc != nil {
 		return proc.Kill()
 	}
@@ -271,8 +256,12 @@ func (a *acpWorkerAdapter) CloseThread(handle ThreadHandle) error {
 		cancel()
 	}
 	sess.mu.Lock()
+	tr := sess.transport
 	sess.closed = true
 	sess.mu.Unlock()
+	if tr != nil {
+		tr.markClosed(errors.New(a.effectiveDialect().errorPrefix() + " session closed"))
+	}
 	_ = proc.Stdin().Close()
 	select {
 	case <-proc.Done():

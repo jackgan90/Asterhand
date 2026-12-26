@@ -12,21 +12,24 @@ func TestACPReplyMatchesProcessAndRequestOnce(t *testing.T) {
 	defer old.finish()
 	defer current.finish()
 	first, second := make(chan rpcReply, 2), make(chan rpcReply, 2)
-	s := &acpSession{proc: current, pending: map[int64]chan rpcReply{1: first, 2: second}}
+	tr := newNDJSONRPCTransport(current, ndjsonTransportConfig{})
+	tr.pending[1] = first
+	tr.pending[2] = second
+	s := &acpSession{proc: current, transport: tr}
 
 	s.handleMessage(old, `{"id":1,"result":"old"}`)
 	s.handleMessage(current, `{"id":2,"result":"second"}`)
 	s.handleMessage(current, `{"id":2,"error":{"code":-1,"message":"duplicate"}}`)
-	if len(first) != 0 || len(second) != 1 || len(s.pending) != 1 || s.pending[1] != first {
-		t.Fatalf("unexpected routing: first=%d second=%d pending=%v", len(first), len(second), s.pending)
+	if len(first) != 0 || len(second) != 1 || len(tr.pending) != 1 || tr.pending[1] != first {
+		t.Fatalf("unexpected routing: first=%d second=%d pending=%v", len(first), len(second), tr.pending)
 	}
 	if got := <-second; got.id != 2 || string(got.result) != `"second"` || got.err != nil {
 		t.Fatalf("unexpected second reply: %+v", got)
 	}
 
 	s.handleMessage(current, `{"id":1,"result":"first"}`)
-	if len(first) != 1 || len(s.pending) != 0 {
-		t.Fatalf("first reply lost: first=%d pending=%v", len(first), s.pending)
+	if len(first) != 1 || len(tr.pending) != 0 {
+		t.Fatalf("first reply lost: first=%d pending=%v", len(first), tr.pending)
 	}
 	if got := <-first; got.id != 1 || string(got.result) != `"first"` || got.err != nil {
 		t.Fatalf("unexpected first reply: %+v", got)
@@ -34,7 +37,7 @@ func TestACPReplyMatchesProcessAndRequestOnce(t *testing.T) {
 }
 
 func TestACPPromptStopReasonsPreservePartialAnswer(t *testing.T) {
-	ds, agy := NewDeepSeekAdapter(), NewAntigravityAdapter()
+	ds, ag := NewDeepSeekAdapter(), NewAntigravityAdapter()
 	for _, tc := range []struct {
 		name    string
 		adapter *acpWorkerAdapter
@@ -43,9 +46,9 @@ func TestACPPromptStopReasonsPreservePartialAnswer(t *testing.T) {
 		accept  bool
 	}{
 		{"DeepSeek unknown", ds, `{"stopReason":"unrecognized"}`, "unrecognized", false},
-		{"Antigravity unknown", &agy.acpWorkerAdapter, `{"stopReason":"unrecognized"}`, "antigravity_unknown_stop_reason", false},
+		{"Antigravity unknown", &ag.acpWorkerAdapter, `{"stopReason":"unrecognized"}`, "antigravity_unknown_stop_reason", false},
 		{"DeepSeek limit", ds, `{"stopReason":"max_tokens"}`, "max_tokens", true},
-		{"Antigravity cancelled", &agy.acpWorkerAdapter, `{"stopReason":"cancelled"}`, "cancelled", true},
+		{"Antigravity cancelled", &ag.acpWorkerAdapter, `{"stopReason":"cancelled"}`, "cancelled", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accepted := 0
@@ -120,14 +123,15 @@ func TestACPInterruptTurnUnblocksWhenWriteMuBlocked(t *testing.T) {
 	defer p.finish()
 	a := NewAntigravityAdapter()
 	active := &acpActiveTurn{turnID: "t-hung", sessionID: "s1"}
-	sess := &acpSession{adapter: &a.acpWorkerAdapter, proc: p, active: active, sessionID: "s1"}
+	tr := newNDJSONRPCTransport(p, ndjsonTransportConfig{})
+	sess := &acpSession{adapter: &a.acpWorkerAdapter, proc: p, transport: tr, active: active, sessionID: "s1"}
 	h := ThreadHandle{ProcessRef: sess}
 
-	sess.writeMu.Lock()
+	tr.writeMu.Lock()
 	start := time.Now()
 	err := a.InterruptTurn(context.Background(), h, "t-hung")
 	elapsed := time.Since(start)
-	sess.writeMu.Unlock()
+	tr.writeMu.Unlock()
 
 	if err == nil {
 		t.Fatal("expected timeout error when writeMu is held")

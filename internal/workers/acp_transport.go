@@ -1,15 +1,22 @@
 package workers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 	"time"
 )
+
+func (s *acpSession) ensureTransportLocked() *ndjsonRPCTransport {
+	if s.transport == nil && s.proc != nil {
+		s.transport = newNDJSONRPCTransport(s.proc, ndjsonTransportConfig{StderrTailBytes: 4096})
+	}
+	if s.transport != nil && s.closed {
+		s.transport.markClosed(s.closeErr)
+	}
+	return s.transport
+}
 
 func (s *acpSession) dispatchPrompt(ctx context.Context, sid, promptText string) (<-chan rpcReply, error) {
 	_, ch, err := s.dispatchPromptWithGuard(ctx, sid, promptText, 0, nil, nil)
@@ -17,124 +24,72 @@ func (s *acpSession) dispatchPrompt(ctx context.Context, sid, promptText string)
 }
 
 func (s *acpSession) dispatchPromptWithGuard(ctx context.Context, sid, promptText string, maxWireBytes int, replyCh chan rpcReply, beforeWrite func() error) (int64, <-chan rpcReply, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
-		}
-	}
-	s.nextID++
-	id := s.nextID
-	msg := map[string]any{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"method":  "session/prompt",
-		"params": map[string]any{
-			"sessionId": sid,
-			"prompt": []map[string]any{
-				{"type": "text", "text": promptText},
-			},
-		},
-	}
-	b, err := json.Marshal(msg)
-	if err != nil {
-		return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
-	}
-	b = append(b, '\n')
-	if maxWireBytes > 0 && len(b) > maxWireBytes {
-		return 0, nil, fmt.Errorf("%w: prompt_too_large: wire frame %d bytes exceeds %d byte limit", ErrPreStartFailed, len(b), maxWireBytes)
-	}
-
-	ch := replyCh
-	if ch == nil {
-		ch = make(chan rpcReply, 1)
-	}
 	s.mu.Lock()
-	if s.closed || s.proc == nil {
-		err := s.closeErr
-		if err == nil {
-			err = errors.New("ACP session closed")
-		}
-		s.mu.Unlock()
-		return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
-	}
-	// Check cancellation after acquiring session lock before registering pending.
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			s.mu.Unlock()
-			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
-		}
-	}
-	proc := s.proc
+	closed := s.closed
+	closeErr := s.closeErr
+	tr := s.ensureTransportLocked()
 	active := s.active
-	s.pending[id] = ch
 	s.mu.Unlock()
-
-	// Final arbitration point immediately before writing to stdin (zero locking or marshaling left).
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			s.mu.Lock()
-			delete(s.pending, id)
-			s.mu.Unlock()
-			return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, err)
+	if closed || tr == nil {
+		if ctx != nil {
+			if cErr := ctx.Err(); cErr != nil {
+				return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, cErr)
+			}
 		}
-	}
-	if beforeWrite != nil {
-		if err := beforeWrite(); err != nil {
-			s.mu.Lock()
-			delete(s.pending, id)
-			s.mu.Unlock()
-			return 0, nil, fmt.Errorf("%w: %w", ErrPreStartFailed, err)
+		if closeErr == nil {
+			closeErr = errors.New("ACP session closed")
 		}
+		return 0, nil, fmt.Errorf("%w: %v", ErrPreStartFailed, closeErr)
 	}
-	if active != nil {
-		active.dispatched.Store(true)
-	}
-	if _, err := proc.Stdin().Write(b); err != nil {
-		s.mu.Lock()
-		delete(s.pending, id)
-		s.mu.Unlock()
-		return 0, nil, err
-	}
-	return id, ch, nil
+	return tr.sendRequestFrame(ctx, func(id int64) any {
+		return map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  "session/prompt",
+			"params": map[string]any{
+				"sessionId": sid,
+				"prompt": []map[string]any{
+					{"type": "text", "text": promptText},
+				},
+			},
+		}
+	}, maxWireBytes, replyCh, "ACP session closed", true, beforeWrite, func() {
+		if active != nil {
+			active.dispatched.Store(true)
+		}
+	})
 }
 
 func (s *acpSession) writeJSONForProc(proc workerProcess, v any) error {
-	b, err := json.Marshal(v)
+	frame, err := encodeNDJSONFrame(v, 0)
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	s.mu.Lock()
-	stale := s.closed || s.proc == nil || (proc != nil && s.proc != proc)
-	curProc := s.proc
-	s.mu.Unlock()
-	if stale || curProc == nil {
+	if s.closed || s.proc == nil || (proc != nil && s.proc != proc) {
+		s.mu.Unlock()
 		return nil
 	}
-	_, err = curProc.Stdin().Write(b)
-	return err
+	tr := s.ensureTransportLocked()
+	s.mu.Unlock()
+	if tr == nil {
+		return nil
+	}
+	return tr.writeRawIf(frame, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.closed && s.proc != nil && (proc == nil || s.proc == proc)
+	})
 }
 
 func (s *acpSession) writeJSON(v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	s.mu.Lock()
-	proc := s.proc
+	tr := s.ensureTransportLocked()
 	s.mu.Unlock()
-	if proc == nil {
+	if tr == nil {
 		return errors.New(s.acpErrorPrefix() + " process is not running")
 	}
-	_, err = proc.Stdin().Write(b)
-	return err
+	return tr.writeJSON(v)
 }
 
 func (s *acpSession) notify(method string, params any) error {
@@ -146,87 +101,50 @@ func (s *acpSession) notify(method string, params any) error {
 }
 
 func (s *acpSession) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	s.writeMu.Lock()
-	s.nextID++
-	id := s.nextID
-	s.writeMu.Unlock()
-
-	ch := make(chan rpcReply, 1)
 	s.mu.Lock()
-	if s.closed {
-		err := s.closeErr
-		if err == nil {
-			err = errors.New(s.acpErrorPrefix() + " session closed")
-		}
-		s.mu.Unlock()
-		return nil, err
-	}
-	s.pending[id] = ch
+	closed := s.closed
+	closeErr := s.closeErr
+	tr := s.ensureTransportLocked()
 	s.mu.Unlock()
-
-	msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
-	if params != nil {
-		msg["params"] = params
+	if closed || tr == nil {
+		if closeErr == nil {
+			closeErr = errors.New(s.acpErrorPrefix() + " session closed")
+		}
+		return nil, closeErr
 	}
-	if err := s.writeJSON(msg); err != nil {
-		s.mu.Lock()
-		delete(s.pending, id)
-		s.mu.Unlock()
+	id, ch, err := tr.sendRequestFrame(ctx, func(id int64) any {
+		msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method}
+		if params != nil {
+			msg["params"] = params
+		}
+		return msg
+	}, 0, nil, s.acpErrorPrefix()+" session closed", false, nil, nil)
+	if err != nil {
 		return nil, err
 	}
 	select {
 	case rep := <-ch:
 		return rep.result, rep.err
 	case <-ctx.Done():
-		s.mu.Lock()
-		delete(s.pending, id)
-		s.mu.Unlock()
+		tr.deletePending(id)
 		return nil, ctx.Err()
 	}
 }
 
-func (s *acpSession) startACPReaders(proc workerProcess, stderrBuf *tailBuffer) {
-	readDone := make(chan struct{})
-	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		_, _ = io.Copy(stderrBuf, proc.Stderr())
-	}()
-	go func() {
-		defer close(readDone)
-		s.readLoop(proc)
-	}()
+func (s *acpSession) startACPReaders(proc workerProcess, tr *ndjsonRPCTransport) {
+	tr.startReading(
+		func(line string) { s.handleMessage(proc, line) },
+		func(err error) { s.onTransportEOF(proc, tr, err) },
+	)
 	go func() {
 		<-proc.Done()
 		// Let stdout/stderr readers drain buffered bytes before reaping stuck descendants.
-		timer := time.NewTimer(250 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-readDone:
-			select {
-			case <-stderrDone:
-			case <-timer.C:
-			}
-		case <-timer.C:
-		}
+		tr.waitDrained(250 * time.Millisecond)
 		_ = proc.Kill()
 	}()
 }
 
-func (s *acpSession) readLoop(proc workerProcess) {
-	scanner := bufio.NewScanner(proc.Stdout())
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		s.handleMessage(proc, line)
-	}
-	err := scanner.Err()
-	if err == nil {
-		err = io.EOF
-	}
+func (s *acpSession) onTransportEOF(proc workerProcess, tr *ndjsonRPCTransport, err error) {
 	s.mu.Lock()
 	if s.proc != proc {
 		s.mu.Unlock()
@@ -234,18 +152,17 @@ func (s *acpSession) readLoop(proc workerProcess) {
 	}
 	s.closed = true
 	s.closeErr = err
-	stderrText := ""
-	if s.stderr != nil {
-		stderrText = s.stderr.String()
-	}
-	for id, ch := range s.pending {
-		select {
-		case ch <- rpcReply{id: id, err: fmt.Errorf("%s acp exited: %v (%s)", s.adapter.HarnessID(), err, stderrText), localClose: true}:
-		default:
-		}
-		delete(s.pending, id)
-	}
 	s.mu.Unlock()
+
+	stderrText := tr.stderrString()
+	harnessID := s.dialect().harnessID()
+	tr.closeAndDrain(err, func(id int64, closeErr error) rpcReply {
+		return rpcReply{
+			id:         id,
+			err:        fmt.Errorf("%s acp exited: %v (%s)", harnessID, closeErr, stderrText),
+			localClose: true,
+		}
+	})
 }
 
 func (s *acpSession) handleMessage(proc workerProcess, line string) {
@@ -254,6 +171,7 @@ func (s *acpSession) handleMessage(proc workerProcess, line string) {
 		s.mu.Unlock()
 		return
 	}
+	tr := s.transport
 	s.mu.Unlock()
 
 	var msg struct {
@@ -275,23 +193,16 @@ func (s *acpSession) handleMessage(proc workerProcess, line string) {
 			return
 		}
 		s.mu.Lock()
-		if s.proc != proc {
-			s.mu.Unlock()
+		stale := s.proc != proc
+		s.mu.Unlock()
+		if stale || tr == nil {
 			return
 		}
-		ch := s.pending[id]
-		delete(s.pending, id)
-		s.mu.Unlock()
-		if ch != nil {
-			rep := rpcReply{id: id, result: msg.Result}
-			if msg.Error != nil {
-				rep = rpcReply{id: id, err: s.acpRPCError(msg.Error.Code, msg.Error.Message)}
-			}
-			select {
-			case ch <- rep:
-			default:
-			}
+		rep := rpcReply{id: id, result: msg.Result}
+		if msg.Error != nil {
+			rep = rpcReply{id: id, err: s.acpRPCError(msg.Error.Code, msg.Error.Message)}
 		}
+		tr.resolvePending(id, rep)
 		return
 	}
 	if msg.Method != "" && len(msg.ID) > 0 {
@@ -304,11 +215,5 @@ func (s *acpSession) handleMessage(proc workerProcess, line string) {
 }
 
 func (s *acpSession) acpRPCError(code int, message string) error {
-	if s.adapter != nil && s.adapter.agy != nil {
-		lower := strings.ToLower(message)
-		if code == -32000 && (strings.Contains(lower, "authentication required") || strings.Contains(lower, "not logged in")) {
-			return errAgyLoginRequired
-		}
-	}
-	return fmt.Errorf("rpc error %d: %s", code, firstLine(message, 240))
+	return s.dialect().mapRPCError(code, message)
 }

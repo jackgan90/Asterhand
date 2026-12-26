@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -24,15 +25,102 @@ func NewAntigravityAdapter() *AntigravityAdapter {
 	a := &AntigravityAdapter{
 		spawnAdmit: defaultSpawnWorkerProcessWithAdmit,
 	}
-	a.agy = a
+	a.dialect = &antigravityACPDialect{adapter: a}
 	return a
 }
 
 func (a *AntigravityAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (ThreadHandle, error) {
-	if a == nil || a.agy != a {
+	if a == nil || a.dialect == nil {
 		return ThreadHandle{}, errors.New("antigravity adapter is not initialized")
 	}
 	return a.acpWorkerAdapter.OpenThread(ctx, spec)
+}
+
+type antigravityACPDialect struct {
+	adapter *AntigravityAdapter
+}
+
+func (*antigravityACPDialect) harnessID() string             { return harnesses.HarnessAntigravity }
+func (*antigravityACPDialect) displayName() string           { return "Antigravity" }
+func (*antigravityACPDialect) descriptor() AdapterDescriptor { return antigravityAdapterDescriptor() }
+func (*antigravityACPDialect) turnIDPrefix() string          { return "agyturn_" }
+func (*antigravityACPDialect) errorPrefix() string           { return "antigravity" }
+func (*antigravityACPDialect) initTimeout() time.Duration {
+	return 90 * time.Second // includes per-session worker and MCP startup
+}
+
+func (d *antigravityACPDialect) launch(ctx context.Context, spawn spawnProcessFunc, s *acpSession) (workerProcess, error) {
+	return d.adapter.launch(ctx, spawn, s)
+}
+
+func (*antigravityACPDialect) clientCapabilities() map[string]any {
+	return map[string]any{
+		"fs":          map[string]any{"readTextFile": false, "writeTextFile": false},
+		"terminal":    false,
+		"elicitation": map[string]any{"form": map[string]any{}},
+	}
+}
+
+func (*antigravityACPDialect) verifyInit(s *acpSession, initResult json.RawMessage) error {
+	return s.verifyAgyInit(initResult)
+}
+
+func (*antigravityACPDialect) sessionMeta(s *acpSession) map[string]any {
+	return s.agySessionMeta()
+}
+
+func (*antigravityACPDialect) configureSession(ctx context.Context, s *acpSession, raw json.RawMessage) error {
+	return s.configureAgySession(ctx, raw)
+}
+
+func (*antigravityACPDialect) configureTurn(ctx context.Context, s *acpSession, spec TurnStartSpec) error {
+	return s.configureAgyTurn(ctx, spec)
+}
+
+func (*antigravityACPDialect) promptRolePrefix(string, bool) string { return "" }
+
+func (*antigravityACPDialect) consumeInitialApprovalEventLocked(s *acpSession) string {
+	st := s.agyStateLocked()
+	if st.effectiveApproval != "" && !st.approvalEmitted {
+		st.approvalEmitted = true
+		return st.effectiveApproval
+	}
+	return ""
+}
+
+func (*antigravityACPDialect) awaitPromptReply(s *acpSession, curID int64, replies <-chan rpcReply, active *acpActiveTurn) rpcReply {
+	return s.waitAgyPromptWithSteer(curID, replies, active)
+}
+
+func (*antigravityACPDialect) isFatalResumeError(err error) bool {
+	return errors.Is(err, errAgyLoginRequired)
+}
+
+func (*antigravityACPDialect) mapRPCError(code int, message string) error {
+	lower := strings.ToLower(message)
+	if code == -32000 && (strings.Contains(lower, "authentication required") || strings.Contains(lower, "not logged in")) {
+		return errAgyLoginRequired
+	}
+	return fmt.Errorf("rpc error %d: %s", code, firstLine(message, 240))
+}
+
+func (*antigravityACPDialect) mapTurnErrorCode(err error) string {
+	if errors.Is(err, errAgyLoginRequired) {
+		return "login_required"
+	}
+	return "antigravity_turn_failed"
+}
+
+func (*antigravityACPDialect) shouldAcceptSessionUpdateLocked(_ *acpSession, active *acpActiveTurn, sessionVerified bool) bool {
+	return sessionVerified && active.dispatched.Load() && !active.interrupted
+}
+
+func (*antigravityACPDialect) handleServerRequest(s *acpSession, proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
+	s.handleAgyServerRequest(proc, rawID, method, params)
+}
+
+func (*antigravityACPDialect) classifyUnknownStopReason(string) (state, code, msg string) {
+	return TurnInterrupted, "antigravity_unknown_stop_reason", "Antigravity returned an unrecognized stop reason. Any partial output was preserved."
 }
 
 func agyWorkerEnv() []string {
@@ -157,7 +245,7 @@ func (s *acpSession) verifyAgyInit(raw json.RawMessage) error {
 		return errors.New("unsupported Antigravity ACP protocol version")
 	}
 	s.mu.Lock()
-	s.agySystemPromptAppend = init.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append
+	s.agyStateLocked().systemPromptAppend = init.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append
 	s.mu.Unlock()
 	return nil
 }

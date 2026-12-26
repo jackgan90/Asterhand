@@ -212,7 +212,7 @@ func TestContextSnapshotQuotaAndIndependentTTL(t *testing.T) {
 	}
 	// Protect filler 1 via pendingReconcile.
 	svc.mu.Lock()
-	svc.pendingReconcile["turn_prot"] = pendingReconcileInfo{turnID: "turn_prot", workerID: "wkr_fill_01"}
+	svc.contextDelivery.pendingReconcile["turn_prot"] = pendingReconcileInfo{turnID: "turn_prot", workerID: "wkr_fill_01"}
 	svc.mu.Unlock()
 
 	curNow = curNow.Add(8 * 24 * time.Hour)
@@ -409,8 +409,8 @@ func TestContextExtractionDoesNotBlockOtherWorkerCancel(t *testing.T) {
 	<-started
 
 	// Saturate both context extraction slots to force Create to wait lock-free on ctxExtractSlots.
-	svc.ctxExtractSlots <- struct{}{}
-	svc.ctxExtractSlots <- struct{}{}
+	svc.contextDelivery.ctxExtractSlots <- struct{}{}
+	svc.contextDelivery.ctxExtractSlots <- struct{}{}
 	createDone := make(chan error, 1)
 	go func() {
 		_, cErr := svc.Create(context.Background(), CreateInput{
@@ -433,11 +433,9 @@ func TestContextExtractionDoesNotBlockOtherWorkerCancel(t *testing.T) {
 	}
 
 	// Release slots so blocked Create finishes cleanly.
-	<-svc.ctxExtractSlots
-	<-svc.ctxExtractSlots
+	<-svc.contextDelivery.ctxExtractSlots
+	<-svc.contextDelivery.ctxExtractSlots
 	if err := <-createDone; err != nil {
 		t.Fatalf("create failed after slots released: %v", err)
 	}
 }
-
-

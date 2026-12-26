@@ -125,6 +125,9 @@
       "description": "Wait for a worker turn, page result or logs, cancel a turn, or close an idle worker. Human approval remains with the user.",
       "fields": "action",
       "required": "",
+      "fieldOverrides": {
+        "cursor": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      },
       "defaults": {},
       "actions": {
         "wait": {
@@ -354,6 +357,13 @@
         "",
         "stdout",
         "stderr"
+      ]
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "prompt"
       ]
     },
     "harness_id": {

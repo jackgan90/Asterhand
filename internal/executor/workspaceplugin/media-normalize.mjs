@@ -1,9 +1,18 @@
+import {readFileSync} from 'node:fs';
 import {parsePdfPageSpec} from './tool-display.mjs';
 
-const imageDetails = Object.freeze({
-  low: {maxSide: 1024, byteCap: 300 * 1024},
-  auto: {maxSide: 1600, byteCap: 750 * 1024},
-  high: {maxSide: 2048, byteCap: Math.floor(1.2 * 1024 * 1024)},
+const {media: rules} = JSON.parse(readFileSync(new URL('./normalize-rules.json', import.meta.url), 'utf8'));
+export const mediaRules = Object.freeze(rules);
+
+const pdfRules = rules.read_pdf;
+const imageRules = rules.read_image;
+const pdfAllowedFields = [...pdfRules.canonicalKeys, ...Object.values(pdfRules.aliases)];
+const imageAllowedFields = [...imageRules.canonicalKeys, ...Object.values(imageRules.aliases)];
+const imageDetails = Object.freeze(imageRules.details);
+const pdfPageLimits = Object.freeze({
+  minMaxPages: pdfRules.maxPages.min,
+  maxMaxPages: pdfRules.maxPages.max,
+  ...pdfRules.pageSpec,
 });
 
 function invalid(code = 'invalid_request') {
@@ -37,23 +46,28 @@ function mediaPath(value, resolveReadPath) {
   return normalized;
 }
 
+export function parsePDFPageSpec(value, maxPages = pdfRules.maxPages.max) {
+  const parsed = parsePdfPageSpec(value, maxPages, pdfPageLimits);
+  return parsed ? {pages: parsed.pages, pagesTruncated: parsed.pagesTruncated} : null;
+}
+
 export function normalizePDFArgs(args, resolveReadPath) {
-  checkArgs(args, ['path', 'file_path', 'pages', 'maxPages', 'max_pages', 'mode', 'maxChars', 'max_chars']);
-  const path = mediaPath(pick(args, 'path', 'file_path'), resolveReadPath);
-  const maxPages = integer(pick(args, 'maxPages', 'max_pages', 10), 1, 20);
-  const maxChars = integer(pick(args, 'maxChars', 'max_chars', 24000), 500, 40000);
-  const mode = pick(args, 'mode', null, 'auto');
-  if (!['auto', 'text', 'images'].includes(mode)) invalid();
+  checkArgs(args, pdfAllowedFields);
+  const path = mediaPath(pick(args, 'path', pdfRules.aliases.path), resolveReadPath);
+  const maxPages = integer(pick(args, 'maxPages', pdfRules.aliases.maxPages, pdfRules.maxPages.default), pdfRules.maxPages.min, pdfRules.maxPages.max);
+  const maxChars = integer(pick(args, 'maxChars', pdfRules.aliases.maxChars, pdfRules.maxChars.default), pdfRules.maxChars.min, pdfRules.maxChars.max);
+  const mode = pick(args, 'mode', null, pdfRules.mode.default);
+  if (!pdfRules.mode.enum.includes(mode)) invalid();
   const selection = Object.hasOwn(args, 'pages')
-    ? parsePdfPageSpec(args.pages, maxPages)
+    ? parsePDFPageSpec(args.pages, maxPages)
     : {pages: [], pagesTruncated: false};
   if (!selection) invalid();
   return {path, maxPages, maxChars, mode, pages: selection.pages, pagesTruncated: selection.pagesTruncated};
 }
 
 export function normalizeImageArgs(args, resolveReadPath) {
-  checkArgs(args, ['path', 'file_path', 'paths', 'detail', 'maxSide', 'max_side']);
-  const detail = pick(args, 'detail', null, 'auto');
+  checkArgs(args, imageAllowedFields);
+  const detail = pick(args, 'detail', null, imageRules.detailDefault);
   if (typeof detail !== 'string' || !Object.hasOwn(imageDetails, detail)) invalid();
   const source = pick(args, 'paths', null, []);
   if (!Array.isArray(source)) invalid();
@@ -62,12 +76,12 @@ export function normalizeImageArgs(args, resolveReadPath) {
     const rel = mediaPath(value, resolveReadPath);
     const key = rel.toLowerCase();
     if (!paths.has(key)) paths.set(key, rel);
-    if (paths.size > 4) invalid('batch_limit');
+    if (paths.size > imageRules.maxPaths) invalid('batch_limit');
   };
-  if (Object.hasOwn(args, 'path') || Object.hasOwn(args, 'file_path')) add(pick(args, 'path', 'file_path'));
+  if (Object.hasOwn(args, 'path') || Object.hasOwn(args, imageRules.aliases.path)) add(pick(args, 'path', imageRules.aliases.path));
   for (const value of source) add(value);
   if (paths.size === 0) invalid('batch_limit');
   const defaults = imageDetails[detail];
-  const maxSide = integer(pick(args, 'maxSide', 'max_side', defaults.maxSide), 256, 2048);
+  const maxSide = integer(pick(args, 'maxSide', imageRules.aliases.maxSide, defaults.maxSide), imageRules.maxSide.min, imageRules.maxSide.max);
   return {paths: [...paths.values()], detail, maxSide, byteCap: defaults.byteCap};
 }

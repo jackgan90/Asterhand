@@ -209,7 +209,6 @@ func (a *codexControlledProcAdapter) OpenThread(ctx context.Context, spec Thread
 	sess := &codexSession{
 		proc:     a.proc,
 		threadID: "thr_win_shutdown",
-		pending:  map[int64]chan rpcReply{},
 	}
 	go sess.readLoop()
 	return ThreadHandle{
@@ -310,7 +309,6 @@ func TestCodexLocalEOFWithUnconfirmedJobEvictsDeadResident(t *testing.T) {
 			sess := &codexSession{
 				proc:     mp,
 				threadID: "thr_eof_evict",
-				pending:  map[int64]chan rpcReply{},
 			}
 			go sess.readLoop()
 			return ThreadHandle{
@@ -348,7 +346,7 @@ func TestCodexLocalEOFWithUnconfirmedJobEvictsDeadResident(t *testing.T) {
 
 	// Dead session MUST have been evicted from s.residents even though StopErr != nil.
 	svc.mu.Lock()
-	_, stillCached := svc.residents[w.ID]
+	_, stillCached := svc.residentPool.residents[w.ID]
 	svc.mu.Unlock()
 	if stillCached {
 		t.Fatal("dead closed Codex session must be evicted from residents on LocalClose + StopErr")
@@ -475,7 +473,6 @@ func TestCodexIdleEOFBetweenTurnsFailsCleanlyAndNextTurnReopens(t *testing.T) {
 			sess := &codexSession{
 				proc:     mp,
 				threadID: "thr_idle_eof",
-				pending:  map[int64]chan rpcReply{},
 			}
 			go sess.readLoop()
 			return ThreadHandle{
@@ -518,7 +515,7 @@ func TestCodexIdleEOFBetweenTurnsFailsCleanlyAndNextTurnReopens(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		svc.mu.Lock()
-		rp := svc.residents[w.ID]
+		rp := svc.residentPool.residents[w.ID]
 		svc.mu.Unlock()
 		if rp != nil {
 			sess := rp.handle.ProcessRef.(*codexSession)
@@ -714,7 +711,6 @@ func (a *codexCancelStartAdapter) OpenThread(ctx context.Context, spec ThreadOpe
 	sess := &codexSession{
 		proc:     a.proc,
 		threadID: "thr_cancel_start",
-		pending:  map[int64]chan rpcReply{},
 	}
 	go sess.readLoop()
 	return ThreadHandle{

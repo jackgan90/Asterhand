@@ -15,6 +15,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/roleidentity"
 )
 
 const (
@@ -48,16 +49,6 @@ var (
 	roleIDPattern       = regexp.MustCompile(`^r_[0-9a-f]{16}$`)
 	markdownLinkPattern = regexp.MustCompile(`\[[^\]]*\]\([^)]*\)`)
 )
-
-// Exact normalized placeholder set matching locked OpenClaw 2026.10.7 identity-file.ts.
-var openClawIdentityPlaceholders = map[string]bool{
-	"not set yet":             true,
-	"pick something you like": true,
-	"ai? robot? familiar? ghost in the machine? something weirder?": true,
-	"how do you come across? sharp? warm? chaotic? calm?":           true,
-	"your signature - pick one that feels right":                    true,
-	"workspace-relative path, http(s) url, or data uri":             true,
-}
 
 // RoleToolPolicy holds per-role coarse-grained tool authorization and trust rules.
 type RoleToolPolicy struct {
@@ -189,28 +180,6 @@ func SanitizeDisplayText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// NormalizeOpenClawIdentityValue mirrors OpenClaw 2026.10.7 normalizeIdentityValue.
-func NormalizeOpenClawIdentityValue(value string) string {
-	v := strings.TrimSpace(value)
-	v = strings.Trim(v, "*_` \t\r\n")
-	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, "(") && strings.HasSuffix(v, ")") && len(v) >= 2 {
-		v = strings.TrimSpace(v[1 : len(v)-1])
-	}
-	v = strings.ReplaceAll(v, "\u2013", "-")
-	v = strings.ReplaceAll(v, "\u2014", "-")
-	fields := strings.Fields(v)
-	return strings.ToLower(strings.Join(fields, " "))
-}
-
-// IsOpenClawIdentityPlaceholder reports whether raw normalizes to an explicit
-// OpenClaw 2026.10.7 native placeholder value (matching IDENTITY_PLACEHOLDER_VALUES;
-// empty normalization alone is not a placeholder).
-func IsOpenClawIdentityPlaceholder(raw string) bool {
-	norm := NormalizeOpenClawIdentityValue(raw)
-	return norm != "" && openClawIdentityPlaceholders[norm]
-}
-
 // ValidateRoleName validates and normalizes a role display name according to
 // host & OpenClaw 2026.10.7 round-trip constraints.
 func ValidateRoleName(raw string) (string, error) {
@@ -238,7 +207,7 @@ func ValidateRoleName(raw string) (string, error) {
 	if markdownLinkPattern.MatchString(name) {
 		return "", ErrRoleNameInvalid
 	}
-	if IsOpenClawIdentityPlaceholder(name) {
+	if roleidentity.IsOpenClawIdentityPlaceholder(name) {
 		return "", ErrRoleNameInvalid
 	}
 	return name, nil

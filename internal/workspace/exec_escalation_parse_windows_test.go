@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
 )
 
 type interceptSpawnBackend struct {
@@ -37,8 +38,8 @@ func (b *interceptSpawnBackend) Start(ctx context.Context, spec sandbox.SpawnSpe
 
 func TestExecEscalationReauditMultilineAndSubexprNotAutoAllowed(t *testing.T) {
 	s, _, _, scope := openEscalationTestService(t)
-	spy := &interceptSpawnBackend{inner: s.exec.backend}
-	s.exec.backend = spy
+	spy := &interceptSpawnBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(spy)
 
 	toolDir := t.TempDir()
 	toolPath := filepath.Join(toolDir, "mytool.cmd")
@@ -92,7 +93,7 @@ func TestExecEscalationReauditMultilineAndSubexprNotAutoAllowed(t *testing.T) {
 	}
 	last := spy.specs[len(spy.specs)-1]
 	wantExe, _ := sandbox.CanonicalExistingPath(toolPath)
-	if !pathsEqualOS(last.DirectExe, wantExe) || !reflect.DeepEqual(last.DirectArgs, []string{"--flag", "hello world"}) {
+	if !wsexec.PathsEqualOS(last.DirectExe, wantExe) || !reflect.DeepEqual(last.DirectArgs, []string{"--flag", "hello world"}) {
 		t.Fatalf("expected bound DirectExe=%q DirectArgs=[--flag hello world], got DirectExe=%q DirectArgs=%q",
 			wantExe, last.DirectExe, last.DirectArgs)
 	}
@@ -199,8 +200,8 @@ func TestExecEscalationReauditNearMaxMultilinePreflightLatency(t *testing.T) {
 
 func TestExecEscalationRound2PowerShellNamedAndSwitchParams(t *testing.T) {
 	s, _, ws, scope := openEscalationTestService(t)
-	spy := &interceptSpawnBackend{inner: s.exec.backend}
-	s.exec.backend = spy
+	spy := &interceptSpawnBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(spy)
 
 	scriptPath := filepath.Join(ws, "greeting.ps1")
 	scriptBody := "param([Parameter(Mandatory=$true)][string]$Name, [switch]$Loud, [switch]$Keep = $true)\r\n" +
@@ -236,8 +237,8 @@ func TestExecEscalationRound2PowerShellNamedAndSwitchParams(t *testing.T) {
 
 func TestExecEscalationRound3PowerShellLocalizedAndTypedParams(t *testing.T) {
 	s, _, ws, scope := openEscalationTestService(t)
-	spy := &interceptSpawnBackend{inner: s.exec.backend}
-	s.exec.backend = spy
+	spy := &interceptSpawnBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(spy)
 
 	locPath := filepath.Join(ws, "localized.ps1")
 	locBody := "param([Parameter(Mandatory=$true)][string]$名称)\r\nWrite-Output (\"Name:$名称\")\r\n"
@@ -329,8 +330,8 @@ func verifyRound3Tier2CommandBoundary(t *testing.T, s *Service, scope Scope) {
 
 func TestExecEscalationRound4QuotedLiteralAndCurlyApostrophePath(t *testing.T) {
 	s, _, ws, scope := openEscalationTestService(t)
-	spy := &interceptSpawnBackend{inner: s.exec.backend}
-	s.exec.backend = spy
+	spy := &interceptSpawnBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(spy)
 
 	markerPath := filepath.Join(ws, "literal-executed.txt")
 	scriptPath := filepath.Join(ws, "literal.ps1")
@@ -425,7 +426,7 @@ func verifyRound4CurlyApostrophePATH(t *testing.T, s *Service, scope Scope, spy 
 		if err != nil || res.Status != "completed" || !strings.Contains(res.Output, "from-oneil-ping") {
 			t.Fatalf("%s (%q) expected bound auto-allowed execution, got res=%+v err=%v", tc.cid, tc.cmd, res, err)
 		}
-		if !pathsEqualOS(spy.specs[len(spy.specs)-1].DirectExe, toolPath) {
+		if !wsexec.PathsEqualOS(spy.specs[len(spy.specs)-1].DirectExe, toolPath) {
 			t.Fatalf("%s DirectExe mismatch: got %q want %q", tc.cid, spy.specs[len(spy.specs)-1].DirectExe, toolPath)
 		}
 	}
@@ -443,8 +444,8 @@ func verifyRound4CurlyApostrophePATH(t *testing.T, s *Service, scope Scope, spy 
 
 func TestExecFileURICaseSensitivityKeepsTier1Baseline(t *testing.T) {
 	s, _, _, scope := openEscalationTestService(t)
-	spy := &interceptSpawnBackend{inner: s.exec.backend}
-	s.exec.backend = spy
+	spy := &interceptSpawnBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(spy)
 
 	extAllow := t.TempDir()
 	extDeny := t.TempDir()

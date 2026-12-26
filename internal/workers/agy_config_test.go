@@ -18,7 +18,7 @@ func TestAgyExactBaseModelTakesPrecedenceOverVariantSuffix(t *testing.T) {
 		closed:       true,
 		currentModel: want,
 		modelOptions: map[string]string{want: want, "gemini-pro-orchestrator": "gemini-pro-orchestrator"},
-		agyModels:    map[string]string{want: want},
+		dialectState: &antigravitySessionState{models: map[string]string{want: want}},
 	}
 	if err := s.applyAgyOverrides(context.Background(), want, ""); err != nil {
 		t.Fatal("a standalone model was misinterpreted as a reasoning variant", err)

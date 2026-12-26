@@ -115,8 +115,5 @@ func (s *acpSession) resolveEffortOption(want string) string {
 }
 
 func (s *acpSession) configureTurn(ctx context.Context, spec TurnStartSpec) error {
-	if s.adapter != nil && s.adapter.agy != nil {
-		return s.configureAgyTurn(ctx, spec)
-	}
-	return s.applyDeepSeekOverrides(ctx, spec.Model, spec.ReasoningEffort)
+	return s.dialect().configureTurn(ctx, s, spec)
 }

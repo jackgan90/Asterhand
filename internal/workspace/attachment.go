@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+	"github.com/jackgan90/Asterhand/internal/workspace/media"
 )
 
 const (
@@ -75,7 +76,7 @@ func (s *Service) enterAttachment(ctx context.Context, req bridgeRequest) (conte
 	if s.turnCancelled || e.admissionClosed {
 		return nil, nil, nil, fail("cancelled")
 	}
-	if err := mediaContextError(ctx); err != nil {
+	if err := media.ContextError(ctx); err != nil {
 		return nil, nil, nil, err
 	}
 	if !e.sealed || e.phase != PhaseRunning || !ClaimCoversAccess(e.plan.Claims, e.plan.Effects, DefaultRoot, "", EffectMaterialize, true) {
@@ -102,7 +103,7 @@ func (s *Service) materializeAttachment(ctx context.Context, req bridgeRequest) 
 	// Grants can change during a large transfer. Check again before publishing
 	// the staged file, outside both the service and the scheduler locks.
 	check := func() error {
-		if err := mediaContextError(ctx); err != nil {
+		if err := media.ContextError(ctx); err != nil {
 			return err
 		}
 		if e.isAdmissionClosed(s.sched) {
@@ -120,7 +121,7 @@ func (s *Service) materializeAttachment(ctx context.Context, req bridgeRequest) 
 	if src != nil {
 		defer src.Close()
 	}
-	if contextErr := mediaContextError(ctx); contextErr != nil {
+	if contextErr := media.ContextError(ctx); contextErr != nil {
 		return attachmentResult{}, contextErr
 	}
 	if err != nil || src == nil {

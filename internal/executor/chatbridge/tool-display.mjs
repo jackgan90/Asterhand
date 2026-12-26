@@ -287,11 +287,17 @@ function formatLineRange(args, rangeParams) {
 }
 
 // Validate every segment before expanding at most maxPages distinct page numbers.
-export function parsePdfPageSpec(value, maxPages = 20) {
-  if (typeof value !== 'string' || value.length > 1024 ||
-      !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 20) return null;
+export function parsePdfPageSpec(value, maxPages = 20, limits = null) {
+  const minMaxPages = limits?.minMaxPages ?? 1;
+  const maxMaxPages = limits?.maxMaxPages ?? 20;
+  const maxInputLength = limits?.maxInputLength ?? 1024;
+  const maxSegments = limits?.maxSegments ?? 50;
+  const minPage = limits?.minPage ?? 1;
+  const maxPage = limits?.maxPage ?? 100000;
+  if (typeof value !== 'string' || value.length > maxInputLength ||
+      !Number.isInteger(maxPages) || maxPages < minMaxPages || maxPages > maxMaxPages) return null;
   const segments = value.split(',');
-  if (segments.length > 50) return null;
+  if (segments.length > maxSegments) return null;
   const ranges = [];
   for (const segment of segments) {
     const match = /^([0-9]{1,6})(?:[ \t]*-[ \t]*([0-9]{1,6}))?$/.exec(segment.trim());
@@ -299,7 +305,7 @@ export function parsePdfPageSpec(value, maxPages = 20) {
     const first = Number(match[1]);
     const last = Number(match[2] ?? match[1]);
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
-        first < 1 || last > 100000 || first > last) return null;
+        first < minPage || last > maxPage || first > last) return null;
     ranges.push([first, last]);
   }
   const label = ranges.map(([first, last]) => first === last ? String(first) : `${first}-${last}`).join(',');

@@ -169,7 +169,7 @@ func TestP02StaleReconcileDoesNotEvictNextTurnsResident(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		svc.mu.Lock()
-		rp := svc.residents[wk.ID]
+		rp := svc.residentPool.residents[wk.ID]
 		svc.mu.Unlock()
 		if rp != nil && rp.handle.NativeSessionID != "sid_1" {
 			break
@@ -182,7 +182,7 @@ func TestP02StaleReconcileDoesNotEvictNextTurnsResident(t *testing.T) {
 		t.Fatalf("stale ReconcileTurn error: %v", err)
 	}
 	svc.mu.Lock()
-	curRP := svc.residents[wk.ID]
+	curRP := svc.residentPool.residents[wk.ID]
 	svc.mu.Unlock()
 	if curRP == nil || curRP.handle.NativeSessionID != turn2Resident {
 		t.Fatalf("stale ReconcileTurn evicted Turn 2's resident! got %+v want %s", curRP, turn2Resident)
@@ -418,7 +418,7 @@ func TestP11Breakpoint5TransientAcceptPersistFailureFlushedBeforeTurnFinalize(t 
 		t.Fatalf("Breakpoint 5 lost confirmed ACK on finalize: sid=%q snap=%+v", wkAfter.NativeSessionID, wkAfter.ContextSnapshot)
 	}
 	svc.mu.Lock()
-	_, stillPending := svc.pendingReconcile[t1.ID]
+	_, stillPending := svc.contextDelivery.pendingReconcile[t1.ID]
 	svc.mu.Unlock()
 	if stillPending {
 		t.Fatal("pendingReconcile should be cleared after finalize flushed delivered + SID")

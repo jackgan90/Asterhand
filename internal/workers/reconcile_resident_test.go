@@ -257,10 +257,10 @@ func TestReconcileEvictsResidentAtomicallyBeforeNewSend(t *testing.T) {
 
 	// Re-seed p1 as resident (simulating ReconcileTurn opening/reusing a resident before evicting on TurnFailed).
 	svc.mu.Lock()
-	svc.nextResidentID++
-	svc.residents[w.ID] = &residentProc{
+	svc.residentPool.nextResidentID++
+	svc.residentPool.residents[w.ID] = &residentProc{
 		workerID: w.ID, harnessID: w.HarnessID,
-		handle:     ThreadHandle{Key: w.ID + ":thr_evict", NativeSessionID: "thr_evict", ProcessRef: p1, instanceID: svc.nextResidentID},
+		handle:     ThreadHandle{Key: w.ID + ":thr_evict", NativeSessionID: "thr_evict", ProcessRef: p1, instanceID: svc.residentPool.nextResidentID},
 		lastUsedAt: time.Now().UTC(),
 	}
 	svc.mu.Unlock()

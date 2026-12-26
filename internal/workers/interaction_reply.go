@@ -53,11 +53,7 @@ func humanApprovalPending() error {
 }
 
 func (s *Service) waitingApprovalLocked(t Turn) bool {
-	if t.State == TurnWaitingApproval {
-		return true
-	}
-	pending := s.pendingForTurnLocked(t.ID)
-	return pending != nil && pending.Kind == InteractionApproval
+	return s.interactions.waitingApprovalLocked(t)
 }
 
 func (s *Service) ReplyTurnWithReceipt(in ReplyInput) (ReplyResult, error) {
@@ -94,16 +90,12 @@ func (s *Service) replyTurnLocked(in ReplyInput) (ReplyResult, bool, error) {
 	now := s.now().UTC()
 	key := replyReceiptKey{in.TurnID, in.OperationID}
 	if in.OperationID != "" {
-		if receipt, ok := s.replyReceipts[key]; ok && now.Sub(receipt.saved) < 24*time.Hour {
-			return receipt.result, false, nil
+		res, hit, rErr := s.interactions.lookupAndPruneReceiptLocked(key, now)
+		if rErr != nil {
+			return ReplyResult{}, false, rErr
 		}
-		for k, receipt := range s.replyReceipts {
-			if now.Sub(receipt.saved) >= 24*time.Hour {
-				delete(s.replyReceipts, k)
-			}
-		}
-		if len(s.replyReceipts) >= 4096 {
-			return ReplyResult{}, false, core.Fail("busy", "Worker reply receipt capacity is exhausted")
+		if hit {
+			return res, false, nil
 		}
 	}
 	pi, err := s.pendingReplyLocked(t, strings.TrimSpace(in.RequestID))
@@ -122,10 +114,7 @@ func (s *Service) replyTurnLocked(in ReplyInput) (ReplyResult, bool, error) {
 	res.Turn, _ = s.store.GetTurn(in.TurnID)
 	res.Turn.PendingInteraction = s.pendingForTurnLocked(in.TurnID)
 	if in.OperationID != "" {
-		if s.replyReceipts == nil {
-			s.replyReceipts = make(map[replyReceiptKey]replyReceipt)
-		}
-		s.replyReceipts[key] = replyReceipt{res, now}
+		s.interactions.saveReceiptLocked(key, res, now)
 	}
 	return res, true, nil
 }
@@ -142,7 +131,7 @@ func (s *Service) pendingReplyLocked(t Turn, id string) (*pendingInteraction, er
 		if len(ordered) > 0 {
 			return ordered[0], nil
 		}
-	} else if pi := s.interactions[id]; pi != nil && !pi.isResolved() && pi.snapshot().TurnID == t.ID {
+	} else if pi, ok := s.interactions.getPendingLocked(id); ok && !pi.isResolved() && pi.snapshot().TurnID == t.ID {
 		return pi, nil
 	}
 	return nil, core.Fail("not_found", "Pending input request not found")
@@ -175,7 +164,7 @@ func (s *Service) applyReplyLocked(pi *pendingInteraction, in ReplyInput, now ti
 	if !pi.claim() {
 		return ReplyResult{}, core.Fail("conflict", "Input request was already resolved")
 	}
-	delete(s.interactions, snap.RequestID)
+	s.interactions.deletePendingLocked(snap.RequestID)
 	s.syncTurnInteractionStateLocked(in.TurnID, nil, "", resolvedInteractionProgress(InteractionInput, DecisionAnswer), now, true)
 	pi.deliver(InteractionDecision{Decision: DecisionAnswer, Text: strings.TrimSpace(in.Text), Answers: in.Answers, Actor: actor})
 	return res, nil

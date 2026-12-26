@@ -10,10 +10,25 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
-func (s *acpSession) agySessionMeta() map[string]any {
-	if s.adapter == nil || s.adapter.agy == nil {
-		return nil
+type antigravitySessionState struct {
+	models             map[string]string // legacy variant IDs advertised by the current session
+	modes              map[string]bool   // available ACP mode IDs advertised by the current session
+	modelDefaultEffort map[string]string // first-observed default thought_level per base model
+	systemPromptAppend bool
+	effectiveApproval  string
+	approvalEmitted    bool
+}
+
+func (s *acpSession) agyStateLocked() *antigravitySessionState {
+	if st, ok := s.dialectState.(*antigravitySessionState); ok && st != nil {
+		return st
 	}
+	st := &antigravitySessionState{}
+	s.dialectState = st
+	return st
+}
+
+func (s *acpSession) agySessionMeta() map[string]any {
 	s.mu.Lock()
 	rh := strings.TrimSpace(s.roleHint)
 	s.mu.Unlock()
@@ -85,20 +100,21 @@ func (s *acpSession) configureAgySession(ctx context.Context, raw json.RawMessag
 	targetMode, effectiveApproval := resolveAgyTargetMode(s.openSpec.AccessMode, s.openSpec.ApprovalMode, modes)
 
 	s.mu.Lock()
-	s.agyModels = models
-	s.agyModes = modes
-	s.agyEffectiveApproval = effectiveApproval
-	s.agyApprovalEmitted = false
-	if s.agyModelDefaultEffort == nil {
-		s.agyModelDefaultEffort = map[string]string{}
+	st := s.agyStateLocked()
+	st.models = models
+	st.modes = modes
+	st.effectiveApproval = effectiveApproval
+	st.approvalEmitted = false
+	if st.modelDefaultEffort == nil {
+		st.modelDefaultEffort = map[string]string{}
 	}
 	if !hasEffort {
 		s.currentEffort = ""
 		s.effortOptions = nil
 	} else if s.currentModel != "" && s.currentEffort != "" {
 		k := strings.ToLower(s.currentModel)
-		if _, exists := s.agyModelDefaultEffort[k]; !exists {
-			s.agyModelDefaultEffort[k] = s.currentEffort
+		if _, exists := st.modelDefaultEffort[k]; !exists {
+			st.modelDefaultEffort[k] = s.currentEffort
 		}
 	}
 	s.mu.Unlock()
@@ -159,13 +175,14 @@ func (s *acpSession) setAgyOption(ctx context.Context, id, value string) error {
 		s.indexConfigOptions(res.Config, false)
 		if id == "model" {
 			s.mu.Lock()
-			if s.agyModelDefaultEffort == nil {
-				s.agyModelDefaultEffort = map[string]string{}
+			st := s.agyStateLocked()
+			if st.modelDefaultEffort == nil {
+				st.modelDefaultEffort = map[string]string{}
 			}
 			if s.currentModel != "" && s.currentEffort != "" {
 				k := strings.ToLower(s.currentModel)
-				if _, exists := s.agyModelDefaultEffort[k]; !exists {
-					s.agyModelDefaultEffort[k] = s.currentEffort
+				if _, exists := st.modelDefaultEffort[k]; !exists {
+					st.modelDefaultEffort[k] = s.currentEffort
 				}
 			}
 			s.mu.Unlock()
@@ -181,8 +198,9 @@ func (s *acpSession) setAgyOption(ctx context.Context, id, value string) error {
 
 func (s *acpSession) applyAgyOverrides(ctx context.Context, turnModel, turnEffort string) error {
 	s.mu.Lock()
+	st := s.agyStateLocked()
 	requested := firstNonEmpty(turnModel, s.openSpec.Model, s.nativeModel)
-	variant := s.agyModels[strings.ToLower(requested)]
+	variant := st.models[strings.ToLower(requested)]
 	curModel := s.currentModel
 	modelOpts := make(map[string]string, len(s.modelOptions))
 	for k, v := range s.modelOptions {
@@ -220,8 +238,8 @@ func (s *acpSession) applyAgyOverrides(ctx context.Context, turnModel, turnEffor
 	nativeModel := s.nativeModel
 	nativeEffort := s.nativeEffort
 	modelDefaultEffort := ""
-	if s.agyModelDefaultEffort != nil {
-		modelDefaultEffort = s.agyModelDefaultEffort[strings.ToLower(curModelAfter)]
+	if st := s.agyStateLocked(); st.modelDefaultEffort != nil {
+		modelDefaultEffort = st.modelDefaultEffort[strings.ToLower(curModelAfter)]
 	}
 	workerEffort := s.openSpec.ReasoningEffort
 	s.mu.Unlock()
@@ -278,7 +296,7 @@ func (s *acpSession) configureAgyTurn(ctx context.Context, spec TurnStartSpec) e
 	}
 	s.mu.Lock()
 	base, effort := s.currentModel, s.currentEffort
-	variant := s.agyModels[strings.ToLower(base+"-"+effort)]
+	variant := s.agyStateLocked().models[strings.ToLower(base+"-"+effort)]
 	s.mu.Unlock()
 	if variant != "" {
 		return spec.OnConfigResolved(variant, effort)

@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 type turnStartResult struct {
@@ -54,10 +51,7 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 	beforeWrite := s.makeBeforeWriteFrameGuard(rt, *w)
 
 	// Window 2: turn/start is in-flight before nativeTurnID returns.
-	startTimeout := 30 * time.Second
-	if w.HarnessID == harnesses.HarnessAntigravity {
-		startTimeout = 90 * time.Second
-	}
+	startTimeout := s.descriptorFor(w.HarnessID).startTimeout()
 	startCtx, cancelStart := context.WithTimeout(rt.turnCtx, startTimeout)
 	startCh := make(chan turnStartResult, 1)
 	go func() {
@@ -124,12 +118,7 @@ func (s *Service) handleTurnStartError(rt *runningTurn, w *Worker, t *Turn, adap
 			}
 			return
 		}
-		code := "adapter_start_failed"
-		if errors.Is(startErr, errAgyLoginRequired) {
-			code = "login_required"
-		} else if strings.Contains(startErr.Error(), "native_session_unrecoverable") {
-			code = "native_session_unrecoverable"
-		}
+		code := classifyAdapterStartError(s.descriptorFor(w.HarnessID), startErr, false)
 		_, _ = s.finalizeTurn(rt, w, t, TurnFailed, nil, code, startErr.Error())
 		return
 	}
@@ -199,7 +188,7 @@ func (s *Service) handleCancelDuringStart(
 		gotSR = &sr
 		if sr.err == nil && sr.nativeID != "" {
 			t.NativeTurnID = sr.nativeID
-			if isCtx && w.HarnessID == harnesses.HarnessCodex {
+			if isCtx && s.descriptorFor(w.HarnessID).ContextAckOnStartReturn {
 				s.commitCodexContextAccepted(rt, w, t, sr.nativeID, false)
 			}
 			_ = s.updateTurnState(t.ID, func(cur *Turn) {

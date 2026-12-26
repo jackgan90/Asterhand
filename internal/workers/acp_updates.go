@@ -43,11 +43,9 @@ func (s *acpSession) handleSessionUpdate(proc workerProcess, raw json.RawMessage
 		return
 	}
 	sessionVerified := env.SessionID != "" && env.SessionID == s.sessionID
-	if s.adapter != nil && s.adapter.agy != nil {
-		if !sessionVerified || !active.dispatched.Load() || active.interrupted {
-			s.mu.Unlock()
-			return
-		}
+	if !s.dialect().shouldAcceptSessionUpdateLocked(s, active, sessionVerified) {
+		s.mu.Unlock()
+		return
 	}
 	var acceptEv *AdapterEvent
 	claimAcceptLocked := func() {

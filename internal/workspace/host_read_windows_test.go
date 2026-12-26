@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 	"golang.org/x/sys/windows"
 )
 
@@ -59,13 +60,10 @@ func TestHostReadRuntimeStoppedDrainsIO(t *testing.T) {
 func TestHostReadRuntimeStoppedStopsDetachedScriptBeforeDrain(t *testing.T) {
 	s, scope := testTurnService(t)
 	sessionID := startDetachedScriptForTest(t, s, scope, "background", "Start-Sleep -Seconds 30", 50)
-	s.exec.mu.Lock()
-	session := s.exec.sessions[sessionID]
-	s.exec.mu.Unlock()
-	if session == nil || session.proc == nil {
+	proc := s.exec.SessionProcess(sessionID)
+	if proc == nil {
 		t.Fatal("detached script did not start")
 	}
-	proc := session.proc
 
 	file := filepath.Join(t.TempDir(), "external.txt")
 	writeHostFixture(t, file, []byte("outside read"))
@@ -310,10 +308,10 @@ func exerciseHostMediaReads(t *testing.T, s *Service, scope Scope, dir string) {
 		}
 		return json.RawMessage("{\"pages\":1}"), nil
 	}
-	transport := &Transport{service: s}
+	tr := transport.NewDirectTransport(wrapBridgeService(s))
 	pdfReq := registerMediaFixture(t, s, scope, "pdf", readPDFTool, pdf)
 	acquireWebFixture(t, s, pdfReq, pdfReq.Fingerprint)
-	if value, err := transport.call(t.Context(), pdfReq); err != nil || string(value.(json.RawMessage)) != "{\"pages\":1}" {
+	if value, err := tr.Call(t.Context(), pdfReq); err != nil || string(value.(json.RawMessage)) != "{\"pages\":1}" {
 		t.Fatalf("external PDF: %+v %v", value, err)
 	}
 	endHostCall(t, s, pdfReq.ID)
@@ -321,7 +319,7 @@ func exerciseHostMediaReads(t *testing.T, s *Service, scope Scope, dir string) {
 	acquireWebFixture(t, s, imageReq, imageReq.Fingerprint)
 	for _, source := range []string{"~/image.png", filepath.Join(s.root, "inside.png")} {
 		imageReq.Path = source
-		if result, err := transport.call(t.Context(), imageReq); err != nil || result.(mediaReadResult).MIMEType != "image/png" {
+		if result, err := tr.Call(t.Context(), imageReq); err != nil || result.(mediaReadResult).MIMEType != "image/png" {
 			t.Fatalf("mixed images: %+v %v", result, err)
 		}
 	}

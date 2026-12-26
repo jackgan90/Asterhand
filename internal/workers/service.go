@@ -150,33 +150,18 @@ type Service struct {
 	writeLocks               map[string]worktreeLock // turnID -> held write lock
 	devWriteLocksDirty       bool                    // release snapshot needs another publish
 	devWriteLocksWake        chan struct{}
-	pendingReconcile         map[string]pendingReconcileInfo // turnID -> unpersisted reconciliation
-	pendingLateAcks          map[string]pendingLateAckInfo   // turnID -> unpersisted late Codex ACK
-	residents                map[string]*residentProc
-	nextResidentID           uint64
-	waiters                  map[string][]chan struct{} // turnID -> notification chans
 	turnCommentaries         map[string][]CommentaryEntry
 	turnCommentaryOrder      []string
-	interactions             map[string]*pendingInteraction
-	replyReceipts            map[replyReceiptKey]replyReceipt
-	onInteractionsChanged    func([]InteractionView)
 	beforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) ([]string, error)
-	probeCtx                 context.Context
-	probeCancel              context.CancelFunc
-	extractCtx               context.Context
-	extractCancel            context.CancelFunc
-	ctxExtractSlots          chan struct{}
-	reconcileProbeSlots      chan struct{}
-	modelCache               map[modelCacheKey]*modelCacheEntry
-	modelFlights             map[modelFlightKey]*modelProbeFlight
-	activeProbes             map[uint64]*activeModelProbe
-	stoppingProbes           []*activeModelProbe
-	nextProbeID              uint64
-	probeGlobalSlots         chan struct{}
-	probeHarnessSlots        map[string]chan struct{}
-	wg                       sync.WaitGroup
-	reaperStop               chan struct{}
-	reaperOnce               sync.Once
+
+	residentPool    residentPool
+	interactions    interactionCoordinator
+	contextDelivery contextDeliveryCoordinator
+	modelCatalog    modelCatalogManager
+
+	wg         sync.WaitGroup
+	reaperStop chan struct{}
+	reaperOnce sync.Once
 }
 
 func NewService(home string, hs *harnesses.Service, adapters ...Adapter) (*Service, error) {
@@ -192,8 +177,6 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 	for _, a := range adapters {
 		am[a.HarnessID()] = a
 	}
-	probeCtx, probeCancel := context.WithCancel(context.Background())
-	extractCtx, extractCancel := context.WithCancel(context.Background())
 	s := &Service{
 		home:                     home,
 		store:                    st,
@@ -205,24 +188,12 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		workerTurn:               map[string]string{},
 		writeLocks:               map[string]worktreeLock{},
 		devWriteLocksWake:        make(chan struct{}, 1),
-		pendingReconcile:         map[string]pendingReconcileInfo{},
-		pendingLateAcks:          map[string]pendingLateAckInfo{},
-		residents:                map[string]*residentProc{},
-		waiters:                  map[string][]chan struct{}{},
 		turnCommentaries:         map[string][]CommentaryEntry{},
-		interactions:             map[string]*pendingInteraction{},
 		beforePruneTerminalTurns: hooks.BeforePruneTerminalTurns,
-		probeCtx:                 probeCtx,
-		probeCancel:              probeCancel,
-		extractCtx:               extractCtx,
-		extractCancel:            extractCancel,
-		ctxExtractSlots:          make(chan struct{}, maxGlobalContextExtracts),
-		reconcileProbeSlots:      make(chan struct{}, maxGlobalContextExtracts),
-		modelCache:               map[modelCacheKey]*modelCacheEntry{},
-		modelFlights:             map[modelFlightKey]*modelProbeFlight{},
-		activeProbes:             map[uint64]*activeModelProbe{},
-		probeGlobalSlots:         make(chan struct{}, maxGlobalModelProbes),
-		probeHarnessSlots:        map[string]chan struct{}{},
+		residentPool:             newResidentPool(),
+		interactions:             newInteractionCoordinator(),
+		contextDelivery:          newContextDeliveryCoordinator(),
+		modelCatalog:             newModelCatalogManager(),
 		reaperStop:               make(chan struct{}),
 	}
 	if err := s.markInterruptedOnStartup(); err != nil {
@@ -320,7 +291,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
-	if memoryMode == MemoryModeDisabled && !caps.SupportsMemoryControl && in.HarnessID != harnesses.HarnessDeepSeek {
+	if memoryMode == MemoryModeDisabled && !caps.SupportsMemoryControl && !s.descriptorFor(in.HarnessID).AllowMemoryDisabledWithoutControl {
 		return Worker{}, core.Fail("unsupported_memory_mode", "This harness cannot disable cross-session memory for an individual worker")
 	}
 	ws, canonRoot, err := s.harnesses.ResolveWorkspace(in.WorkspaceRoot, in.AccessMode)
@@ -383,10 +354,7 @@ func (s *Service) CloseWorker(ctx context.Context, workerID, expectedWorkspaceID
 		return Worker{}, err
 	}
 	w.ContextSnapshot = snapView
-	if rp, ok := s.residents[w.ID]; ok {
-		detached = rp
-		delete(s.residents, w.ID)
-	}
+	detached = s.residentPool.detachLocked(w.ID)
 	s.mu.Unlock()
 
 	s.closeDetachedResident(detached)

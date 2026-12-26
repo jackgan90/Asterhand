@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -12,7 +13,74 @@ import (
 type DeepSeekAdapter = acpWorkerAdapter
 
 func NewDeepSeekAdapter() *DeepSeekAdapter {
-	return &DeepSeekAdapter{spawn: defaultSpawnWorkerProcess}
+	return &DeepSeekAdapter{
+		spawn:   defaultSpawnWorkerProcess,
+		dialect: deepseekACPDialect{},
+	}
+}
+
+type deepseekACPDialect struct{}
+
+func (deepseekACPDialect) harnessID() string             { return harnesses.HarnessDeepSeek }
+func (deepseekACPDialect) displayName() string           { return "DeepSeek" }
+func (deepseekACPDialect) descriptor() AdapterDescriptor { return deepseekAdapterDescriptor() }
+func (deepseekACPDialect) turnIDPrefix() string          { return "dshturn_" }
+func (deepseekACPDialect) errorPrefix() string           { return "deepseek" }
+func (deepseekACPDialect) initTimeout() time.Duration    { return 25 * time.Second }
+
+func (deepseekACPDialect) launch(_ context.Context, spawn spawnProcessFunc, s *acpSession) (workerProcess, error) {
+	return launchDeepSeek(spawn, s.openSpec)
+}
+
+func (deepseekACPDialect) clientCapabilities() map[string]any {
+	return map[string]any{
+		"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
+		"terminal": false,
+	}
+}
+
+func (deepseekACPDialect) verifyInit(*acpSession, json.RawMessage) error { return nil }
+func (deepseekACPDialect) sessionMeta(*acpSession) map[string]any        { return nil }
+
+func (deepseekACPDialect) configureSession(ctx context.Context, s *acpSession, _ json.RawMessage) error {
+	return s.applyDeepSeekOverrides(ctx, "", "")
+}
+
+func (deepseekACPDialect) configureTurn(ctx context.Context, s *acpSession, spec TurnStartSpec) error {
+	return s.applyDeepSeekOverrides(ctx, spec.Model, spec.ReasoningEffort)
+}
+
+func (deepseekACPDialect) promptRolePrefix(roleHint string, firstTurn bool) string {
+	return formatRoleHintPrefix(roleHint, firstTurn)
+}
+
+func (deepseekACPDialect) consumeInitialApprovalEventLocked(*acpSession) string { return "" }
+
+func (deepseekACPDialect) awaitPromptReply(_ *acpSession, _ int64, replies <-chan rpcReply, active *acpActiveTurn) rpcReply {
+	if active != nil && active.steerClosed != nil {
+		close(active.steerClosed)
+	}
+	return <-replies
+}
+
+func (deepseekACPDialect) isFatalResumeError(error) bool { return false }
+
+func (deepseekACPDialect) mapRPCError(code int, message string) error {
+	return fmt.Errorf("rpc error %d: %s", code, firstLine(message, 240))
+}
+
+func (deepseekACPDialect) mapTurnErrorCode(error) string { return "deepseek_turn_failed" }
+
+func (deepseekACPDialect) shouldAcceptSessionUpdateLocked(*acpSession, *acpActiveTurn, bool) bool {
+	return true
+}
+
+func (deepseekACPDialect) handleServerRequest(s *acpSession, proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
+	s.handleDeepSeekServerRequest(proc, rawID, method, params)
+}
+
+func (deepseekACPDialect) classifyUnknownStopReason(stopReason string) (state, code, msg string) {
+	return TurnInterrupted, stopReason, fmt.Sprintf("DeepSeek stopped before completing the turn (stop_reason=%s); any partial output was preserved.", stopReason)
 }
 
 func launchDeepSeek(spawn spawnProcessFunc, spec ThreadOpenSpec) (workerProcess, error) {

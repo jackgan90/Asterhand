@@ -178,7 +178,7 @@ func sendWaitUntilTurnReleased(t *testing.T, svc *Service, wsID, workerID, opID,
 func reapIdleResidentAndAssertClosed(t *testing.T, svc *Service, workerID string, closedCh <-chan struct{}, closeCalls *atomic.Int32) {
 	t.Helper()
 	svc.mu.Lock()
-	rp := svc.residents[workerID]
+	rp := svc.residentPool.residents[workerID]
 	if rp != nil {
 		rp.lastUsedAt = time.Now().UTC().Add(-3 * time.Minute)
 	}
@@ -196,7 +196,7 @@ func reapIdleResidentAndAssertClosed(t *testing.T, svc *Service, workerID string
 		t.Fatalf("expected real idle reaper to close 1 resident, got %d", closeCalls.Load())
 	}
 	svc.mu.Lock()
-	resCount := len(svc.residents)
+	resCount := len(svc.residentPool.residents)
 	svc.mu.Unlock()
 	if resCount != 0 {
 		t.Fatalf("expected 0 residents after reapIdleResidents, got %d", resCount)

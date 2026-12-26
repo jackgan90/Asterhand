@@ -278,7 +278,6 @@ func TestClaudeAndDeepSeekCancelBeforeStdinWriteWritesZeroFrames(t *testing.T) {
 			openSpec:  ThreadOpenSpec{WorkerID: "w_ds"},
 			proc:      proc,
 			sessionID: "dsh_sess_1",
-			pending:   map[int64]chan rpcReply{},
 		}
 		adapter := &DeepSeekAdapter{}
 		handle := ThreadHandle{Key: "w_ds:dsh_sess_1", NativeSessionID: "dsh_sess_1", ProcessRef: sess}
@@ -411,7 +410,7 @@ func TestDeepSeekPolicyBlockWithLocalEOFRetainsWriteLock(t *testing.T) {
 // DeepSeek StartTurn/dispatchPrompt) and pre-write JSON marshal failures
 // (Claude writeJSONCtx) must wrap ErrPreStartFailed.
 func TestPreWriteClosedSessionAndMarshalFailureReturnErrPreStartFailed(t *testing.T) {
-	codexSess := &codexSession{closed: true, pending: map[int64]chan rpcReply{}}
+	codexSess := &codexSession{closed: true}
 	codexHandle := ThreadHandle{Key: "w:thr", NativeSessionID: "thr", ProcessRef: codexSess}
 	if _, _, err := NewCodexAdapter().StartTurn(context.Background(), codexHandle, TurnStartSpec{Prompt: "hi"}, nil); !errors.Is(err, ErrPreStartFailed) {
 		t.Fatalf("Codex StartTurn on closed session expected ErrPreStartFailed, got %v", err)
@@ -427,7 +426,6 @@ func TestPreWriteClosedSessionAndMarshalFailureReturnErrPreStartFailed(t *testin
 	dsSess := &acpSession{
 		adapter: dsAd,
 		closed:  true,
-		pending: map[int64]chan rpcReply{},
 	}
 	dsHandle := ThreadHandle{Key: "w:ds", NativeSessionID: "ds", ProcessRef: dsSess}
 	if _, _, err := dsAd.StartTurn(context.Background(), dsHandle, TurnStartSpec{Prompt: "hi"}, nil); !errors.Is(err, ErrPreStartFailed) {

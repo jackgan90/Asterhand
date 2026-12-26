@@ -55,9 +55,9 @@ func (s *Service) commitModelProbeOutcome(
 		}
 		switch fitted.Status {
 		case "ready":
-			s.storeModelCacheLocked(key, flight.startEpoch, fitted, now)
+			s.modelCatalog.storeCacheLocked(key, flight.startEpoch, fitted, now)
 		case "login_required":
-			s.evictHarnessModelCacheLocked(harnessID, flight.startEpoch)
+			s.modelCatalog.evictHarnessCacheLocked(harnessID, flight.startEpoch)
 		}
 	}
 	if s.harnesses != nil {
@@ -101,62 +101,6 @@ func buildModelCacheKey(harnessID, exe string, includeHidden bool) modelCacheKey
 		fileSize:      size,
 		modUnixNano:   modNano,
 		includeHidden: includeHidden,
-	}
-}
-
-func (s *Service) lookupModelCacheLocked(key modelCacheKey, curEpoch uint64, now time.Time) (HarnessModelCatalog, bool) {
-	entry, ok := s.modelCache[key]
-	if !ok || entry == nil {
-		return HarnessModelCatalog{}, false
-	}
-	if entry.epoch != curEpoch || now.Sub(entry.storedAt) >= modelCatalogTTL {
-		delete(s.modelCache, key)
-		return HarnessModelCatalog{}, false
-	}
-	entry.lastUsed = now
-	cat := cloneModelCatalog(entry.catalog)
-	cat.Cached = true
-	cat.Source = "cache"
-	age := int(now.Sub(entry.storedAt).Seconds())
-	if age < 0 {
-		age = 0
-	}
-	cat.AgeSeconds = age
-	return cat, true
-}
-
-func (s *Service) storeModelCacheLocked(key modelCacheKey, epoch uint64, cat HarnessModelCatalog, now time.Time) {
-	if s.modelCache == nil {
-		s.modelCache = map[modelCacheKey]*modelCacheEntry{}
-	}
-	if _, exists := s.modelCache[key]; !exists && len(s.modelCache) >= modelCatalogMaxCacheKeys {
-		var oldestKey modelCacheKey
-		var oldestTime time.Time
-		first := true
-		for k, e := range s.modelCache {
-			if first || e.lastUsed.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = e.lastUsed
-				first = false
-			}
-		}
-		if !first {
-			delete(s.modelCache, oldestKey)
-		}
-	}
-	s.modelCache[key] = &modelCacheEntry{
-		epoch:    epoch,
-		catalog:  cloneModelCatalog(cat),
-		storedAt: now,
-		lastUsed: now,
-	}
-}
-
-func (s *Service) evictHarnessModelCacheLocked(harnessID string, upToEpoch uint64) {
-	for k, e := range s.modelCache {
-		if k.harnessID == harnessID && e.epoch <= upToEpoch {
-			delete(s.modelCache, k)
-		}
 	}
 }
 

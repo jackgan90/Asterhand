@@ -162,7 +162,7 @@ func TestR2P11LateCodexAckPersistFailureRecoversBeforeResolve(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		svc.mu.Lock()
-		_, queued := svc.pendingLateAcks[t1.ID]
+		_, queued := svc.contextDelivery.pendingLateAcks[t1.ID]
 		svc.mu.Unlock()
 		if queued {
 			break
@@ -170,7 +170,7 @@ func TestR2P11LateCodexAckPersistFailureRecoversBeforeResolve(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	svc.mu.Lock()
-	_, queued := svc.pendingLateAcks[t1.ID]
+	_, queued := svc.contextDelivery.pendingLateAcks[t1.ID]
 	svc.mu.Unlock()
 	if !queued {
 		t.Fatal("expected failed late Codex ACK to be retained in pendingLateAcks")
@@ -730,8 +730,7 @@ func TestR2P26CodexRequestWithGuardExpiredDeadlineDoesNotWait30s(t *testing.T) {
 		}
 	}()
 	cs := &codexSession{
-		proc:    p,
-		pending: map[int64]chan rpcReply{},
+		proc: p,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 	defer cancel()

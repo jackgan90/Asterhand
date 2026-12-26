@@ -30,9 +30,7 @@ func (s *Service) runModelProbeFlight(adapter ModelCatalogAdapter, flight *model
 	finish := func(cat HarnessModelCatalog, err error) {
 		releaseSlots()
 		s.mu.Lock()
-		if s.modelFlights[flight.flightKey] == flight {
-			delete(s.modelFlights, flight.flightKey)
-		}
+		s.modelCatalog.deleteFlightIfMatchLocked(flight)
 		s.mu.Unlock()
 		if flight.flightCancel != nil {
 			flight.flightCancel()
@@ -179,24 +177,13 @@ func (s *Service) acquireModelProbeSlots(ctx context.Context, harnessID string, 
 func (s *Service) harnessProbeSlot(harnessID string) chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.probeHarnessSlots == nil {
-		s.probeHarnessSlots = map[string]chan struct{}{}
-	}
-	ch := s.probeHarnessSlots[harnessID]
-	if ch == nil {
-		ch = make(chan struct{}, 1)
-		s.probeHarnessSlots[harnessID] = ch
-	}
-	return ch
+	return s.modelCatalog.harnessSlotLocked(harnessID)
 }
 
 func (s *Service) globalProbeSlot() chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.probeGlobalSlots == nil {
-		s.probeGlobalSlots = make(chan struct{}, maxGlobalModelProbes)
-	}
-	return s.probeGlobalSlots
+	return s.modelCatalog.globalSlotLocked()
 }
 
 func (s *Service) classifyCancelledProbeWait(harnessID string, flight *modelProbeFlight) error {

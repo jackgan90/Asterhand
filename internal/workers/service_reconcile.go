@@ -75,83 +75,22 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 	if adapter == nil {
 		return t, nil
 	}
-	if ins, ok := adapter.(TurnHistoryInspector); ok && !ins.SupportsTurnHistoryInspect() {
+	if !s.descriptorFor(w.HarnessID).SupportsTurnHistoryInspect {
 		return t, nil
 	}
 	_, exe := s.harnesses.IsWorkerEnabled(w.HarnessID)
 
-	var handle ThreadHandle
-	probeCtx := ctx
-	if candidateSID != "" {
-		// Candidate-SID reconciliation uses an isolated, capacity-bounded,
-		// shutdown-tracked ephemeral probe handle so it can NEVER reuse or
-		// evict a live resident owned by another session epoch and never
-		// outlives Service.Close.
-		s.mu.Lock()
-		if s.stopping || s.closed {
-			s.mu.Unlock()
-			return t, nil
+	probeCtx, handle, cleanup, stale, ok := s.openReconcileProbeHandle(ctx, adapter, w, probeWorker, t.ID, candidateSID, exe)
+	if stale {
+		if latest, gErr := s.store.GetTurn(turnID); gErr == nil {
+			return latest, nil
 		}
-		vErr := s.validateReconcileTargetLocked(w, t.ID)
-		if vErr != nil {
-			s.mu.Unlock()
-			if latest, gErr := s.store.GetTurn(turnID); gErr == nil {
-				return latest, nil
-			}
-			return t, nil
-		}
-		baseCtx := s.extractCtx
-		s.wg.Add(1)
-		s.mu.Unlock()
-		defer s.wg.Done()
-
-		var cancelProbe context.CancelFunc
-		probeCtx, cancelProbe = context.WithCancel(ctx)
-		defer cancelProbe()
-		if baseCtx != nil {
-			stopWatch := context.AfterFunc(baseCtx, cancelProbe)
-			defer stopWatch()
-		}
-		select {
-		case s.reconcileProbeSlots <- struct{}{}:
-			defer func() { <-s.reconcileProbeSlots }()
-		case <-probeCtx.Done():
-			return t, nil
-		}
-		handle, err = adapter.OpenThread(probeCtx, ThreadOpenSpec{
-			WorkerID:                     probeWorker.ID,
-			Executable:                   exe,
-			WorkspaceRoot:                probeWorker.WorkspaceRoot,
-			AccessMode:                   probeWorker.AccessMode,
-			ApprovalMode:                 probeWorker.EffectiveApprovalMode,
-			MemoryMode:                   probeWorker.MemoryMode,
-			SessionAutoApprove:           probeWorker.SessionAutoApprove,
-			Model:                        probeWorker.Model,
-			ReasoningEffort:              probeWorker.ReasoningEffort,
-			NativeDefaultsCaptured:       probeWorker.NativeDefaultsCaptured,
-			NativeDefaultModel:           probeWorker.NativeDefaultModel,
-			NativeDefaultReasoningEffort: probeWorker.NativeDefaultReasoningEffort,
-			RoleHint:                     probeWorker.RoleHint,
-			NativeSessionID:              candidateSID,
-		})
-		if err != nil {
-			return t, nil
-		}
-		stopProbeKill := context.AfterFunc(probeCtx, func() { _ = adapter.ForceKill(handle) })
-		defer stopProbeKill()
-		defer func() { _ = adapter.CloseThread(handle) }()
-	} else {
-		handle, err = s.acquireHandle(ctx, adapter, probeWorker, exe, t.ID, true, 0)
-		if errors.Is(err, errTurnStateStale) {
-			if latest, gErr := s.store.GetTurn(turnID); gErr == nil {
-				return latest, nil
-			}
-			return t, nil
-		}
-		if err != nil {
-			return t, nil
-		}
+		return t, nil
 	}
+	if !ok {
+		return t, nil
+	}
+	defer cleanup()
 	nativeTurns, err := adapter.InspectThreadTurns(probeCtx, handle)
 	if err != nil {
 		return t, nil
@@ -169,6 +108,85 @@ func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error
 		return t, nil
 	}
 	return s.commitReconciledMatch(&w, &t, matches[0], candidateSID)
+}
+
+func (s *Service) openReconcileProbeHandle(
+	ctx context.Context, adapter Adapter, w, probeWorker Worker, turnID, candidateSID, exe string,
+) (context.Context, ThreadHandle, func(), bool, bool) {
+	if candidateSID == "" {
+		handle, err := s.acquireHandle(ctx, adapter, probeWorker, exe, turnID, true, 0)
+		if errors.Is(err, errTurnStateStale) {
+			return ctx, ThreadHandle{}, nil, true, false
+		}
+		if err != nil {
+			return ctx, ThreadHandle{}, nil, false, false
+		}
+		return ctx, handle, func() {}, false, true
+	}
+	// Candidate-SID reconciliation uses an isolated, capacity-bounded,
+	// shutdown-tracked ephemeral probe handle so it can NEVER reuse or
+	// evict a live resident owned by another session epoch and never
+	// outlives Service.Close.
+	s.mu.Lock()
+	if s.stopping || s.closed {
+		s.mu.Unlock()
+		return ctx, ThreadHandle{}, nil, false, false
+	}
+	if s.validateReconcileTargetLocked(w, turnID) != nil {
+		s.mu.Unlock()
+		return ctx, ThreadHandle{}, nil, true, false
+	}
+	baseCtx := s.contextDelivery.extractCtx
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	var stopWatch func() bool
+	if baseCtx != nil {
+		stopWatch = context.AfterFunc(baseCtx, cancelProbe)
+	}
+	releaseBase := func() {
+		if stopWatch != nil {
+			stopWatch()
+		}
+		cancelProbe()
+		s.wg.Done()
+	}
+	select {
+	case s.contextDelivery.reconcileProbeSlots <- struct{}{}:
+	case <-probeCtx.Done():
+		releaseBase()
+		return ctx, ThreadHandle{}, nil, false, false
+	}
+	handle, err := adapter.OpenThread(probeCtx, ThreadOpenSpec{
+		WorkerID:                     probeWorker.ID,
+		Executable:                   exe,
+		WorkspaceRoot:                probeWorker.WorkspaceRoot,
+		AccessMode:                   probeWorker.AccessMode,
+		ApprovalMode:                 probeWorker.EffectiveApprovalMode,
+		MemoryMode:                   probeWorker.MemoryMode,
+		SessionAutoApprove:           probeWorker.SessionAutoApprove,
+		Model:                        probeWorker.Model,
+		ReasoningEffort:              probeWorker.ReasoningEffort,
+		NativeDefaultsCaptured:       probeWorker.NativeDefaultsCaptured,
+		NativeDefaultModel:           probeWorker.NativeDefaultModel,
+		NativeDefaultReasoningEffort: probeWorker.NativeDefaultReasoningEffort,
+		RoleHint:                     probeWorker.RoleHint,
+		NativeSessionID:              candidateSID,
+	})
+	if err != nil {
+		<-s.contextDelivery.reconcileProbeSlots
+		releaseBase()
+		return ctx, ThreadHandle{}, nil, false, false
+	}
+	stopProbeKill := context.AfterFunc(probeCtx, func() { _ = adapter.ForceKill(handle) })
+	cleanup := func() {
+		_ = adapter.CloseThread(handle)
+		stopProbeKill()
+		<-s.contextDelivery.reconcileProbeSlots
+		releaseBase()
+	}
+	return probeCtx, handle, cleanup, false, true
 }
 
 // ResolveTurn lets an operator explicitly close a reconciliation_required turn
@@ -258,10 +276,8 @@ func (s *Service) recordPersistFailure(rt *runningTurn, w *Worker, t *Turn, errC
 }
 
 func (s *Service) hasPendingOrRetainedForWorkerLocked(workerID string) bool {
-	for _, pr := range s.pendingReconcile {
-		if pr.workerID == workerID {
-			return true
-		}
+	if s.contextDelivery.hasPendingReconcileForWorkerLocked(workerID) {
+		return true
 	}
 	for _, lk := range s.writeLocks {
 		if lk.workerID == workerID && lk.retained {
@@ -278,7 +294,7 @@ func (s *Service) flushPendingReconcile(turnID string) (Turn, bool, error) {
 		s.mu.Unlock()
 		return Turn{}, false, nil
 	}
-	pr, ok := s.pendingReconcile[turnID]
+	pr, ok := s.contextDelivery.getPendingReconcileLocked(turnID)
 	if !ok {
 		s.mu.Unlock()
 		return Turn{}, false, nil
@@ -345,7 +361,7 @@ func (s *Service) flushPendingReconcile(turnID string) (Turn, bool, error) {
 		})
 	}
 	if errors.Is(err, errTurnStateStale) {
-		delete(s.pendingReconcile, turnID)
+		s.contextDelivery.deletePendingReconcileLocked(turnID)
 		s.mu.Unlock()
 		return curTurn, true, nil
 	}
@@ -353,7 +369,7 @@ func (s *Service) flushPendingReconcile(turnID string) (Turn, bool, error) {
 		s.mu.Unlock()
 		return Turn{}, true, err
 	}
-	delete(s.pendingReconcile, turnID)
+	s.contextDelivery.deletePendingReconcileLocked(turnID)
 	s.mu.Unlock()
 	s.notifyWaiters(turnID)
 	return curTurn, true, nil
@@ -428,15 +444,7 @@ func (s *Service) commitTurnAndWorkerLocked(
 	if workerUpdated && resAction != residentActionNone {
 		active, hasActive := s.workerTurn[workerID]
 		if !hasActive || active == "" || active == turnID {
-			if rp, ok := s.residents[workerID]; ok {
-				switch resAction {
-				case residentActionTouch:
-					rp.lastUsedAt = curTurn.UpdatedAt
-				case residentActionEvict:
-					evicted = rp
-					delete(s.residents, workerID)
-				}
-			}
+			evicted = s.residentPool.applyCommitActionLocked(workerID, resAction, curTurn.UpdatedAt)
 		}
 	}
 	return curTurn, workerUpdated, evicted, nil

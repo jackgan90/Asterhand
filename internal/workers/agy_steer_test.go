@@ -263,7 +263,7 @@ func TestAgySteerRejectsFinishedPromptAndPreservesFastSuccess(t *testing.T) {
 	p := newPipeFakeProc()
 	defer p.finish()
 	active := &acpActiveTurn{turnID: "t1", sessionID: "s1", currentPromptID: 42}
-	s := &acpSession{proc: p, active: active, pending: map[int64]chan rpcReply{}}
+	s := &acpSession{proc: p, transport: newNDJSONRPCTransport(p, ndjsonTransportConfig{}), active: active}
 	if err := s.steerBeforeWriteGuard(active, nil); err == nil {
 		t.Fatal("expected steerBeforeWriteGuard to reject steer when currentPromptID is no longer pending")
 	}
@@ -413,9 +413,13 @@ func TestAgySteerFIFOReplyOrderWhenRejectedBeforeOriginalCompletion(t *testing.T
 	// Run 50 iterations where BOTH steer rejection (-32603) FIRST and original end_turn SECOND
 	// are already buffered in the single FIFO reply channel before waitPromptWithSteer processes them.
 	for iter := 0; iter < 50; iter++ {
+		ag := NewAntigravityAdapter()
+		p := newPipeFakeProc()
+		tr := newNDJSONRPCTransport(p, ndjsonTransportConfig{})
 		sess := &acpSession{
-			adapter: &DeepSeekAdapter{agy: &AntigravityAdapter{}},
-			pending: map[int64]chan rpcReply{},
+			adapter:   &ag.acpWorkerAdapter,
+			proc:      p,
+			transport: tr,
 		}
 		replies := make(chan rpcReply, 8)
 		turnCtx, cancel := context.WithCancel(context.Background())
@@ -425,16 +429,14 @@ func TestAgySteerFIFOReplyOrderWhenRejectedBeforeOriginalCompletion(t *testing.T
 			promptReplies:   replies,
 			turnCtx:         turnCtx,
 			turnCancel:      cancel,
-			steerReq:        make(chan agySteerHandoff, 1),
+			steerReq:        make(chan acpSteerHandoff, 1),
 			steerClosed:     make(chan struct{}),
 		}
 		// Simulate steer dispatch by registering pendingID=11 via fake dispatch:
 		// push -32603 for id=11 FIRST, then end_turn for id=10 SECOND (wire order).
-		p := newPipeFakeProc()
-		sess.proc = p
 		sess.active = active
-		sess.nextID = 10
-		sess.pending[10] = replies
+		tr.nextID = 10
+		tr.pending[10] = replies
 
 		// Wait until steer writes to stdin, then enqueue BOTH replies in strict wire order before releasing.
 		steerWritten := make(chan struct{})
@@ -447,10 +449,10 @@ func TestAgySteerFIFOReplyOrderWhenRejectedBeforeOriginalCompletion(t *testing.T
 
 		doneCh := make(chan rpcReply, 1)
 		go func() {
-			doneCh <- sess.waitPromptWithSteer(10, replies, active)
+			doneCh <- sess.waitAgyPromptWithSteer(10, replies, active)
 		}()
 
-		handoff := agySteerHandoff{ctx: context.Background(), sid: "sid_1", text: "steer", res: make(chan error, 1)}
+		handoff := acpSteerHandoff{ctx: context.Background(), sid: "sid_1", text: "steer", res: make(chan error, 1)}
 		active.steerReq <- handoff
 		<-steerWritten
 

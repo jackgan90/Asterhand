@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 )
 
 func remotePolicyFixture(t *testing.T) (*Service, Scope, *atomic.Bool) {
@@ -72,7 +73,7 @@ func TestPeerDowngradeRechecksSealedPlan(t *testing.T) {
 		}
 		if tool == "read_file" {
 			req := bridgeRequest{ID: id, Action: "acquire", Run: scope.Turn, Conversation: scope.Conversation, Fingerprint: item.Fingerprint}
-			if _, err := (&Transport{service: s}).call(t.Context(), req); Code(err) != "not_authorized" {
+			if _, err := transport.NewDirectTransport(wrapBridgeService(s)).Call(t.Context(), req); Code(err) != "not_authorized" {
 				t.Fatalf("bridge after downgrade: %v", err)
 			}
 			s.sched.mu.Lock()
@@ -107,8 +108,8 @@ func TestPeerApprovalRevisionAtDecisionAndLaunch(t *testing.T) {
 	for _, phase := range []string{"pending", "decision", "claimed"} {
 		t.Run(phase, func(t *testing.T) {
 			s, scope, execute := remotePolicyFixture(t)
-			counter := &countingEscalationBackend{inner: s.exec.backend}
-			s.exec.backend = counter
+			counter := &countingEscalationBackend{inner: s.exec.Backend()}
+			s.exec.SetBackend(counter)
 			var writes atomic.Int32
 			s.SetTrustCallbacks(func([]config.TrustRule) error { writes.Add(1); return nil }, nil)
 			out := filepath.Join(t.TempDir(), "sample.txt")
@@ -120,7 +121,7 @@ func TestPeerApprovalRevisionAtDecisionAndLaunch(t *testing.T) {
 				t.Fatalf("start: %+v %v", res, err)
 			}
 			if phase == "claimed" {
-				s.exec.onAfterClaimBeforeSpawn = func(string) { execute.Store(false) }
+				s.exec.SetAfterClaimHook(func(string) { execute.Store(false) })
 				if err := s.ApproveTool(scope.Conversation, res.ApprovalID, "allow_always"); err != nil {
 					t.Fatal(err)
 				}

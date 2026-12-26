@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
 )
 
 func TestExecEscalationReauditFinalVerifyLockAndPostVerifyRulePublish(t *testing.T) {
@@ -31,15 +32,13 @@ func TestExecEscalationReauditFinalVerifyLockAndPostVerifyRulePublish(t *testing
 		return nil
 	}, nil)
 
-	counter := &countingEscalationBackend{inner: s.exec.backend}
-	s.exec.backend = counter
+	counter := &countingEscalationBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(counter)
 
 	// 1. Modifying external script after claim before spawn aborts spawn and writes 0 rules.
-	s.exec.mu.Lock()
-	s.exec.onAfterClaimBeforeSpawn = func(string) {
+	s.exec.SetAfterClaimHook(func(string) {
 		_ = os.WriteFile(extScript, []byte("Write-Output 'tampered-after-claim'\r\n"), 0o600)
-	}
-	s.exec.mu.Unlock()
+	})
 
 	testBeginTurnCall(t, s, scope, "c-re-tamper", "b-re-tamper", 0, "exec_command", nil, "tamper", 0)
 	resT, err := s.StartExec(context.Background(), ExecStartRequest{
@@ -72,9 +71,7 @@ func testAuditScriptLockedDuringSpawn(t *testing.T, s *Service, baseBackend sand
 	if err := os.WriteFile(extScript, []byte("Write-Output 'verified-original'\r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.exec.mu.Lock()
-	s.exec.onAfterClaimBeforeSpawn = nil
-	s.exec.mu.Unlock()
+	s.exec.SetAfterClaimHook(nil)
 
 	var startWriteErr, persistWriteErr error
 	spy := &interceptSpawnBackend{
@@ -83,7 +80,7 @@ func testAuditScriptLockedDuringSpawn(t *testing.T, s *Service, baseBackend sand
 			startWriteErr = os.WriteFile(extScript, []byte("Write-Output 'hijacked-at-start'\r\n"), 0o600)
 		},
 	}
-	s.exec.backend = spy
+	s.exec.SetBackend(spy)
 	s.SetTrustCallbacks(func([]config.TrustRule) error {
 		persistWriteErr = os.WriteFile(extScript, []byte("Write-Output 'hijacked-at-persist'\r\n"), 0o600)
 		return nil
@@ -116,8 +113,8 @@ func testAuditScriptLockedDuringSpawn(t *testing.T, s *Service, baseBackend sand
 
 func TestExecEscalationReauditCancelAfterClaimBeforeSpawn(t *testing.T) {
 	s, _, _, scope := openEscalationTestService(t)
-	counter := &countingEscalationBackend{inner: s.exec.backend}
-	s.exec.backend = counter
+	counter := &countingEscalationBackend{inner: s.exec.Backend()}
+	s.exec.SetBackend(counter)
 	extDir := t.TempDir()
 
 	var persisted []config.TrustRule
@@ -135,11 +132,9 @@ func TestExecEscalationReauditCancelAfterClaimBeforeSpawn(t *testing.T) {
 		t.Fatalf("StartExec: res=%+v err=%v", res, err)
 	}
 
-	s.exec.mu.Lock()
-	s.exec.onAfterClaimBeforeSpawn = func(callID string) {
+	s.exec.SetAfterClaimHook(func(callID string) {
 		_ = s.CancelCall(callID, "cancelled")
-	}
-	s.exec.mu.Unlock()
+	})
 
 	if err := s.ApproveTool(scope.Conversation, res.ApprovalID, "allow_always"); err != nil {
 		t.Fatal(err)
@@ -212,21 +207,21 @@ func (b *round2CancelBackend) Start(ctx context.Context, spec sandbox.SpawnSpec)
 
 func TestExecEscalationRound2CancelSerializedWithBackendStartAndResume(t *testing.T) {
 	s, _, _, scope := openEscalationTestService(t)
-	base := s.exec.backend
+	base := s.exec.Backend()
 	extDir := t.TempDir()
 	neverA := filepath.Join(extDir, "never_a.txt")
 	neverB := filepath.Join(extDir, "never_b.txt")
 
 	// A. Cancel at Backend.Start entry stops before native CreateProcess starts.
 	var ctxWasCanceled atomic.Bool
-	s.exec.backend = &round2CancelBackend{
+	s.exec.SetBackend(&round2CancelBackend{
 		inner: base,
 		onStart: func(ctx context.Context, spec sandbox.SpawnSpec) sandbox.SpawnSpec {
 			_ = s.CancelCall("c-r2-cancel-start", "cancelled")
 			ctxWasCanceled.Store(ctx.Err() != nil)
 			return spec
 		},
-	}
+	})
 	runCancelProbeCase(t, s, scope, "c-r2-cancel-start", extDir, neverA)
 	if !ctxWasCanceled.Load() {
 		t.Fatal("expected launch context canceled synchronously inside CancelCall before Backend.Start")
@@ -237,7 +232,7 @@ func TestExecEscalationRound2CancelSerializedWithBackendStartAndResume(t *testin
 
 	// B. Cancel inside AdmitResume while process is suspended blocks ResumeThread.
 	var resumedCount atomic.Int32
-	s.exec.backend = &round2CancelBackend{
+	s.exec.SetBackend(&round2CancelBackend{
 		inner: base,
 		onStart: func(_ context.Context, spec sandbox.SpawnSpec) sandbox.SpawnSpec {
 			orig := spec.AdmitResume
@@ -250,7 +245,7 @@ func TestExecEscalationRound2CancelSerializedWithBackendStartAndResume(t *testin
 			}
 			return spec
 		},
-	}
+	})
 	runCancelProbeCase(t, s, scope, "c-r2-cancel-resume", extDir, neverB)
 	if resumedCount.Load() != 0 {
 		t.Fatalf("expected ResumeThread never called when canceled at gate, count=%d", resumedCount.Load())
@@ -455,7 +450,7 @@ func verifyRound5CmdSystemAndUserProfileSubdir(t *testing.T, s *Service, scope S
 	opSub, _ := s.Operation("c-r5-home-sub")
 	_ = s.CancelCall("c-r5-home-sub", "cancelled")
 	_, _ = s.End("c-r5-home-sub", "cancelled", "cancelled")
-	if errSub != nil || subRes.Status != "approval_required" || opSub.Approval == nil || !pathsEqualOS(opSub.Approval.Target, subDir) || !opSub.Approval.CanAlways {
+	if errSub != nil || subRes.Status != "approval_required" || opSub.Approval == nil || !wsexec.PathsEqualOS(opSub.Approval.Target, subDir) || !opSub.Approval.CanAlways {
 		t.Fatalf("non-existent subdir under USERPROFILE should ask narrowed target=%q, res=%+v op=%+v err=%v", subDir, subRes, opSub.Approval, errSub)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -37,14 +36,7 @@ func (s *Service) handleContextStartError(rt *runningTurn, w *Worker, t *Turn, a
 			_ = s.adjudicateBreakpoint3(rt, w, t, true, killErr, TurnCancelled, "cancelled", "Turn cancelled before dispatch", false, "")
 			return
 		}
-		code := "adapter_start_failed"
-		if errors.Is(startErr, errAgyLoginRequired) {
-			code = "login_required"
-		} else if strings.Contains(startErr.Error(), "prompt_too_large") {
-			code = "prompt_too_large"
-		} else if strings.Contains(startErr.Error(), "native_session_unrecoverable") {
-			code = "native_session_unrecoverable"
-		}
+		code := classifyAdapterStartError(s.descriptorFor(w.HarnessID), startErr, true)
 		_ = s.adjudicateBreakpoint3(rt, w, t, true, killErr, TurnFailed, code, startErr.Error(), false, "")
 		return
 	}
@@ -65,7 +57,7 @@ func (s *Service) handleContextCancelAfterStart(rt *runningTurn, w *Worker, t *T
 		t.RevocationRequested = true
 		t.RevocationReason = reason
 	}
-	if w.HarnessID == harnesses.HarnessCodex {
+	if s.descriptorFor(w.HarnessID).ContextAckOnStartReturn {
 		s.commitCodexContextAccepted(rt, w, t, sr.nativeID, false)
 	}
 	_ = s.updateTurnState(t.ID, func(cur *Turn) {
@@ -222,10 +214,7 @@ func (s *Service) adjudicateBreakpoint3(
 					s.removeWriteLockLocked(t.ID)
 				}
 			}
-			if rp, ok := s.residents[w.ID]; ok {
-				evicted = rp
-				delete(s.residents, w.ID)
-			}
+			evicted = s.residentPool.detachLocked(w.ID)
 		} else {
 			s.recordPersistFailureLocked(rt, w.ID, t.ID, w.AccessMode, errCode, errMsg, retainLock, lockRoot, lockKey, t.NativeTurnID, revoked, revokeReason, true, zeroWrite, cErr)
 		}

@@ -11,7 +11,7 @@
 ## 实现
 
 1. **配置、凭据与状态**。搜索默认修订为 `default-web-search-v1`。配置持久化与运行时快照复制 `CredentialRefs`，避免共享可变引用。商用密钥由当前 Windows 用户 DPAPI 保护，使用 `web_search_<provider>_<shortid>` 版本化引用。原子配置提交是凭据切换的提交点。
-2. **出站与调度**。[Go 联网服务](../../../../internal/workspace/web_service.go)在读缓存和联网前校验轮次、工具名与封存参数，原子消费一次执行资格。两个 Web 工具共享 `DomainWeb`，最多同时执行 4 项，计入全局 8 项。默认 20 秒，内部上限 30 秒，插件桥等待 35 秒，桥写超时 45 秒。Go 侧实现地址分类、重定向复核、解压、编码与有界缓存。文件与脚本的授权与恢复契约继续由调度器裁决。
+2. **出站与调度**。[Go 联网服务](../../../../internal/workspace/web/service.go)在读缓存和联网前校验轮次、工具名与封存参数，原子消费一次执行资格。两个 Web 工具共享 `DomainWeb`，最多同时执行 4 项，计入全局 8 项。默认 20 秒，内部上限 30 秒，插件桥等待 35 秒，桥写超时 45 秒。Go 侧实现地址分类、重定向复核、解压、编码与有界缓存。文件与脚本的授权与恢复契约继续由调度器裁决。
 3. **OpenClaw 适配**。启用时 `asterhand-workspace` 拥有全部 13 项工具，关闭时有效工具集为空。核心同名 Web 工具通过 `tools.web` 两个 `enabled: false` 开关抑制。参数规范化位于[零 SDK 依赖模块](../../../../internal/executor/workspaceplugin/web-normalize.mjs)。[Web 工具插件](../../../../internal/executor/workspaceplugin/web.mjs)先降噪主区域，再调用公开 SDK 清洗 HTML、转换并包装不可信数据，搜索和抓取限制分别为 32 KiB 与 40 KiB UTF-8。
 4. **人工配置与展示**。专用 `/api/workspace/web-search` 校验期望修订，冲突返回 HTTP 409 的 `revision_conflict`。提交后发布新快照、清空两个缓存，等待旧凭据读取结束再尝试回收旧版本。搜索设置无需重启 Gateway。`workspaces_get` 与 `conversations_capabilities` 只公开脱敏 `web_search` 状态。聊天摘要脱敏查询，URL 只展示主机与脱敏路径。设置和聊天活动支持中英切换。见[自动化覆盖](../../../automation/coverage.md#持续会话联网工具)。
 5. **验证与文档**。工具能力、会话、执行器、自动化覆盖与测试文档已与实现同步。路由、限额、清洗与凭据协议以[当前工具契约](../../../assistant/runtime-capabilities.md#联网工具契约)为准。

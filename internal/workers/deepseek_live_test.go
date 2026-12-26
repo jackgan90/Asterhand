@@ -76,8 +76,8 @@ func TestDeepSeekAdapterLive(t *testing.T) {
 
 	// Force resident close to verify cross-process session/resume
 	svc.mu.Lock()
-	if rp, ok := svc.residents[roW.ID]; ok {
-		delete(svc.residents, roW.ID)
+	if rp, ok := svc.residentPool.residents[roW.ID]; ok {
+		delete(svc.residentPool.residents, roW.ID)
 		svc.mu.Unlock()
 		_ = svc.adapters[roW.HarnessID].CloseThread(rp.handle)
 	} else {

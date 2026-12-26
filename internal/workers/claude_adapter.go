@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"sync"
@@ -26,7 +25,8 @@ func NewClaudeAdapter() *ClaudeAdapter {
 	}
 }
 
-func (a *ClaudeAdapter) HarnessID() string { return harnesses.HarnessClaudeCode }
+func (a *ClaudeAdapter) HarnessID() string             { return harnesses.HarnessClaudeCode }
+func (a *ClaudeAdapter) Descriptor() AdapterDescriptor { return claudeAdapterDescriptor() }
 
 type claudeSession struct {
 	adapter       *ClaudeAdapter
@@ -36,12 +36,10 @@ type claudeSession struct {
 	currentEffort string
 	hasSentTurn   bool
 
-	writeMu sync.Mutex
-	nextReq int64
-
 	mu           sync.Mutex
+	nextReq      int64
 	proc         workerProcess
-	stderr       *tailBuffer
+	transport    *ndjsonRPCTransport
 	roleHintFile string
 	pending      map[string]chan claudeControlReply
 	active       *claudeActiveTurn
@@ -153,12 +151,12 @@ func (s *claudeSession) spawnAndInit(ctx context.Context, resume bool, modelName
 		}
 		return err
 	}
-	stderrBuf := newTailBuffer(4096)
+	tr := newNDJSONRPCTransport(proc, ndjsonTransportConfig{StderrTailBytes: 4096})
 	s.mu.Lock()
 	oldHintFile := s.roleHintFile
 	s.roleHintFile = hintFile
 	s.proc = proc
-	s.stderr = stderrBuf
+	s.transport = tr
 	s.pending = map[string]chan claudeControlReply{}
 	s.closed = false
 	s.closeErr = nil
@@ -169,20 +167,21 @@ func (s *claudeSession) spawnAndInit(ctx context.Context, resume bool, modelName
 		_ = os.Remove(oldHintFile)
 	}
 
-	go func() {
-		_, _ = io.Copy(stderrBuf, proc.Stderr())
-	}()
-	go s.readLoop(proc)
+	tr.startReading(
+		func(line string) { s.handleLine(proc, line) },
+		func(err error) { s.onProcessExit(proc, err) },
+	)
 
 	initCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := s.sendControl(initCtx, map[string]any{"subtype": "initialize"}); err != nil {
 		_ = proc.Kill()
 		s.cleanupRoleHintFile()
-		if hintFile != "" && strings.Contains(strings.ToLower(stderrBuf.String()), "append-system-prompt-file") {
-			return fmt.Errorf("installed Claude CLI does not support --append-system-prompt-file required for long role_hint (%d bytes): %s", len(strings.TrimSpace(s.openSpec.RoleHint)), stderrBuf.String())
+		stderrText := tr.stderrString()
+		if hintFile != "" && strings.Contains(strings.ToLower(stderrText), "append-system-prompt-file") {
+			return fmt.Errorf("installed Claude CLI does not support --append-system-prompt-file required for long role_hint (%d bytes): %s", len(strings.TrimSpace(s.openSpec.RoleHint)), stderrText)
 		}
-		if isClaudeSessionMissing(err.Error(), stderrBuf.String()) {
+		if isClaudeSessionMissing(err.Error(), stderrText) {
 			return fmt.Errorf("native_session_unrecoverable: %w", err)
 		}
 		return fmt.Errorf("claude initialize failed: %w", err)
@@ -318,8 +317,12 @@ func (a *ClaudeAdapter) ForceKill(handle ThreadHandle) error {
 	}
 	sess.mu.Lock()
 	proc := sess.proc
+	tr := sess.transport
 	sess.closed = true
 	sess.mu.Unlock()
+	if tr != nil {
+		tr.markClosed(errors.New("claude process closed"))
+	}
 	defer sess.cleanupRoleHintFile()
 	if proc != nil {
 		return proc.Kill()
@@ -339,8 +342,12 @@ func (a *ClaudeAdapter) CloseThread(handle ThreadHandle) error {
 	}
 	sess.mu.Lock()
 	proc := sess.proc
+	tr := sess.transport
 	sess.closed = true
 	sess.mu.Unlock()
+	if tr != nil {
+		tr.markClosed(errors.New("claude process closed"))
+	}
 	defer sess.cleanupRoleHintFile()
 	if proc == nil {
 		return nil
@@ -362,9 +369,11 @@ func (s *claudeSession) onProcessExit(proc workerProcess, readErr error) {
 	}
 	s.closed = true
 	s.closeErr = readErr
+	tr := s.transport
 	stderrText := ""
-	if s.stderr != nil {
-		stderrText = s.stderr.String()
+	if tr != nil {
+		tr.markClosed(readErr)
+		stderrText = tr.stderrString()
 	}
 	for id, ch := range s.pending {
 		ch <- claudeControlReply{err: fmt.Errorf("claude exited: %v (%s)", readErr, stderrText)}

@@ -5,10 +5,19 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/platformbridge"
 )
 
+func isPlatformTool(tool string) bool            { return platformbridge.IsTool(tool) }
+func isRestartSafePlatformTool(tool string) bool { return platformbridge.IsRestartSafeTool(tool) }
+func requiresWorkspaceReconciliation(tool string) bool {
+	return !isRestartSafeTool(tool) && !isPlatformTool(tool)
+}
+
 func registerPlatformDescriptors(register func(ToolDescriptor)) {
-	for tool, spec := range platformSchema.Tools {
+	for tool, spec := range platformbridge.Tools() {
+		tool, spec := tool, spec
 		register(ToolDescriptor{Name: tool, Assistant: true, Semantic: "platform." + spec.Subsystem, Prepare: func(in DescriptorInput) (PreparedPlan, error) {
 			readOnly := spec.ReadOnly
 			if spec.Actions != nil {
@@ -86,7 +95,7 @@ func (s *Service) enterPlatformCall(ctx context.Context, req bridgeRequest, acti
 		return nil, nil, nil, time.Time{}, fail("cancelled")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, time.Time{}, fail(platformContextCode(err))
+		return nil, nil, nil, time.Time{}, fail(platformbridge.ContextCode(err))
 	}
 	c := s.callsByID[req.ID]
 	if c == nil || c.op.Scope != s.scope || c.op.Tool != req.Tool || c.entry == nil || !c.entry.plan.Platform {
@@ -113,14 +122,11 @@ func (s *Service) enterPlatformCall(ctx context.Context, req bridgeRequest, acti
 }
 
 func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, error) {
-	args, action, digest, err := normalizePlatformArgs(req.Tool, req.PlatformArgs)
+	args, action, digest, longTimeout, err := platformbridge.NormalizeArgs(req.Tool, req.PlatformArgs)
 	if err != nil {
 		return nil, err
 	}
-	timeout := 15 * time.Second
-	if action == "wait" || req.Tool == "coding_harnesses_list" && args.Bool("include_models") {
-		timeout = 30 * time.Second
-	}
+	timeout := platformbridge.CallTimeout(longTimeout)
 	ctx, e, bridge, started, err := s.enterPlatformCall(ctx, req, action, digest, timeout)
 	if err != nil {
 		return nil, err
@@ -129,7 +135,7 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 	detail := "platform_failure"
 	defer func() { s.leavePlatformCall(e, outcome, detail) }()
 	if err = ctx.Err(); err != nil {
-		outcome, detail = PlatformCancelled, platformContextCode(err)
+		outcome, detail = PlatformCancelled, platformbridge.ContextCode(err)
 		return nil, fail(detail)
 	}
 	if !s.scopePolicy(e.scope).permitsPlan(e.tool, e.plan) {
@@ -142,19 +148,9 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 		Conversation: e.scope.Conversation, Turn: e.scope.Turn,
 		Tool: req.Tool, Action: action, OperationID: "chat_" + req.ID[:min(len(req.ID), 32)], Started: started, Args: args,
 	})
-	outcome = result.Outcome
-	if outcome == PlatformNone || outcome == "" {
-		switch {
-		case err == nil:
-			outcome = PlatformCommitted
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			outcome = PlatformCancelled
-		default:
-			outcome = PlatformFailed
-		}
-	}
+	outcome = platformbridge.ResolveOutcome(result, err)
 	if err != nil {
-		detail = platformContextCode(err)
+		detail = platformbridge.ContextCode(err)
 		var conflict *Error
 		if detail == "worktree_busy" && errors.As(err, &conflict) {
 			return nil, conflict
@@ -170,20 +166,6 @@ func (s *Service) callPlatform(ctx context.Context, req bridgeRequest) (any, err
 		return nil, fail(detail)
 	}
 	return result.Value, nil
-}
-
-func platformContextCode(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "cancelled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	}
-	var domain *Error
-	if errors.As(err, &domain) {
-		return domain.Code
-	}
-	return "platform_failure"
 }
 
 func (s *Service) leavePlatformCall(e *schedEntry, outcome PlatformOutcome, detail string) {
@@ -295,30 +277,5 @@ func (s *Service) finishPlatformTurn(turn, reason string) error {
 }
 
 func platformEndState(e *schedEntry, state, detail string) (string, string) {
-	switch e.platformOutcome {
-	case PlatformCommitted:
-		return "completed", ""
-	case PlatformFailed:
-		return "failed", e.platformDetail
-	case PlatformCancelled:
-		if e.cancelReason != "" {
-			return "cancelled", e.cancelReason
-		}
-		return "cancelled", e.platformDetail
-	case PlatformUnknown:
-		return "unknown", e.platformDetail
-	}
-	if e.cancelReason != "" {
-		detail = e.cancelReason
-	}
-	if e.plan.PlatformReadOnly && e.cancelReason != "" {
-		return "cancelled", detail
-	}
-	if !e.platformExecuted && state == "failed" && e.cancelReason == "" {
-		return state, detail
-	}
-	if e.plan.PlatformReadOnly || state == "cancelled" && detail != "runtime_stopped" {
-		return "cancelled", detail
-	}
-	return "unknown", detail
+	return platformbridge.EndState(e.platformOutcome, e.platformDetail, e.cancelReason, e.plan.PlatformReadOnly, e.platformExecuted, state, detail)
 }

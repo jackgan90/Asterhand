@@ -1,0 +1,224 @@
+[
+  {
+    "name": "pdf_defaults",
+    "tool": "read_pdf",
+    "args": {"path": "docs\\report.pdf"},
+    "pdf": {
+      "path": "docs/report.pdf",
+      "maxPages": 10,
+      "maxChars": 24000,
+      "mode": "auto",
+      "pages": [],
+      "pagesTruncated": false
+    }
+  },
+  {
+    "name": "pdf_aliases_and_truncation",
+    "tool": "read_pdf",
+    "args": {"file_path": "docs\\notes.pdf", "pages": "3-8", "max_pages": 2, "max_chars": 500, "mode": "text"},
+    "pdf": {
+      "path": "docs/notes.pdf",
+      "maxPages": 2,
+      "maxChars": 500,
+      "mode": "text",
+      "pages": [3, 4],
+      "pagesTruncated": true
+    }
+  },
+  {
+    "name": "pdf_dedup_ranges_and_bounds",
+    "tool": "read_pdf",
+    "args": {"path": "a.pdf", "pages": "2-3, 2, 7, 3, 100000", "maxPages": 20, "maxChars": 40000, "mode": "images"},
+    "pdf": {
+      "path": "a.pdf",
+      "maxPages": 20,
+      "maxChars": 40000,
+      "mode": "images",
+      "pages": [2, 3, 7, 100000],
+      "pagesTruncated": false
+    }
+  },
+  {
+    "name": "pdf_canonical_precedes_alias",
+    "tool": "read_pdf",
+    "args": {"path": "primary.pdf", "file_path": "alias.pdf", "maxPages": 1, "max_pages": 5, "maxChars": 1000, "max_chars": 2000},
+    "pdf": {
+      "path": "primary.pdf",
+      "maxPages": 1,
+      "maxChars": 1000,
+      "mode": "auto",
+      "pages": [],
+      "pagesTruncated": false
+    }
+  },
+  {
+    "name": "pdf_unknown_field",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "password": "secret"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_invalid_mode",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "mode": "raw"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_max_pages_zero",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "maxPages": 0},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_max_pages_over_20",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "maxPages": 21},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_max_chars_below_500",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "maxChars": 499},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_max_chars_over_40000",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "maxChars": 40001},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_bad_pages_reversed",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "pages": "6-2"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_bad_pages_over_100000",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "pages": "1-99999,100001"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_bad_pages_zero",
+    "tool": "read_pdf",
+    "args": {"path": "notes.pdf", "pages": "0"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "pdf_unc_path",
+    "tool": "read_pdf",
+    "args": {"path": "//server/share/doc.pdf"},
+    "error": "invalid_path"
+  },
+  {
+    "name": "pdf_url_path",
+    "tool": "read_pdf",
+    "args": {"path": "https://example.com/doc.pdf"},
+    "error": "invalid_path"
+  },
+  {
+    "name": "pdf_empty_path",
+    "tool": "read_pdf",
+    "args": {"path": "   "},
+    "error": "invalid_path"
+  },
+  {
+    "name": "image_single_default_auto",
+    "tool": "read_image",
+    "args": {"path": "img\\photo.png"},
+    "image": {
+      "paths": ["img/photo.png"],
+      "detail": "auto",
+      "maxSide": 1600,
+      "byteCap": 768000
+    }
+  },
+  {
+    "name": "image_low_detail_dedup_and_aliases",
+    "tool": "read_image",
+    "args": {"file_path": "a\\A.PNG", "paths": ["a/a.png", "./b.png", "c.gif", "d.bmp"], "detail": "low", "max_side": 256},
+    "image": {
+      "paths": ["a/A.PNG", "b.png", "c.gif", "d.bmp"],
+      "detail": "low",
+      "maxSide": 256,
+      "byteCap": 307200
+    }
+  },
+  {
+    "name": "image_high_detail_defaults",
+    "tool": "read_image",
+    "args": {"paths": ["one.jpg", "two.webp"], "detail": "high"},
+    "image": {
+      "paths": ["one.jpg", "two.webp"],
+      "detail": "high",
+      "maxSide": 2048,
+      "byteCap": 1258291
+    }
+  },
+  {
+    "name": "image_canonical_maxSide_precedes_alias",
+    "tool": "read_image",
+    "args": {"path": "a.png", "detail": "low", "maxSide": 512, "max_side": 256},
+    "image": {
+      "paths": ["a.png"],
+      "detail": "low",
+      "maxSide": 512,
+      "byteCap": 307200
+    }
+  },
+  {
+    "name": "image_empty_paths_batch_limit",
+    "tool": "read_image",
+    "args": {"paths": []},
+    "error": "batch_limit"
+  },
+  {
+    "name": "image_five_paths_batch_limit",
+    "tool": "read_image",
+    "args": {"paths": ["a.png", "b.png", "c.png", "d.png", "e.png"]},
+    "error": "batch_limit"
+  },
+  {
+    "name": "image_bad_detail",
+    "tool": "read_image",
+    "args": {"path": "a.png", "detail": "ultra"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "image_max_side_below_256",
+    "tool": "read_image",
+    "args": {"path": "a.png", "maxSide": 255},
+    "error": "invalid_request"
+  },
+  {
+    "name": "image_max_side_over_2048",
+    "tool": "read_image",
+    "args": {"path": "a.png", "maxSide": 2049},
+    "error": "invalid_request"
+  },
+  {
+    "name": "image_unknown_field",
+    "tool": "read_image",
+    "args": {"path": "a.png", "format": "png"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "image_unc_path",
+    "tool": "read_image",
+    "args": {"path": "\\\\?\\C:\\outside.png"},
+    "error": "invalid_path"
+  },
+  {
+    "name": "image_ads_colon_path",
+    "tool": "read_image",
+    "args": {"path": "C:\\outside.png:stream"},
+    "error": "invalid_path"
+  },
+  {
+    "name": "image_control_char_path",
+    "tool": "read_image",
+    "args": {"path": "a\u0000b.png"},
+    "error": "invalid_path"
+  }
+]

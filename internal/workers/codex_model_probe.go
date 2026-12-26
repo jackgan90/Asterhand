@@ -1,15 +1,11 @@
 package workers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -30,10 +26,6 @@ func (a *CodexAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (Ha
 		return HarnessModelCatalog{}, err
 	}
 
-	go func() {
-		_, _ = io.Copy(io.Discard, proc.Stderr())
-	}()
-
 	stopWatch := make(chan struct{})
 	go func() {
 		select {
@@ -43,10 +35,9 @@ func (a *CodexAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (Ha
 		}
 	}()
 
-	rpc := newCodexProbeRPC(proc)
-	go rpc.readLoop()
+	tr := startCodexProbeTransport(proc)
 
-	cat, probeErr := runCodexModelProbeProtocol(ctx, rpc, spec.IncludeHidden)
+	cat, probeErr := runCodexModelProbeProtocol(ctx, tr, spec.IncludeHidden)
 	close(stopWatch)
 	killErr := proc.Kill()
 	if errors.Is(killErr, ErrProcessStopUnconfirmed) {
@@ -69,8 +60,8 @@ func buildCodexModelProbeArgs() []string {
 	}
 }
 
-func runCodexModelProbeProtocol(ctx context.Context, rpc *codexProbeRPC, includeHidden bool) (HarnessModelCatalog, error) {
-	initRaw, err := rpc.request(ctx, "initialize", map[string]any{
+func runCodexModelProbeProtocol(ctx context.Context, tr *ndjsonRPCTransport, includeHidden bool) (HarnessModelCatalog, error) {
+	initRaw, err := codexProbeRequest(ctx, tr, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "asterhand", "version": "1.0"},
 		"capabilities": map[string]any{"experimentalApi": true},
 	})
@@ -81,11 +72,11 @@ func runCodexModelProbeProtocol(ctx context.Context, rpc *codexProbeRPC, include
 	if err != nil {
 		return HarnessModelCatalog{}, err
 	}
-	if err := rpc.notify("initialized", nil); err != nil {
+	if err := codexProbeNotify(tr, "initialized", nil); err != nil {
 		return HarnessModelCatalog{}, fmt.Errorf("codex probe initialized failed: %w", err)
 	}
 
-	acctRaw, err := rpc.request(ctx, "account/read", map[string]any{"refreshToken": false})
+	acctRaw, err := codexProbeRequest(ctx, tr, "account/read", map[string]any{"refreshToken": false})
 	if err != nil {
 		return HarnessModelCatalog{}, fmt.Errorf("codex probe account/read failed: %w", err)
 	}
@@ -105,10 +96,10 @@ func runCodexModelProbeProtocol(ctx context.Context, rpc *codexProbeRPC, include
 		}, nil
 	}
 
-	return collectCodexModels(ctx, rpc, version, includeHidden)
+	return collectCodexModels(ctx, tr, version, includeHidden)
 }
 
-func collectCodexModels(ctx context.Context, rpc *codexProbeRPC, version string, includeHidden bool) (HarnessModelCatalog, error) {
+func collectCodexModels(ctx context.Context, tr *ndjsonRPCTransport, version string, includeHidden bool) (HarnessModelCatalog, error) {
 	models := make([]HarnessModelInfo, 0, 16)
 	var (
 		cursor            string
@@ -123,7 +114,7 @@ func collectCodexModels(ctx context.Context, rpc *codexProbeRPC, version string,
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		raw, err := rpc.request(ctx, "model/list", params)
+		raw, err := codexProbeRequest(ctx, tr, "model/list", params)
 		if err != nil {
 			return HarnessModelCatalog{}, fmt.Errorf("codex probe model/list failed: %w", err)
 		}
@@ -295,118 +286,50 @@ func parseCodexAccountReadiness(raw json.RawMessage) (bool, error) {
 	return true, nil
 }
 
-type codexProbeRPC struct {
-	proc    workerProcess
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	nextID  int64
-	pending map[int64]chan rpcReply
-	closed  bool
+func startCodexProbeTransport(proc workerProcess) *ndjsonRPCTransport {
+	tr := newNDJSONRPCTransport(proc, ndjsonTransportConfig{})
+	tr.startReading(func(line string) {
+		var env codexRPCEnvelope
+		if json.Unmarshal([]byte(line), &env) != nil || env.ID == nil || env.Method != "" {
+			return
+		}
+		var id int64
+		if json.Unmarshal(*env.ID, &id) != nil {
+			return
+		}
+		rep := rpcReply{id: id, result: env.Result}
+		if env.Error != nil {
+			rep = rpcReply{id: id, err: fmt.Errorf("codex rpc error %d", env.Error.Code)}
+		}
+		tr.resolvePending(id, rep)
+	}, func(_ error) {
+		tr.closeAndDrain(errors.New("codex probe process exited"), func(id int64, closeErr error) rpcReply {
+			return rpcReply{id: id, err: closeErr}
+		})
+	})
+	return tr
 }
 
-func newCodexProbeRPC(proc workerProcess) *codexProbeRPC {
-	return &codexProbeRPC{
-		proc:    proc,
-		pending: map[int64]chan rpcReply{},
-	}
-}
-
-func (r *codexProbeRPC) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return nil, errors.New("codex probe connection closed")
-	}
-	r.nextID++
-	id := r.nextID
-	ch := make(chan rpcReply, 1)
-	r.pending[id] = ch
-	r.mu.Unlock()
-
-	payload, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+func codexProbeRequest(ctx context.Context, tr *ndjsonRPCTransport, method string, params any) (json.RawMessage, error) {
+	id, ch, err := tr.sendRequestFrame(ctx, func(id int64) any {
+		return map[string]any{"id": id, "method": method, "params": params}
+	}, 0, nil, "codex probe connection closed", false, nil, nil)
 	if err != nil {
-		r.dropPending(id)
-		return nil, err
-	}
-	if err := r.writeLine(ctx, payload); err != nil {
-		r.dropPending(id)
 		return nil, err
 	}
 	select {
 	case <-ctx.Done():
-		r.dropPending(id)
+		tr.deletePending(id)
 		return nil, ctx.Err()
 	case rep := <-ch:
 		return rep.result, rep.err
 	}
 }
 
-func (r *codexProbeRPC) notify(method string, params any) error {
+func codexProbeNotify(tr *ndjsonRPCTransport, method string, params any) error {
 	obj := map[string]any{"method": method}
 	if params != nil {
 		obj["params"] = params
 	}
-	payload, err := json.Marshal(obj)
-	if err != nil {
-		return err
-	}
-	return r.writeLine(context.Background(), payload)
-}
-
-func (r *codexProbeRPC) writeLine(ctx context.Context, payload []byte) error {
-	line := append(append([]byte(nil), payload...), '\n')
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
-	_, err := r.proc.Stdin().Write(line)
-	return err
-}
-
-func (r *codexProbeRPC) dropPending(id int64) {
-	r.mu.Lock()
-	delete(r.pending, id)
-	r.mu.Unlock()
-}
-
-func (r *codexProbeRPC) readLoop() {
-	scanner := bufio.NewScanner(r.proc.Stdout())
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var env codexRPCEnvelope
-		if json.Unmarshal([]byte(line), &env) != nil {
-			continue
-		}
-		if env.ID == nil || env.Method != "" {
-			continue
-		}
-		var id int64
-		if json.Unmarshal(*env.ID, &id) != nil {
-			continue
-		}
-		r.mu.Lock()
-		ch := r.pending[id]
-		delete(r.pending, id)
-		r.mu.Unlock()
-		if ch != nil {
-			if env.Error != nil {
-				ch <- rpcReply{err: fmt.Errorf("codex rpc error %d", env.Error.Code)}
-			} else {
-				ch <- rpcReply{result: env.Result}
-			}
-		}
-	}
-	r.mu.Lock()
-	r.closed = true
-	for id, ch := range r.pending {
-		ch <- rpcReply{err: errors.New("codex probe process exited")}
-		delete(r.pending, id)
-	}
-	r.mu.Unlock()
-	_ = time.Duration(0)
+	return tr.writeJSON(obj)
 }

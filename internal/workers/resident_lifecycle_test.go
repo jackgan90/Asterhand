@@ -143,14 +143,14 @@ func TestSameHandleNeverPanicsOnUncomparableDynamicProcessRef(t *testing.T) {
 	// Evicting with mismatched instanceID must NOT evict h1; evicting with h1 MUST evict it without panicking.
 	svc.evictResidentByHandle(other)
 	svc.mu.Lock()
-	_, stillPresent := svc.residents[w.ID]
+	_, stillPresent := svc.residentPool.residents[w.ID]
 	svc.mu.Unlock()
 	if !stillPresent {
 		t.Fatal("mismatched instanceID must not evict registered resident")
 	}
 	svc.evictResidentByHandle(h1)
 	svc.mu.Lock()
-	_, afterEvict := svc.residents[w.ID]
+	_, afterEvict := svc.residentPool.residents[w.ID]
 	delete(svc.workerTurn, w.ID)
 	svc.mu.Unlock()
 	if afterEvict {
@@ -345,7 +345,7 @@ func TestFinal4ServiceCloseReturnsErrorWhenFinalLateAckFlushFails(t *testing.T) 
 		t.Fatal(err)
 	}
 	svc.mu.Lock()
-	svc.pendingLateAcks["turn_late_close_fail"] = pendingLateAckInfo{
+	svc.contextDelivery.pendingLateAcks["turn_late_close_fail"] = pendingLateAckInfo{
 		workerID:     wk.ID,
 		turnID:       "turn_late_close_fail",
 		attemptEpoch: 1,

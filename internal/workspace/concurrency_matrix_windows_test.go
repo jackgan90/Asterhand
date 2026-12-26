@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/platformbridge"
 )
 
 func testTurnService(t *testing.T, seed ...Mutation) (*Service, Scope) {
@@ -139,7 +141,7 @@ func TestResourceClaimTruthTable(t *testing.T) {
 
 func makePairInput(root, tool, variant string) DescriptorInput {
 	if isPlatformTool(tool) {
-		return DescriptorInput{WorkspaceRoot: root, PlatformAction: defaultPlatformAction(tool, nil)}
+		return DescriptorInput{WorkspaceRoot: root, PlatformAction: platformbridge.DefaultAction(tool, nil)}
 	}
 	switch tool {
 	case "materialize_attachment":

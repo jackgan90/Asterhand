@@ -315,7 +315,7 @@ func TestR3P12RevokedNonCompletedTurnAndPersistFailurePreserveRevocation(t *test
 	}
 	_, _ = svc.store.db.Exec(`DROP TRIGGER fail_save_res`)
 	svc.mu.Lock()
-	pr, ok := svc.pendingReconcile[t2.ID]
+	pr, ok := svc.contextDelivery.pendingReconcile[t2.ID]
 	svc.mu.Unlock()
 	if !ok || !pr.revoked {
 		t.Fatalf("expected pendingReconcile to record revoked=true on SaveResultText failure, got ok=%v pr=%+v", ok, pr)
@@ -484,7 +484,7 @@ func verifyReconcileAtomicMergePersistFail(t *testing.T, svc *Service, hs *harne
 		t.Fatal("expected injected DB failure in enterReconciliationInternal B")
 	}
 	svc.mu.Lock()
-	prB, ok := svc.pendingReconcile[tB.ID]
+	prB, ok := svc.contextDelivery.pendingReconcile[tB.ID]
 	svc.mu.Unlock()
 	if !ok || !prB.revoked {
 		t.Fatalf("expected pendingReconcile to record revoked=true atomically, got ok=%v pr=%+v", ok, prB)

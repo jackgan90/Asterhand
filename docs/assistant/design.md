@@ -20,7 +20,7 @@ UI 经受限 IPC 访问会话服务，不接触 Gateway 凭据或厂商协议。
 
 快捷输入空白唤起时定位上次选中的本机活跃角色（`last_local_role_id`，缺失或归档时回退 `default`），`@` 统一按 `角色名(节点名)` 选择本机或配对节点的活跃角色。会话列表按话题聚合本机、同节点委派与跨节点双向记录（已归档角色的历史经授权的历史目标索引只读发现，不进入 `@` 发送菜单），继续原话题时沿用原角色和执行设备。见[会话窗口与人工确认](adr/021-conversation-workspace.md)与[单节点多角色架构](adr/022-single-node-multi-role-architecture.md)。
 
-宿主 `config.json` 是角色配置的唯一权威，独立于后端运行时私有文件；运行时适配器层提供后端无关的 `RoleMetadataAdapter` 接口（初版同步 `name` 字段，支持扩展）及统一 `ReconcileRoleMetadata` 三类操作（`auto_reconcile` / `adopt_backend` / `keep_host`），通过类型化名称基线（`NameBaseline`）与条件 CAS 写回防止宿主配置与 OpenClaw `IDENTITY.md` 发生漂移。检测到后端改名或冲突时执行显式人工确认，不静默覆盖宿主配置；详见 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
+宿主 `config.json` 是角色配置的唯一权威，独立于后端运行时私有文件；OpenClaw 2026.10.7 原生占位符归一化沉淀在零内部依赖叶子包 [internal/roleidentity](../../internal/roleidentity/placeholder.go)，供 `internal/config` 名称校验与 `internal/executor` 文档解析共同复用，并由 `internal/archcheck` 永久禁止 `internal/config` 反向依赖 `internal/executor`。运行时适配器层提供后端无关的 `RoleMetadataAdapter` 接口（初版同步 `name` 字段，支持扩展）及统一 `ReconcileRoleMetadata` 三类操作（`auto_reconcile` / `adopt_backend` / `keep_host`），[RoleMetadataCoordinator](../../internal/executor/role_metadata.go) 按缓存命中、读取降级、三路分类、自动回写与修订 CAS 阶段组织，通过类型化名称基线（`NameBaseline`）与条件 CAS 写回防止宿主配置与 OpenClaw `IDENTITY.md` 发生漂移。检测到后端改名或冲突时执行显式人工确认，不静默覆盖宿主配置；详见 [ADR-AST-023](adr/023-host-runtime-role-metadata-sync.md)。
 
 直接选择远端或本机角色时，发起端使用[节点协议](../node/design.md)或本机服务访问目标角色，目标节点负责会话、模型调用、该角色记忆与工具执行。具备权限的角色可通过 `nodes_list` 与 `node_chat_send` 向同节点其他活跃角色或配对节点活跃角色发起单跳委派（`delegation_depth = 1`，禁止本机自委派），受托轮次不得再次列举或转派；同节点本地委派回信由本机回信循环独立协调，不依赖 `PeerListen`。
 
@@ -70,4 +70,4 @@ Asterhand 本机持续聊天面向单机个人用户，日常查看文件时可�
 
 联网调用由 Go 工作区服务执行。网页抓取强制直连公网，搜索只连接固定服务或用户保存的 SearXNG 实例。OpenClaw 插件使用公开 SDK 清洗并包装外部内容，模型只将其作为参考数据。搜索服务、地址与版本化 DPAPI 密钥经独立人工入口提交，发布后由下一次调用读取，Gateway 保持复用。见 [ADR-AST-015](adr/015-brokered-chat-web-tools.md)。
 
-共享服务位于 internal/workspace，跨平台脚本沙箱后端位于 internal/platform/sandbox，会话通过可选 WorkspaceRuntime（含即时模式/信任规则更新与待确认提醒回调 `WorkspaceTrustRuntime`）取得能力；UI、CLI、MCP 和原生文件桥使用同一修改、修订、执行调度及恢复规则。工作区文件 I/O 检查不安全路径和链接，同卷重命名发布后恢复工作区继承 ACL，未知修改阻止后续写入直到显式核对。常规脚本由 Go 服务经独立 `execManager` 在清理环境与内核写隔离下经纪启动并受 Turn 级 Job Object 约束；对受控提权调用与 `turbo` 极速免审路径，Go 服务端按严格五层规则与 `TOCTOU` 校验后以非提权普通用户 `OrdinaryToken()` 配合具名 JobObject 执行，任何工具轮次在原生终态、脚本子进程树并行排空、`sandbox-temp` 配额清理与工作区对账完成前保持占用，停止保留已经产生的文件。
+共享服务位于 `internal/workspace`（按共享契约包 `contract` 与彼此隔离的 `exec`、`web`、`media`、`platformbridge`、`transport` 五个功能子包组织，并与 OpenClaw 插件共用 `normalize-rules.json` 参数规则），跨平台脚本沙箱后端位于 `internal/platform/sandbox`，会话通过可选 WorkspaceRuntime（含即时模式/信任规则更新与待确认提醒回调 `WorkspaceTrustRuntime`）取得能力；UI、CLI、MCP 和原生文件桥使用同一修改、修订、执行调度及恢复规则。工作区文件 I/O 检查不安全路径和链接，同卷重命名发布后恢复工作区继承 ACL，未知修改阻止后续写入直到显式核对。常规脚本由 Go 服务经独立 `execManager` 在清理环境与内核写隔离下经纪启动并受 Turn 级 Job Object 约束；对受控提权调用与 `turbo` 极速免审路径，Go 服务端按严格五层规则与 `TOCTOU` 校验后以非提权普通用户 `OrdinaryToken()` 配合具名 JobObject 执行，任何工具轮次在原生终态、脚本子进程树并行排空、`sandbox-temp` 配额清理与工作区对账完成前保持占用，停止保留已经产生的文件。

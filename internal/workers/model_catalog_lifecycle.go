@@ -149,87 +149,13 @@ func (s *Service) registerActiveProbe(harnessID string, flight *modelProbeFlight
 	if flight.waiters <= 0 || (flight.flightCtx != nil && flight.flightCtx.Err() != nil) {
 		return nil, core.Fail("cancelled", "Model catalog discovery was cancelled")
 	}
-	s.nextProbeID++
-	ap := newActiveModelProbe(s.nextProbeID, harnessID, flight.startEpoch, cancel)
-	if s.activeProbes == nil {
-		s.activeProbes = map[uint64]*activeModelProbe{}
-	}
-	s.activeProbes[ap.id] = ap
-	flight.probe = ap
-	return ap, nil
+	return s.modelCatalog.registerActiveProbeLocked(harnessID, flight, cancel), nil
 }
 
 func (s *Service) unregisterActiveProbe(id uint64) {
 	s.mu.Lock()
-	ap := s.activeProbes[id]
-	delete(s.activeProbes, id)
-	if ap != nil && !ap.isCleanlyStopped() {
-		s.trackDetachedProbesLocked([]*activeModelProbe{ap})
-	}
+	s.modelCatalog.unregisterActiveProbeLocked(id)
 	s.mu.Unlock()
-}
-
-func (s *Service) trackDetachedProbesLocked(probes []*activeModelProbe) {
-	kept := s.stoppingProbes[:0]
-	for _, ap := range s.stoppingProbes {
-		if !ap.isCleanlyStopped() {
-			kept = append(kept, ap)
-		}
-	}
-	s.stoppingProbes = kept
-	for _, ap := range probes {
-		if ap == nil {
-			continue
-		}
-		ap.markKillQueued()
-		already := false
-		for _, prev := range s.stoppingProbes {
-			if prev == ap {
-				already = true
-				break
-			}
-		}
-		if !already {
-			s.stoppingProbes = append(s.stoppingProbes, ap)
-		}
-	}
-}
-
-func (s *Service) detachAllActiveProbesLocked() []*activeModelProbe {
-	out := make([]*activeModelProbe, 0, len(s.activeProbes))
-	for id, ap := range s.activeProbes {
-		out = append(out, ap)
-		delete(s.activeProbes, id)
-	}
-	if len(out) > 0 {
-		s.trackDetachedProbesLocked(out)
-	}
-	return out
-}
-
-func (s *Service) revokeModelCatalogLocked(harnessID string, hasPolicy, latestEnabled bool, latestEpoch uint64) []*activeModelProbe {
-	var stale []*activeModelProbe
-	for id, ap := range s.activeProbes {
-		if ap.harnessID != harnessID {
-			continue
-		}
-		if !hasPolicy || !latestEnabled || ap.startEpoch < latestEpoch {
-			stale = append(stale, ap)
-			delete(s.activeProbes, id)
-		}
-	}
-	if len(stale) > 0 {
-		s.trackDetachedProbesLocked(stale)
-	}
-	for k, e := range s.modelCache {
-		if k.harnessID != harnessID {
-			continue
-		}
-		if !hasPolicy || !latestEnabled || e.epoch < latestEpoch {
-			delete(s.modelCache, k)
-		}
-	}
-	return stale
 }
 
 func cancelDetachedModelProbes(probeCancel context.CancelFunc, probes []*activeModelProbe) {

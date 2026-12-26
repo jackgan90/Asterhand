@@ -13,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/media"
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 )
 
 var pngMagic = []byte{137, 'P', 'N', 'G', 13, 10, 26, 10}
@@ -61,12 +64,12 @@ func TestMediaReadAuthorizationAndMagic(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := registerMediaFixture(t, s, scope, "images", readImageTool, "valid.png", "hidden.png", "absent/a.png", "dir")
-	transport := &Transport{service: s}
+	tr := transport.NewDirectTransport(bridgeServiceAdapter{s: s})
 	read := func(mut func(*bridgeRequest), want string) {
 		t.Helper()
 		copy := req
 		mut(&copy)
-		_, err := transport.call(t.Context(), copy)
+		_, err := tr.Call(t.Context(), copy)
 		if Code(err) != want {
 			t.Fatalf("%s %s: got %v, want %s", copy.Action, copy.Path, err, want)
 		}
@@ -89,7 +92,7 @@ func TestMediaReadAuthorizationAndMagic(t *testing.T) {
 	read(func(r *bridgeRequest) { r.Path = "hidden.png" }, "unsupported_media_type")
 	read(func(r *bridgeRequest) { r.Path = "hidden.png" }, "unsupported_media_type")
 
-	value, err := transport.call(t.Context(), req)
+	value, err := tr.Call(t.Context(), req)
 	result, ok := value.(mediaReadResult)
 	if !ok || err != nil || result.MIMEType != "image/png" || !bytes.Equal(result.Data, pngMagic) {
 		t.Fatalf("read: %+v, %v", value, err)
@@ -154,7 +157,7 @@ func TestMediaReadBatchReservations(t *testing.T) {
 	if passed != 2 || limited != 1 {
 		t.Fatalf("passed=%d limited=%d", passed, limited)
 	}
-	if _, err := readReservedMedia(bytes.NewReader(make([]byte, 17)), 16); Code(err) != "file_too_large" {
+	if _, err := media.ReadReserved(bytes.NewReader(make([]byte, 17)), 16); Code(err) != "file_too_large" {
 		t.Fatalf("growth over reservation: %v", err)
 	}
 }
@@ -165,13 +168,13 @@ func TestMediaReadSignaturesAndDescriptorLimits(t *testing.T) {
 		{"RIFF1234WEBPVP8 ", "image/webp"}, {"BM", "image/bmp"},
 		{"<svg></svg>", ""}, {"<html>", ""}, {"\x00\x00\x01\x00", ""}, {"II\x2a\x00", ""},
 	} {
-		if got := mediaMIME([]byte(fixture.data), false); got != fixture.mime {
+		if got := media.DetectMIME([]byte(fixture.data), false); got != fixture.mime {
 			t.Fatalf("%q: %q != %q", fixture.data, got, fixture.mime)
 		}
 	}
 	prefix := bytes.Repeat([]byte(" "), 1019)
-	if mediaMIME(append(prefix, "%PDF-"...), true) != "application/pdf" ||
-		mediaMIME(append(append(prefix, ' '), "%PDF-"...), true) != "" {
+	if media.DetectMIME(append(prefix, "%PDF-"...), true) != "application/pdf" ||
+		media.DetectMIME(append(append(prefix, ' '), "%PDF-"...), true) != "" {
 		t.Fatal("incorrect PDF signature boundary")
 	}
 	for _, targets := range [][]Target{
@@ -237,7 +240,7 @@ func TestMediaRuntimeScheduling(t *testing.T) {
 
 func assertMediaRuntimeReads(t *testing.T, s *Service, img, pdf bridgeRequest) {
 	t.Helper()
-	transport := &Transport{service: s}
+	tr := transport.NewDirectTransport(bridgeServiceAdapter{s: s})
 	entered, resume := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(resume) })
 	t.Cleanup(unblock)
@@ -251,11 +254,11 @@ func assertMediaRuntimeReads(t *testing.T, s *Service, img, pdf bridgeRequest) {
 	defer unblock()
 	imageDone := make(chan error, 1)
 	go func() {
-		_, err := transport.call(t.Context(), img)
+		_, err := tr.Call(t.Context(), img)
 		imageDone <- err
 	}()
 	waitWebSignal(t, entered)
-	if _, err := transport.call(t.Context(), pdf); err != nil {
+	if _, err := tr.Call(t.Context(), pdf); err != nil {
 		t.Fatal(err)
 	}
 	unblock()
@@ -267,7 +270,7 @@ func assertMediaRuntimeReads(t *testing.T, s *Service, img, pdf bridgeRequest) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("image read did not drain")
 	}
-	if _, err := transport.call(t.Context(), pdf); Code(err) != "duplicate_execution" {
+	if _, err := tr.Call(t.Context(), pdf); Code(err) != "duplicate_execution" {
 		t.Fatalf("duplicate PDF execution: %v", err)
 	}
 }

@@ -54,7 +54,7 @@ func TestModelCatalogUnconfirmedStopNotCached(t *testing.T) {
 		t.Fatal("expected error when Kill returns ErrProcessStopUnconfirmed")
 	}
 	svc.mu.Lock()
-	cacheLen := len(svc.modelCache)
+	cacheLen := len(svc.modelCatalog.cache)
 	svc.mu.Unlock()
 	if cacheLen != 0 {
 		t.Fatalf("unconfirmed stop must not cache result, cacheLen=%d", cacheLen)

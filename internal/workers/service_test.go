@@ -215,7 +215,7 @@ func TestDualProjectAliasesBusyCapacityAndLateCancel(t *testing.T) {
 	// Idle resident process MUST NOT block BeginStop(false) (test via a non-stopping check: we verify activeTurns==0).
 	svc.mu.Lock()
 	activeCnt := len(svc.activeTurns)
-	residentCnt := len(svc.residents)
+	residentCnt := len(svc.residentPool.residents)
 	svc.mu.Unlock()
 	if activeCnt != 0 || residentCnt == 0 {
 		t.Fatalf("expected 0 active turns and >=1 idle resident, got active=%d resident=%d", activeCnt, residentCnt)

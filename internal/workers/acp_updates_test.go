@@ -12,15 +12,16 @@ import (
 )
 
 func TestACPUpdateIdentityAndDispatch(t *testing.T) {
-	agy := NewAntigravityAdapter()
+	ag := NewAntigravityAdapter()
 	for _, tc := range []struct {
-		name       string
-		adapter    *acpWorkerAdapter
-		wantText   string
-		wantEvents []string
+		name           string
+		adapter        *acpWorkerAdapter
+		strictIdentity bool
+		wantText       string
+		wantEvents     []string
 	}{
-		{"DeepSeek", NewDeepSeekAdapter(), "abc", []string{"delta", "turn_accepted", "delta", "delta"}},
-		{"Antigravity", &agy.acpWorkerAdapter, "bc", []string{"turn_accepted", "delta", "delta"}},
+		{"DeepSeek", NewDeepSeekAdapter(), false, "abc", []string{"delta", "turn_accepted", "delta", "delta"}},
+		{"Antigravity", &ag.acpWorkerAdapter, true, "bc", []string{"turn_accepted", "delta", "delta"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := newPipeFakeProc()
@@ -39,7 +40,7 @@ func TestACPUpdateIdentityAndDispatch(t *testing.T) {
 				events = append(events, ev.Kind)
 			}
 			const verified = `{"sessionId":"current","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"b"}}}`
-			if tc.adapter.agy != nil {
+			if tc.strictIdentity {
 				s.handleSessionUpdate(proc, []byte(verified))
 			}
 			active.dispatched.Store(true)
@@ -47,7 +48,7 @@ func TestACPUpdateIdentityAndDispatch(t *testing.T) {
 			s.handleSessionUpdate(proc, []byte(`{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"a"}}}`))
 			s.handleSessionUpdate(proc, []byte(verified))
 			s.handleSessionUpdate(proc, []byte(`{"sessionId":"current","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"c"}}}`))
-			if tc.adapter.agy != nil {
+			if tc.strictIdentity {
 				active.interrupted = true
 				s.handleSessionUpdate(proc, []byte(verified))
 			}

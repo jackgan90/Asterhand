@@ -188,9 +188,7 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 
 func resolveTurnSettings(w Worker, requestedModel, turnEffort string) (string, string) {
 	effectiveModel := strings.TrimSpace(requestedModel)
-	// agy model variants include a reasoning level. Preserve omitted overrides
-	// until the live ACP session can resolve them against the worker defaults.
-	if w.HarnessID != harnesses.HarnessAntigravity {
+	if !staticAdapterDescriptor(w.HarnessID).DeferTurnSettingsToSession {
 		if effectiveModel == "" {
 			effectiveModel = w.Model
 		}

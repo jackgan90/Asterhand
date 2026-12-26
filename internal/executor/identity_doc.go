@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
+	"github.com/jackgan90/Asterhand/internal/roleidentity"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -102,7 +103,7 @@ func isTwoLineNativePlaceholder(nextLine string) bool {
 	if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "#") {
 		return false
 	}
-	return config.IsOpenClawIdentityPlaceholder(trimmed)
+	return roleidentity.IsOpenClawIdentityPlaceholder(trimmed)
 }
 
 // ParseIdentityMarkdown parses IDENTITY.md with strict alignment to locked
@@ -186,7 +187,7 @@ func ParseIdentityMarkdown(exists bool, raw []byte) IdentityParseResult {
 		}
 	}
 
-	if foundRawVal == "" || config.IsOpenClawIdentityPlaceholder(foundRawVal) {
+	if foundRawVal == "" || roleidentity.IsOpenClawIdentityPlaceholder(foundRawVal) {
 		return IdentityParseResult{
 			Kind:              SourceStructured,
 			Name:              NameBaseline{Kind: NameNativePlaceholder},

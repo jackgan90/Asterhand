@@ -18,8 +18,8 @@ const (
 
 func (s *Service) extractContextSnapshotForCreate(exCtx context.Context, spec *ContextSourceSpec, wsID, workspaceRoot string, extractBaseCtx context.Context) (contexts.FrozenSnapshot, error) {
 	select {
-	case s.ctxExtractSlots <- struct{}{}:
-		defer func() { <-s.ctxExtractSlots }()
+	case s.contextDelivery.ctxExtractSlots <- struct{}{}:
+		defer func() { <-s.contextDelivery.ctxExtractSlots }()
 	case <-exCtx.Done():
 		if extractBaseCtx != nil && extractBaseCtx.Err() != nil {
 			return contexts.FrozenSnapshot{}, core.Fail("unavailable", "Node is stopping")

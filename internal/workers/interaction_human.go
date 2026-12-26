@@ -3,6 +3,7 @@ package workers
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
@@ -10,13 +11,13 @@ import (
 
 func (s *Service) SetInteractionsObserver(fn func([]InteractionView)) {
 	s.mu.Lock()
-	s.onInteractionsChanged = fn
+	s.interactions.setObserverLocked(fn)
 	s.mu.Unlock()
 }
 
 func (s *Service) notifyInteractionsChanged() {
 	s.mu.Lock()
-	fn := s.onInteractionsChanged
+	fn := s.interactions.observerLocked()
 	s.mu.Unlock()
 	if fn != nil {
 		fn(s.ListHumanInteractions())
@@ -28,16 +29,7 @@ func (s *Service) notifyInteractionsChanged() {
 // approvals ahead of questions, oldest first within each category.
 func (s *Service) ListHumanInteractions() []InteractionView {
 	s.mu.Lock()
-	out := make([]InteractionView, 0, len(s.interactions))
-	for _, pi := range s.interactions {
-		if pi.isResolved() {
-			continue
-		}
-		v := pi.snapshot()
-		if v.VisibleToHuman {
-			out = append(out, v)
-		}
-	}
+	out := s.interactions.listHumanLocked()
 	s.mu.Unlock()
 	sortInteractions(out)
 	return out
@@ -47,13 +39,7 @@ func (s *Service) ListHumanInteractions() []InteractionView {
 // questions currently in caller-A grace window).
 func (s *Service) ListAllPendingInteractions() []InteractionView {
 	s.mu.Lock()
-	out := make([]InteractionView, 0, len(s.interactions))
-	for _, pi := range s.interactions {
-		if pi.isResolved() {
-			continue
-		}
-		out = append(out, pi.snapshot())
-	}
+	out := s.interactions.listAllLocked()
 	s.mu.Unlock()
 	sortInteractions(out)
 	return out
@@ -84,6 +70,63 @@ func interactionPriority(kind string) int {
 	return 1
 }
 
+func validateHumanDecision(snap InteractionView, dec *InteractionDecision) error {
+	dec.Actor = "human"
+	if snap.Kind == InteractionApproval {
+		switch dec.Decision {
+		case DecisionAllowOnce, DecisionDeny, DecisionCancelTurn:
+			return nil
+		case DecisionAllowSession:
+			if !snap.AllowSessionOK || snap.HardRedline {
+				return core.Fail("forbidden", "Session auto-approve is not permitted for hard-redline requests")
+			}
+			return nil
+		default:
+			return core.Fail("invalid_parameters", "decision must be allow_once, allow_session, deny, or cancel_turn")
+		}
+	}
+	switch dec.Decision {
+	case DecisionAnswer, "":
+		dec.Decision = DecisionAnswer
+		return validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, dec.Text, dec.Answers)
+	case DecisionCancelTurn:
+		return nil
+	default:
+		return core.Fail("invalid_parameters", "decision must be answer or cancel_turn")
+	}
+}
+
+func (s *Service) persistHumanDecisionSideEffectsLocked(snap InteractionView, dec InteractionDecision, now time.Time) error {
+	if dec.Decision == DecisionAllowSession && snap.Kind == InteractionApproval && !snap.HardRedline && snap.AllowSessionOK {
+		cur, err := s.store.GetWorker(snap.WorkerID)
+		if err != nil {
+			return err
+		}
+		if cur.State == WorkerClosed {
+			return core.Fail("conflict", "Worker is closed")
+		}
+		cur.SessionAutoApprove = true
+		cur.UpdatedAt = now
+		if err := s.store.SaveWorker(cur); err != nil {
+			return err
+		}
+	}
+	if snap.Kind == InteractionInput && hasSecretQuestion(snap.Questions) && dec.Decision == DecisionAnswer {
+		curT, gErr := s.store.GetTurn(snap.TurnID)
+		if gErr != nil {
+			return gErr
+		}
+		if !curT.HasSecretInput {
+			curT.HasSecretInput = true
+			curT.UpdatedAt = now
+			if sErr := s.store.SaveTurn(curT); sErr != nil {
+				return sErr
+			}
+		}
+	}
+	return nil
+}
+
 // DecideInteractionHuman handles a human approval or question response from
 // either the desktop bottom-right interactive popup or the Web panel.
 // Idempotent by request_id: only the first caller wins.
@@ -93,81 +136,30 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 		return InteractionView{}, core.Fail("invalid_parameters", "request_id is required")
 	}
 	s.mu.Lock()
-	pi, ok := s.interactions[requestID]
+	pi, ok := s.interactions.getPendingLocked(requestID)
 	if !ok {
 		s.mu.Unlock()
 		return InteractionView{}, core.Fail("not_found", "Pending interaction not found or already resolved")
 	}
 	snap := pi.snapshot()
-	dec.Actor = "human"
-	if snap.Kind == InteractionApproval {
-		switch dec.Decision {
-		case DecisionAllowOnce, DecisionDeny, DecisionCancelTurn:
-		case DecisionAllowSession:
-			if !snap.AllowSessionOK || snap.HardRedline {
-				s.mu.Unlock()
-				return InteractionView{}, core.Fail("forbidden", "Session auto-approve is not permitted for hard-redline requests")
-			}
-		default:
-			s.mu.Unlock()
-			return InteractionView{}, core.Fail("invalid_parameters", "decision must be allow_once, allow_session, deny, or cancel_turn")
-		}
-	} else {
-		switch dec.Decision {
-		case DecisionAnswer, "":
-			dec.Decision = DecisionAnswer
-			if err := validateInputReplyAnswers(snap.Questions, snap.ExplicitRequired, dec.Text, dec.Answers); err != nil {
-				s.mu.Unlock()
-				return InteractionView{}, err
-			}
-		case DecisionCancelTurn:
-		default:
-			s.mu.Unlock()
-			return InteractionView{}, core.Fail("invalid_parameters", "decision must be answer or cancel_turn")
-		}
+	if err := validateHumanDecision(snap, &dec); err != nil {
+		s.mu.Unlock()
+		return InteractionView{}, err
 	}
 	if pi.isResolved() || (pi.ctx != nil && pi.ctx.Err() != nil) || (pi.rt != nil && (pi.rt.cancelled || pi.rt.revoked)) {
 		s.mu.Unlock()
 		return InteractionView{}, core.Fail("conflict", "Interaction was already resolved or cancelled")
 	}
 	now := s.now().UTC()
-	if dec.Decision == DecisionAllowSession && snap.Kind == InteractionApproval && !snap.HardRedline && snap.AllowSessionOK {
-		cur, err := s.store.GetWorker(snap.WorkerID)
-		if err != nil {
-			s.mu.Unlock()
-			return InteractionView{}, err
-		}
-		if cur.State == WorkerClosed {
-			s.mu.Unlock()
-			return InteractionView{}, core.Fail("conflict", "Worker is closed")
-		}
-		cur.SessionAutoApprove = true
-		cur.UpdatedAt = now
-		if err := s.store.SaveWorker(cur); err != nil {
-			s.mu.Unlock()
-			return InteractionView{}, err
-		}
-	}
-	if snap.Kind == InteractionInput && hasSecretQuestion(snap.Questions) && dec.Decision == DecisionAnswer {
-		curT, gErr := s.store.GetTurn(snap.TurnID)
-		if gErr != nil {
-			s.mu.Unlock()
-			return InteractionView{}, gErr
-		}
-		if !curT.HasSecretInput {
-			curT.HasSecretInput = true
-			curT.UpdatedAt = now
-			if sErr := s.store.SaveTurn(curT); sErr != nil {
-				s.mu.Unlock()
-				return InteractionView{}, sErr
-			}
-		}
+	if err := s.persistHumanDecisionSideEffectsLocked(snap, dec, now); err != nil {
+		s.mu.Unlock()
+		return InteractionView{}, err
 	}
 	if !pi.claim() {
 		s.mu.Unlock()
 		return InteractionView{}, core.Fail("conflict", "Interaction was already resolved")
 	}
-	delete(s.interactions, requestID)
+	s.interactions.deletePendingLocked(requestID)
 	s.syncTurnInteractionStateLocked(snap.TurnID, nil, "", resolvedInteractionProgress(snap.Kind, dec.Decision), now, dec.Decision != DecisionCancelTurn)
 	s.mu.Unlock()
 
@@ -205,17 +197,10 @@ func (s *Service) SetSessionAutoApproveHuman(workerID string, enabled bool) (Wor
 	}
 	if !enabled {
 		if _, busy := s.workerTurn[w.ID]; !busy {
-			if rp, ok := s.residents[w.ID]; ok {
-				toClose = rp
-				delete(s.residents, w.ID)
-			}
+			toClose = s.residentPool.detachLocked(w.ID)
 		}
 	}
 	s.mu.Unlock()
-	if toClose != nil {
-		if ad := s.adapters[toClose.harnessID]; ad != nil {
-			_ = ad.CloseThread(toClose.handle)
-		}
-	}
+	s.closeDetachedResident(toClose)
 	return w, nil
 }

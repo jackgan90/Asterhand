@@ -175,10 +175,7 @@ func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError
 	}
 	active := s.active
 	s.active = nil
-	stderrText := ""
-	if s.stderr != nil {
-		stderrText = s.stderr.String()
-	}
+	stderrText := s.transport.stderrString()
 	s.mu.Unlock()
 	if active == nil {
 		return

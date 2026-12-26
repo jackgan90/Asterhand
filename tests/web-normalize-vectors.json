@@ -1,0 +1,326 @@
+[
+  {
+    "name": "search_defaults",
+    "tool": "web_search",
+    "args": {"query": "  hello 世界 🦊  "},
+    "canonical": {"query": "hello 世界 🦊", "count": 5},
+    "digestInput": "10:web_search17:hello 世界 🦊1:50:0:0:",
+    "digest": "6a00923441ad39a6e6924293725d5898a4d6074bd9fd5998cca9c0281ac76068"
+  },
+  {
+    "name": "search_aliases_and_case",
+    "tool": "web_search",
+    "args": {
+      "query": " 中文🦊 ",
+      "max_results": 4,
+      "freshness": "week",
+      "language": "zh-Hans",
+      "country": "cn",
+      "domain_filter": ["EXAMPLE.com.", "sub.Example.ORG"]
+    },
+    "canonical": {
+      "query": "中文🦊",
+      "count": 4,
+      "freshness": "week",
+      "language": "zh-hans",
+      "country": "CN",
+      "domains": ["example.com", "sub.example.org"]
+    },
+    "digestInput": "10:web_search10:中文🦊1:44:week7:zh-hans2:CN11:example.com15:sub.example.org",
+    "digest": "fbf839b920043e96883515a96219c3af078d55feabecdf57daa3d39786c13501"
+  },
+  {
+    "name": "search_canonical_precedes_alias",
+    "tool": "web_search",
+    "args": {
+      "query": "alpha",
+      "count": 2,
+      "max_results": 9,
+      "domains": [],
+      "domain_filter": ["ignored.example"]
+    },
+    "canonical": {"query": "alpha", "count": 2},
+    "digestInput": "10:web_search5:alpha1:20:0:0:",
+    "digest": "99b70f00270c524c245f6ec975add18cdb3950b8e3d34f0fbe60b95f8a22356e"
+  },
+  {
+    "name": "search_canonical_count_with_null_alias",
+    "tool": "web_search",
+    "args": {"query": "Go", "count": 3, "max_results": null},
+    "canonical": {"query": "Go", "count": 3},
+    "digestInput": "10:web_search2:Go1:30:0:0:",
+    "digest": "df3a77ddc36c57f8f57f0f6dadaff11b58560da4657339e1088d6971e47fe930"
+  },
+  {
+    "name": "search_canonical_domains_with_null_alias",
+    "tool": "web_search",
+    "args": {"query": "Go", "domains": ["example.com"], "domain_filter": null},
+    "canonical": {"query": "Go", "count": 5, "domains": ["example.com"]},
+    "digestInput": "10:web_search2:Go1:50:0:0:11:example.com",
+    "digest": "3085c8f9c0b6aea97140c4ca7640c9b47950269c919c2658ac552667278b6f6e"
+  },
+  {
+    "name": "search_count_integral_float",
+    "tool": "web_search",
+    "args": {"query": "Go", "count": 3.0},
+    "canonical": {"query": "Go", "count": 3},
+    "digestInput": "10:web_search2:Go1:30:0:0:",
+    "digest": "df3a77ddc36c57f8f57f0f6dadaff11b58560da4657339e1088d6971e47fe930"
+  },
+  {
+    "name": "search_count_non_integral_float",
+    "tool": "web_search",
+    "args": {"query": "Go", "count": 3.5},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_bounds_min",
+    "tool": "web_search",
+    "args": {
+      "query": "q",
+      "count": 1,
+      "freshness": "day",
+      "language": "EN",
+      "country": "us",
+      "domains": ["a.co"]
+    },
+    "canonical": {
+      "query": "q",
+      "count": 1,
+      "freshness": "day",
+      "language": "en",
+      "country": "US",
+      "domains": ["a.co"]
+    },
+    "digestInput": "10:web_search1:q1:13:day2:en2:US4:a.co",
+    "digest": "b542f5beb10a65c9ff03ee10fdd42debe3abe5fcdc92df31eff0d4545aafb221"
+  },
+  {
+    "name": "search_bounds_max_10_domains",
+    "tool": "web_search",
+    "args": {
+      "query": "q",
+      "count": 10,
+      "freshness": "year",
+      "domains": ["d1.io", "d2.io", "d3.io", "d4.io", "d5.io", "d6.io", "d7.io", "d8.io", "d9.io", "d10.io"]
+    },
+    "canonical": {
+      "query": "q",
+      "count": 10,
+      "freshness": "year",
+      "domains": ["d1.io", "d2.io", "d3.io", "d4.io", "d5.io", "d6.io", "d7.io", "d8.io", "d9.io", "d10.io"]
+    },
+    "digestInput": "10:web_search1:q2:104:year0:0:5:d1.io5:d2.io5:d3.io5:d4.io5:d5.io5:d6.io5:d7.io5:d8.io5:d9.io6:d10.io",
+    "digest": "706d16c1725e2b6cd27aaf227dec88369294cab55870ba745479addb495b31f6"
+  },
+  {
+    "name": "search_blank_query",
+    "tool": "web_search",
+    "args": {"query": "   "},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_non_string_query",
+    "tool": "web_search",
+    "args": {"query": 42},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_count_zero",
+    "tool": "web_search",
+    "args": {"query": "ok", "count": 0},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_count_over_max",
+    "tool": "web_search",
+    "args": {"query": "ok", "count": 11},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_count_float",
+    "tool": "web_search",
+    "args": {"query": "ok", "count": 1.5},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_count_null",
+    "tool": "web_search",
+    "args": {"query": "ok", "count": null},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_bad_freshness",
+    "tool": "web_search",
+    "args": {"query": "ok", "freshness": "tomorrow"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_bad_language",
+    "tool": "web_search",
+    "args": {"query": "ok", "language": "en_US"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_bad_country",
+    "tool": "web_search",
+    "args": {"query": "ok", "country": "USA"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_domain_url_rejected",
+    "tool": "web_search",
+    "args": {"query": "ok", "domains": ["https://example.com"]},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_domain_ip_rejected",
+    "tool": "web_search",
+    "args": {"query": "ok", "domains": ["1.2.3.4"]},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_domain_bad_label",
+    "tool": "web_search",
+    "args": {"query": "ok", "domains": ["bad_.example"]},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_domains_over_limit",
+    "tool": "web_search",
+    "args": {"query": "ok", "domains": ["a1.io", "a2.io", "a3.io", "a4.io", "a5.io", "a6.io", "a7.io", "a8.io", "a9.io", "a10.io", "a11.io"]},
+    "error": "invalid_request"
+  },
+  {
+    "name": "search_unknown_field",
+    "tool": "web_search",
+    "args": {"query": "ok", "base_url": "http://localhost"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_defaults",
+    "tool": "web_fetch",
+    "args": {"url": " https://example.com/a?b=c "},
+    "canonical": {"url": "https://example.com/a?b=c", "extractMode": "markdown", "maxChars": 16000},
+    "digestInput": "9:web_fetch25:https://example.com/a?b=c8:markdown5:16000",
+    "digest": "8708ff99ddda3afc93b2a9748f2676ec1c93a4a362ed69849a0a95b6cae40502"
+  },
+  {
+    "name": "fetch_aliases",
+    "tool": "web_fetch",
+    "args": {"url": "http://example.com:8080/doc", "extract_mode": "text", "max_chars": 100},
+    "canonical": {"url": "http://example.com:8080/doc", "extractMode": "text", "maxChars": 100},
+    "digestInput": "9:web_fetch27:http://example.com:8080/doc4:text3:100",
+    "digest": "2b5d4310246e1fdea70e85dce21e069434def9487c1e965543ebdf8ffcea49ca"
+  },
+  {
+    "name": "fetch_canonical_precedes_alias",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com/p", "extractMode": "markdown", "extract_mode": "text", "maxChars": 20000, "max_chars": 500},
+    "canonical": {"url": "https://example.com/p", "extractMode": "markdown", "maxChars": 20000},
+    "digestInput": "9:web_fetch21:https://example.com/p8:markdown5:20000",
+    "digest": "a41935672bcaf3a49799f25ad06939122724f82d0f5a84f24aa79f6f6e471891"
+  },
+  {
+    "name": "fetch_canonical_max_chars_with_null_alias",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": 1200, "max_chars": null},
+    "canonical": {"url": "https://example.com", "extractMode": "markdown", "maxChars": 1200},
+    "digestInput": "9:web_fetch19:https://example.com8:markdown4:1200",
+    "digest": "bbe46326ef6335a9eb104047915b6aaf1b5fffabd7b110b1730178d99cf10a32"
+  },
+  {
+    "name": "fetch_canonical_extract_mode_with_null_alias",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "extractMode": "text", "extract_mode": null},
+    "canonical": {"url": "https://example.com", "extractMode": "text", "maxChars": 16000},
+    "digestInput": "9:web_fetch19:https://example.com4:text5:16000",
+    "digest": "28aa25a83ea4ec3af8be56e8ffef0ad9e2405683edbaaa2dde4ddf5c4563eb62"
+  },
+  {
+    "name": "fetch_max_chars_integral_float",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": 1200.0},
+    "canonical": {"url": "https://example.com", "extractMode": "markdown", "maxChars": 1200},
+    "digestInput": "9:web_fetch19:https://example.com8:markdown4:1200",
+    "digest": "bbe46326ef6335a9eb104047915b6aaf1b5fffabd7b110b1730178d99cf10a32"
+  },
+  {
+    "name": "fetch_max_chars_non_integral_float",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": 1200.5},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_missing_host",
+    "tool": "web_fetch",
+    "args": {"url": "http:///path"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_bad_scheme",
+    "tool": "web_fetch",
+    "args": {"url": "ftp://example.com"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_userinfo_rejected",
+    "tool": "web_fetch",
+    "args": {"url": "https://u:p@example.com"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_empty_userinfo_rejected",
+    "tool": "web_fetch",
+    "args": {"url": "https://@example.com"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_control_char_rejected",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com/a\u0000b"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_backslash_rejected",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com\\private"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_port_zero_rejected",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com:0/path"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_max_chars_below_min",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": 99},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_max_chars_over_max",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": 20001},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_max_chars_string",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "maxChars": "500"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_bad_extract_mode",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "extractMode": "xml"},
+    "error": "invalid_request"
+  },
+  {
+    "name": "fetch_unknown_field",
+    "tool": "web_fetch",
+    "args": {"url": "https://example.com", "timeout": 40},
+    "error": "invalid_request"
+  }
+]

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 const (
@@ -35,10 +34,8 @@ func prependContextSnapshot(snapshotXML, userPrompt string) string {
 	return strings.TrimSpace(snapshotXML) + "\n\n" + userPrompt
 }
 
-func acpRolePrefix(harnessID, roleHint string, firstTurn bool) string {
-	// Antigravity injects role_hint natively via ACP _meta.antigravity.systemPrompt.append;
-	// only DeepSeek Harness prepends role_hint to the first user prompt.
-	if !firstTurn || harnessID != harnesses.HarnessDeepSeek {
+func formatRoleHintPrefix(roleHint string, firstTurn bool) string {
+	if !firstTurn {
 		return ""
 	}
 	rh := strings.TrimSpace(roleHint)
@@ -48,56 +45,23 @@ func acpRolePrefix(harnessID, roleHint string, firstTurn bool) string {
 	return "[Role Instructions]\n" + rh + "\n\n"
 }
 
+func acpRolePrefix(harnessID, roleHint string, firstTurn bool) string {
+	if !staticAdapterDescriptor(harnessID).PrependRoleHintToFirstPrompt {
+		return ""
+	}
+	return formatRoleHintPrefix(roleHint, firstTurn)
+}
+
 // measureEncodedTurnPayloadBytes encodes all known turn fields using the exact
 // same Go json.Marshal structures (including \u0026/\u003c/\u003e escaping) as
 // the runtime adapters. Bounded dynamic runtime fields (threadId/sessionId,
 // RPC id, clientUserMessageId) are covered separately by WireEnvelopeReserveBytes.
 func measureEncodedTurnPayloadBytes(in TurnWireEstimateInput) (int, error) {
+	desc := staticAdapterDescriptor(in.HarnessID)
 	var frame any
-	switch in.HarnessID {
-	case harnesses.HarnessCodex:
-		spec := TurnStartSpec{
-			WorkspaceRoot:      in.WorkspaceRoot,
-			AccessMode:         in.AccessMode,
-			ApprovalMode:       in.ApprovalMode,
-			SessionAutoApprove: in.SessionAutoApprove,
-			Prompt:             in.Prompt,
-			Model:              in.Model,
-			ReasoningEffort:    in.ReasoningEffort,
-		}
-		plan := codexTurnConfigPlan{
-			wantModel:  strings.TrimSpace(in.Model),
-			wantEffort: strings.ToLower(strings.TrimSpace(in.ReasoningEffort)),
-			sendModel:  strings.TrimSpace(in.Model) != "",
-			sendEffort: strings.TrimSpace(in.ReasoningEffort) != "",
-		}
-		frame = map[string]any{
-			"id":     1,
-			"method": "turn/start",
-			"params": buildCodexTurnStartParams("", spec, plan),
-		}
-	case harnesses.HarnessClaudeCode:
-		frame = map[string]any{
-			"type": "user",
-			"message": map[string]any{
-				"role":    "user",
-				"content": in.Prompt,
-			},
-		}
-	case harnesses.HarnessDeepSeek, harnesses.HarnessAntigravity:
-		promptText := acpRolePrefix(in.HarnessID, in.RoleHint, in.FirstTurn) + in.Prompt
-		frame = map[string]any{
-			"jsonrpc": "2.0",
-			"id":      1,
-			"method":  "session/prompt",
-			"params": map[string]any{
-				"sessionId": "",
-				"prompt": []map[string]any{
-					{"type": "text", "text": promptText},
-				},
-			},
-		}
-	default:
+	if desc.BuildWireEstimateFrame != nil {
+		frame = desc.BuildWireEstimateFrame(in)
+	} else {
 		frame = map[string]any{"prompt": in.Prompt}
 	}
 	b, err := json.Marshal(frame)

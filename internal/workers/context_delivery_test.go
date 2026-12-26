@@ -680,7 +680,7 @@ func TestClaudeAndDeepSeekNativeAcceptanceAndRecovery(t *testing.T) {
 	_ = svc.store.SaveTurnAndWorker(tP5, &wkP5)
 	_, _ = svc.store.db.Exec(`UPDATE worker_context_snapshots SET status=?, attempt_turn_id=?, attempt_epoch=1, attempt_native_session_id='sid_p5' WHERE worker_id=?`, SnapshotDispatched, tP5.ID, wkP5.ID)
 	svc.mu.Lock()
-	svc.pendingReconcile[tP5.ID] = pendingReconcileInfo{
+	svc.contextDelivery.pendingReconcile[tP5.ID] = pendingReconcileInfo{
 		turnID: tP5.ID, workerID: wkP5.ID, errCode: "state_persist_failed", errMsg: "transient io",
 		contextAttempt: true, contextAccepted: true, attemptEpoch: 1, attemptNativeSID: "sid_p5", deliveredAt: now,
 	}

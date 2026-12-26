@@ -120,7 +120,7 @@
 ### 4. 分片审批等待协议、超时停止、待审批可见性与 TOCTOU 防篡改绑定
 
 1. **分片异步等待、单次原子认领与长轮次可见性**：
-   - [transport.go](../../../../internal/workspace/transport.go) 的本地 `http.Server` 存在 `45s` `WriteTimeout` 约束；而人类阅读并点击聊天确认卡片通常耗时数十秒至数分钟。
+   - [transport.go](../../../../internal/workspace/transport/transport.go) 的本地 `http.Server` 存在 `45s` `WriteTimeout` 约束；而人类阅读并点击聊天确认卡片通常耗时数十秒至数分钟。
    - 因此需要人工确认时，`"exec/start"` 创建内存票据 `ap_<rand>` 并置对应调用操作为 `PhaseAwaitingApproval`，立即返回 `{status: "approval_required", approval_id}`；插件 `exec.mjs` 循环调用 `"exec/approval_wait"`（走 `waitSlots`，每次切片 `<= 2500ms` 并响应 `AbortSignal`）。
    - 同一票据通过 `WaitApproval` 单次原子认领（`claimed` + `execDoneCh`），并发重复等待共享同一执行结果而不重复启动进程；若调用未继续等待即进入 `Service.End`，服务端自动回收未结清票据并释放 `awaitingApproval` 写屏障。
    - 会话活动聚合（`Activities` 先按会话/轮次过滤再排序 + 独立有界 `PendingApprovals` 保底合并 + `reconcile` 增量游标）确保即使单轮次活动超过 20 条，待确认卡片仍始终立即可见并支持点击即刻收起。

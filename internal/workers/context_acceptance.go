@@ -1,12 +1,5 @@
 package workers
 
-import (
-	"errors"
-	"fmt"
-
-	"github.com/jackgan90/Asterhand/internal/harnesses"
-)
-
 // handleContextTurnAccepted runs on the adapter's stdout reader goroutine, so
 // it MUST NEVER read or mutate the runner's *Worker or *Turn pointers. All
 // persistent Worker/Snapshot mutations serialize under s.mu alongside
@@ -41,13 +34,13 @@ func (s *Service) handleContextTurnAccepted(rt *runningTurn, workerID, turnID st
 	}
 	// While the turn is actively executing, keep any transient ACK persistence
 	// retry strictly on rt (flushed by ensureContextAcceptedPersisted at exit)
-	// and NEVER insert an active turn into s.pendingReconcile.
+	// and NEVER insert an active turn into contextDelivery.pendingReconcile.
 	rt.contextAcceptPersisted = err == nil
 	s.mu.Unlock()
 }
 
 func (s *Service) commitCodexContextAccepted(rt *runningTurn, w *Worker, t *Turn, nativeTurnID string, advanceRunning bool) bool {
-	if rt == nil || w.HarnessID != harnesses.HarnessCodex || !s.isContextDispatched(rt) {
+	if rt == nil || !s.descriptorFor(w.HarnessID).ContextAckOnStartReturn || !s.isContextDispatched(rt) {
 		return false
 	}
 	now := s.now().UTC()
@@ -98,7 +91,7 @@ func (s *Service) ensureContextAcceptedPersisted(rt *runningTurn, w *Worker, t *
 		return err
 	}
 	rt.contextAcceptPersisted = true
-	delete(s.pendingReconcile, t.ID)
+	s.contextDelivery.deletePendingReconcileLocked(t.ID)
 	s.mu.Unlock()
 	if updatedW.NativeSessionID != "" {
 		w.NativeSessionID = updatedW.NativeSessionID
@@ -111,21 +104,10 @@ func (s *Service) handleLateStartResultWithContext(turnID, workerID, harnessID s
 	if late.err != nil || late.nativeID == "" {
 		return
 	}
-	if harnessID == harnesses.HarnessCodex && isContextAttempt {
+	if s.descriptorFor(harnessID).ContextAckOnStartReturn && isContextAttempt {
 		now := s.now().UTC()
 		s.mu.Lock()
-		_, _, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(workerID, turnID, late.nativeID, "", attemptEpoch, false, now)
-		if err != nil {
-			s.pendingLateAcks[turnID] = pendingLateAckInfo{
-				turnID:       turnID,
-				workerID:     workerID,
-				nativeTurnID: late.nativeID,
-				attemptEpoch: attemptEpoch,
-				deliveredAt:  now,
-			}
-		} else {
-			delete(s.pendingLateAcks, turnID)
-		}
+		s.contextDelivery.recordStartAckResultLocked(s.store, workerID, turnID, late.nativeID, attemptEpoch, now)
 		s.mu.Unlock()
 		return
 	}
@@ -140,49 +122,21 @@ func (s *Service) handleLateStartResultWithContext(turnID, workerID, harnessID s
 func (s *Service) flushPendingLateAck(turnID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.flushPendingLateAckLocked(turnID)
+	return s.contextDelivery.flushPendingLateAckLocked(s.store, turnID)
 }
 
 func (s *Service) flushPendingLateAckLocked(turnID string) error {
-	la, ok := s.pendingLateAcks[turnID]
-	if !ok {
-		return nil
-	}
-	_, _, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(la.workerID, la.turnID, la.nativeTurnID, "", la.attemptEpoch, false, la.deliveredAt)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	delete(s.pendingLateAcks, turnID)
-	return nil
+	return s.contextDelivery.flushPendingLateAckLocked(s.store, turnID)
 }
 
 func (s *Service) flushPendingLateAcksForWorker(workerID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for tid, la := range s.pendingLateAcks {
-		if la.workerID != workerID {
-			continue
-		}
-		_, _, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(la.workerID, la.turnID, la.nativeTurnID, "", la.attemptEpoch, false, la.deliveredAt)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		delete(s.pendingLateAcks, tid)
-	}
-	return nil
+	return s.contextDelivery.flushPendingLateAcksForWorkerLocked(s.store, workerID)
 }
 
 func (s *Service) flushAllPendingLateAcks() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var errs []error
-	for tid, la := range s.pendingLateAcks {
-		_, _, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(la.workerID, la.turnID, la.nativeTurnID, "", la.attemptEpoch, false, la.deliveredAt)
-		if err == nil || errors.Is(err, ErrNotFound) {
-			delete(s.pendingLateAcks, tid)
-		} else {
-			errs = append(errs, fmt.Errorf("flush late ack %s: %w", tid, err))
-		}
-	}
-	return errors.Join(errs...)
+	return s.contextDelivery.flushAllPendingLateAcksLocked(s.store)
 }

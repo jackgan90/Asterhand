@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
+	"github.com/jackgan90/Asterhand/internal/workspace/web"
 )
 
 type call struct {
@@ -50,7 +52,7 @@ type Service struct {
 	enabled                             bool
 	turn                                string
 	turnCancelled                       bool
-	web                                 *webService
+	web                                 *web.Service
 	scope                               Scope
 	calls                               int
 	publicMutating                      bool
@@ -68,7 +70,7 @@ type Service struct {
 	overQuota                           bool
 	homeRoot                            string
 	bundledNodeDir                      string
-	exec                                *execManager
+	exec                                *wsexec.Manager
 
 	traceMu      sync.Mutex
 	traceEnabled bool
@@ -89,16 +91,8 @@ func Open(root, journal, id string) (*Service, error) {
 			return nil, err
 		}
 	}
-	orphans, err := os.ReadDir(filepath.Join(journal, "staging"))
-	if err != nil {
+	if err := cleanStagingOrphans(filepath.Join(journal, "staging")); err != nil {
 		return nil, err
-	}
-	for _, item := range orphans {
-		if item.Type().IsRegular() && (strings.HasSuffix(item.Name(), ".old") || strings.HasSuffix(item.Name(), ".new")) {
-			if err := os.Remove(filepath.Join(journal, "staging", item.Name())); err != nil {
-				return nil, err
-			}
-		}
 	}
 	s := &Service{
 		root:           root,
@@ -110,36 +104,58 @@ func Open(root, journal, id string) (*Service, error) {
 		records:        map[string]Operation{},
 		journalSizes:   map[string]int64{},
 		pinnedJournals: map[string]int{},
-		web:            newWebService(),
+		web:            web.NewService(),
 	}
-	s.exec = newExecManager(s, sandbox.NewBackend(), filepath.Join(journal, "sandbox-temp"))
+	s.exec = wsexec.NewManager(execHost{s: s}, sandbox.NewBackend(), filepath.Join(journal, "sandbox-temp"))
 	if err := s.exec.PrepareAndClean(); err != nil {
 		return nil, err
 	}
 	if _, _, qErr := s.measureWorkspaceDisk(0, 0); Code(qErr) == "workspace_limit" {
 		s.overQuota = true
 	}
-	entries, err := os.ReadDir(journal)
-	if err != nil {
+	if err := s.loadJournalOnOpen(); err != nil {
 		return nil, err
+	}
+	return s, nil
+}
+
+func cleanStagingOrphans(stagingDir string) error {
+	orphans, err := os.ReadDir(stagingDir)
+	if err != nil {
+		return err
+	}
+	for _, item := range orphans {
+		if item.Type().IsRegular() && (strings.HasSuffix(item.Name(), ".old") || strings.HasSuffix(item.Name(), ".new")) {
+			if err := os.Remove(filepath.Join(stagingDir, item.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) loadJournalOnOpen() error {
+	entries, err := os.ReadDir(s.journal)
+	if err != nil {
+		return err
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		full := filepath.Join(journal, entry.Name())
+		full := filepath.Join(s.journal, entry.Name())
 		data, err := os.ReadFile(full)
 		var op Operation
 		if err != nil || json.Unmarshal(data, &op) != nil || !validID(op.ID) {
-			return nil, fail("journal_corrupt")
+			return fail("journal_corrupt")
 		}
 		// Retired task receipts must not turn into unresolved workspace writes.
 		if op.Tool == "node_task_submit" || op.Tool == "node_task_status" {
 			if entry.Name() != op.ID+".json" || !entry.Type().IsRegular() {
-				return nil, fail("journal_corrupt")
+				return fail("journal_corrupt")
 			}
 			if err := os.Remove(full); err != nil {
-				return nil, err
+				return err
 			}
 			continue
 		}
@@ -169,7 +185,7 @@ func Open(root, journal, id string) (*Service, error) {
 		s.journalSizes[op.ID] = int64(len(data))
 		s.sequence = max(s.sequence, op.Sequence)
 	}
-	return s, nil
+	return nil
 }
 
 func validID(id string) bool {
@@ -242,7 +258,7 @@ func (s *Service) Status() Status {
 		limits["pdf_calls"] = MaxPDFCalls
 		limits["pdf_memory_bytes"] = MaxPDFProcessMemoryBytes
 	}
-	webStatus := s.web.status()
+	webStatus := s.web.Status()
 	if s.exec != nil && s.exec.Supported() {
 		caps = append(caps, "scripts.execute", "scripts.escalate")
 		limits["exec_timeout_seconds"] = DefaultExecTimeoutSec
@@ -252,7 +268,7 @@ func (s *Service) Status() Status {
 		limits["sandbox_temp_bytes"] = MaxSandboxTempBytes
 		limits["sandbox_temp_files"] = MaxSandboxTempFiles
 	}
-	execMode, trustRev, trustCount, allowedItems := s.exec.trustSnapshot()
+	execMode, trustRev, trustCount, allowedItems := s.exec.TrustSnapshot()
 	state := Status{
 		ID: s.id, Supported: platformSupported(), Authorized: s.enabled, Policy: s.policy,
 		ExecutionMode: execMode, TrustRevision: trustRev, TrustRuleCount: trustCount, AllowedItems: allowedItems,

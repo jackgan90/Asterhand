@@ -12,6 +12,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 )
 
 const fixtureFileID = "file_fixture_0001"
@@ -64,13 +66,13 @@ func TestAttachmentSealedAccess(t *testing.T) {
 	if !slices.Contains(s.Status().Capabilities, SemanticAttachmentMaterialize) {
 		t.Fatal("source missing from capabilities")
 	}
-	bridge := &Transport{service: s}
+	bridge := transport.NewDirectTransport(wrapBridgeService(s))
 	req := sealAttachmentFixture(t, s, scope, "good")
 	reject := func(mut func(*bridgeRequest), want string) {
 		t.Helper()
 		r := req
 		mut(&r)
-		if _, err := bridge.call(t.Context(), r); Code(err) != want {
+		if _, err := bridge.Call(t.Context(), r); Code(err) != want {
 			t.Fatalf("%+v: got %v, want %s", r, err, want)
 		}
 	}
@@ -88,7 +90,7 @@ func TestAttachmentSealedAccess(t *testing.T) {
 	reject(func(r *bridgeRequest) { r.Path = "file_other_00001" }, "invalid_request")
 	reject(func(r *bridgeRequest) { r.Targets = []Target{{Path: "other"}} }, "invalid_request")
 	reject(func(r *bridgeRequest) { r.Bootstrap = true }, "invalid_request")
-	value, err := bridge.call(t.Context(), req)
+	value, err := bridge.Call(t.Context(), req)
 	want := attachmentResult{Path: "attachments/" + fixtureFileID + "/测试.bin", Size: int64(len(data)), SHA256: revision(data)}
 	if err != nil || value != want || opened != 1 {
 		t.Fatalf("result %+v %v; source calls %d", value, err, opened)
@@ -122,7 +124,7 @@ func TestAttachmentPermissionBoundaries(t *testing.T) {
 	s.SetTurnPolicy(func(peer, grant string) (bool, bool) {
 		return peer == scope.Source && grant == scope.Grant, execute
 	})
-	bridge := &Transport{service: s}
+	bridge := transport.NewDirectTransport(wrapBridgeService(s))
 	req := sealAttachmentFixture(t, s, scope, "chat-only")
 	if _, err := s.Acquire(t.Context(), req.ID, req.Fingerprint); Code(err) != "not_authorized" {
 		t.Fatalf("chat-only seal accepted: %v", err)
@@ -131,7 +133,7 @@ func TestAttachmentPermissionBoundaries(t *testing.T) {
 	req = sealAttachmentFixture(t, s, scope, "remote")
 	acquireWebFixture(t, s, req, req.Fingerprint)
 	execute = false
-	if _, err := bridge.call(t.Context(), req); Code(err) != "not_authorized" {
+	if _, err := bridge.Call(t.Context(), req); Code(err) != "not_authorized" {
 		t.Fatalf("revoked grant accepted: %v", err)
 	}
 	execute = true
@@ -139,7 +141,7 @@ func TestAttachmentPermissionBoundaries(t *testing.T) {
 		execute = false
 		return "fixture.bin", revision(nil), 0, io.NopCloser(bytes.NewReader(nil)), nil
 	})
-	if _, err := bridge.call(t.Context(), req); Code(err) != "not_authorized" {
+	if _, err := bridge.Call(t.Context(), req); Code(err) != "not_authorized" {
 		t.Fatalf("published after grant revocation: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.root, "attachments")); !os.IsNotExist(err) {
@@ -161,8 +163,8 @@ func TestAttachmentAuthorizedPeer(t *testing.T) {
 	})
 	req := sealAttachmentFixture(t, s, scope, "peer-approved")
 	acquireWebFixture(t, s, req, req.Fingerprint)
-	bridge := &Transport{service: s}
-	if _, err := bridge.call(t.Context(), req); err != nil {
+	bridge := transport.NewDirectTransport(wrapBridgeService(s))
+	if _, err := bridge.Call(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	if op, err := s.End(req.ID, "completed", ""); err != nil || op.State != "completed" {

@@ -25,15 +25,17 @@ const (
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalImports = map[string][]string{
 	// Pure leaf packages: zero internal dependencies.
-	"internal/operations":           nil,
-	"internal/model":                nil,
-	"internal/i18n":                 nil,
-	"internal/automation/core":      nil,
-	"internal/platform/privatedirs": nil,
-	"internal/platform/winfs":       nil,
-	"internal/platform/winacl":      nil,
-	"internal/platform/wincom":      nil,
-	"internal/platform/commandtext": nil,
+	"internal/operations":               nil,
+	"internal/model":                    nil,
+	"internal/i18n":                     nil,
+	"internal/roleidentity":             nil,
+	"internal/executor/workspaceplugin": nil,
+	"internal/automation/core":          nil,
+	"internal/platform/privatedirs":     nil,
+	"internal/platform/winfs":           nil,
+	"internal/platform/winacl":          nil,
+	"internal/platform/wincom":          nil,
+	"internal/platform/commandtext":     nil,
 
 	// Foundational packages: only internal/i18n allowed.
 	"internal/hotkey":               {"internal/i18n"},
@@ -51,6 +53,11 @@ var allowedInternalImports = map[string][]string{
 		"internal/platform/*",
 		"internal/i18n",
 	},
+
+	// Workspace shared contract: only platform sandbox types directly.
+	"internal/workspace/contract": {
+		"internal/platform/sandbox",
+	},
 }
 
 // allowedInternalDeps locks transitive internal dependencies for foundational packages.
@@ -58,15 +65,17 @@ var allowedInternalImports = map[string][]string{
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalDeps = map[string][]string{
 	// Pure leaf packages: zero internal dependencies.
-	"internal/operations":           nil,
-	"internal/model":                nil,
-	"internal/i18n":                 nil,
-	"internal/automation/core":      nil,
-	"internal/platform/privatedirs": nil,
-	"internal/platform/winfs":       nil,
-	"internal/platform/winacl":      nil,
-	"internal/platform/wincom":      nil,
-	"internal/platform/commandtext": nil,
+	"internal/operations":               nil,
+	"internal/model":                    nil,
+	"internal/i18n":                     nil,
+	"internal/roleidentity":             nil,
+	"internal/executor/workspaceplugin": nil,
+	"internal/automation/core":          nil,
+	"internal/platform/privatedirs":     nil,
+	"internal/platform/winfs":           nil,
+	"internal/platform/winacl":          nil,
+	"internal/platform/wincom":          nil,
+	"internal/platform/commandtext":     nil,
 
 	// Foundational packages: only internal/i18n allowed.
 	"internal/hotkey":               {"internal/i18n"},
@@ -81,6 +90,12 @@ var allowedInternalDeps = map[string][]string{
 
 	// Platform sandbox: only platform subpackages and i18n (zero domain/devnodes deps).
 	"internal/platform/sandbox": {
+		"internal/platform/*",
+		"internal/i18n",
+	},
+
+	// Workspace shared contract: only platform subpackages and i18n transitively.
+	"internal/workspace/contract": {
 		"internal/platform/*",
 		"internal/i18n",
 	},
@@ -108,12 +123,20 @@ var forbiddenDeps = []forbiddenDepRule{
 		sources: []string{
 			"internal/desktop",
 			"internal/launch",
+			"internal/config",
 			"internal/automation",
 			"internal/automation/workerblock",
 			"internal/workers",
 			"internal/harnesses",
 			"internal/contexts",
 			"internal/roles",
+			"internal/workspace",
+			"internal/workspace/contract",
+			"internal/workspace/exec",
+			"internal/workspace/media",
+			"internal/workspace/platformbridge",
+			"internal/workspace/transport",
+			"internal/workspace/web",
 			"cmd/asterhand-launcher",
 			"cmd/asterhand-cli",
 			"cmd/asterhand-mcp",
@@ -166,6 +189,98 @@ var forbiddenDeps = []forbiddenDepRule{
 		},
 		forbiddenSubtrees: []string{
 			"internal/desktop",
+		},
+	},
+	{
+		name: "config-no-executor",
+		sources: []string{
+			"internal/config",
+		},
+		forbiddenSubtrees: []string{
+			"internal/executor",
+		},
+	},
+	{
+		name: "workspace-subpackages-no-parent-or-upper-layers",
+		sources: []string{
+			"internal/workspace/contract",
+			"internal/workspace/exec",
+			"internal/workspace/media",
+			"internal/workspace/platformbridge",
+			"internal/workspace/transport",
+			"internal/workspace/web",
+		},
+		forbiddenExact: []string{
+			"internal/workspace",
+			"internal/executor",
+		},
+		forbiddenSubtrees: []string{
+			"internal/quickinput",
+			"internal/quickinput/hdr",
+			"web",
+			"github.com/wailsapp/go-webview2",
+			"internal/desktop",
+			"internal/app",
+		},
+	},
+	{
+		name: "workspace-web-no-siblings",
+		sources: []string{
+			"internal/workspace/web",
+		},
+		forbiddenSubtrees: []string{
+			"internal/workspace/exec",
+			"internal/workspace/media",
+			"internal/workspace/platformbridge",
+			"internal/workspace/transport",
+		},
+	},
+	{
+		name: "workspace-exec-no-siblings",
+		sources: []string{
+			"internal/workspace/exec",
+		},
+		forbiddenSubtrees: []string{
+			"internal/workspace/web",
+			"internal/workspace/media",
+			"internal/workspace/platformbridge",
+			"internal/workspace/transport",
+		},
+	},
+	{
+		name: "workspace-media-no-siblings",
+		sources: []string{
+			"internal/workspace/media",
+		},
+		forbiddenSubtrees: []string{
+			"internal/workspace/web",
+			"internal/workspace/exec",
+			"internal/workspace/platformbridge",
+			"internal/workspace/transport",
+		},
+	},
+	{
+		name: "workspace-platformbridge-no-siblings",
+		sources: []string{
+			"internal/workspace/platformbridge",
+		},
+		forbiddenSubtrees: []string{
+			"internal/workspace/web",
+			"internal/workspace/exec",
+			"internal/workspace/media",
+			"internal/workspace/transport",
+		},
+	},
+	{
+		name: "workspace-transport-no-siblings",
+		sources: []string{
+			"internal/workspace/transport",
+		},
+		forbiddenSubtrees: []string{
+			"internal/workspace/web",
+			"internal/workspace/exec",
+			"internal/workspace/media",
+			"internal/workspace/platformbridge",
 		},
 	},
 }

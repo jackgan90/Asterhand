@@ -57,7 +57,7 @@ func (s *Service) createWorkerWithOptionalContext(
 		s.mu.Unlock()
 		return Worker{}, err
 	}
-	extractBaseCtx := s.extractCtx
+	extractBaseCtx := s.contextDelivery.extractCtx
 	if hasContext {
 		s.wg.Add(1)
 	}
@@ -177,8 +177,8 @@ func (s *Service) commitCreatedWorker(ctx, extractBaseCtx context.Context, in Cr
 	}
 	committed.ContextSnapshot = snapView
 	committed.CreateContextSummary = createSum
-	if committed.HarnessID == harnesses.HarnessDeepSeek {
-		committed.Warnings = checkDeepSeekWorkspaceACL(committed.WorkspaceRoot)
+	if desc := s.descriptorFor(committed.HarnessID); desc.RequiresWorkspaceWriteDACCheck && desc.CheckWorkspaceACL != nil {
+		committed.Warnings = desc.CheckWorkspaceACL(committed.WorkspaceRoot)
 	}
 	return committed, nil
 }

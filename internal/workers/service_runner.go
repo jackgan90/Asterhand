@@ -1,8 +1,6 @@
 package workers
 
 import (
-	"errors"
-	"strings"
 	"time"
 )
 
@@ -57,12 +55,7 @@ func (s *Service) runTurn(rt *runningTurn, w Worker, t Turn, exe, prompt string)
 			}
 			return
 		}
-		code := "adapter_start_failed"
-		if errors.Is(err, errAgyLoginRequired) {
-			code = "login_required"
-		} else if strings.Contains(err.Error(), "native_session_unrecoverable") {
-			code = "native_session_unrecoverable"
-		}
+		code := classifyAdapterStartError(s.descriptorFor(w.HarnessID), err, false)
 		s.finalizeTurn(rt, &w, &t, TurnFailed, nil, code, err.Error())
 		return
 	}

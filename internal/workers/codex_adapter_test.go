@@ -26,7 +26,6 @@ func TestCodexSessionServerRequestRejection(t *testing.T) {
 		sess := &codexSession{
 			proc:     &managedProc{stdin: inW},
 			threadID: "thr_test",
-			pending:  map[int64]chan rpcReply{},
 			active: &codexActiveTurn{
 				turnID: "nt_1",
 				deltas: map[string]*strings.Builder{},

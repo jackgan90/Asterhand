@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -127,37 +126,11 @@ func resolvedInteractionProgress(kind, decision string) string {
 }
 
 func (s *Service) pendingListForTurnLocked(turnID string) []*pendingInteraction {
-	type item struct {
-		pi   *pendingInteraction
-		view InteractionView
-	}
-	var list []item
-	for _, pi := range s.interactions {
-		if pi.isResolved() {
-			continue
-		}
-		v := pi.snapshot()
-		if v.TurnID == turnID {
-			list = append(list, item{pi: pi, view: v})
-		}
-	}
-	sort.Slice(list, func(i, j int) bool {
-		return compareInteractionView(list[i].view, list[j].view)
-	})
-	out := make([]*pendingInteraction, len(list))
-	for i := range list {
-		out[i] = list[i].pi
-	}
-	return out
+	return s.interactions.pendingListForTurnLocked(turnID)
 }
 
 func (s *Service) pendingForTurnLocked(turnID string) *InteractionView {
-	list := s.pendingListForTurnLocked(turnID)
-	if len(list) == 0 {
-		return nil
-	}
-	v := list[0].snapshot()
-	return &v
+	return s.interactions.pendingForTurnLocked(turnID)
 }
 
 // syncTurnInteractionStateLocked derives the turn's waiting/running state and
@@ -333,7 +306,7 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 		s.mu.Unlock()
 		return InteractionDecision{Decision: DecisionCancelTurn, Actor: "system"}, nil
 	}
-	s.interactions[reqID] = pi
+	s.interactions.addPendingLocked(reqID, pi)
 	s.syncTurnInteractionStateLocked(turnID, rt, "", "", now, false)
 	s.mu.Unlock()
 
@@ -413,7 +386,7 @@ func (s *Service) awaitInteractionDecision(ctx context.Context, rt *runningTurn,
 	s.mu.Lock()
 	won := pi.claim()
 	if won {
-		delete(s.interactions, reqID)
+		s.interactions.deletePendingLocked(reqID)
 		s.syncTurnInteractionStateLocked(turnID, rt, "", resolvedInteractionProgress(req.Kind, fallback.Decision), now, fallback.Decision != DecisionCancelTurn)
 	}
 	s.mu.Unlock()
@@ -427,7 +400,7 @@ func (s *Service) markInputObservedByCaller(turnID, requestID string, check func
 	s.mu.Lock()
 	var pi *pendingInteraction
 	if requestID != "" {
-		if cand, ok := s.interactions[requestID]; ok && !cand.isResolved() && cand.snapshot().TurnID == turnID {
+		if cand, ok := s.interactions.getPendingLocked(requestID); ok && !cand.isResolved() && cand.snapshot().TurnID == turnID {
 			pi = cand
 		}
 	} else {
@@ -476,7 +449,7 @@ func (s *Service) markInputObservedByCaller(turnID, requestID string, check func
 
 func (s *Service) escalateInteractionToHuman(requestID, turnID, note string) bool {
 	s.mu.Lock()
-	pi, ok := s.interactions[requestID]
+	pi, ok := s.interactions.getPendingLocked(requestID)
 	s.mu.Unlock()
 	if !ok {
 		return false

@@ -215,9 +215,7 @@ func TestDetachedExitCleansSandboxTempBeforeTurnRelease(t *testing.T) {
 	if err != nil || op.State != "completed" {
 		t.Fatalf("expected detached session completed, got op=%+v err=%v", op, err)
 	}
-	s.exec.mu.Lock()
-	tmpDir := s.exec.tempRoot
-	s.exec.mu.Unlock()
+	tmpDir := s.exec.TempRoot()
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {
 		t.Fatalf("ReadDir(tempRoot): %v", err)

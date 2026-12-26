@@ -2,8 +2,6 @@ package workers
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -11,7 +9,8 @@ func (s *acpSession) awaitPromptResponse(ch <-chan rpcReply, active *acpActiveTu
 	s.mu.Lock()
 	curID := active.currentPromptID
 	s.mu.Unlock()
-	rep := s.waitPromptWithSteer(curID, ch, active)
+	d := s.dialect()
+	rep := d.awaitPromptReply(s, curID, ch, active)
 	raw, err, localClose := rep.result, rep.err, rep.localClose
 
 	s.mu.Lock()
@@ -65,15 +64,11 @@ func (s *acpSession) awaitPromptResponse(ch <-chan rpcReply, active *acpActiveTu
 			})
 			return
 		}
-		errCode := s.acpErrorPrefix() + "_turn_failed"
-		if errors.Is(err, errAgyLoginRequired) {
-			errCode = "login_required"
-		}
 		active.finish(TurnOutcome{
 			State:        TurnFailed,
 			NativeTurnID: active.turnID,
 			Items:        items,
-			ErrorCode:    errCode,
+			ErrorCode:    d.mapTurnErrorCode(err),
 			ErrorMessage: err.Error(),
 			LocalClose:   localClose,
 		})
@@ -86,7 +81,7 @@ func (s *acpSession) awaitPromptResponse(ch <-chan rpcReply, active *acpActiveTu
 			State:        TurnFailed,
 			NativeTurnID: active.turnID,
 			Items:        items,
-			ErrorCode:    s.acpErrorPrefix() + "_invalid_response",
+			ErrorCode:    d.errorPrefix() + "_invalid_response",
 			ErrorMessage: "ACP prompt response missing valid stopReason",
 		})
 		return
@@ -108,11 +103,7 @@ func (s *acpSession) finishPromptWithStopReason(active *acpActiveTurn, commentar
 	}
 	if stopReason != "end_turn" {
 		items := buildACPItems(commentary, active.turnID, answerText, "partial_answer")
-		harness := "DeepSeek"
-		if s.adapter != nil && s.adapter.agy != nil {
-			harness = "Antigravity"
-		}
-		state, code, msg := classifyACPStopReason(harness, stopReason)
+		state, code, msg := classifyACPStopReason(s.dialect(), stopReason)
 		active.finish(TurnOutcome{
 			State:        state,
 			NativeTurnID: active.turnID,
@@ -170,7 +161,8 @@ func isValidACPAcceptedStopReason(stopReason string) bool {
 	}
 }
 
-func classifyACPStopReason(harness, stopReason string) (state, code, msg string) {
+func classifyACPStopReason(d acpDialect, stopReason string) (state, code, msg string) {
+	harness := d.displayName()
 	switch stopReason {
 	case "max_tokens":
 		return TurnInterrupted, "max_tokens", harness + " stopped before completing because the output token limit (max_tokens) was reached; partial output was preserved."
@@ -179,10 +171,7 @@ func classifyACPStopReason(harness, stopReason string) (state, code, msg string)
 	case "refusal":
 		return TurnFailed, "refusal", harness + " refused to complete this turn (refusal); any partial output was preserved."
 	default:
-		if harness == "Antigravity" {
-			return TurnInterrupted, "antigravity_unknown_stop_reason", "Antigravity returned an unrecognized stop reason. Any partial output was preserved."
-		}
-		return TurnInterrupted, stopReason, fmt.Sprintf("%s stopped before completing the turn (stop_reason=%s); any partial output was preserved.", harness, stopReason)
+		return d.classifyUnknownStopReason(stopReason)
 	}
 }
 

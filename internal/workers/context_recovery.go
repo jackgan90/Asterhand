@@ -79,7 +79,7 @@ func (s *Service) recordPersistFailureLocked(
 		attemptNativeSID: rt.contextCandidateSID,
 		deliveredAt:      rt.contextDeliveredAt,
 	}
-	s.pendingReconcile[turnID] = info
+	s.contextDelivery.setPendingReconcileLocked(turnID, info)
 }
 
 func (s *Service) protectedSnapshotWorkersLocked() []string {
@@ -91,19 +91,7 @@ func (s *Service) protectedSnapshotWorkersLocked() []string {
 			out = append(out, wid)
 		}
 	}
-	for _, pr := range s.pendingReconcile {
-		if pr.workerID != "" && !seen[pr.workerID] {
-			seen[pr.workerID] = true
-			out = append(out, pr.workerID)
-		}
-	}
-	for _, la := range s.pendingLateAcks {
-		if la.workerID != "" && !seen[la.workerID] {
-			seen[la.workerID] = true
-			out = append(out, la.workerID)
-		}
-	}
-	return out
+	return s.contextDelivery.appendProtectedWorkersLocked(seen, out)
 }
 
 func (s *Service) pruneContextSnapshots(now time.Time) {

@@ -158,11 +158,11 @@ func TestAgyPermissionPoliciesAndCancelTurn(t *testing.T) {
 		t.Fatalf("expected read_only edit deny, got %q", opt)
 	}
 	// 3. workspace_write + ask_human (including auto downgraded to ask_human) auto-allows git diff without hitting interaction handler.
-	s.agyEffectiveApproval = ApprovalModeAskHuman
+	s.agyStateLocked().effectiveApproval = ApprovalModeAskHuman
 	if _, opt := sendPerm(harnesses.AccessWorkspaceWrite, ApprovalModeAuto, "run_command", "execute", map[string]any{"CommandLine": "git diff HEAD"}); opt != "allow" {
 		t.Fatalf("expected downgraded auto->ask_human git diff allow, got %q", opt)
 	}
-	s.agyEffectiveApproval = ""
+	s.agyStateLocked().effectiveApproval = ""
 	// 4. DecisionCancelTurn (strict_deny) sends outcome=cancelled AND session/cancel notification + sets TurnBlockedApproval.
 	outcome, _ := sendPerm(harnesses.AccessWorkspaceWrite, ApprovalModeStrictDeny, "run_command", "execute", map[string]any{"CommandLine": "echo strict_trigger"})
 	if outcome != "cancelled" {
@@ -404,7 +404,7 @@ func TestAgyMultiQuestionValidationAndClaudeIsOther(t *testing.T) {
 		decisionCh: make(chan InteractionDecision, 1),
 	}
 	svc.mu.Lock()
-	svc.interactions["req_mq"] = pi
+	svc.interactions.pending["req_mq"] = pi
 	svc.mu.Unlock()
 
 	// Partial answer (only q1) must return invalid_parameters and keep req_mq pending!
@@ -508,7 +508,7 @@ func TestAgyExplicitOptionalMultiQuestionAllowsPartialAnswer(t *testing.T) {
 		decisionCh: make(chan InteractionDecision, 1),
 	}
 	svc.mu.Lock()
-	svc.interactions["req_opt"] = pi
+	svc.interactions.pending["req_opt"] = pi
 	svc.mu.Unlock()
 	if _, err := svc.DecideInteractionHuman("req_opt", InteractionDecision{
 		Decision: DecisionAnswer,

@@ -5,21 +5,20 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
+	"github.com/jackgan90/Asterhand/internal/workspace/media"
 	"golang.org/x/sys/windows"
 )
 
 const pdfReadStdin = "for await (const chunk of process.stdin) { /* drain the frame */ }\n"
 
-func pdfWorkerFixture(t *testing.T, body string) pdfRuntime {
+func pdfWorkerFixture(t *testing.T, body string) media.PDFRuntime {
 	t.Helper()
 	node := os.Getenv("ASTERHAND_CHAT_NODE")
 	if node == "" {
@@ -36,58 +35,7 @@ func pdfWorkerFixture(t *testing.T, body string) pdfRuntime {
 	if err := os.WriteFile(worker, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return pdfRuntime{node: node, worker: worker, clawpdfURL: "file:///fixture"}
-}
-
-func TestPDFJobMemoryLimit(t *testing.T) {
-	runtime := pdfWorkerFixture(t, pdfReadStdin+`
-const memory = new WebAssembly.Memory({initial: 1, maximum: 10000});
-try {
-  memory.grow(9600);
-  console.log(JSON.stringify({unexpected: '600 MiB allocation succeeded'}));
-} catch (error) {
-  if (!(error instanceof RangeError)) throw error;
-  console.log(JSON.stringify({error: 'pdf_memory_limit'}));
-}
-`)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if output, err := runPDFWorker(ctx, runtime, pdfOptions{}, []byte("%PDF-fixture")); Code(err) != "pdf_memory_limit" {
-		t.Fatalf("process memory limit: %s %v", output, err)
-	}
-}
-
-func TestPDFJobWaitOnSpawnFailure(t *testing.T) {
-	runtime := pdfWorkerFixture(t, "throw new Error('must remain suspended');")
-	var created windows.Handle
-	var waited bool
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	_, err := runWindowsPDF(ctx, runtime, pdfOptions{}, nil, pdfProcessHooks{
-		spawn: func(cfg userprocess.SpawnConfig) (userprocess.SpawnResult, error) {
-			cfg.AdmitResume = func(func() error) error { return nil }
-			res, err := userprocess.SpawnAttachedJob(cfg)
-			created = res.Process
-			if err != nil {
-				t.Errorf("could not create suspended fixture: %v", err)
-			}
-			return res, errors.New("failure after process creation")
-		},
-		wait: func(proc windows.Handle, timeout uint32) (uint32, error) {
-			waited = true
-			status, err := windows.WaitForSingleObject(proc, timeout)
-			if proc != created || timeout != windows.INFINITE || status != windows.WAIT_OBJECT_0 || err != nil {
-				t.Errorf("missing kernel proof: status %d, error %v", status, err)
-			}
-			return status, err
-		},
-	})
-	if Code(err) != "pdf_runtime_unavailable" || created == 0 || !waited {
-		t.Fatalf("cleanup did not own the child handle: created=%t waited=%t err=%v", created != 0, waited, err)
-	}
-	if _, err := windows.WaitForSingleObject(created, 0); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
-		t.Fatalf("process handle remained open: %v", err)
-	}
+	return media.PDFRuntime{Node: node, Worker: worker, ClawpdfURL: "file:///fixture"}
 }
 
 func TestPDFJobExitProofHoldsSchedulerSlots(t *testing.T) {
@@ -97,8 +45,8 @@ func TestPDFJobExitProofHoldsSchedulerSlots(t *testing.T) {
 	unblock := sync.OnceFunc(func() { close(allowProof) })
 	t.Cleanup(unblock)
 	s.runPDF = func(ctx context.Context, _ pdfRuntime, options pdfOptions, input []byte) (json.RawMessage, error) {
-		return runWindowsPDF(ctx, runtime, options, input, pdfProcessHooks{
-			spawn: func(cfg userprocess.SpawnConfig) (userprocess.SpawnResult, error) {
+		return media.RunWindowsPDF(ctx, runtime, options, input, media.PDFProcessHooks{
+			Spawn: func(cfg userprocess.SpawnConfig) (userprocess.SpawnResult, error) {
 				res, err := userprocess.SpawnAttachedJob(cfg)
 				if err != nil {
 					t.Errorf("spawn: %v", err)
@@ -106,7 +54,7 @@ func TestPDFJobExitProofHoldsSchedulerSlots(t *testing.T) {
 				close(launched)
 				return res, err
 			},
-			wait: func(proc windows.Handle, timeout uint32) (uint32, error) {
+			Wait: func(proc windows.Handle, timeout uint32) (uint32, error) {
 				status, err := windows.WaitForSingleObject(proc, timeout)
 				if status != windows.WAIT_OBJECT_0 || err != nil {
 					t.Errorf("wait: %d %v", status, err)
@@ -163,29 +111,6 @@ func TestPDFJobExitProofHoldsSchedulerSlots(t *testing.T) {
 	}
 }
 
-func TestPDFJobTimeoutAndBoundedOutput(t *testing.T) {
-	for _, fixture := range []struct {
-		name, source, code string
-		timeout            time.Duration
-	}{
-		{"timeout", "setInterval(() => {}, 1000);", "timeout", time.Second},
-		{"stdout limit", "process.stdout.write('x'.repeat(17 * 1024 * 1024));", "pdf_parse_failed", 10 * time.Second},
-		{"stderr drain", "process.stderr.write('x'.repeat(64 * 1024)); console.log('{}');", "", 10 * time.Second},
-		{"stderr malloc failure", "console.error('PDFium malloc failed for 16777216 bytes'); process.exitCode = 1;", "pdf_memory_limit", 10 * time.Second},
-		{"single JSON", "console.log('{}'); console.log('{}');", "pdf_parse_failed", 10 * time.Second},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			runtime := pdfWorkerFixture(t, pdfReadStdin+fixture.source)
-			ctx, cancel := context.WithTimeout(t.Context(), fixture.timeout)
-			defer cancel()
-			_, err := runPDFWorker(ctx, runtime, pdfOptions{}, nil)
-			if fixture.code == "" && err != nil || fixture.code != "" && Code(err) != fixture.code {
-				t.Fatalf("worker error %v, expected %q", err, fixture.code)
-			}
-		})
-	}
-}
-
 func TestPDFJobLargeInputPipeFailures(t *testing.T) {
 	for _, fixture := range []struct {
 		name, source string
@@ -195,8 +120,6 @@ func TestPDFJobLargeInputPipeFailures(t *testing.T) {
 		{"child exceeds stdout cap", "process.stdout.write(Buffer.alloc(17 * 1024 * 1024, 0x78)); setInterval(() => {}, 1000);", 1},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			// Consume one byte before acting, leaving most of the frame in the
-			// blocked pipe writer. Only the Go host terminates the second child.
 			const partialStdin = "import {readSync} from 'node:fs'; if (readSync(0, Buffer.alloc(1), 0, 1, null) !== 1) process.exit(24);\n"
 			runtime := pdfWorkerFixture(t, partialStdin+fixture.source)
 			s, scope := testTurnService(t)
@@ -207,9 +130,9 @@ func TestPDFJobLargeInputPipeFailures(t *testing.T) {
 				if len(input) != inputBytes {
 					t.Fatalf("pipe test received %d bytes, want %d", len(input), inputBytes)
 				}
-				return runWindowsPDF(ctx, runtime, options, input, pdfProcessHooks{
-					spawn: userprocess.SpawnAttachedJob,
-					wait: func(proc windows.Handle, timeout uint32) (uint32, error) {
+				return media.RunWindowsPDF(ctx, runtime, options, input, media.PDFProcessHooks{
+					Spawn: userprocess.SpawnAttachedJob,
+					Wait: func(proc windows.Handle, timeout uint32) (uint32, error) {
 						status, err := windows.WaitForSingleObject(proc, timeout)
 						if err == nil && status == windows.WAIT_OBJECT_0 {
 							waited = true
@@ -244,7 +167,7 @@ func assertPDFSlotReusable(t *testing.T, s *Service, scope Scope) {
 	t.Helper()
 	runtime := pdfWorkerFixture(t, pdfReadStdin+"process.stdout.write('{}');")
 	s.runPDF = func(ctx context.Context, _ pdfRuntime, options pdfOptions, input []byte) (json.RawMessage, error) {
-		return runPDFWorker(ctx, runtime, options, input)
+		return media.RunPDFWorker(ctx, runtime, options, input)
 	}
 	scope.Turn = "turn-fixture-pdf-next"
 	if err := s.AcquireTurnScope(scope); err != nil {
@@ -300,29 +223,5 @@ func TestMediaReadFailureAndRestartRecovery(t *testing.T) {
 				t.Fatalf("read-only recovery: %v, %+v", err, s.Status())
 			}
 		})
-	}
-}
-
-func TestPDFJobEnvironmentAndProcessCount(t *testing.T) {
-	runtime := pdfWorkerFixture(t, "import {spawnSync} from 'node:child_process';\n"+pdfReadStdin+`
-const child = spawnSync(process.execPath, ['-e', 'process.exit(0)'], {windowsHide: true, timeout: 1000});
-console.log(JSON.stringify({keys: Object.keys(process.env).sort(), childRan: child.status === 0}));
-`)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	result, err := runPDFWorker(ctx, runtime, pdfOptions{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var report struct {
-		Keys     []string
-		ChildRan bool
-	}
-	if err := json.Unmarshal(result, &report); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"ASTERHAND_CLAWPDF_URL", "SystemRoot", "TEMP", "TMP"}
-	if report.ChildRan || !slices.Equal(report.Keys, want) {
-		t.Fatalf("unexpected PDF child environment or process allowance: %+v", report)
 	}
 }

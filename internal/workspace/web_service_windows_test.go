@@ -12,13 +12,23 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/workspace/web"
 )
+
+type webRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f webRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func webFixtureResponse(req *http.Request, status int, mime, body string) *http.Response {
+	return &http.Response{Request: req, StatusCode: status, Header: http.Header{"Content-Type": {mime}}, Body: io.NopCloser(strings.NewReader(body))}
+}
 
 func registerWebFixture(t *testing.T, s *Service, scope Scope, id, tool, args string) (bridgeRequest, string) {
 	t.Helper()
@@ -26,7 +36,7 @@ func registerWebFixture(t *testing.T, s *Service, scope Scope, id, tool, args st
 	if tool == webFetchTool {
 		action = "web/fetch"
 	}
-	_, digest, err := parseWebArgs(tool, []byte(args))
+	_, digest, err := web.ParseBridgeArgs(tool, []byte(args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +57,7 @@ func acquireWebFixture(t *testing.T, s *Service, req bridgeRequest, digest strin
 }
 
 func setWebFixtureTransport(s *Service, rt http.RoundTripper) {
-	s.web.direct = func(webAddressClass) http.RoundTripper { return rt }
-	s.web.fixed = rt
+	s.web.SetTestTransports(rt, func(web.AddressClass) http.RoundTripper { return rt })
 }
 
 const webFixtureURL = `{"url":"https://example.com"}`
@@ -139,17 +148,17 @@ func TestWebSubLimitAndTransportPools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer transport.Close()
-	release, ok := transport.acquirePool("web/fetch")
+	release, ok := transport.AcquirePool("web/fetch")
 	if !ok {
 		t.Fatal("failed to reserve web wait slot")
 	}
 	defer release()
-	if release, ok := transport.acquirePool("web/search"); ok {
+	if release, ok := transport.AcquirePool("web/search"); ok {
 		release()
 		t.Fatal("search did not share wait pool")
 	}
 	for _, action := range []string{"cancel", "end", "read"} {
-		release, ok := transport.acquirePool(action)
+		release, ok := transport.AcquirePool(action)
 		if !ok {
 			t.Fatalf("%s blocked by web wait slot", action)
 		}
@@ -200,7 +209,7 @@ func TestWebStopDrainsConnectionSetup(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s, scope := testTurnService(t)
 			tool, args := webFetchTool, webFixtureURL
-			transport := directWebTransport(webPublic)
+			transport := web.DirectTransport(web.Public)
 			started, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			resume := sync.OnceFunc(func() { close(release) })
 			defer resume()
@@ -208,7 +217,7 @@ func TestWebStopDrainsConnectionSetup(t *testing.T) {
 			stop := func(id string) error { return s.CancelCall(id, "") }
 			if stage == "tls" {
 				tool, args = webSearchTool, `{"query":"fixture"}`
-				transport = fixedWebTransport()
+				transport = web.FixedTransport()
 				transport.Proxy = nil
 				stop = func(string) error { return s.ReleaseTurn(scope.Turn, true) }
 				conn, peer := net.Pipe()
@@ -311,8 +320,8 @@ func TestWebStopDrainsBodyAndFinalizesOrphans(t *testing.T) {
 			}
 			release()
 			waitWebSignal(t, done)
-			if err := <-result; Code(err) != "cancelled" || stoppedErr != nil || len(s.web.fetchCache) != 0 {
-				t.Fatalf("outbound=%v stop=%v cache=%d", err, stoppedErr, len(s.web.fetchCache))
+			if err := <-result; Code(err) != "cancelled" || stoppedErr != nil || s.web.CacheLen(webFetchTool) != 0 {
+				t.Fatalf("outbound=%v stop=%v cache=%d", err, stoppedErr, s.web.CacheLen(webFetchTool))
 			}
 			detail := "turn_released"
 			if stop == "cancel" {
@@ -392,7 +401,7 @@ func TestWebTimeoutAndCacheBounds(t *testing.T) {
 	}))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := s.callWeb(ctx, req); Code(err) != "timeout" || len(s.web.fetchCache) != 0 {
+	if _, err := s.callWeb(ctx, req); Code(err) != "timeout" || s.web.CacheLen(webFetchTool) != 0 {
 		t.Fatalf("timeout cached an HTTP result: %v", err)
 	}
 	if _, err := s.End(req.ID, "failed", "timeout"); err != nil {
@@ -404,7 +413,7 @@ func TestWebTimeoutAndCacheBounds(t *testing.T) {
 		requests++
 		return webFixtureResponse(r, 200, "text/plain", "fixture"), nil
 	}))
-	for i := 0; i < webCacheEntries+2; i++ {
+	for i := 0; i < web.CacheEntries+2; i++ {
 		id := fmt.Sprintf("bounded-%d", i)
 		args := fmt.Sprintf(`{"url":"https://example.com/%d"}`, i)
 		req, digest := registerWebFixture(t, s, scope, id, webFetchTool, args)
@@ -416,17 +425,14 @@ func TestWebTimeoutAndCacheBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(s.web.fetchCache) != webCacheEntries || requests != webCacheEntries+2 {
-		t.Fatalf("fetch cache entries=%d requests=%d", len(s.web.fetchCache), requests)
+	if s.web.CacheLen(webFetchTool) != web.CacheEntries || requests != web.CacheEntries+2 {
+		t.Fatalf("fetch cache entries=%d requests=%d", s.web.CacheLen(webFetchTool), requests)
 	}
-	for key, entry := range s.web.fetchCache {
-		entry.saved = time.Now().Add(-webCacheTTL - time.Second)
-		s.web.fetchCache[key] = entry
-	}
-	req, digest = registerWebFixture(t, s, scope, "expired", webFetchTool, fmt.Sprintf(`{"url":"https://example.com/%d"}`, webCacheEntries+1))
+	s.web.ExpireCacheForTest(webFetchTool)
+	req, digest = registerWebFixture(t, s, scope, "expired", webFetchTool, fmt.Sprintf(`{"url":"https://example.com/%d"}`, web.CacheEntries+1))
 	acquireWebFixture(t, s, req, digest)
 	result, err := s.callWeb(t.Context(), req)
-	if err != nil || result.(webFetchResult).Cached || requests != webCacheEntries+3 {
+	if err != nil || result.(web.FetchResult).Cached || requests != web.CacheEntries+3 {
 		t.Fatalf("expired entry was served: %+v %v", result, err)
 	}
 }
@@ -471,7 +477,7 @@ func TestWebHotRevisionCacheAndCredentialReaders(t *testing.T) {
 	}
 	s.ConfigureWebSearch(policy, readKey)
 	policy.CredentialRefs["tavily"] = "uncommitted"
-	snap, _ := s.web.snapshot()
+	snap, _ := s.web.Snapshot()
 	snap.CredentialRefs["tavily"] = "wrong"
 	var requested atomic.Int32
 	setWebFixtureTransport(s, webRoundTrip(func(r *http.Request) (*http.Response, error) {
@@ -506,14 +512,14 @@ func TestWebHotRevisionCacheAndCredentialReaders(t *testing.T) {
 	waitWebSignal(t, network)
 	waitWebSignal(t, drained)
 	unblockNetwork()
-	if err := <-old; err != nil || len(s.web.searchCache) != 0 {
-		t.Fatalf("stale response refilled cache: %v %v", err, s.web.searchCache)
+	if err := <-old; err != nil || s.web.CacheLen(webSearchTool) != 0 {
+		t.Fatalf("stale response refilled cache: %v %d", err, s.web.CacheLen(webSearchTool))
 	}
 	for i := range 2 {
 		req, digest := registerWebFixture(t, s, scope, fmt.Sprintf("new-%d", i), webSearchTool, args)
 		acquireWebFixture(t, s, req, digest)
 		result, err := s.callWeb(t.Context(), req)
-		if err != nil || result.(webSearchResult).Cached != (i == 1) {
+		if err != nil || result.(web.SearchResult).Cached != (i == 1) {
 			t.Fatalf("cache miss/hit %d: %+v %v", i, result, err)
 		}
 	}

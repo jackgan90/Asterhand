@@ -33,7 +33,7 @@ func (s *Service) AcquireTurnScope(scope Scope) error {
 	s.mu.Unlock()
 
 	if execMgr != nil {
-		execMgr.clearTurnForStart(turn)
+		execMgr.ClearTurnForStart(turn)
 		if err := execMgr.PrepareAndClean(); err != nil {
 			s.mu.Lock()
 			if s.turn == turn {

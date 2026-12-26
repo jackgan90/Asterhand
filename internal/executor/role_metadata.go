@@ -354,8 +354,198 @@ func baselineEquivalent(base, observed NameBaseline) bool {
 	return base.Kind == NameNativePlaceholder && observed.Kind == NameAbsent
 }
 
-func (c *RoleMetadataCoordinator) reconcileLocked(ctx context.Context, req ReconcileRequest) (RoleSyncRecord, error) {
+func isInSyncCacheHit(req ReconcileRequest, hasPrev bool, prev RoleSyncRecord, snap MetadataSnapshot, role config.RoleConfig, hostBase NameBaseline, adapterVer string) bool {
+	return req.Op == ReconcileAuto && hasPrev && prev.Status == SyncInSync && !prev.PendingWrite &&
+		prev.ObservedSourceHash == snap.Source.Hash &&
+		prev.HostRoleRevision == role.Revision &&
+		prev.SyncedBase == hostBase &&
+		prev.AdapterVersion == adapterVer
+}
 
+func observedRecord(prev RoleSyncRecord, role config.RoleConfig, adapterVer string, status SyncStatus, reason string, snap MetadataSnapshot, pendingWrite bool) RoleSyncRecord {
+	rec := prev
+	rec.RoleID = role.ID
+	rec.AdapterVersion = adapterVer
+	rec.Status = status
+	rec.Reason = reason
+	rec.ObservedBackend = snap.Name
+	rec.ObservedSourceHash = snap.Source.Hash
+	rec.ObservedKind = snap.SourceKind
+	rec.HostRoleRevision = role.Revision
+	rec.PendingWrite = pendingWrite
+	return rec
+}
+
+func inSyncRecord(prev RoleSyncRecord, role config.RoleConfig, adapterVer string, syncedBase NameBaseline, snap MetadataSnapshot) RoleSyncRecord {
+	rec := observedRecord(prev, role, adapterVer, SyncInSync, "", snap, false)
+	rec.SyncedBase = syncedBase
+	rec.SyncedSourceHash = snap.Source.Hash
+	return rec
+}
+
+func (c *RoleMetadataCoordinator) saveUnsupportedRecord(prev RoleSyncRecord, role config.RoleConfig, adapterVer string) (RoleSyncRecord, error) {
+	rec := prev
+	rec.RoleID = role.ID
+	if adapterVer != "" {
+		rec.AdapterVersion = adapterVer
+	}
+	rec.Status = SyncUnsupported
+	rec.PendingWrite = false
+	rec.HostRoleRevision = role.Revision
+	return c.saveRecord(rec)
+}
+
+func (c *RoleMetadataCoordinator) handleExtractError(
+	role config.RoleConfig,
+	prev RoleSyncRecord,
+	hasPrev bool,
+	adapterVer string,
+	req ReconcileRequest,
+	extractErr error,
+) (RoleSyncRecord, error) {
+	// Never clobber an already-detected unresolved drift or parse error on a
+	// transient file read/lock failure so automation cannot bypass human confirmation.
+	if hasPrev && (prev.Status == SyncBackendChanged || prev.Status == SyncConflict || prev.Status == SyncUnparseable) {
+		if req.Op == ReconcileAdoptBackend || req.Op == ReconcileKeepHost {
+			return prev, conversation.FailKey("unavailable", "err.role.sync_unavailable")
+		}
+		return prev, nil
+	}
+	// Preserve existing SyncedBase on transient unavailable errors.
+	rec := prev
+	rec.RoleID = role.ID
+	rec.AdapterVersion = adapterVer
+	rec.Status = SyncUnavailable
+	rec.Reason = workspace.Code(extractErr)
+	rec.HostRoleRevision = role.Revision
+	saved, saveErr := c.saveRecord(rec)
+	if saveErr != nil {
+		return RoleSyncRecord{}, saveErr
+	}
+	if req.Op == ReconcileAdoptBackend || req.Op == ReconcileKeepHost {
+		return saved, conversation.FailKey("unavailable", "err.role.sync_unavailable")
+	}
+	return saved, nil
+}
+
+func classifyAutoReconcile(
+	role config.RoleConfig,
+	prev RoleSyncRecord,
+	hostBase NameBaseline,
+	backendBase NameBaseline,
+	req ReconcileRequest,
+) (status SyncStatus, canAutoPush bool, convergeDefaultPlaceholder bool) {
+	syncedBase := prev.SyncedBase
+	if syncedBase.Kind == "" {
+		syncedBase.Kind = NameUninitialized
+	}
+	if syncedBase.Kind == NameUninitialized {
+		switch {
+		case (req.InitNewRole || prev.PendingWrite) && role.ID != config.DefaultRoleID && (backendBase.Kind == NameAbsent || backendBase.Kind == NameNativePlaceholder):
+			// Provable brand-new non-default role initialization (or retry of deferred init write).
+			return SyncHostAhead, true, false
+		case role.NameDefault && (backendBase.Kind == NameAbsent || backendBase.Kind == NameNativePlaceholder):
+			// Fresh install or v1 upgrade where default role has absent/placeholder file:
+			// record native_placeholder baseline without writing IDENTITY.md.
+			return SyncInSync, false, true
+		case backendBase.Kind == NameLiteral:
+			// v1 upgrade first boot where backend already has a literal Name (even "助手"/"Assistant"):
+			// surface backend_changed for explicit 1-click human confirmation.
+			return SyncBackendChanged, false, false
+		default:
+			// Non-default role with uninitialized baseline and absent field (not init flow):
+			return SyncHostAhead, false, false
+		}
+	}
+
+	hostChanged := hostBase != syncedBase
+	backendChanged := !baselineEquivalent(syncedBase, backendBase)
+	switch {
+	case hostChanged && !backendChanged:
+		return SyncHostAhead, true, false
+	case !hostChanged && backendChanged:
+		// Includes deleting Name when SyncedBase was literal -> backend_changed, never auto-recreate.
+		return SyncBackendChanged, false, false
+	case hostChanged && backendChanged:
+		// Includes deleting Name while host renamed -> conflict.
+		return SyncConflict, false, false
+	default:
+		return SyncConflict, false, false
+	}
+}
+
+func (c *RoleMetadataCoordinator) tryAutoPushHostName(
+	ctx context.Context,
+	role config.RoleConfig,
+	prev RoleSyncRecord,
+	snap MetadataSnapshot,
+	adapterVer string,
+	hostBase NameBaseline,
+) (saved RoleSyncRecord, handled bool, conflict bool, err error) {
+	if c.isRoleBusy != nil && c.isRoleBusy(role.ID) {
+		saved, err = c.saveRecord(observedRecord(prev, role, adapterVer, SyncHostAhead, "role_busy", snap, true))
+		return saved, true, false, err
+	}
+	pushed, pushErr := c.adapter.PushRoleMetadata(ctx, role.ID, snap.Source, RoleMetadata{Name: hostNameTarget(role)})
+	if pushErr == nil {
+		saved, err = c.saveRecord(inSyncRecord(prev, role, adapterVer, hostBase, pushed))
+		return saved, true, false, err
+	}
+	code := workspace.Code(pushErr)
+	if code == "busy" {
+		saved, err = c.saveRecord(observedRecord(prev, role, adapterVer, SyncHostAhead, "role_busy", snap, true))
+		return saved, true, false, err
+	}
+	if code == "revision_conflict" {
+		// File changed concurrently while pushing -> mark conflict for human review.
+		return RoleSyncRecord{}, false, true, nil
+	}
+	saved, err = c.saveRecord(observedRecord(prev, role, adapterVer, SyncUnavailable, code, snap, true))
+	return saved, true, false, err
+}
+
+func (c *RoleMetadataCoordinator) reconcileAutoLocked(
+	ctx context.Context,
+	role config.RoleConfig,
+	prev RoleSyncRecord,
+	snap MetadataSnapshot,
+	adapterVer string,
+	hostBase NameBaseline,
+	req ReconcileRequest,
+) (RoleSyncRecord, error) {
+	if snap.SourceKind == SourceUnparseable {
+		return c.saveRecord(observedRecord(prev, role, adapterVer, SyncUnparseable, snap.Reason, snap, false))
+	}
+
+	backendBase := snap.Name
+
+	// Crash-recovery & convergence rule: if Host == Backend (including default
+	// role native_placeholder with absent IDENTITY.md), advance baseline to
+	// in_sync without writing disk.
+	if baselineEquivalent(hostBase, backendBase) {
+		return c.saveRecord(inSyncRecord(prev, role, adapterVer, hostBase, snap))
+	}
+
+	status, canAutoPush, convergeDefaultPlaceholder := classifyAutoReconcile(role, prev, hostBase, backendBase, req)
+	if convergeDefaultPlaceholder {
+		return c.saveRecord(inSyncRecord(prev, role, adapterVer, NameBaseline{Kind: NameNativePlaceholder}, snap))
+	}
+
+	// Archived roles or read-only views NEVER auto-write IDENTITY.md.
+	if canAutoPush && !role.Archived && !req.ReadOnly {
+		saved, handled, conflict, err := c.tryAutoPushHostName(ctx, role, prev, snap, adapterVer, hostBase)
+		if handled {
+			return saved, err
+		}
+		if conflict {
+			status = SyncConflict
+		}
+	}
+
+	return c.saveRecord(observedRecord(prev, role, adapterVer, status, "", snap, status == SyncHostAhead && !role.Archived))
+}
+
+func (c *RoleMetadataCoordinator) reconcileLocked(ctx context.Context, req ReconcileRequest) (RoleSyncRecord, error) {
 	cfg := c.config.Get()
 	role, ok := cfg.Role(req.RoleID)
 	if !ok {
@@ -367,14 +557,8 @@ func (c *RoleMetadataCoordinator) reconcileLocked(ctx context.Context, req Recon
 		return RoleSyncRecord{}, err
 	}
 
-	// Unsupported adapter check.
 	if c.adapter == nil || !supportsField(c.adapter.SupportedMetadataFields(), "name") {
-		rec := prev
-		rec.RoleID = role.ID
-		rec.Status = SyncUnsupported
-		rec.PendingWrite = false
-		rec.HostRoleRevision = role.Revision
-		return c.saveRecord(rec)
+		return c.saveUnsupportedRecord(prev, role, "")
 	}
 
 	adapterVer := c.adapter.AdapterVersion()
@@ -383,223 +567,26 @@ func (c *RoleMetadataCoordinator) reconcileLocked(ctx context.Context, req Recon
 	// Extract current backend snapshot (pure read-only, zero model calls).
 	snap, extractErr := c.adapter.ExtractRoleMetadata(ctx, role.ID)
 	if extractErr != nil {
-		// Never clobber an already-detected unresolved drift or parse error on a
-		// transient file read/lock failure so automation cannot bypass human confirmation.
-		if hasPrev && (prev.Status == SyncBackendChanged || prev.Status == SyncConflict || prev.Status == SyncUnparseable) {
-			if req.Op == ReconcileAdoptBackend || req.Op == ReconcileKeepHost {
-				return prev, conversation.FailKey("unavailable", "err.role.sync_unavailable")
-			}
-			return prev, nil
-		}
-		// Preserve existing SyncedBase on transient unavailable errors.
-		rec := prev
-		rec.RoleID = role.ID
-		rec.AdapterVersion = adapterVer
-		rec.Status = SyncUnavailable
-		rec.Reason = workspace.Code(extractErr)
-		rec.HostRoleRevision = role.Revision
-		saved, saveErr := c.saveRecord(rec)
-		if saveErr != nil {
-			return RoleSyncRecord{}, saveErr
-		}
-		if req.Op == ReconcileAdoptBackend || req.Op == ReconcileKeepHost {
-			return saved, conversation.FailKey("unavailable", "err.role.sync_unavailable")
-		}
-		return saved, nil
+		return c.handleExtractError(role, prev, hasPrev, adapterVer, req, extractErr)
 	}
 	if !snap.Supported {
-		rec := prev
-		rec.RoleID = role.ID
-		rec.AdapterVersion = adapterVer
-		rec.Status = SyncUnsupported
-		rec.PendingWrite = false
-		rec.HostRoleRevision = role.Revision
-		return c.saveRecord(rec)
+		return c.saveUnsupportedRecord(prev, role, adapterVer)
 	}
 
 	// Fast-path cache skip ONLY for stable in_sync with PendingWrite=false and
 	// all 4 invariants matching (ADR-AST-023).
-	if req.Op == ReconcileAuto && hasPrev && prev.Status == SyncInSync && !prev.PendingWrite &&
-		prev.ObservedSourceHash == snap.Source.Hash &&
-		prev.HostRoleRevision == role.Revision &&
-		prev.SyncedBase == hostBase &&
-		prev.AdapterVersion == adapterVer {
+	if isInSyncCacheHit(req, hasPrev, prev, snap, role, hostBase, adapterVer) {
 		return prev, nil
 	}
 
-	// Handle explicit human resolution operations first.
 	switch req.Op {
 	case ReconcileAdoptBackend:
 		return c.handleAdoptBackend(role, prev, snap, adapterVer, req)
 	case ReconcileKeepHost:
 		return c.handleKeepHost(ctx, role, prev, snap, adapterVer, hostBase, req)
+	default:
+		return c.reconcileAutoLocked(ctx, role, prev, snap, adapterVer, hostBase, req)
 	}
-
-	// --- auto_reconcile ---
-	if snap.SourceKind == SourceUnparseable {
-		rec := prev
-		rec.RoleID = role.ID
-		rec.AdapterVersion = adapterVer
-		rec.Status = SyncUnparseable
-		rec.Reason = snap.Reason
-		rec.ObservedBackend = snap.Name
-		rec.ObservedSourceHash = snap.Source.Hash
-		rec.ObservedKind = snap.SourceKind
-		rec.HostRoleRevision = role.Revision
-		rec.PendingWrite = false
-		return c.saveRecord(rec)
-	}
-
-	backendBase := snap.Name
-
-	// Crash-recovery & convergence rule: if Host == Backend (including default
-	// role native_placeholder with absent IDENTITY.md), advance baseline to
-	// in_sync without writing disk.
-	if baselineEquivalent(hostBase, backendBase) {
-		rec := prev
-		rec.RoleID = role.ID
-		rec.AdapterVersion = adapterVer
-		rec.Status = SyncInSync
-		rec.Reason = ""
-		rec.SyncedBase = hostBase
-		rec.SyncedSourceHash = snap.Source.Hash
-		rec.ObservedBackend = backendBase
-		rec.ObservedSourceHash = snap.Source.Hash
-		rec.ObservedKind = snap.SourceKind
-		rec.HostRoleRevision = role.Revision
-		rec.PendingWrite = false
-		return c.saveRecord(rec)
-	}
-
-	// Determine 3-way status when Host != Backend.
-	syncedBase := prev.SyncedBase
-	if syncedBase.Kind == "" {
-		syncedBase.Kind = NameUninitialized
-	}
-
-	canAutoPush := false
-	status := SyncConflict
-
-	if syncedBase.Kind == NameUninitialized {
-		switch {
-		case (req.InitNewRole || prev.PendingWrite) && role.ID != config.DefaultRoleID && (backendBase.Kind == NameAbsent || backendBase.Kind == NameNativePlaceholder):
-			// Provable brand-new non-default role initialization (or retry of deferred init write).
-			status = SyncHostAhead
-			canAutoPush = true
-		case role.NameDefault && (backendBase.Kind == NameAbsent || backendBase.Kind == NameNativePlaceholder):
-			// Fresh install or v1 upgrade where default role has absent/placeholder file:
-			// record native_placeholder baseline without writing IDENTITY.md.
-			rec := prev
-			rec.RoleID = role.ID
-			rec.AdapterVersion = adapterVer
-			rec.Status = SyncInSync
-			rec.Reason = ""
-			rec.SyncedBase = NameBaseline{Kind: NameNativePlaceholder}
-			rec.SyncedSourceHash = snap.Source.Hash
-			rec.ObservedBackend = backendBase
-			rec.ObservedSourceHash = snap.Source.Hash
-			rec.ObservedKind = snap.SourceKind
-			rec.HostRoleRevision = role.Revision
-			rec.PendingWrite = false
-			return c.saveRecord(rec)
-		case backendBase.Kind == NameLiteral:
-			// v1 upgrade first boot where backend already has a literal Name (even "助手"/"Assistant"):
-			// surface backend_changed for explicit 1-click human confirmation.
-			status = SyncBackendChanged
-		default:
-			// Non-default role with uninitialized baseline and absent field (not init flow):
-			status = SyncHostAhead
-		}
-	} else {
-		hostChanged := hostBase != syncedBase
-		backendChanged := !baselineEquivalent(syncedBase, backendBase)
-		switch {
-		case hostChanged && !backendChanged:
-			status = SyncHostAhead
-			canAutoPush = true
-		case !hostChanged && backendChanged:
-			// Includes deleting Name when SyncedBase was literal -> backend_changed, never auto-recreate.
-			status = SyncBackendChanged
-		case hostChanged && backendChanged:
-			// Includes deleting Name while host renamed -> conflict.
-			status = SyncConflict
-		}
-	}
-
-	// Archived roles or read-only views NEVER auto-write IDENTITY.md.
-	if canAutoPush && !role.Archived && !req.ReadOnly {
-		if c.isRoleBusy != nil && c.isRoleBusy(role.ID) {
-			rec := prev
-			rec.RoleID = role.ID
-			rec.AdapterVersion = adapterVer
-			rec.Status = SyncHostAhead
-			rec.Reason = "role_busy"
-			rec.ObservedBackend = backendBase
-			rec.ObservedSourceHash = snap.Source.Hash
-			rec.ObservedKind = snap.SourceKind
-			rec.HostRoleRevision = role.Revision
-			rec.PendingWrite = true
-			return c.saveRecord(rec)
-		}
-		pushed, pushErr := c.adapter.PushRoleMetadata(ctx, role.ID, snap.Source, RoleMetadata{Name: hostNameTarget(role)})
-		if pushErr == nil {
-			rec := prev
-			rec.RoleID = role.ID
-			rec.AdapterVersion = adapterVer
-			rec.Status = SyncInSync
-			rec.Reason = ""
-			rec.SyncedBase = hostBase
-			rec.SyncedSourceHash = pushed.Source.Hash
-			rec.ObservedBackend = pushed.Name
-			rec.ObservedSourceHash = pushed.Source.Hash
-			rec.ObservedKind = pushed.SourceKind
-			rec.HostRoleRevision = role.Revision
-			rec.PendingWrite = false
-			return c.saveRecord(rec)
-		}
-		code := workspace.Code(pushErr)
-		if code == "busy" {
-			rec := prev
-			rec.RoleID = role.ID
-			rec.AdapterVersion = adapterVer
-			rec.Status = SyncHostAhead
-			rec.Reason = "role_busy"
-			rec.ObservedBackend = backendBase
-			rec.ObservedSourceHash = snap.Source.Hash
-			rec.ObservedKind = snap.SourceKind
-			rec.HostRoleRevision = role.Revision
-			rec.PendingWrite = true
-			return c.saveRecord(rec)
-		}
-		if code == "revision_conflict" {
-			// File changed concurrently while pushing -> mark conflict for human review.
-			status = SyncConflict
-		} else {
-			rec := prev
-			rec.RoleID = role.ID
-			rec.AdapterVersion = adapterVer
-			rec.Status = SyncUnavailable
-			rec.Reason = code
-			rec.ObservedBackend = backendBase
-			rec.ObservedSourceHash = snap.Source.Hash
-			rec.ObservedKind = snap.SourceKind
-			rec.HostRoleRevision = role.Revision
-			rec.PendingWrite = true
-			return c.saveRecord(rec)
-		}
-	}
-
-	rec := prev
-	rec.RoleID = role.ID
-	rec.AdapterVersion = adapterVer
-	rec.Status = status
-	rec.Reason = ""
-	rec.ObservedBackend = backendBase
-	rec.ObservedSourceHash = snap.Source.Hash
-	rec.ObservedKind = snap.SourceKind
-	rec.HostRoleRevision = role.Revision
-	rec.PendingWrite = status == SyncHostAhead && !role.Archived
-	return c.saveRecord(rec)
 }
 
 func (c *RoleMetadataCoordinator) verifyExpectedRevisions(role config.RoleConfig, prev RoleSyncRecord, snap MetadataSnapshot, req ReconcileRequest) error {

@@ -3,6 +3,8 @@ package workspace
 import (
 	"context"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/workspace/transport"
 )
 
 type chatResultsFixture struct {
@@ -30,10 +32,10 @@ func TestBackgroundResultsBoundToActiveChat(t *testing.T) {
 	s.SetTurnPolicy(func(source, grant string) (bool, bool) {
 		return allowed && source == scope.Source && grant == scope.Grant, false
 	})
-	transport := Transport{service: s}
+	tr := transport.NewDirectTransport(bridgeServiceAdapter{s: s})
 	request := bridgeRequest{Action: "chat/results", Conversation: scope.Conversation, Run: scope.Turn}
 	read := func(req bridgeRequest) error {
-		got, err := transport.call(t.Context(), req)
+		got, err := tr.Call(t.Context(), req)
 		if err == nil && got.([]string)[0] != scope.Conversation {
 			t.Fatalf("wrong result %+v", got)
 		}

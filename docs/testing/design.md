@@ -138,8 +138,8 @@ Go 用独立 HTTP/TLS 双实例覆盖节点改名、身份、固定证书、双�
 
 | 联网验证层 | 覆盖范围 |
 |---|---|
-| [Go 网络与代理](../../internal/workspace/web_http_test.go) | 全量 DNS 答案、混合地址、映射 IPv6、精确 IP 拨号与 Host/SNI、逐跳重定向、Fake-IP、静态代理与绕过规则、SearXNG 直连、MIME、转码及解压上限 |
-| [Go 搜索源](../../internal/workspace/web_search_test.go) | 五个 provider 离线夹具、Bing HTML/RSS、域名复核、参数与日期映射、空结果和脱敏错误 |
+| [Go 网络与代理](../../internal/workspace/web/http_test.go) | 全量 DNS 答案、混合地址、映射 IPv6、精确 IP 拨号与 Host/SNI、逐跳重定向、Fake-IP、静态代理与绕过规则、SearXNG 直连、MIME、转码及解压上限 |
+| [Go 搜索源](../../internal/workspace/web/search_test.go) | 五个 provider 离线夹具、Bing HTML/RSS、域名复核、参数与日期映射、空结果和脱敏错误 |
 | [Windows 调度与恢复](../../internal/workspace/web_service_windows_test.go) | 封存身份、单次准入、Web 子限额、传输池、取消排空、孤儿终态、日志故障、缓存隔离与搜索热切换 |
 | [生产配置 SDK 预检](../../internal/executor/workspace_sdk_preflight_test.go) | 由实际配置生成代码导出视觉模型启用、纯文本模型启用、总开关关闭三种配置。验证核心同名工具缺失、插件归属、15 项与空集合，以及 SDK 信封与 UTF-8 字节预算。必须提供锁定运行时，否则用例跳过 |
 | [锁定 Gateway 集成](../../internal/executor/conversation_workspace_web_integration_test.go) | `ASTERHAND_CHAT_RUNTIME=1` 下使用本机模型和 SearXNG 夹具。模型实际收到恰好 15 项工具，搜索到达 Go 客户端，抓取由 Go 拦截回环地址 |

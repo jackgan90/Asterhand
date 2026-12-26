@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
@@ -392,11 +393,7 @@ func truncateWaitText(s string, maxBytes int) string {
 	if len(s) <= maxBytes || maxBytes <= 0 {
 		return s
 	}
-	n := maxBytes
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "..."
+	return textcodec.ClampUTF8String(s, maxBytes) + "..."
 }
 
 func cloneWaitTurn(t workers.Turn) workers.Turn {

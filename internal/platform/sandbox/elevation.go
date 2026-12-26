@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 )
 
 var (
@@ -47,7 +49,7 @@ func hasUnquotedElevationCommand(command string) bool {
 			i++
 			continue
 		}
-		if isStatementBreak(b) || b == '(' || b == '{' || b == '`' {
+		if commandtext.IsStatementBreak(b) || b == '(' || b == '{' || b == '`' {
 			atCmdStart = true
 			i++
 			continue

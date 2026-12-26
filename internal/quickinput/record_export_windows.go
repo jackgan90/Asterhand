@@ -7,41 +7,27 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf16"
-	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
 func (r recordingResult) saveAs(ctx context.Context, hwnd uintptr, locale string) string {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if ctx.Err() != nil {
+	path, outcome := runSaveFileDialog(
+		ctx,
+		hwnd,
+		time.Now().Format("Asterhand-20060102-150405")+"."+r.format,
+		strings.ToUpper(r.format)+" (*."+r.format+")\x00*."+r.format+"\x00\x00",
+		r.format,
+		i18n.T(locale, "quickinput.record.saveTitle"),
+	)
+	if outcome == saveDialogCancelled {
 		return "cancel"
 	}
-	if hr, _, _ := oleDLL.NewProc("CoInitializeEx").Call(0, 2); int32(hr) >= 0 {
-		defer oleDLL.NewProc("CoUninitialize").Call()
-	}
-	buf := make([]uint16, 32768)
-	copy(buf, utf16.Encode([]rune(time.Now().Format("Asterhand-20060102-150405")+"."+r.format)))
-	filter := utf16.Encode([]rune(strings.ToUpper(r.format) + " (*." + r.format + ")\x00*." + r.format + "\x00\x00"))
-	ext, _ := windows.UTF16PtrFromString(r.format)
-	title, _ := windows.UTF16PtrFromString(i18n.T(locale, "quickinput.record.saveTitle"))
-	dialog := captureFileDialog{owner: hwnd, filter: &filter[0], index: 1, title: title, file: &buf[0], maxFile: uint32(len(buf)), defExt: ext,
-		flags: 0x2 | 0x8 | 0x800 | 0x80000 | 0x2000000}
-	dialog.size = uint32(unsafe.Sizeof(dialog))
-	dll := windows.NewLazySystemDLL("comdlg32.dll")
-	if ok, _, _ := dll.NewProc("GetSaveFileNameW").Call(uintptr(unsafe.Pointer(&dialog))); ok == 0 {
-		if status, _, _ := dll.NewProc("CommDlgExtendedError").Call(); status == 0 {
-			return "cancel"
-		}
-		return "write"
-	}
-	if r.publish(ctx, windows.UTF16ToString(buf)) != nil {
+	if outcome != saveDialogOK || r.publish(ctx, path) != nil {
 		return "write"
 	}
 	return ""
@@ -62,36 +48,7 @@ func recordingDrop(path string) []byte {
 }
 
 func putRecordingDrop(ctx context.Context, hwnd uintptr, path string) bool {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	mem := clipboardMemory(recordingDrop(path))
-	if mem == 0 {
-		return false
-	}
-	defer func() {
-		if mem != 0 {
-			captureKernel.NewProc("GlobalFree").Call(mem)
-		}
-	}()
-	for range 6 {
-		if ctx.Err() != nil {
-			return false
-		}
-		if ok, _, _ := uiDLL.NewProc("OpenClipboard").Call(hwnd); ok == 0 {
-			time.Sleep(25 * time.Millisecond)
-			continue
-		}
-		defer uiDLL.NewProc("CloseClipboard").Call()
-		if ok, _, _ := uiDLL.NewProc("EmptyClipboard").Call(); ok == 0 {
-			return false
-		}
-		if ok, _, _ := uiDLL.NewProc("SetClipboardData").Call(15, mem); ok == 0 {
-			return false
-		}
-		mem = 0
-		return true
-	}
-	return false
+	return writeClipboardItems(ctx, hwnd, clipboardItem{format: cfHDrop, data: recordingDrop(path)}) == nil
 }
 
 func (r recordingResult) copyFile(ctx context.Context, hwnd uintptr, home string) string {

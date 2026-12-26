@@ -14,6 +14,7 @@ const (
 	wmTimer           = 0x0113
 	wmDoubleClick     = 0x0203
 	wmDPIChanged      = 0x02E0
+	wmHotkey          = 0x0312
 	wmTray            = 0x8001
 	wmDispose         = 0x8002
 	wmInputCommand    = 0x8003
@@ -27,6 +28,7 @@ const (
 	menuOpen          = 1
 	menuLogs          = 2
 	menuExit          = 3
+	menuQuickInput    = 4
 	menuApprovals     = 5
 	menuInbox         = 6
 	menuWorkspace     = 7

@@ -79,11 +79,11 @@ func (s *nativeSurface) startSizing(edge int) {
 	hwnd := s.hwnd.Load()
 	fg, _, _ := uiDLL.NewProc("GetForegroundWindow").Call()
 	down, _, _ := uiDLL.NewProc("GetAsyncKeyState").Call(1)
-	if edge < 1 || edge > 8 || s.geometry.sizing || fg != hwnd || down&0x8000 == 0 {
+	if edge < 1 || edge > 8 || s.geometry.sizing || fg != hwnd || down&keyStateDown == 0 {
 		return
 	}
 	uiDLL.NewProc("ReleaseCapture").Call()
-	uiDLL.NewProc("PostMessageW").Call(hwnd, 0x0112, 0xf000+uintptr(edge), 0)
+	uiDLL.NewProc("PostMessageW").Call(hwnd, wmSysCommand, scSize+uintptr(edge), 0)
 }
 
 func (s *nativeSurface) beginSizing(edge uintptr) {
@@ -108,7 +108,7 @@ func (s *nativeSurface) finishSizing() {
 	}
 	before := g.before
 	dip := func(px int32, minimum int) int {
-		return min(maxLayoutDIP, max(minimum, (int(px)*96+int(dpi)/2)/int(dpi)))
+		return min(maxLayoutDIP, max(minimum, (int(px)*baseDPI+int(dpi)/2)/int(dpi)))
 	}
 	width, height := after.Right-after.Left, after.Bottom-after.Top
 	prior := g.prefs
@@ -166,7 +166,7 @@ func (s *nativeSurface) updateLayoutMenu() {
 		uiDLL.NewProc("ModifyMenuW").Call(menu, restoreSizeCommand, 0, restoreSizeCommand, uintptr(unsafe.Pointer(label)))
 		return
 	}
-	uiDLL.NewProc("AppendMenuW").Call(menu, 0x0800, 0, 0) // MF_SEPARATOR
+	uiDLL.NewProc("AppendMenuW").Call(menu, mfSeparator, 0, 0)
 	uiDLL.NewProc("AppendMenuW").Call(menu, 0, restoreSizeCommand, uintptr(unsafe.Pointer(label)))
 }
 
@@ -181,7 +181,7 @@ func (s *nativeSurface) layoutMenu() {
 	uiDLL.NewProc("AppendMenuW").Call(menu, 0, 1, uintptr(unsafe.Pointer(label)))
 	var pt nativePoint
 	uiDLL.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
-	cmd, _, _ := uiDLL.NewProc("TrackPopupMenu").Call(menu, 0x0102, uintptr(pt.X), uintptr(pt.Y), 0, hwnd, 0)
+	cmd, _, _ := uiDLL.NewProc("TrackPopupMenu").Call(menu, tpmReturnCmd|tpmRightButton, uintptr(pt.X), uintptr(pt.Y), 0, hwnd, 0)
 	if cmd == 1 {
 		s.resetLayout()
 	}

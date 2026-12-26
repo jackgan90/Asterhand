@@ -47,7 +47,7 @@ func (e *windowsExecution) ForceStop() error {
 	if e.closed {
 		return nil
 	}
-	return windows.TerminateJobObject(e.job, 1)
+	return userprocess.TerminateAndWaitJob(e.job, 1, 0, 0)
 }
 func (e *windowsExecution) Close() error {
 	e.mu.Lock()
@@ -62,31 +62,15 @@ func (e *windowsExecution) Close() error {
 	return windows.CloseHandle(e.job)
 }
 
-func jobProcessCount(job windows.Handle) (uint32, error) {
-	return userprocess.JobProcessCount(job)
-}
-
 func (e *windowsExecution) Wait(ctx context.Context) (ExitEvidence, error) {
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		count, err := jobProcessCount(e.job)
-		if err != nil {
-			return ExitEvidence{}, err
-		}
-		if count == 0 {
-			var code uint32
-			if err = windows.GetExitCodeProcess(e.process, &code); err != nil {
-				return ExitEvidence{}, err
-			}
-			return ExitEvidence{Kind: "exited", Code: &code}, nil
-		}
-		select {
-		case <-ctx.Done():
-			return ExitEvidence{}, ctx.Err()
-		case <-ticker.C:
-		}
+	if err := userprocess.WaitJobDrained(ctx, e.job, 20*time.Millisecond); err != nil {
+		return ExitEvidence{}, err
 	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(e.process, &code); err != nil {
+		return ExitEvidence{}, err
+	}
+	return ExitEvidence{Kind: "exited", Code: &code}, nil
 }
 
 func (windowsBackend) Reconcile(run string) (bool, error) {

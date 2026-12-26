@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 type codexRPCEnvelope struct {
@@ -296,7 +298,7 @@ func truncateSummary(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:clampUTF8Bytes([]byte(s), max)] + "..."
+	return textcodec.ClampUTF8String(s, max) + "..."
 }
 
 type codexItemNotification struct {

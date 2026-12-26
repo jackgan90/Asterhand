@@ -44,12 +44,7 @@ func desktopWindows(origin image.Point, displays []captureDisplay) []captureWind
 }
 
 func desktopWindow(hwnd uintptr, origin image.Point, displays []captureDisplay) (captureWindow, bool) {
-	const (
-		dwmCloaked    = 14
-		extendedStyle = ^uintptr(19) // GWL_EXSTYLE
-		layered       = 0x80000      // WS_EX_LAYERED
-		transparent   = 0x20         // WS_EX_TRANSPARENT
-	)
+	const dwmCloaked = 14
 	if visible, _, _ := captureVisible.Call(hwnd); visible == 0 {
 		return captureWindow{}, false
 	}
@@ -66,7 +61,7 @@ func desktopWindow(hwnd uintptr, origin image.Point, displays []captureDisplay) 
 		return captureWindow{}, false
 	}
 	class := windows.UTF16ToString(name[:])
-	style, _, _ := captureExStyle.Call(hwnd, extendedStyle)
+	style, _, _ := captureExStyle.Call(hwnd, gwlExStyle)
 	taskbar := false
 	switch class {
 	case "Progman", "WorkerW", "SysShadow", "tooltips_class32":
@@ -75,8 +70,8 @@ func desktopWindow(hwnd uintptr, origin image.Point, displays []captureDisplay) 
 		// Keep the real hit area in Z order. Only the resulting crop expands.
 		taskbar = true
 	}
-	if style&layered != 0 {
-		if style&transparent != 0 || invisibleLayer(hwnd) {
+	if style&wsExLayered != 0 {
+		if style&wsExTransparent != 0 || invisibleLayer(hwnd) {
 			return captureWindow{}, false
 		}
 	} else if strings.HasPrefix(class, pinClassPrefix) {

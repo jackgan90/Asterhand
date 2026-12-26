@@ -79,23 +79,6 @@ func pickScriptProcess(ctx context.Context, executable string, args ...string) (
 	return localcommands.ScriptPath(result.Path)
 }
 
-type scriptOpenFileName struct {
-	Size                                     uint32
-	Owner, Instance                          uintptr
-	Filter, CustomFilter                     *uint16
-	MaxCustomFilter, FilterIndex             uint32
-	File                                     *uint16
-	MaxFile                                  uint32
-	FileTitle                                *uint16
-	MaxFileTitle                             uint32
-	InitialDirectory, Title                  *uint16
-	Flags                                    uint32
-	FileOffset, FileExtension                uint16
-	DefaultExtension                         *uint16
-	CustomData, Hook, TemplateName, Reserved uintptr
-	ReservedWord, FlagsEx                    uint32
-}
-
 // RunScriptPicker is called only by the helper entry point before node startup.
 func RunScriptPicker(locale string) (string, error) {
 	if locale != "" {
@@ -122,16 +105,20 @@ func showScriptPicker(ready func(uintptr)) (string, error) {
 	loc := i18n.Effective()
 	filter := utf16.Encode([]rune(i18n.T(loc, "desktop.picker.filter_label") + "\x00*.bat;*.cmd;*.ps1\x00\x00"))
 	title, _ := windows.UTF16PtrFromString(i18n.T(loc, "desktop.picker.title"))
-	const fileMustExist, pathMustExist, noChangeDir = 0x1000, 0x800, 0x8
-	const explorer, hideReadOnly, noRecent, enableHook = 0x80000, 0x4, 0x2000000, 0x20
-	options := scriptOpenFileName{Size: uint32(unsafe.Sizeof(scriptOpenFileName{})), Filter: &filter[0], FilterIndex: 1,
-		File: &buffer[0], MaxFile: uint32(len(buffer)), Title: title,
-		Flags: fileMustExist | pathMustExist | noChangeDir | explorer | hideReadOnly | noRecent | enableHook}
+	options := openFileNameW{
+		Size:        uint32(unsafe.Sizeof(openFileNameW{})),
+		Filter:      &filter[0],
+		FilterIndex: 1,
+		File:        &buffer[0],
+		MaxFile:     uint32(len(buffer)),
+		Title:       title,
+		Flags:       ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir | ofnExplorer | ofnHideReadOnly | ofnDontAddToRecent | ofnEnableHook,
+	}
 	options.Hook = syscall.NewCallback(func(hwnd uintptr, message uint32, _ uintptr, value unsafe.Pointer) uintptr {
-		if message == 0x4e && value != nil && (*struct {
+		if message == wmNotify && value != nil && (*struct {
 			Window, ID uintptr
 			Code       int32
-		})(value).Code == -601 { // CDN_INITDONE
+		})(value).Code == cdnInitDone {
 			parent, _, _ := uiDLL.NewProc("GetParent").Call(hwnd)
 			positionScriptPicker(parent, monitor)
 			if ready != nil {
@@ -140,11 +127,10 @@ func showScriptPicker(ready func(uintptr)) (string, error) {
 		}
 		return 0
 	})
-	dialog := windows.NewLazySystemDLL("comdlg32.dll")
-	ok, _, _ := dialog.NewProc("GetOpenFileNameW").Call(uintptr(unsafe.Pointer(&options)))
+	ok, _, _ := comdlgDLL.NewProc("GetOpenFileNameW").Call(uintptr(unsafe.Pointer(&options)))
 	runtime.KeepAlive(filter)
 	if ok == 0 {
-		code, _, _ := dialog.NewProc("CommDlgExtendedError").Call()
+		code, _, _ := comdlgDLL.NewProc("CommDlgExtendedError").Call()
 		if code != 0 {
 			return "", i18n.ErrArgs("err.quickinput.picker_win_error", map[string]string{"code": strconv.FormatUint(uint64(code), 10)})
 		}
@@ -155,10 +141,9 @@ func showScriptPicker(ready func(uintptr)) (string, error) {
 
 func positionScriptPicker(hwnd, monitorID uintptr) {
 	// Keep the explicitly requested chooser visible without stealing focus.
-	const noSize, noMove, noActivate = 0x1, 0x2, 0x10
 	monitor, ok := monitorDetails(monitorID)
 	if !ok {
-		uiDLL.NewProc("SetWindowPos").Call(hwnd, ^uintptr(0), 0, 0, 0, 0, noSize|noMove|noActivate)
+		uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoActivate)
 		return
 	}
 	// Moving to another monitor can change the dialog's DPI and dimensions.
@@ -170,6 +155,6 @@ func positionScriptPicker(hwnd, monitorID uintptr) {
 		}
 		x := monitor.work.Left + max(0, (monitor.work.Right-monitor.work.Left-(bounds.Right-bounds.Left))/2)
 		y := monitor.work.Top + max(0, (monitor.work.Bottom-monitor.work.Top-(bounds.Bottom-bounds.Top))/2)
-		uiDLL.NewProc("SetWindowPos").Call(hwnd, ^uintptr(0), uintptr(x), uintptr(y), 0, 0, noSize|noActivate)
+		uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTopmost, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoActivate)
 	}
 }

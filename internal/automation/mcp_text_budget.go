@@ -1,6 +1,10 @@
 package automation
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
+)
 
 const maxMCPTextBytes = 48 << 10
 
@@ -70,12 +74,5 @@ func overBudgetNextStep(opName string, dataMap map[string]any) string {
 }
 
 func clampUTF8(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	n := maxBytes
-	for n > 0 && (s[n]&0xC0) == 0x80 {
-		n--
-	}
-	return s[:n]
+	return textcodec.ClampUTF8String(s, maxBytes)
 }

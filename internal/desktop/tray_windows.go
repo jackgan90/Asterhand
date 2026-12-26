@@ -179,7 +179,7 @@ func trayWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 			request.result <- hotkeyResult{id, err}
 		default:
 		}
-	case 0x0312: // WM_HOTKEY; provisional and retired IDs are ignored by the controller.
+	case wmHotkey: // Provisional and retired IDs are ignored by the controller.
 		if t.options.Input != nil {
 			t.options.Input.OnHotkey(int(wParam), uint32(lParam&0xffff), uint32(lParam>>16))
 		}

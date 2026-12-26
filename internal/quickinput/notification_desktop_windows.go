@@ -249,7 +249,7 @@ func (d *notificationDesktop) renderLocked() {
 }
 
 func notificationBounds(work windowBounds, dpi uint32, height, below int32) windowBounds {
-	scale := func(v int32) int32 { return int32((int64(v)*int64(dpi) + 95) / 96) }
+	scale := func(v int32) int32 { return int32((int64(v)*int64(dpi) + baseDPI - 1) / baseDPI) }
 	margin := min(scale(16), max(0, (work.Right-work.Left)/8), max(0, (work.Bottom-work.Top)/8))
 	w, h := min(scale(360), max(1, work.Right-work.Left-2*margin)), scale(height)
 	right := work.Right - margin
@@ -280,14 +280,14 @@ func (d *notificationDesktop) updateEnvironmentLocked() {
 	}
 	capacity := 0
 	if ok {
-		height := int64(monitor.work.Bottom-monitor.work.Top) * 96 / int64(monitor.dpi)
+		height := int64(monitor.work.Bottom-monitor.work.Top) * baseDPI / int64(monitor.dpi)
 		// Reserve room for the tallest accepted card; actual stacks use measured heights.
 		capacity = max(0, min(notifications.MaxVisible, int((height-32+10)/(notificationMaxHeight+10))))
 	}
 	var animations uint32 = 1
-	uiDLL.NewProc("SystemParametersInfoW").Call(0x1042, 0, uintptr(unsafe.Pointer(&animations)), 0) // SPI_GETCLIENTAREAANIMATION
+	uiDLL.NewProc("SystemParametersInfoW").Call(spiGetClientAreaAnimation, 0, uintptr(unsafe.Pointer(&animations)), 0)
 	var seconds uint32
-	uiDLL.NewProc("SystemParametersInfoW").Call(0x2016, 0, uintptr(unsafe.Pointer(&seconds)), 0) // SPI_GETMESSAGEDURATION
+	uiDLL.NewProc("SystemParametersInfoW").Call(spiGetMessageDuration, 0, uintptr(unsafe.Pointer(&seconds)), 0)
 	duration := int64(3000)
 	if seconds > 5 {
 		duration = min(86400000, int64(seconds)*1000)

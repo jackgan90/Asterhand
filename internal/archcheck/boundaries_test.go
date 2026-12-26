@@ -30,6 +30,10 @@ var allowedInternalImports = map[string][]string{
 	"internal/i18n":                 nil,
 	"internal/automation/core":      nil,
 	"internal/platform/privatedirs": nil,
+	"internal/platform/winfs":       nil,
+	"internal/platform/winacl":      nil,
+	"internal/platform/wincom":      nil,
+	"internal/platform/commandtext": nil,
 
 	// Foundational packages: only internal/i18n allowed.
 	"internal/hotkey":               {"internal/i18n"},
@@ -59,6 +63,10 @@ var allowedInternalDeps = map[string][]string{
 	"internal/i18n":                 nil,
 	"internal/automation/core":      nil,
 	"internal/platform/privatedirs": nil,
+	"internal/platform/winfs":       nil,
+	"internal/platform/winacl":      nil,
+	"internal/platform/wincom":      nil,
+	"internal/platform/commandtext": nil,
 
 	// Foundational packages: only internal/i18n allowed.
 	"internal/hotkey":               {"internal/i18n"},

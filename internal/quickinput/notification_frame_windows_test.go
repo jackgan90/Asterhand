@@ -58,23 +58,23 @@ func checkNotificationCorners(t *testing.T, home, theme string) {
 			var bounds nativeRect
 			hwnd := s.hwnd.Load()
 			uiDLL.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&bounds)))
-			region, _, _ := notificationGDI.NewProc("CreateRectRgn").Call(0, 0, 0, 0)
+			region, _, _ := popupGDI.NewProc("CreateRectRgn").Call(0, 0, 0, 0)
 			if region == 0 {
 				t.Error("could not allocate test region")
 				return
 			}
-			defer notificationGDI.NewProc("DeleteObject").Call(region)
+			defer popupGDI.NewProc("DeleteObject").Call(region)
 			if ok, _, _ := uiDLL.NewProc("GetWindowRgn").Call(hwnd, region); ok == 0 {
 				t.Error("notification has no native clipping region")
 				return
 			}
 			w, h := uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top)
 			for _, p := range [][2]uintptr{{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}} {
-				if inside, _, _ := notificationGDI.NewProc("PtInRegion").Call(region, p[0], p[1]); inside != 0 {
+				if inside, _, _ := popupGDI.NewProc("PtInRegion").Call(region, p[0], p[1]); inside != 0 {
 					t.Errorf("native corner %v still intercepts the desktop", p)
 				}
 			}
-			if inside, _, _ := notificationGDI.NewProc("PtInRegion").Call(region, w/2, h/2); inside == 0 {
+			if inside, _, _ := popupGDI.NewProc("PtInRegion").Call(region, w/2, h/2); inside == 0 {
 				t.Error("notification content missing from native region")
 			}
 		})

@@ -31,7 +31,7 @@ func notificationStackBoundsWithBase(work windowBounds, dpi uint32, cards []noti
 }
 
 func workerActionBounds(work windowBounds, dpi uint32, height int32) windowBounds {
-	scale := func(v int32) int32 { return int32((int64(v)*int64(dpi) + 95) / 96) }
+	scale := func(v int32) int32 { return int32((int64(v)*int64(dpi) + baseDPI - 1) / baseDPI) }
 	margin := min(scale(16), max(0, (work.Right-work.Left)/8), max(0, (work.Bottom-work.Top)/8))
 	w := min(scale(workerActionWidth), max(1, work.Right-work.Left-2*margin))
 	h := min(scale(height), max(1, work.Bottom-work.Top-2*margin))

@@ -76,7 +76,7 @@ func (h *captureHost) freezeFrame(source []byte) (captureFrame, string) {
 		if !validFrameSize(m.Width, m.Height) {
 			return captureFrame{}, "quickinput.capture.native.invalid"
 		}
-		if captureAlert(0, h.locale, "quickinput.capture.native.large", 0x34|0x40000) != 6 {
+		if captureAlert(0, h.locale, "quickinput.capture.native.large", mbIconWarning|mbYesNo|mbTopmost) != idYes {
 			return captureFrame{}, "cancel"
 		}
 		displays = []captureDisplay{m}
@@ -165,7 +165,7 @@ func blitDesktopRects(screen uintptr, bounds image.Rectangle, displays []capture
 	blit := captureGDI.NewProc("BitBlt")
 	for _, m := range displays {
 		if ok, _, _ := blit.Call(dest, uintptr(m.X-bounds.Min.X), uintptr(m.Y-bounds.Min.Y),
-			uintptr(m.Width), uintptr(m.Height), screen, uintptr(m.X), uintptr(m.Y), 0x00cc0020|0x40000000); ok == 0 {
+			uintptr(m.Width), uintptr(m.Height), screen, uintptr(m.X), uintptr(m.Y), srcCopy|captureBlt); ok == 0 {
 			return false
 		}
 	}

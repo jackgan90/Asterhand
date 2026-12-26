@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 )
 
 var (
@@ -15,52 +16,13 @@ var (
 	reUnixSysToken = regexp.MustCompile(`(?i)(^|\s)(/(etc|usr|bin|sbin|var|boot|dev|proc|sys)(/[^\s"'|;&><()]*)?)`)
 )
 
-var homePrefixTokens = []string{"~", "$env:userprofile", "%userprofile%", "$home"}
-
-func asciiLowerString(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
-		}
-	}
-	return string(b)
-}
-
-func stripHomePrefixWithLower(s, low string) (string, bool) {
-	for _, p := range homePrefixTokens {
-		if len(low) > len(p) && strings.HasPrefix(low, p) && (low[len(p)] == '/' || low[len(p)] == '\\') {
-			return s[len(p)+1:], true
-		}
-	}
-	return "", false
-}
-
 func isPolicyTokenDelim(s string, i int) bool {
-	b := s[i]
-	switch b {
-	case ' ', '\t', '\r', '\n', '"', '\'', '`', ';', '|', '=', '(', ')':
+	if commandtext.IsShellStmtSeparatorAt(s, i) {
 		return true
-	case '&':
-		// Treat "&&" or standalone whitespace-delimited "&" as shell operators,
-		// while preserving single "&" inside folder names such as "R&D".
-		prevSpace := i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '&'
-		nextSpace := i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '&'
-		return prevSpace || nextSpace
-	default:
-		return false
 	}
-}
-
-func isShellStmtSeparatorAt(s string, i int) bool {
-	b := s[i]
-	switch b {
-	case '\r', '\n', ';', '|':
+	switch s[i] {
+	case ' ', '\t', '"', '\'', '`', '=', '(', ')':
 		return true
-	case '&':
-		prevOp := i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '&'
-		nextOp := i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '&'
-		return prevOp || nextOp
 	default:
 		return false
 	}
@@ -81,7 +43,7 @@ func extractSlashPathSpanAt(slashCmd, lower string, absPos int) string {
 			}
 			continue
 		}
-		if isShellStmtSeparatorAt(lower, i) {
+		if commandtext.IsShellStmtSeparatorAt(lower, i) {
 			stmtStart = i + 1
 			continue
 		}
@@ -108,17 +70,12 @@ func extractSlashPathSpanAt(slashCmd, lower string, absPos int) string {
 		}
 		span = slashCmd[uStart:uEnd]
 	}
-	lSpan := asciiLowerString(span)
-	if strings.HasPrefix(lSpan, "file:///") {
-		span = span[len("file:///"):]
-	} else if strings.HasPrefix(lSpan, "file://") {
-		span = span[len("file://"):]
-	}
+	span, _ = commandtext.StripFileURIPrefix(span)
 	return span
 }
 
 func expandSlashHomePrefix(span string) string {
-	rest, ok := stripHomePrefixWithLower(span, asciiLowerString(span))
+	rest, ok := commandtext.StripHomePrefix(span)
 	if !ok {
 		return span
 	}
@@ -135,27 +92,16 @@ func expandSlashHomePrefix(span string) string {
 
 func looksLikePathStart(s string) bool {
 	trimmed := strings.TrimSpace(s)
-	lower := strings.ToLower(trimmed)
-	if lower == "" {
+	if trimmed == "" {
 		return false
 	}
-	if len(lower) >= 3 && lower[0] >= 'a' && lower[0] <= 'z' && lower[1] == ':' && (lower[2] == '\\' || lower[2] == '/') {
+	if commandtext.HasWindowsDrivePrefix(trimmed) {
 		return true
 	}
-	if _, ok := stripHomePrefixWithLower(trimmed, lower); ok {
+	if _, ok := commandtext.StripHomePrefix(trimmed); ok {
 		return true
 	}
-	return strings.HasPrefix(lower, "/")
-}
-
-func hasDotDotSegment(s string) bool {
-	norm := strings.ReplaceAll(strings.TrimSpace(s), `\`, `/`)
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(trimmed, "/")
 }
 
 func looksLikeRelativeNavPath(s string) bool {
@@ -163,22 +109,8 @@ func looksLikeRelativeNavPath(s string) bool {
 	return strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, `.\`) || strings.HasPrefix(trimmed, "~")
 }
 
-func extractArgPathCandidate(tok string) string {
-	clean := strings.TrimSpace(strings.Trim(tok, `"'`+"`"))
-	if clean == "" {
-		return ""
-	}
-	if strings.HasPrefix(clean, "-") {
-		if eq := strings.IndexByte(clean, '='); eq > 1 && eq+1 < len(clean) {
-			return strings.TrimSpace(strings.Trim(clean[eq+1:], `"'`+"`"))
-		}
-		return ""
-	}
-	return clean
-}
-
 func isShellExecutableName(tok string) bool {
-	base := asciiLowerString(filepath.Base(strings.TrimSpace(tok)))
+	base := commandtext.ASCIILower(filepath.Base(strings.TrimSpace(tok)))
 	base = strings.TrimSuffix(base, ".exe")
 	switch base {
 	case "pwsh", "powershell", "cmd", "sh", "bash", "zsh", "dash", "ksh", "fish":
@@ -192,7 +124,7 @@ func isShellCommandScriptFlag(stmtCmd, tok string) bool {
 		return false
 	}
 	raw := strings.TrimSuffix(strings.TrimSpace(tok), "=")
-	low := asciiLowerString(raw)
+	low := commandtext.ASCIILower(raw)
 	switch low {
 	case "-c", "/c", "/k", "-lc", "-ic", "-xc", "-e", "--eval", "--command", "-encodedcommand", "-enc":
 		return true
@@ -202,7 +134,7 @@ func isShellCommandScriptFlag(stmtCmd, tok string) bool {
 
 func hasDriveRootAfterSpace(lower string) bool {
 	for i := 0; i+3 < len(lower); i++ {
-		if lower[i] == ' ' && lower[i+1] >= 'a' && lower[i+1] <= 'z' && lower[i+2] == ':' && (lower[i+3] == '\\' || lower[i+3] == '/') {
+		if lower[i] == ' ' && commandtext.HasWindowsDrivePrefix(lower[i+1:]) {
 			return true
 		}
 	}
@@ -217,7 +149,7 @@ func looksLikeSingleQuotedPath(seg string) bool {
 		return false
 	}
 	if idx := strings.Index(seg, " & "); idx >= 0 {
-		after := asciiLowerString(seg[idx+3:])
+		after := commandtext.ASCIILower(seg[idx+3:])
 		if strings.Contains(after, " ~/") || strings.Contains(after, ` ~\`) ||
 			strings.Contains(after, " $env:") || strings.Contains(after, " $home") ||
 			strings.Contains(after, " %userprofile%") ||
@@ -228,7 +160,7 @@ func looksLikeSingleQuotedPath(seg string) bool {
 	// If the quoted string contains spaces followed by CLI options or executable
 	// boundaries (e.g. "C:\Program Files\PowerShell\7\pwsh.exe -Command ..."),
 	// treat it as an embedded command unless the whole string exists on disk.
-	low := asciiLowerString(seg)
+	low := commandtext.ASCIILower(seg)
 	if strings.Contains(seg, " -") || strings.Contains(seg, " /") ||
 		strings.Contains(low, ".exe ") ||
 		strings.Contains(low, ".cmd ") ||

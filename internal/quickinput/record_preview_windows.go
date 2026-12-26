@@ -52,14 +52,14 @@ func previewRange(header string, size int64) (int64, int64, int) {
 }
 
 func requestRange(req *comRef) string {
-	headers, err := req.object(9)
+	headers, err := req.object(wv2ResourceReqGetHeaders)
 	if err != nil {
 		return ""
 	}
 	defer headers.release()
 	name, _ := windows.UTF16PtrFromString("Range")
 	var value *uint16
-	if headers.call(3, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&value))) != nil || value == nil {
+	if headers.call(wv2HTTPHeadersGetHeader, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&value))) != nil || value == nil {
 		return ""
 	}
 	defer windows.CoTaskMemFree(unsafe.Pointer(value))
@@ -86,11 +86,11 @@ func previewStream(path string, start, length int64) *comRef {
 		return nil
 	}
 	defer factory.release()
-	region, err := factory.object(14)
+	region, err := factory.object(wicFactoryCreateStream)
 	if err != nil {
 		return nil
 	}
-	if region.call(17, uintptr(unsafe.Pointer(file)), uintptr(start), uintptr(length)) != nil {
+	if region.call(wicStreamInitFromIStreamRegion, uintptr(unsafe.Pointer(file)), uintptr(start), uintptr(length)) != nil {
 		region.release()
 		return nil
 	}
@@ -107,7 +107,7 @@ func (r *recordingSession) previewRequest(s *nativeSurface, req, args *comRef, m
 	if !r.canRead(s, method, uri) {
 		return false
 	}
-	current, err := s.core.text(4)
+	current, err := s.core.text(wv2CoreGetSource)
 	if err != nil || current != s.pageURL() {
 		return false
 	}
@@ -135,10 +135,10 @@ func (r *recordingSession) previewRequest(s *nativeSurface, req, args *comRef, m
 		"Content-Type: %s\r\nContent-Length: %d\r\nAccept-Ranges: bytes\r\n%sCache-Control: no-store\r\nX-Content-Type-Options: nosniff", mime, length, extra))
 	reason, _ := windows.UTF16PtrFromString("Response")
 	var response *comRef
-	err = s.environment.call(4, uintptr(unsafe.Pointer(stream)), uintptr(status), uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(headers)), uintptr(unsafe.Pointer(&response)))
+	err = s.environment.call(wv2EnvCreateWebResourceResponse, uintptr(unsafe.Pointer(stream)), uintptr(status), uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(headers)), uintptr(unsafe.Pointer(&response)))
 	if err != nil {
 		return false
 	}
 	defer response.release()
-	return args.call(5, uintptr(unsafe.Pointer(response))) == nil
+	return args.call(wv2ResourceArgsPutResponse, uintptr(unsafe.Pointer(response))) == nil
 }

@@ -40,7 +40,7 @@ func (s *nativeSurface) paintLogShell(hwnd uintptr) {
 	uiDLL.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&rect)), brush)
 	dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(hwnd)
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
 	face, _ := windows.UTF16PtrFromString("Segoe UI")
 	font, _, _ := logGDI.NewProc("CreateFontW").Call(uintptr(-int64(scaled(16, uint32(dpi)))), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
@@ -60,11 +60,11 @@ func (s *nativeSurface) paintLogShell(hwnd uintptr) {
 	textRect := rect
 	textRect.Left += padding
 	textRect.Right = max(textRect.Left+1, textRect.Right-padding)
-	uiDLL.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(text)), ^uintptr(0), uintptr(unsafe.Pointer(&textRect)), 0x411)
+	uiDLL.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(text)), ^uintptr(0), uintptr(unsafe.Pointer(&textRect)), dtCalcRect|dtWordBreak|dtCenter)
 	height := textRect.Bottom - textRect.Top
 	textRect.Top = max(0, (rect.Bottom-height)/2)
 	textRect.Bottom = rect.Bottom
-	uiDLL.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(text)), ^uintptr(0), uintptr(unsafe.Pointer(&textRect)), 0x11)
+	uiDLL.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(text)), ^uintptr(0), uintptr(unsafe.Pointer(&textRect)), dtWordBreak|dtCenter)
 }
 
 func (s *nativeSurface) showLogFailure() {
@@ -74,7 +74,7 @@ func (s *nativeSurface) showLogFailure() {
 	s.log.failed.Store(true)
 	s.contentVisible = false
 	if s.controller != nil {
-		_ = s.controller.call(4, 0)
+		_ = s.controller.call(wv2ControllerPutIsVisible, 0)
 	}
 	s.invalidateLogShell()
 }

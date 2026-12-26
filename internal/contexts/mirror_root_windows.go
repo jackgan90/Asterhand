@@ -14,8 +14,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/winacl"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"golang.org/x/sys/windows"
 	_ "modernc.org/sqlite"
 )
@@ -151,23 +152,13 @@ func ensurePinnedMirrorRoot() (*pinnedMirrorRoot, error) {
 }
 
 func openOrCreatePinnedChildDir(parent *os.File, name string, access, share, createDisposition uint32) (*os.File, error) {
-	un, err := windows.NewNTUnicodeString(name)
+	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      access,
+		Share:       share,
+		Disposition: createDisposition,
+		Options:     windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT | windows.FILE_DIRECTORY_FILE,
+	})
 	if err != nil {
-		return nil, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{
-		RootDirectory: windows.Handle(parent.Fd()),
-		ObjectName:    un,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE,
-	}
-	oa.Length = uint32(unsafe.Sizeof(oa))
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT | windows.FILE_DIRECTORY_FILE)
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&handle, access, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, createDisposition, options, 0, 0); err != nil {
-		if st, ok := err.(windows.NTStatus); ok {
-			return nil, st.Errno()
-		}
 		return nil, err
 	}
 	if err := checkDirHandle(handle); err != nil {
@@ -178,25 +169,13 @@ func openOrCreatePinnedChildDir(parent *os.File, name string, access, share, cre
 }
 
 func createPinnedChildFile(parent *os.File, name string) (*os.File, error) {
-	un, err := windows.NewNTUnicodeString(name)
+	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      windows.GENERIC_WRITE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE,
+		Share:       windows.FILE_SHARE_READ,
+		Disposition: windows.FILE_CREATE,
+		Options:     windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE,
+	})
 	if err != nil {
-		return nil, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{
-		RootDirectory: windows.Handle(parent.Fd()),
-		ObjectName:    un,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE,
-	}
-	oa.Length = uint32(unsafe.Sizeof(oa))
-	access := uint32(windows.GENERIC_WRITE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
-	share := uint32(windows.FILE_SHARE_READ)
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE)
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&handle, access, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, windows.FILE_CREATE, options, 0, 0); err != nil {
-		if st, ok := err.(windows.NTStatus); ok {
-			return nil, st.Errno()
-		}
 		return nil, err
 	}
 	if _, err := inspectReadFileHandle(handle); err != nil {
@@ -207,30 +186,19 @@ func createPinnedChildFile(parent *os.File, name string) (*os.File, error) {
 }
 
 func deletePinnedChild(parent *os.File, name string, expectDir bool) error {
-	un, err := windows.NewNTUnicodeString(name)
-	if err != nil {
-		return err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{
-		RootDirectory: windows.Handle(parent.Fd()),
-		ObjectName:    un,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE,
-	}
-	oa.Length = uint32(unsafe.Sizeof(oa))
-	access := uint32(windows.DELETE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
-	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_OPEN_FOR_BACKUP_INTENT)
+	options := uint32(windows.FILE_OPEN_FOR_BACKUP_INTENT)
 	if expectDir {
 		options |= windows.FILE_DIRECTORY_FILE
 	} else {
 		options |= windows.FILE_NON_DIRECTORY_FILE
 	}
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&handle, access, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, windows.FILE_OPEN, options, 0, 0); err != nil {
-		if st, ok := err.(windows.NTStatus); ok {
-			return st.Errno()
-		}
+	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      windows.DELETE | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE,
+		Share:       windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE,
+		Disposition: windows.FILE_OPEN,
+		Options:     options,
+	})
+	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(handle)
@@ -243,8 +211,7 @@ func deletePinnedChild(parent *os.File, name string, expectDir bool) error {
 			return err
 		}
 	}
-	del := byte(1)
-	return windows.SetFileInformationByHandle(handle, windows.FileDispositionInfo, &del, 1)
+	return winfs.MarkDeleteByHandle(handle)
 }
 
 func deleteAllPinnedChildFiles(dir *os.File) {
@@ -261,40 +228,15 @@ func deleteAllPinnedChildFiles(dir *os.File) {
 }
 
 func verifyDirOwnedByCurrentUser(h windows.Handle) (*windows.SID, error) {
-	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil || tu == nil || tu.User.Sid == nil {
-		return nil, fmt.Errorf("resolve current user SID: %w", err)
-	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return nil, fmt.Errorf("read mirror root owner: %w", err)
-	}
-	ownerSID, _, err := sd.Owner()
-	if err != nil || ownerSID == nil {
-		return nil, fmt.Errorf("extract mirror root owner SID: %w", err)
-	}
-	if !ownerSID.Equals(tu.User.Sid) {
+	sid, err := winacl.VerifyHandleOwnedByCurrentUser(h)
+	if errors.Is(err, winacl.ErrOwnerMismatch) {
 		return nil, errors.New("private mirror root is not owned by current user")
 	}
-	return tu.User.Sid, nil
+	return sid, err
 }
 
 func applyOwnerOnlyDirACLHandle(h windows.Handle, ownerSID *windows.SID) error {
-	sddl := fmt.Sprintf("D:P(A;OICI;FA;;;%s)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", ownerSID.String())
-	sd, err := windows.SecurityDescriptorFromString(sddl)
-	if err != nil {
-		return fmt.Errorf("build owner-only ACL: %w", err)
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil {
-		return fmt.Errorf("extract owner-only DACL: %w", err)
-	}
-	if err := windows.SetSecurityInfo(
-		h,
-		windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		nil, nil, dacl, nil,
-	); err != nil {
+	if err := winacl.ApplyOwnerOnlyDirDACLHandle(h, ownerSID, true); err != nil {
 		return fmt.Errorf("apply owner-only DACL on mirror root: %w", err)
 	}
 	return nil

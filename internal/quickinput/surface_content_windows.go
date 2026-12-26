@@ -19,18 +19,26 @@ func (s *nativeSurface) configureContent() error {
 		if err != nil {
 			return err
 		}
-		err = controller.call(27, 0)
+		err = controller.call(wv2Controller2PutDefaultBackgroundColor, 0)
 		controller.release()
 		if err != nil {
 			return err
 		}
 	}
-	settings, err := s.core.object(3)
+	settings, err := s.core.object(wv2CoreGetSettings)
 	if err != nil {
 		return err
 	}
 	defer settings.release()
-	for _, slot := range []int{8, 10, 12, 14, 16, 18, 20} {
+	for _, slot := range []int{
+		wv2SettingsPutAreDefaultScriptDialogsEnabled,
+		wv2SettingsPutIsStatusBarEnabled,
+		wv2SettingsPutAreDevToolsEnabled,
+		wv2SettingsPutAreDefaultContextMenusEnabled,
+		wv2SettingsPutAreHostObjectsAllowed,
+		wv2SettingsPutIsZoomControlEnabled,
+		wv2SettingsPutIsBuiltInErrorPageEnabled,
+	} {
 		if err = settings.call(slot, 0); err != nil {
 			return err
 		}
@@ -40,7 +48,11 @@ func (s *nativeSurface) configureContent() error {
 		return err
 	}
 	defer s4.release()
-	for _, slot := range []int{24, 26, 28} {
+	for _, slot := range []int{
+		wv2Settings3PutAreBrowserAcceleratorKeysEnabled,
+		wv2Settings4PutIsPasswordAutosaveEnabled,
+		wv2Settings4PutIsGeneralAutofillEnabled,
+	} {
 		if err = s4.call(slot, 0); err != nil {
 			return err
 		}
@@ -52,17 +64,17 @@ func (s *nativeSurface) configureContent() error {
 		return i18n.Wrap("err.quickinput.drag_unsupported", map[string]string{"err": err.Error()}, err)
 	}
 	defer regions.release()
-	if err = regions.call(38, 1); err != nil {
+	if err = regions.call(wv2Settings9PutIsNonClientRegionSupportEnabled, 1); err != nil {
 		return err
 	}
 	if err = s.events(); err != nil {
 		return err
 	}
 	pattern, _ := windows.UTF16PtrFromString("*")
-	if err = s.core.call(57, uintptr(unsafe.Pointer(pattern)), 0); err != nil {
+	if err = s.core.call(wv2CoreAddWebResourceRequestedFilter, uintptr(unsafe.Pointer(pattern)), 0); err != nil {
 		return err
 	}
-	return s.core.putText(5, s.pageURL())
+	return s.core.putText(wv2CoreNavigate, s.pageURL())
 }
 
 func (s *nativeSurface) events() error {
@@ -72,40 +84,40 @@ func (s *nativeSurface) events() error {
 		}
 		return err
 	}
-	if err := add(subscribe[messageCallback](s.core, 34, s.receiveMessage)); err != nil {
+	if err := add(subscribe[messageCallback](s.core, wv2CoreAddWebMessageReceived, s.receiveMessage)); err != nil {
 		return err
 	}
-	if err := add(subscribe[resourceCallback](s.core, 55, s.resourceRequested)); err != nil {
+	if err := add(subscribe[resourceCallback](s.core, wv2CoreAddWebResourceRequested, s.resourceRequested)); err != nil {
 		return err
 	}
-	if err := add(subscribe[navigationCallback](s.core, 7, func(_ uintptr, args *comRef) uintptr {
-		uri, err := args.text(3)
+	if err := add(subscribe[navigationCallback](s.core, wv2CoreAddNavigationStarting, func(_ uintptr, args *comRef) uintptr {
+		uri, err := args.text(wv2NavStartingGetURI)
 		if err != nil || uri != s.pageURL() || s.documentReady {
-			_ = args.call(8, 1)
+			_ = args.call(wv2NavStartingPutCancel, 1)
 		}
 		return 0
 	})); err != nil {
 		return err
 	}
-	if err := add(subscribe[navigationCallback](s.core, 17, func(_ uintptr, args *comRef) uintptr {
-		_ = args.call(8, 1)
+	if err := add(subscribe[navigationCallback](s.core, wv2CoreAddFrameNavigationStarting, func(_ uintptr, args *comRef) uintptr {
+		_ = args.call(wv2NavStartingPutCancel, 1)
 		return 0
 	})); err != nil {
 		return err
 	}
-	if err := add(subscribe[newWindowCallback](s.core, 44, func(_ uintptr, args *comRef) uintptr {
-		_ = args.call(6, 1)
+	if err := add(subscribe[newWindowCallback](s.core, wv2CoreAddNewWindowRequested, func(_ uintptr, args *comRef) uintptr {
+		_ = args.call(wv2NewWindowPutHandled, 1)
 		return 0
 	})); err != nil {
 		return err
 	}
-	if err := add(subscribe[permissionCallback](s.core, 23, func(_ uintptr, args *comRef) uintptr {
-		_ = args.call(7, 2)
+	if err := add(subscribe[permissionCallback](s.core, wv2CoreAddPermissionRequested, func(_ uintptr, args *comRef) uintptr {
+		_ = args.call(wv2PermissionPutState, wv2PermissionStateDeny)
 		return 0
 	})); err != nil {
 		return err
 	}
-	if err := add(subscribe[processCallback](s.core, 25, func(_ uintptr, _ *comRef) uintptr {
+	if err := add(subscribe[processCallback](s.core, wv2CoreAddProcessFailed, func(_ uintptr, _ *comRef) uintptr {
 		if !s.closing && s.onFailure != nil {
 			go s.onFailure(i18n.Err("err.quickinput.renderer_crashed_retry"))
 		}
@@ -118,8 +130,8 @@ func (s *nativeSurface) events() error {
 		return err
 	}
 	defer extension.release()
-	event, err := subscribe[downloadCallback](extension, 75, func(_ uintptr, args *comRef) uintptr {
-		_ = args.call(5, 1)
+	event, err := subscribe[downloadCallback](extension, wv2Core4AddDownloadStarting, func(_ uintptr, args *comRef) uintptr {
+		_ = args.call(wv2DownloadPutCancel, 1)
 		return 0
 	})
 	if err != nil {
@@ -134,15 +146,15 @@ func (s *nativeSurface) events() error {
 }
 
 func (s *nativeSurface) receiveMessage(_ uintptr, args *comRef) uintptr {
-	source, err := args.text(3)
+	source, err := args.text(wv2WebMessageGetSource)
 	if err != nil || source != s.pageURL() || s.closing {
 		return 0
 	}
-	current, err := s.core.text(4)
+	current, err := s.core.text(wv2CoreGetSource)
 	if err != nil || current != s.pageURL() {
 		return 0
 	}
-	message, err := args.boundedText(4, 128*1024)
+	message, err := args.boundedText(wv2WebMessageGetWebMessageJSON, 128*1024)
 	if err == nil && len(message) <= 128*1024 {
 		if s.capture != nil {
 			s.capture.message(s, message)
@@ -163,13 +175,13 @@ func (s *nativeSurface) receiveMessage(_ uintptr, args *comRef) uintptr {
 }
 
 func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
-	request, err := args.object(3)
+	request, err := args.object(wv2ResourceArgsGetRequest)
 	if err != nil {
 		return 0
 	}
 	defer request.release()
-	uri, _ := request.text(3)
-	method, _ := request.text(5)
+	uri, _ := request.text(wv2ResourceReqGetURI)
+	method, _ := request.text(wv2ResourceReqGetMethod)
 	var body []byte
 	var mime string
 	var status int
@@ -197,16 +209,16 @@ func (s *nativeSurface) resourceRequested(_ uintptr, args *comRef) uintptr {
 	}
 	headers, _ := windows.UTF16PtrFromString("Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: " + policy)
 	var response *comRef
-	err = s.environment.call(4, streamPointer, uintptr(status), uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(headers)), uintptr(unsafe.Pointer(&response)))
+	err = s.environment.call(wv2EnvCreateWebResourceResponse, streamPointer, uintptr(status), uintptr(unsafe.Pointer(reason)), uintptr(unsafe.Pointer(headers)), uintptr(unsafe.Pointer(&response)))
 	if err == nil {
-		_ = args.call(5, uintptr(unsafe.Pointer(response)))
+		_ = args.call(wv2ResourceArgsPutResponse, uintptr(unsafe.Pointer(response)))
 		response.release()
 	}
 	return 0
 }
 
 func (s *nativeSurface) postJSON(value any) error {
-	current, err := s.core.text(4)
+	current, err := s.core.text(wv2CoreGetSource)
 	if err != nil || current != s.pageURL() {
 		return i18n.Err("err.quickinput.invalid_origin")
 	}
@@ -214,5 +226,5 @@ func (s *nativeSurface) postJSON(value any) error {
 	if err != nil {
 		return err
 	}
-	return s.core.putText(32, string(data))
+	return s.core.putText(wv2CorePostWebMessageAsJSON, string(data))
 }

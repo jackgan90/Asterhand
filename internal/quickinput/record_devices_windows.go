@@ -24,21 +24,21 @@ func recordCOM(class, iid string) *comRef {
 // activated until the user explicitly begins a recording with an audio source.
 func recordingEndpoints(enumerator *comRef, flow uintptr) []recordingEndpoint {
 	var list *comRef
-	if enumerator.call(3, flow, 1, uintptr(unsafe.Pointer(&list))) != nil {
+	if enumerator.call(mmDevEnumEnumAudioEndpoints, flow, 1, uintptr(unsafe.Pointer(&list))) != nil {
 		return nil
 	}
 	defer list.release()
 	var count uint32
-	if list.call(3, uintptr(unsafe.Pointer(&count))) != nil {
+	if list.call(mmDevCollectionGetCount, uintptr(unsafe.Pointer(&count))) != nil {
 		return nil
 	}
 	var endpoints []recordingEndpoint
 	for i := uint32(0); i < min(count, 64); i++ {
 		var dev *comRef
-		if list.call(4, uintptr(i), uintptr(unsafe.Pointer(&dev))) != nil {
+		if list.call(mmDevCollectionItem, uintptr(i), uintptr(unsafe.Pointer(&dev))) != nil {
 			continue
 		}
-		id, err := dev.boundedText(5, 1024)
+		id, err := dev.boundedText(mmDevGetID, 1024)
 		name := endpointDisplayName(dev)
 		dev.release()
 		if err == nil && id != "" && name != "" {
@@ -50,7 +50,7 @@ func recordingEndpoints(enumerator *comRef, flow uintptr) []recordingEndpoint {
 
 func endpointDisplayName(dev *comRef) string {
 	var props *comRef
-	if dev.call(4, 0, uintptr(unsafe.Pointer(&props))) != nil {
+	if dev.call(mmDevOpenPropertyStore, 0, uintptr(unsafe.Pointer(&props))) != nil {
 		return ""
 	}
 	defer props.release()
@@ -66,7 +66,7 @@ func endpointDisplayName(dev *comRef) string {
 		Text    *uint16
 		Extra   uintptr
 	}
-	if props.call(5, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&value))) != nil {
+	if props.call(propStoreGetValue, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&value))) != nil {
 		return ""
 	}
 	defer oleDLL.NewProc("PropVariantClear").Call(uintptr(unsafe.Pointer(&value)))

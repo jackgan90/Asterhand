@@ -83,13 +83,13 @@ func (h *captureHost) park(j *captureJob, reuse bool) (bool, *hostipc.CaptureFoc
 		if c.record != nil {
 			c.record.detach(s)
 		}
-		if !reuse || s.closing || !s.pageInitialized || s.controller.call(4, 0) != nil {
+		if !reuse || s.closing || !s.pageInitialized || s.controller.call(wv2ControllerPutIsVisible, 0) != nil {
 			result <- outcome
 			return
 		}
 		s.capture = &captureSurface{events: c.events, hidden: true, standby: standby}
 		s.epoch, s.documentReady, s.pageInitialized = model.ID(), false, false
-		outcome.reuse = s.core.putText(5, s.pageURL()) == nil
+		outcome.reuse = s.core.putText(wv2CoreNavigate, s.pageURL()) == nil
 		result <- outcome
 	}); err != nil {
 		return false, nil

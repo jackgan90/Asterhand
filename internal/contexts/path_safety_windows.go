@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,9 +63,9 @@ func (p *pinnedReadFile) Close() {
 	p.parents = nil
 }
 
-func (p *pinnedReadFile) Reader() io.Reader               { return p.limit }
-func (p *pinnedReadFile) EndOffset() int64                { return p.id.size }
-func (p *pinnedReadFile) Identity() fileIdentity          { return p.id }
+func (p *pinnedReadFile) Reader() io.Reader                { return p.limit }
+func (p *pinnedReadFile) EndOffset() int64                 { return p.id.size }
+func (p *pinnedReadFile) Identity() fileIdentity           { return p.id }
 func (p *pinnedReadFile) SameIdentity(o fileIdentity) bool { return p != nil && p.id.sameFile(o) }
 
 // VerifyStable confirms the opened leaf handle was neither truncated below its
@@ -174,40 +174,27 @@ func readPinnedDirEntriesHandle(h windows.Handle) ([]pinnedDirEntry, error) {
 
 // openPinnedDir pins an existing directory chain without following reparse points.
 func openPinnedDir(fullDir string) ([]*os.File, error) {
-	clean := filepath.Clean(fullDir)
-	vol := filepath.VolumeName(clean)
-	if len(vol) != 2 || vol[1] != ':' {
-		return nil, fail("source_session_unverified", "Unsupported path volume")
-	}
-	root := vol + `\`
-	rel := strings.TrimPrefix(clean, root)
-	var parts []string
-	if rel != "" && rel != "." {
-		for _, seg := range strings.Split(rel, string(filepath.Separator)) {
-			if seg == "" || seg == "." {
-				continue
-			}
-			if seg == ".." {
-				return nil, fail("source_session_unverified", "Parent traversal is forbidden")
-			}
-			parts = append(parts, seg)
-		}
-	}
 	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
-	rootFile, err := openRootDirHandle(root, share)
+	parents, err := winfs.PinDirChain(fullDir, windows.FILE_READ_ATTRIBUTES|windows.GENERIC_READ, share)
 	if err != nil {
-		return nil, err
-	}
-	parents := []*os.File{rootFile}
-	for _, seg := range parts {
-		child, err := openChildReadOnly(parents[len(parents)-1], seg, true)
-		if err != nil {
-			closeFiles(parents)
-			return nil, err
-		}
-		parents = append(parents, child)
+		return nil, mapContextPinError(err)
 	}
 	return parents, nil
+}
+
+func mapContextPinError(err error) error {
+	switch {
+	case errors.Is(err, winfs.ErrUnsupportedVolume):
+		return fail("source_session_unverified", "Unsupported path volume")
+	case errors.Is(err, winfs.ErrParentTraversal):
+		return fail("source_session_unverified", "Parent traversal is forbidden")
+	case errors.Is(err, winfs.ErrReparsePoint):
+		return fail("source_session_unverified", "Reparse point directory rejected")
+	case errors.Is(err, winfs.ErrNotDirectory):
+		return fail("source_session_unverified", "Expected directory")
+	default:
+		return err
+	}
 }
 
 func pinParentChain(rootDir, relPath string) ([]*os.File, string, error) {
@@ -231,60 +218,25 @@ func pinParentChain(rootDir, relPath string) ([]*os.File, string, error) {
 	return parents, base, nil
 }
 
-func openRootDirHandle(root string, share uint32) (*os.File, error) {
-	p, err := windows.UTF16PtrFromString(`\\?\` + root)
-	if err != nil {
-		return nil, err
-	}
-	h, err := windows.CreateFile(
-		p,
-		windows.FILE_READ_ATTRIBUTES|windows.GENERIC_READ,
-		share,
-		nil,
-		windows.OPEN_EXISTING,
-		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS,
-		0,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkDirHandle(h); err != nil {
-		_ = windows.CloseHandle(h)
-		return nil, err
-	}
-	return os.NewFile(uintptr(h), root), nil
-}
-
 var (
 	testOnMirrorCopyLocked func()
 	testBeforeVerifySHM    func()
 )
 
 func openChildReadOnly(parent *os.File, name string, expectDir bool) (*os.File, error) {
-	un, err := windows.NewNTUnicodeString(name)
-	if err != nil {
-		return nil, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{
-		RootDirectory: windows.Handle(parent.Fd()),
-		ObjectName:    un,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE,
-	}
-	oa.Length = uint32(unsafe.Sizeof(oa))
-	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT)
-	access := uint32(windows.GENERIC_READ | windows.SYNCHRONIZE)
+	options := uint32(windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT)
 	if expectDir {
 		options |= windows.FILE_DIRECTORY_FILE
 	} else {
 		options |= windows.FILE_NON_DIRECTORY_FILE
 	}
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&handle, access, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, windows.FILE_OPEN, options, 0, 0); err != nil {
-		if st, ok := err.(windows.NTStatus); ok {
-			return nil, st.Errno()
-		}
+	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      windows.GENERIC_READ | windows.SYNCHRONIZE,
+		Share:       windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE,
+		Disposition: windows.FILE_OPEN,
+		Options:     options,
+	})
+	if err != nil {
 		return nil, err
 	}
 	if expectDir {
@@ -302,55 +254,47 @@ func openChildReadOnly(parent *os.File, name string, expectDir bool) (*os.File, 
 }
 
 func checkDirHandle(h windows.Handle) error {
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+	id, err := winfs.InspectHandle(h)
+	if err != nil {
 		return err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	if id.IsReparsePoint() {
 		return fail("source_session_unverified", "Reparse point directory rejected")
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+	if !id.IsDir() {
 		return fail("source_session_unverified", "Expected directory")
 	}
 	return nil
 }
 
 func inspectReadFileHandle(h windows.Handle) (fileIdentity, error) {
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+	id, err := winfs.InspectHandle(h)
+	if err != nil {
 		return fileIdentity{}, err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	if id.IsReparsePoint() {
 		return fileIdentity{}, fail("source_session_unverified", "Reparse point file rejected")
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+	if id.IsDir() {
 		return fileIdentity{}, fail("source_session_unverified", "Expected regular file")
 	}
-	if info.NumberOfLinks != 1 {
+	if id.NumberOfLinks != 1 {
 		return fileIdentity{}, fail("source_session_unverified", "Hard-linked file rejected")
 	}
-	size := (int64(info.FileSizeHigh) << 32) | int64(info.FileSizeLow)
 	return fileIdentity{
-		volume: info.VolumeSerialNumber,
-		idxHi:  info.FileIndexHigh,
-		idxLo:  info.FileIndexLow,
-		size:   size,
+		volume: id.VolumeSerial,
+		idxHi:  id.FileIndexHigh,
+		idxLo:  id.FileIndexLow,
+		size:   id.Size,
 	}, nil
 }
 
 func closeFiles(files []*os.File) {
-	for i := len(files) - 1; i >= 0; i-- {
-		if files[i] != nil {
-			_ = files[i].Close()
-		}
-	}
+	winfs.CloseFiles(files)
 }
 
 func isWinNotExist(err error) bool {
-	if err == nil {
-		return false
-	}
-	return os.IsNotExist(err) || errors.Is(err, syscall.ENOENT) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
+	return winfs.IsNotExist(err)
 }
 
 func lockSharedRange(h windows.Handle, offset, length uint32) error {

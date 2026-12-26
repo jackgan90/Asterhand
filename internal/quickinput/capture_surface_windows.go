@@ -86,7 +86,7 @@ func (c *captureSurface) place(s *nativeSurface) {
 		set.Call(hwnd, transitionsForcedDisabled, uintptr(unsafe.Pointer(&enabled)), 4)
 		set.Call(hwnd, cornerPreference, uintptr(unsafe.Pointer(&enabled)), 4)
 	}
-	uiDLL.NewProc("SetWindowPos").Call(hwnd, ^uintptr(0), uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), 0x10)
+	uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTopmost, uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), swpNoActivate)
 }
 
 func (c *captureSurface) show(s *nativeSurface, initial bool) {
@@ -105,7 +105,7 @@ func (c *captureSurface) show(s *nativeSurface, initial bool) {
 	}
 	check := initial && c.mode == "screen"
 	if !check || captureForeground() == hwnd {
-		_ = s.controller.call(12, 0) // MoveFocus
+		_ = s.controller.call(wv2ControllerMoveFocus, 0)
 	}
 	if check {
 		c.startupFocus.initial = c.focusTarget(hwnd)
@@ -140,27 +140,27 @@ func (c *captureSurface) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32,
 		return 0
 	}
 	switch msg {
-	case 5: // WM_SIZE
+	case wmSize:
 		if s.controller != nil {
 			var r nativeRect
 			uiDLL.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
-			_ = s.controller.call(6, uintptr(unsafe.Pointer(&r)))
+			_ = s.controller.call(wv2ControllerPutBounds, uintptr(unsafe.Pointer(&r)))
 		}
-	case 7: // WM_SETFOCUS
+	case wmSetFocus:
 		if s.controller != nil {
-			_ = s.controller.call(12, 0)
+			_ = s.controller.call(wv2ControllerMoveFocus, 0)
 		}
-	case 0x1c: // WM_ACTIVATEAPP. Focus changes within the editor don't count.
+	case wmActivateApp: // Focus changes within the editor don't count.
 		if w == 0 && s.pageInitialized && !c.hidden && !s.closing {
 			c.deactivate(s, l)
 		}
-	case 0x7e: // WM_DISPLAYCHANGE
+	case wmDisplayChange:
 		c.cancelFor("display_change")
-	case 0x2e0: // WM_DPICHANGED during initial placement is expected.
+	case wmDPIChanged: // During initial placement is expected.
 		if s.initialized && !s.placing {
 			c.cancelFor("dpi_change")
 		}
-	case 0x2b1:
+	case wmWTSSessionChange:
 		if w == 7 || w == 4 || w == 2 || w == 6 {
 			// Losing foreground can queue a cancel before the lock arrives.
 			// Lock applies to the window even when the edit is already over.
@@ -260,7 +260,7 @@ func (c *captureSurface) message(s *nativeSurface, raw string) {
 func (c *captureSurface) startFrame(s *nativeSurface) {
 	// Resume rendering behind the hidden HWND. Revealing the window before
 	// the new document paints can expose the previous edit's last frame.
-	if err := s.controller.call(4, 1); err != nil {
+	if err := s.controller.call(wv2ControllerPutIsVisible, 1); err != nil {
 		c.finish("error")
 		return
 	}

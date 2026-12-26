@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
@@ -159,13 +160,13 @@ func DeriveWorkspaceID(canonicalRoot string) string {
 // harnessWorktreeContainers returns the relative user-home directories where
 // coding harnesses create isolated Git worktrees.
 func harnessWorktreeContainers() []string {
-	return []string{
-		filepath.Join(".gemini", "antigravity", "worktrees"),
-		filepath.Join(".gemini", "worktrees"),
-		filepath.Join(".codex", "worktrees"),
-		filepath.Join(".claude", "worktrees"),
-		filepath.Join(".dsh", "worktrees"),
+	homes := privatedirs.HarnessHomes()
+	out := make([]string, 0, len(homes)+1)
+	out = append(out, filepath.Join(".gemini", "antigravity", "worktrees"))
+	for _, home := range homes {
+		out = append(out, filepath.Join(home, "worktrees"))
 	}
+	return out
 }
 
 // hasValidGitWorktreeMarker reports whether dir directly contains a non-symlink
@@ -232,13 +233,12 @@ func hasHarnessWorktreeAncestor(wtDir string) bool {
 		}
 		if filepath.Base(parent) == "worktrees" {
 			grand := filepath.Dir(parent)
-			switch filepath.Base(grand) {
-			case ".claude", ".codex", ".gemini", ".dsh":
+			grandBase := filepath.Base(grand)
+			if slices.Contains(privatedirs.HarnessHomes(), grandBase) {
 				return true
-			case "antigravity":
-				if filepath.Base(filepath.Dir(grand)) == ".gemini" {
-					return true
-				}
+			}
+			if grandBase == "antigravity" && filepath.Base(filepath.Dir(grand)) == ".gemini" {
+				return true
 			}
 		}
 		parent = filepath.Dir(parent)

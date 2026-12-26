@@ -34,13 +34,13 @@ func captureForeground() uintptr {
 
 func captureKeyDown(key uint32) bool {
 	state, _, _ := uiDLL.NewProc("GetAsyncKeyState").Call(uintptr(key))
-	return state&0x8000 != 0
+	return state&keyStateDown != 0
 }
 
 // Ctrl+Tab is a valid custom capture binding. Before the overlay is
 // visible, Tab alone must not prevent the initial show.
 func captureSwitchInProgress(down func(uint32) bool) bool {
-	return down(0x1b) || down(0x5b) || down(0x5c) || (down(0x12) && down(0x09))
+	return down(vkEscape) || down(vkLWin) || down(vkRWin) || (down(vkAlt) && down(vkTab))
 }
 
 func (c *captureSurface) checkSource() bool {
@@ -105,7 +105,7 @@ type captureSwitchState struct {
 func readCaptureSwitchState() captureSwitchState {
 	var state captureSwitchState
 	keyState := uiDLL.NewProc("GetAsyncKeyState")
-	for _, vk := range [...]uintptr{0x09, 0x1b, 0x5b, 0x5c} { // Tab, Escape, left/right Windows
+	for _, vk := range [...]uintptr{vkTab, vkEscape, vkLWin, vkRWin} {
 		value, _, _ := keyState.Call(vk)
 		state.keys |= value
 	}
@@ -117,9 +117,9 @@ func readCaptureSwitchState() captureSwitchState {
 }
 
 func (state captureSwitchState) reason(initial bool) string {
-	mask := uintptr(0x8001)
+	mask := uintptr(keyStateDownOrPressed)
 	if initial {
-		mask = 0x8000
+		mask = keyStateDown
 	}
 	if state.keys&mask != 0 {
 		return "switch_key"
@@ -245,7 +245,7 @@ func (c *captureSurface) verifyFocus(s *nativeSurface, target string) {
 		f.recovery = "retry_editor"
 	}
 	if !c.closed && !c.hidden && c.focusTarget(hwnd) == "overlay" {
-		_ = s.controller.call(12, 0)
+		_ = s.controller.call(wv2ControllerMoveFocus, 0)
 	}
 	c.scheduleFocusCheck(s)
 }

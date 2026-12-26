@@ -77,7 +77,7 @@ func (s *nativeSurface) positionLogWindow(anchor *hostipc.WindowAnchor) bool {
 	}
 	bounds = fitLogWindow(monitor.work, monitor.dpi, size, origin)
 	s.placing = true
-	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), 0, uintptr(bounds.Left), uintptr(bounds.Top), uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), 0x14)
+	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), 0, uintptr(bounds.Left), uintptr(bounds.Top), uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), swpNoActivate|swpNoZOrder)
 	s.placing = false
 	s.log.positioned = true
 	return maximized != 0

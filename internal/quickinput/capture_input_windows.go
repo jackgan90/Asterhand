@@ -21,7 +21,7 @@ func launchCaptureHost() (hostProcess, error) {
 }
 
 func reportCaptureError(key string) {
-	go captureAlert(0, i18n.Effective(), key, 0x30|0x40000)
+	go captureAlert(0, i18n.Effective(), key, mbIconWarning|mbTopmost)
 }
 
 func captureAlert(hwnd uintptr, locale, key string, flags uintptr) uintptr {

@@ -5,7 +5,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
 func createTestDirLink(t *testing.T, target, link string) {
@@ -265,5 +268,30 @@ func TestValidateWorkspacePathAllowsOnlyValidHarnessGitWorktrees(t *testing.T) {
 	}
 	if !WorkspaceIDMatchesRoot(DeriveWorkspaceID(legacyLinkWS), linkWS, DeriveWorkspaceID(canonLinkWS)) {
 		t.Fatalf("expected legacy junction WorkspaceID to match new canonical WorkspaceID")
+	}
+}
+
+func TestHarnessWorktreeContainersFollowPrivatedirs(t *testing.T) {
+	containers := harnessWorktreeContainers()
+	if !slices.Contains(containers, filepath.Join(".gemini", "antigravity", "worktrees")) {
+		t.Fatalf("missing antigravity worktree container in %v", containers)
+	}
+	for _, home := range privatedirs.HarnessHomes() {
+		want := filepath.Join(home, "worktrees")
+		if !slices.Contains(containers, want) {
+			t.Fatalf("missing container %q derived from privatedirs.HarnessHomes() in %v", want, containers)
+		}
+		if !hasHarnessWorktreeAncestor(filepath.Join("repo", home, "worktrees", "feat")) {
+			t.Fatalf("expected hasHarnessWorktreeAncestor true for %s/worktrees/feat", home)
+		}
+		if !hasHarnessWorktreeAncestor(filepath.Join("repo", home, "worktrees", "grp", "feat")) {
+			t.Fatalf("expected hasHarnessWorktreeAncestor true for %s/worktrees/grp/feat", home)
+		}
+	}
+	if !hasHarnessWorktreeAncestor(filepath.Join("repo", ".gemini", "antigravity", "worktrees", "grp", "feat")) {
+		t.Fatal("expected hasHarnessWorktreeAncestor true for .gemini/antigravity/worktrees")
+	}
+	if hasHarnessWorktreeAncestor(filepath.Join("repo", ".unknown", "worktrees", "feat")) {
+		t.Fatal("expected unknown hidden dir not treated as harness worktree ancestor")
 	}
 }

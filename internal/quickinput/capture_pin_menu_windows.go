@@ -33,7 +33,7 @@ func pinMenuOptions(menu uintptr, title string, current int, choices []int, base
 		}
 		pinMenuItem(sub, uintptr(base+v), flags, label)
 	}
-	pinMenuItem(menu, sub, 0x10, fmt.Sprintf("%s  (%d%%)", title, current))
+	pinMenuItem(menu, sub, mfPopup, fmt.Sprintf("%s  (%d%%)", title, current))
 }
 
 func (p *pinWindow) menu(at image.Point) {
@@ -47,15 +47,15 @@ func (p *pinWindow) menu(at image.Point) {
 	add(1, "quickinput.capture.native.copy")
 	add(2, "quickinput.capture.native.save")
 	add(3, "quickinput.capture.native.add")
-	pinMenuItem(menu, 0, 0x800, "")
+	pinMenuItem(menu, 0, mfSeparator, "")
 	pinMenuOptions(menu, i18n.T(locale, "quickinput.capture.native.zoom"), int(math.Round(100*p.scale)), []int{-1, 25, 50, 100, 150, 200}, 1000)
 	pinMenuOptions(menu, i18n.T(locale, "quickinput.capture.native.opacity"), p.opacity, []int{0, 25, 50, 75, 100}, 2000)
-	pinMenuItem(menu, 0, 0x800, "")
+	pinMenuItem(menu, 0, mfSeparator, "")
 	add(4, "quickinput.capture.native.close")
 	add(5, "quickinput.capture.native.close_all")
 	pinMenuItem(menu, 0, 3, fmt.Sprintf("%d × %d px", p.source.X, p.source.Y))
 	p.menuOpen = true
-	cmd, _, _ := uiDLL.NewProc("TrackPopupMenu").Call(menu, 0x100|2, uintptr(at.X), uintptr(at.Y), 0, p.hwnd, 0)
+	cmd, _, _ := uiDLL.NewProc("TrackPopupMenu").Call(menu, tpmReturnCmd|tpmRightButton, uintptr(at.X), uintptr(at.Y), 0, p.hwnd, 0)
 	p.menuOpen = false
 	if cmd == 0 || p.locked {
 		return
@@ -83,6 +83,6 @@ func (p *pinWindow) menu(at image.Point) {
 		}
 	}
 	if code != "" && code != "cancel" {
-		captureAlert(p.hwnd, locale, code, 0x30)
+		captureAlert(p.hwnd, locale, code, mbIconWarning)
 	}
 }

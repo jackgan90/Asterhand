@@ -2,9 +2,9 @@ package app
 
 import (
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -54,13 +54,7 @@ func platformOffset(cursor string, binding any) (automation.Cursor, int64, error
 }
 
 func platformPreview(s string, n int) string {
-	if n >= len(s) {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
+	return textcodec.ClampUTF8String(s, n)
 }
 
 // fitPlatformText meters the encoded response including the continuation

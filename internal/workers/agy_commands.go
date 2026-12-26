@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 )
 
 func pathsTouchHardRedline(paths []string, workspaceRoot, nodeHome string) bool {
@@ -20,7 +21,7 @@ func pathsTouchHardRedlineInDir(paths []string, workspaceRoot, workdir, nodeHome
 		}
 	}
 	for _, p := range paths {
-		clean := strings.TrimSpace(strings.Trim(p, `"'`+"`"))
+		clean := commandtext.TrimShellQuotes(p)
 		if clean == "" {
 			continue
 		}
@@ -55,7 +56,7 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 		}
 	}
 	for _, raw := range extractCommandPaths(cmd) {
-		clean := strings.TrimSpace(strings.Trim(raw, `"'`+"`"))
+		clean := commandtext.TrimShellQuotes(raw)
 		if clean == "" {
 			continue
 		}
@@ -70,8 +71,8 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 			return true
 		}
 	}
-	for _, tok := range splitAgyCommandArgs(cmd) {
-		clean := strings.TrimSpace(strings.Trim(tok, `"'`+"`"))
+	for _, tok := range commandtext.SplitQuotedArgs(cmd) {
+		clean := commandtext.TrimShellQuotes(tok)
 		if clean == "" || strings.HasPrefix(clean, "-") {
 			continue
 		}
@@ -88,42 +89,6 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 	return false
 }
 
-// splitAgyCommandArgs splits a command string into tokens while preserving
-// quoted paths containing spaces (single or double quotes).
-func splitAgyCommandArgs(cmd string) []string {
-	var out []string
-	var cur strings.Builder
-	var quote byte
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(cmd); i++ {
-		c := cmd[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(c)
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-			continue
-		}
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			flush()
-			continue
-		}
-		cur.WriteByte(c)
-	}
-	flush()
-	return out
-}
-
 // isClaudeAlignedReadOnlyGitCommand matches Claude Code's ask_human auto-allow
 // set: Bash(git status*), Bash(git diff*), Bash(git log*) without shell chaining
 // or file-writing flags such as --output.
@@ -132,7 +97,7 @@ func isClaudeAlignedReadOnlyGitCommand(cmd string) bool {
 	if cmd == "" || strings.ContainsAny(cmd, "|&;><$`\r\n") {
 		return false
 	}
-	fields := splitAgyCommandArgs(cmd)
+	fields := commandtext.SplitQuotedArgs(cmd)
 	if len(fields) < 2 || !strings.EqualFold(fields[0], "git") {
 		return false
 	}
@@ -170,7 +135,7 @@ func isSafeReadOnlyAgyCommand(cmd string) bool {
 		if seg == "" {
 			return false
 		}
-		fields := splitAgyCommandArgs(seg)
+		fields := commandtext.SplitQuotedArgs(seg)
 		if len(fields) == 0 {
 			return false
 		}

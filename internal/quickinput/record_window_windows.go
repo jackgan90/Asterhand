@@ -16,11 +16,11 @@ func (r *recordingSession) prepareWindow(s *nativeSurface) bool {
 	// systems WDA_MONITOR alone can replace the underlying content with black.
 	set := uiDLL.NewProc("SetWindowDisplayAffinity")
 	var affinity uint32
-	if ok, _, _ := set.Call(hwnd, 0x11); ok == 0 {
+	if ok, _, _ := set.Call(hwnd, wdaExcludeFromCapture); ok == 0 {
 		return false
 	}
 	ok, _, _ := uiDLL.NewProc("GetWindowDisplayAffinity").Call(hwnd, uintptr(unsafe.Pointer(&affinity)))
-	if ok == 0 || affinity != 0x11 {
+	if ok == 0 || affinity != wdaExcludeFromCapture {
 		return false
 	}
 	if !placeRecordingWindow(s, r.plan, false) {
@@ -45,7 +45,7 @@ func (r *recordingSession) closeBorder() {
 }
 
 func recordPlacement(p recordingPlan, work image.Rectangle, dpi uint32, preview bool) image.Rectangle {
-	px := func(dip int) int { return (dip*int(dpi) + 95) / 96 }
+	px := func(dip int) int { return (dip*int(dpi) + baseDPI - 1) / baseDPI }
 	margin := px(8)
 	w, h := px(436), px(54)
 	if preview {
@@ -71,15 +71,14 @@ func recordPlacement(p recordingPlan, work image.Rectangle, dpi uint32, preview 
 }
 
 func setPreviewFrame(hwnd uintptr, preview bool) {
-	const style = ^uintptr(15)
-	current, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hwnd, style)
-	next := current &^ uintptr(0x40000)
+	current, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hwnd, gwlStyle)
+	next := current &^ uintptr(wsThickFrame)
 	if preview {
-		next |= 0x40000
+		next |= wsThickFrame
 	}
 	if next != current {
-		uiDLL.NewProc("SetWindowLongPtrW").Call(hwnd, style, next)
-		uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, 0, 0, 0x37)
+		uiDLL.NewProc("SetWindowLongPtrW").Call(hwnd, gwlStyle, next)
+		uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoZOrder|swpNoActivate|swpFrameChanged)
 	}
 }
 
@@ -99,7 +98,7 @@ func placeRecordingWindow(s *nativeSurface, p recordingPlan, preview bool) bool 
 	defer func() { s.placing = false }()
 	hwnd := s.hwnd.Load()
 	setPreviewFrame(hwnd, preview)
-	okSet, _, _ := uiDLL.NewProc("SetWindowPos").Call(hwnd, ^uintptr(0), uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), 0x10)
+	okSet, _, _ := uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTopmost, uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), swpNoActivate)
 	return okSet != 0
 }
 
@@ -138,7 +137,7 @@ func fitRecordingWindow(s *nativeSurface) {
 	defer func() { s.placing = false }()
 	// Preserve Z order, focus, capture exclusion and the current WebView document.
 	uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(b.Left), uintptr(b.Top),
-		uintptr(b.Right-b.Left), uintptr(b.Bottom-b.Top), 0x14)
+		uintptr(b.Right-b.Left), uintptr(b.Bottom-b.Top), swpNoActivate|swpNoZOrder)
 }
 
 // Only an explicit global hotkey can request activation. A native Save As
@@ -154,20 +153,20 @@ func (r *recordingSession) reveal(s *nativeSurface) {
 	fitRecordingWindow(s)
 	uiDLL.NewProc("SetForegroundWindow").Call(hwnd)
 	if captureForeground() == hwnd && s.controller != nil {
-		_ = s.controller.call(12, 0)
+		_ = s.controller.call(wv2ControllerMoveFocus, 0)
 	}
 }
 
 func (r *recordingSession) windowEvent(s *nativeSurface, hwnd uintptr, msg uint32, w, l uintptr) bool {
 	switch msg {
-	case 0x1c, 0x83: // Deactivation must not cancel a recording. Keep full client area.
+	case wmActivateApp, wmNCCalcSize: // Deactivation must not cancel a recording. Keep full client area.
 		return true
-	case 0x232: // WM_EXITSIZEMOVE. Allow free dragging, then keep the decision reachable.
+	case wmExitSizeMove: // Allow free dragging, then keep the decision reachable.
 		if r.confirming {
 			fitRecordingWindow(s)
 		}
 		return false
-	case 0x24: // WM_GETMINMAXINFO
+	case wmGetMinMaxInfo:
 		if r.result.url == "" || l == 0 {
 			return false
 		}
@@ -176,14 +175,14 @@ func (r *recordingSession) windowEvent(s *nativeSurface, hwnd uintptr, msg uint3
 		dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(hwnd)
 		info.MinTrack = nativePoint{scaled(460, uint32(dpi)), scaled(332, uint32(dpi))}
 		return true
-	case 0x2e0: // The user may drag the toolbar onto another monitor.
+	case wmDPIChanged: // The user may drag the toolbar onto another monitor.
 		if !s.placing && l != 0 {
 			var b *nativeRect
 			*(*uintptr)(unsafe.Pointer(&b)) = l
-			uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(b.Left), uintptr(b.Top), uintptr(b.Right-b.Left), uintptr(b.Bottom-b.Top), 0x14)
+			uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(b.Left), uintptr(b.Top), uintptr(b.Right-b.Left), uintptr(b.Bottom-b.Top), swpNoActivate|swpNoZOrder)
 		}
 		return true
-	case 0x7e:
+	case wmDisplayChange:
 		if r.result.url != "" {
 			fitRecordingWindow(s)
 		}
@@ -217,10 +216,10 @@ func recordingBorder(s *nativeSurface, p recordingPlan) uintptr {
 		cls.Size = uint32(unsafe.Sizeof(cls))
 		uiDLL.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&cls)))
 	})
-	const exStyle = 0x08000000 | 0x80 | 0x20 | 0x80000 | 8
+	const exStyle = wsExNoActivate | wsExToolWindow | wsExTransparent | wsExLayered | wsExTopmost
 	d := max(2, int(scaled(2, p.display.DPI)))
 	b := p.rect.Inset(-d)
-	hwnd, _, _ := uiDLL.NewProc("CreateWindowExW").Call(exStyle, uintptr(unsafe.Pointer(recordingClassName)), 0, 0x80000000,
+	hwnd, _, _ := uiDLL.NewProc("CreateWindowExW").Call(exStyle, uintptr(unsafe.Pointer(recordingClassName)), 0, wsPopup,
 		uintptr(b.Min.X), uintptr(b.Min.Y), uintptr(b.Dx()), uintptr(b.Dy()), 0, 0, s.instance, 0)
 	if hwnd == 0 {
 		return 0
@@ -239,10 +238,10 @@ func recordingBorder(s *nativeSurface, p recordingPlan) uintptr {
 		uiDLL.NewProc("DestroyWindow").Call(hwnd)
 		return 0
 	}
-	uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 208, 2)
-	uiDLL.NewProc("SetWindowDisplayAffinity").Call(hwnd, 0x11)
+	uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 208, lwaAlpha)
+	uiDLL.NewProc("SetWindowDisplayAffinity").Call(hwnd, wdaExcludeFromCapture)
 	uiDLL.NewProc("ShowWindow").Call(hwnd, 4)
 	// Keep the control above the transparent border even at its initial position.
-	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), ^uintptr(0), 0, 0, 0, 0, 0x13)
+	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), hwndTopmost, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoActivate)
 	return hwnd
 }

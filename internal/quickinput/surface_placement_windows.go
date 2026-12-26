@@ -27,7 +27,7 @@ func monitorDetails(monitor uintptr) (surfaceMonitor, bool) {
 	var x, y uint32
 	hr, _, _ := windows.NewLazySystemDLL("shcore.dll").NewProc("GetDpiForMonitor").Call(monitor, 0, uintptr(unsafe.Pointer(&x)), uintptr(unsafe.Pointer(&y)))
 	if int32(hr) < 0 || x == 0 {
-		x = 96
+		x = baseDPI
 	}
 	return surfaceMonitor{info.Work, x, windows.UTF16ToString(info.Device[:])}, true
 }
@@ -87,8 +87,8 @@ func (s *nativeSurface) applyBounds(bounds windowBounds) {
 	s.placing = true
 	defer func() { s.placing = false }()
 	// HWND_NOTOPMOST + SWP_NOACTIVATE: resizing must not change application focus.
-	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), ^uintptr(1), uintptr(bounds.Left), uintptr(bounds.Top),
-		uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), 0x0010|0x0020) // NOACTIVATE | FRAMECHANGED
+	uiDLL.NewProc("SetWindowPos").Call(s.hwnd.Load(), hwndNoTopmost, uintptr(bounds.Left), uintptr(bounds.Top),
+		uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), swpNoActivate|swpFrameChanged)
 	s.postLayoutApplied()
 }
 
@@ -105,7 +105,7 @@ func (s *nativeSurface) postLayoutApplied() {
 		return
 	}
 	_ = s.postJSON(map[string]any{"kind": "layout_applied", "generation": s.epoch, "id": s.layoutID,
-		"compact": s.geometry.prefs.Compact, "height": float64(client.Bottom-client.Top) * 96 / float64(dpi)})
+		"compact": s.geometry.prefs.Compact, "height": float64(client.Bottom-client.Top) * baseDPI / float64(dpi)})
 }
 
 func (s *nativeSurface) rememberPlacement() {

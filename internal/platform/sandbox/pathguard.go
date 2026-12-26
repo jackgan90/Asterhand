@@ -3,10 +3,10 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
@@ -37,12 +37,6 @@ func DefaultProtectedDirs(homeRoot string, extraHomes ...string) []ProtectedDir 
 	}
 	return out
 }
-
-var (
-	reWinEnvVar = regexp.MustCompile(`%([A-Za-z_][A-Za-z0-9_]*)%`)
-	rePSEnvVar  = regexp.MustCompile(`(?i)\$env:([A-Za-z_][A-Za-z0-9_]*)`)
-	reUnixVar   = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
-)
 
 type normProtected struct {
 	label string
@@ -120,7 +114,7 @@ func CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, workdir string, p
 func checkTokenCandidate(tok, wsNorm, tmpNorm, workdir string, protected []normProtected) (string, bool) {
 	abs, real, ok := normalizeTokenPath(tok)
 	if !ok {
-		tok = trimTokenEnclosure(tok)
+		tok = commandtext.TrimTokenEnclosure(tok)
 		if workdir == "" || len(tok) > 4096 || !strings.ContainsAny(tok, `/\`) || strings.Contains(tok, "://") || filepath.IsAbs(tok) {
 			return "", false
 		}
@@ -151,12 +145,11 @@ func grantedChild(candidate, grant, private string) bool {
 }
 
 func stripTokenPathPrefixes(tok string) string {
-	tok = trimTokenEnclosure(tok)
-	tok = strings.TrimPrefix(tok, "file:///")
-	tok = strings.TrimPrefix(tok, "file://")
-	if strings.HasPrefix(tok, "~/") || strings.HasPrefix(tok, `~\`) {
+	tok = commandtext.TrimTokenEnclosure(tok)
+	tok, _ = commandtext.StripFileURIPrefixExact(tok)
+	if rest, ok := commandtext.StripTildePrefix(tok); ok {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			tok = filepath.Join(home, tok[2:])
+			tok = filepath.Join(home, rest)
 		}
 	}
 	return tok
@@ -189,57 +182,8 @@ func tokenResolvesWithinAllowed(tok, wsNorm, tmpNorm string) bool {
 	return withinNormalized(norm, wsNorm) || (tmpNorm != "" && withinNormalized(norm, tmpNorm))
 }
 
-func trimTokenEnclosure(tok string) string {
-	pairs := [][2]byte{{'(', ')'}, {'[', ']'}, {'{', '}'}}
-	for {
-		prev := tok
-		tok = strings.TrimSpace(strings.Trim(tok, `"'`+"`"+`,;`))
-		for _, pair := range pairs {
-			tok = stripMatchingOrUnmatched(tok, pair[0], pair[1])
-		}
-		if tok == prev {
-			return tok
-		}
-	}
-}
-
-func stripMatchingOrUnmatched(tok string, open, close byte) string {
-	n := len(tok)
-	if n == 0 {
-		return tok
-	}
-	if n >= 2 && tok[0] == open && tok[n-1] == close && isOuterEnclosed(tok, open, close) {
-		return tok[1 : n-1]
-	}
-	opens := strings.Count(tok, string(open))
-	closes := strings.Count(tok, string(close))
-	if tok[0] == open && opens > closes {
-		return tok[1:]
-	}
-	if tok[n-1] == close && closes > opens {
-		return tok[:n-1]
-	}
-	return tok
-}
-
-func isOuterEnclosed(tok string, open, close byte) bool {
-	depth := 0
-	for i := 0; i < len(tok); i++ {
-		switch tok[i] {
-		case open:
-			depth++
-		case close:
-			depth--
-			if depth == 0 && i < len(tok)-1 {
-				return false
-			}
-		}
-	}
-	return depth == 0
-}
-
 func looksLikeHostPath(tok string) bool {
-	if len(tok) >= 3 && tok[1] == ':' && (tok[2] == '\\' || tok[2] == '/') {
+	if commandtext.HasWindowsDrivePrefix(tok) {
 		return true
 	}
 	if strings.HasPrefix(tok, `\\`) {
@@ -263,98 +207,11 @@ func looksLikeHostPath(tok string) bool {
 }
 
 func expandKnownPathTokens(s string) string {
-	if !strings.ContainsAny(s, "%$") {
-		return s
-	}
-	home, _ := os.UserHomeDir()
-	lookup := func(name string) (string, bool) {
-		switch strings.ToUpper(name) {
-		case "USERPROFILE", "HOME":
-			if home != "" {
-				return home, true
-			}
-		case "APPDATA", "LOCALAPPDATA", "PROGRAMDATA":
-			if v := os.Getenv(strings.ToUpper(name)); v != "" {
-				return v, true
-			}
-		}
-		return "", false
-	}
-	s = reWinEnvVar.ReplaceAllStringFunc(s, func(m string) string {
-		if v, ok := lookup(m[1 : len(m)-1]); ok {
-			return v
-		}
-		return m
-	})
-	s = rePSEnvVar.ReplaceAllStringFunc(s, func(m string) string {
-		if idx := strings.IndexByte(m, ':'); idx >= 0 {
-			if v, ok := lookup(m[idx+1:]); ok {
-				return v
-			}
-		}
-		return m
-	})
-	s = reUnixVar.ReplaceAllStringFunc(s, func(m string) string {
-		name := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(m, "$"), "{"), "}")
-		if v, ok := lookup(name); ok {
-			return v
-		}
-		return m
-	})
-	return s
-}
-
-type quotedSpan struct {
-	start int
-	text  string
-}
-
-func collectQuotedSpans(s string) []quotedSpan {
-	var spans []quotedSpan
-	for _, q := range []byte{'"', '\''} {
-		for i := 0; i < len(s); i++ {
-			if s[i] != q || (q == '"' && i > 0 && (s[i-1] == '\\' || s[i-1] == '`')) {
-				continue
-			}
-			for j := i + 1; j < len(s); j++ {
-				if isStatementBreak(s[j]) {
-					i = j
-					break
-				}
-				if s[j] == q {
-					spans = append(spans, quotedSpan{start: i + 1, text: s[i+1 : j]})
-					i = j
-					break
-				}
-			}
-		}
-	}
-	for i := 1; i < len(s); i++ {
-		if s[i] != '"' || (s[i-1] != '\\' && s[i-1] != '`') {
-			continue
-		}
-		esc := s[i-1]
-		for j := i + 1; j < len(s); j++ {
-			if isStatementBreak(s[j]) {
-				i = j
-				break
-			}
-			if s[j] == '"' && s[j-1] == esc {
-				spans = append(spans, quotedSpan{start: i + 1, text: s[i+1 : j-1]})
-				i = j
-				break
-			}
-		}
-	}
-	return spans
-}
-
-func isStatementBreak(b byte) bool {
-	return b == '\r' || b == '\n' || b == ';' || b == '&' || b == '|'
+	return commandtext.ExpandKnownPathEnvVars(s)
 }
 
 func isTokenDelim(b byte) bool {
-	return b == ' ' || b == '\t' || b == '"' || b == '\'' || b == '`' || b == '=' || isStatementBreak(b)
+	return b == ' ' || b == '\t' || b == '"' || b == '\'' || b == '`' || b == '=' || commandtext.IsStatementBreak(b)
 }
 
 func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) ([]string, bool) {
@@ -367,15 +224,8 @@ func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) 
 		trimStart++
 	}
 	rest := s[trimStart:]
-	offset := 0
-	if len(rest) >= 7 {
-		if strings.HasPrefix(strings.ToLower(rest[:min(len(rest), 8)]), "file:///") {
-			offset = len("file:///")
-		} else if strings.HasPrefix(strings.ToLower(rest[:7]), "file://") {
-			offset = len("file://")
-		}
-	}
-	tail := rest[offset:]
+	tail, _ := commandtext.StripFileURIPrefix(rest)
+	offset := len(rest) - len(tail)
 	headEnd := min(len(tail), maxPref+2)
 	headNorm := strings.ReplaceAll(tail[:headEnd], `\`, "/")
 	if runtime.GOOS == "windows" {
@@ -386,7 +236,7 @@ func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) 
 		return nil, false
 	}
 	segEnd := trimStart + offset + prefixLen
-	for segEnd < len(s) && !isStatementBreak(s[segEnd]) && s[segEnd] != '"' && s[segEnd] != '\'' && s[segEnd] != '`' && s[segEnd] != '=' {
+	for segEnd < len(s) && !commandtext.IsStatementBreak(s[segEnd]) && s[segEnd] != '"' && s[segEnd] != '\'' && s[segEnd] != '`' && s[segEnd] != '=' {
 		segEnd++
 	}
 	var cands []string
@@ -411,10 +261,10 @@ func extractPathTokens(s, wsNorm, tmpNorm string) []string {
 		}
 	}
 	safeQuoteStarts := make(map[int]bool)
-	for _, qs := range collectQuotedSpans(s) {
-		addTok(qs.text)
-		if tokenResolvesWithinAllowed(qs.text, wsNorm, tmpNorm) {
-			safeQuoteStarts[qs.start] = true
+	for _, qs := range commandtext.CollectQuotedSpans(s) {
+		addTok(qs.Text)
+		if tokenResolvesWithinAllowed(qs.Text, wsNorm, tmpNorm) {
+			safeQuoteStarts[qs.Start] = true
 		}
 	}
 	for i := 0; i < len(s); {
@@ -515,7 +365,7 @@ func extractPathSpanAt(haystackSlash string, absPos, needleLen int, wsNorm, tmpN
 	if q := detectEnclosingQuote(haystackSlash, absPos); q != 0 {
 		for i := needleLen; i < len(rest); i++ {
 			b := rest[i]
-			if b == q || isStatementBreak(b) || (q == '"' && b == '`') {
+			if b == q || commandtext.IsStatementBreak(b) || (q == '"' && b == '`') {
 				return strings.TrimRight(rest[:i], "/")
 			}
 		}

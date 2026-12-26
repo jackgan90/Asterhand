@@ -80,7 +80,7 @@ func (t *Tray) populateMenu(menu uintptr) {
 		if !input.Supported || !input.Enabled {
 			inputFlags = 1
 		}
-		menuItem(menu, inputFlags, 4, input.MenuLabel)
+		menuItem(menu, inputFlags, menuQuickInput, input.MenuLabel)
 		menuItem(menu, inputFlags, menuWorkspace, i18n.T(loc, "desktop.tray.conversations"))
 		if label := t.unreadLabel(); label != "" {
 			menuItem(menu, inputFlags, menuInbox, label)
@@ -121,7 +121,7 @@ func (t *Tray) showMenu() {
 		t.openWorkspace(command == menuInbox)
 	case menuApprovals:
 		t.openApprovals()
-	case 4:
+	case menuQuickInput:
 		go func() {
 			if err := t.options.Input.Open(); err != nil {
 				Error(err.Error(), t.options.LogDirectory)

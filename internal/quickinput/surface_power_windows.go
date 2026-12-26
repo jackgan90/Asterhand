@@ -26,7 +26,7 @@ func (s *nativeSurface) resume() {
 		return
 	}
 	if extension, err := s.core.query("{A0D6DF20-3B92-416D-AA0C-437A9C727857}"); err == nil {
-		_ = extension.call(69)
+		_ = extension.call(wv2Core3Resume)
 		extension.release()
 	}
 	if s.documentReady {
@@ -51,7 +51,7 @@ func (s *nativeSurface) suspend(complete func()) {
 		}
 		return
 	}
-	_ = s.controller.call(4, 0)
+	_ = s.controller.call(wv2ControllerPutIsVisible, 0)
 	extension, err := s.core.query("{A0D6DF20-3B92-416D-AA0C-437A9C727857}")
 	if err != nil {
 		if complete != nil {
@@ -64,7 +64,7 @@ func (s *nativeSurface) suspend(complete func()) {
 	h := combridge.New[suspendCallback](&suspendHandler{fn: func(_ uintptr, _ int32) uintptr {
 		defer extension.release()
 		if generation != s.powerGeneration && !s.wantsSuspended && !s.closing {
-			_ = extension.call(69)
+			_ = extension.call(wv2Core3Resume)
 		}
 		if complete != nil {
 			complete()
@@ -72,7 +72,7 @@ func (s *nativeSurface) suspend(complete func()) {
 		return 0
 	}})
 	defer h.Close()
-	if err = extension.call(68, h.Ref()); err != nil {
+	if err = extension.call(wv2Core3TrySuspend, h.Ref()); err != nil {
 		extension.release()
 		if complete != nil {
 			complete()

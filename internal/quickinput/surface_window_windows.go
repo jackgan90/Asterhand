@@ -145,7 +145,7 @@ func (s *nativeSurface) activate(intent hostipc.Kind) {
 		}
 		return
 	}
-	_ = s.controller.call(12, 0)
+	_ = s.controller.call(wv2ControllerMoveFocus, 0)
 	_ = s.postJSON(map[string]string{"kind": "focus"})
 }
 
@@ -160,10 +160,9 @@ func (s *nativeSurface) checkShortcutActivation(activated bool) {
 	}
 	hit := uintptr(before.Hit)
 	// Leave owned popups, tool windows and non-activating overlays alone.
-	root, _, _ := uiDLL.NewProc("GetAncestor").Call(hit, 3)                // GA_ROOTOWNER
-	ex, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hit, ^uintptr(19)) // GWL_EXSTYLE
-	const toolOrNoActivate = 0x00000080 | 0x08000000
-	if root != hit || ex&(wsExTopmost|toolOrNoActivate) != 0 {
+	root, _, _ := uiDLL.NewProc("GetAncestor").Call(hit, 3) // GA_ROOTOWNER
+	ex, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hit, gwlExStyle)
+	if root != hit || ex&(wsExTopmost|wsExToolWindow|wsExNoActivate) != 0 {
 		return
 	}
 	// The user may have switched apps during hit testing. Never reactivate
@@ -172,8 +171,7 @@ func (s *nativeSurface) checkShortcutActivation(activated bool) {
 	if foreground != hwnd || s.closing {
 		return
 	}
-	const hwndTop = 0
-	const flags = swpNoActivate | 0x0001 | 0x0002 | 0x0200 // NOSIZE | NOMOVE | NOOWNERZORDER
+	const flags = swpNoActivate | swpNoSize | swpNoMove | swpNoOwnerZOrder
 	ok, _, _ := uiDLL.NewProc("SetWindowPos").Call(hwnd, hwndTop, 0, 0, 0, 0, flags)
 	s.recordActivation(readActivationSample(hwnd, hostipc.ActivationReorderReturned, hit, ok != 0))
 }
@@ -191,7 +189,7 @@ func (s *nativeSurface) showContent(visible bool) {
 	s.contentVisible = visible
 	if visible {
 		s.resume()
-		_ = s.controller.call(4, 1)
+		_ = s.controller.call(wv2ControllerPutIsVisible, 1)
 		_ = s.postJSON(map[string]any{"kind": "visibility", "visible": true})
 	} else {
 		_ = s.postJSON(map[string]any{"kind": "visibility", "visible": false})
@@ -221,13 +219,13 @@ func (s *nativeSurface) windowSizeChanged(hwnd, kind uintptr) {
 	if s.controller == nil || s.closing {
 		return
 	}
-	if kind == 1 { // SIZE_MINIMIZED is not an explicit Hide: keep the taskbar entry.
+	if kind == sizeMinimized { // SIZE_MINIMIZED is not an explicit Hide: keep the taskbar entry.
 		s.showContent(false)
 		return
 	}
 	var rect nativeRect
 	uiDLL.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
-	_ = s.controller.call(6, uintptr(unsafe.Pointer(&rect)))
+	_ = s.controller.call(wv2ControllerPutBounds, uintptr(unsafe.Pointer(&rect)))
 	if visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd); visible != 0 {
 		s.showContent(true)
 		if !s.placing {
@@ -250,45 +248,45 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 		return s.logWindowEvent(hwnd, message, wParam, lParam)
 	}
 	switch message {
-	case 0x0083: // WM_NCCALCSIZE: keep the full client area on a resizable popup.
+	case wmNCCalcSize: // Keep the full client area on a resizable popup.
 		return 0
-	case 0x0024: // WM_GETMINMAXINFO
+	case wmGetMinMaxInfo:
 		s.limitTracking(lParam)
-	case 0x0214: // WM_SIZING
+	case wmSizing:
 		s.geometry.sizing = true
 		return 1
-	case 0x00a5: // WM_NCRBUTTONUP
+	case wmNCRButtonUp:
 		if wParam == 2 {
 			s.layoutMenu()
 			return 0
 		}
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x007b: // WM_CONTEXTMENU on the draggable caption
+	case wmContextMenu: // Draggable caption context menu.
 		if wParam == hwnd && lParam != ^uintptr(0) {
 			s.layoutMenu()
 		}
 		return 0
-	case 0x0005: // WM_SIZE
+	case wmSize:
 		s.windowSizeChanged(hwnd, wParam)
-	case 0x0006: // WM_ACTIVATE: losing focus no longer hides the window.
+	case wmActivate: // Losing focus no longer hides the window.
 		s.traceWindowActivation(wParam&0xffff != 0, lParam)
 		if wParam&0xffff != 0 && wParam>>16 == 0 {
 			s.stopAttention()
 			s.showContent(true)
 		}
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x0007: // WM_SETFOCUS restores WebView keyboard navigation from the taskbar.
+	case wmSetFocus: // Restore WebView keyboard navigation from the taskbar.
 		if s.controller != nil && s.contentVisible && !s.closing {
-			_ = s.controller.call(12, 0)
+			_ = s.controller.call(wv2ControllerMoveFocus, 0)
 		}
-	case 0x0232: // WM_EXITSIZEMOVE: only user movement records a new preferred position.
+	case wmExitSizeMove: // Only user movement records a new preferred position.
 		s.finishSizing()
 		s.rememberPlacement()
 		s.positionCurrent(nil)
 		_ = s.postJSON(map[string]string{"kind": "size_end"})
-	case 0x007e: // WM_DISPLAYCHANGE
+	case wmDisplayChange:
 		s.positionCurrent(nil)
-	case 0x02e0: // WM_DPICHANGED, use the OS-proposed anchor, never the foreground app.
+	case wmDPIChanged: // Use the OS-proposed anchor, never the foreground app.
 		if lParam != 0 {
 			// lParam points to an OS-owned RECT valid for this callback only.
 			var suggested *nativeRect
@@ -296,26 +294,26 @@ func (s *nativeSurface) windowEvent(hwnd uintptr, message uint32, wParam, lParam
 			s.positionCurrent(suggested)
 		}
 		s.setWindowIcons()
-	case 0x001a: // WM_SETTINGCHANGE, including taskbar/work-area changes.
-		if wParam == 0x002f {
+	case wmSettingChange: // Includes taskbar/work-area changes.
+		if wParam == spiSetWorkArea {
 			s.positionCurrent(nil)
-		} // SPI_SETWORKAREA
+		}
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x0112: // WM_SYSCOMMAND
-		if wParam&0xfff0 == restoreSizeCommand {
+	case wmSysCommand:
+		if wParam&scMask == restoreSizeCommand {
 			s.resetLayout()
 			return 0
 		}
-		if wParam&0xfff0 == 0xf000 {
+		if wParam&scMask == scSize {
 			s.beginSizing(wParam & 15)
 		}
-		if wParam&0xfff0 == 0xf030 {
+		if wParam&scMask == scMaximize {
 			return 0
 		} // No maximize.
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x00a3: // WM_NCLBUTTONDBLCLK: title dragging must not add a maximize mode.
+	case wmNCLButtonDblClk: // Title dragging must not add a maximize mode.
 		return 0
-	case 0x02b1:
+	case wmWTSSessionChange:
 		if wParam == 7 || wParam == 4 || wParam == 2 || wParam == 6 {
 			s.cancelCaptureOnLock()
 			s.hide(false)

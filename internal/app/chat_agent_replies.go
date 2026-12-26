@@ -4,13 +4,13 @@ import (
 	"context"
 	"net/http"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/peer"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -299,11 +299,7 @@ func (a *App) fetchPeerReplies(ctx context.Context, link replyBookmark) replyOut
 	save := func(id, text string) {
 		msg := header + "\n" + text
 		if len(msg) > conversation.MaxResultBytes {
-			msg = msg[:conversation.MaxResultBytes-3]
-			for !utf8.ValidString(msg) {
-				msg = msg[:len(msg)-1]
-			}
-			msg += "…"
+			msg = textcodec.ClampUTF8String(msg, conversation.MaxResultBytes-len("…")) + "…"
 		}
 		items = append(items, conversation.ResultMessage{ID: id, Conversation: link.Conversation, Turn: link.Turn, Kind: "peer", Text: msg})
 	}

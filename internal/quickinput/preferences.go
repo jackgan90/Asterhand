@@ -11,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/operations"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 type Preferences struct {
@@ -100,26 +101,13 @@ func (s *PreferencesStore) Save(p Preferences) error {
 }
 
 func writePreferenceFile(path string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".desktop-settings-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(append(b, '\n'))
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return replacePreferences(tmp, path)
+	return winfs.AtomicWriteFile(
+		path,
+		append(b, '\n'),
+		0600,
+		winfs.WithTempPattern(".desktop-settings-*"),
+		winfs.WithReplaceMode(winfs.ReplaceWriteThrough),
+	)
 }
 
 func (s *PreferencesStore) PreserveInvalid() error {

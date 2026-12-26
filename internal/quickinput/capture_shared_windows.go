@@ -45,7 +45,7 @@ func (c *captureSurface) sendSharedFrame(s *nativeSurface) error {
 	if strconv.IntSize != 64 {
 		return windows.ERROR_NOT_SUPPORTED
 	}
-	current, err := s.core.text(4)
+	current, err := s.core.text(wv2CoreGetSource)
 	if err != nil || current != s.pageURL() || s.capture != c || c.closed || s.closing || !s.documentReady {
 		return i18n.Err("err.quickinput.invalid_origin")
 	}
@@ -73,13 +73,8 @@ func (c *captureSurface) sendSharedFrame(s *nativeSurface) error {
 }
 
 func postSharedFrame(env, core *comRef, bgra []byte, metadata *uint16) error {
-	const (
-		createSharedBuffer       = 24
-		postSharedBufferToScript = 116
-		readOnly                 = 0 // COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY
-	)
 	var buffer *comRef
-	if err := env.call(createSharedBuffer, uintptr(len(bgra)), uintptr(unsafe.Pointer(&buffer))); err != nil {
+	if err := env.call(wv2EnvCreateSharedBuffer, uintptr(len(bgra)), uintptr(unsafe.Pointer(&buffer))); err != nil {
 		return err
 	}
 	if buffer == nil {
@@ -88,24 +83,24 @@ func postSharedFrame(env, core *comRef, bgra []byte, metadata *uint16) error {
 	defer buffer.release()
 	// Close only the native view. Once posted, a cleanup error must not send a
 	// second init. Releasing our last COM reference also retires the mapping.
-	defer buffer.call(7)
+	defer buffer.call(wv2SharedBufferClose)
 
 	var size uint64
-	if err := buffer.call(3, uintptr(unsafe.Pointer(&size))); err != nil {
+	if err := buffer.call(wv2SharedBufferGetSize, uintptr(unsafe.Pointer(&size))); err != nil {
 		return err
 	}
 	if size != uint64(len(bgra)) {
 		return windows.ERROR_INVALID_DATA
 	}
 	var address *byte
-	if err := buffer.call(4, uintptr(unsafe.Pointer(&address))); err != nil {
+	if err := buffer.call(wv2SharedBufferGetBuffer, uintptr(unsafe.Pointer(&address))); err != nil {
 		return err
 	}
 	if address == nil {
 		return windows.ERROR_INVALID_ADDRESS
 	}
 	writeDesktopRGBA(unsafe.Slice(address, len(bgra)), bgra)
-	return core.call(postSharedBufferToScript, uintptr(unsafe.Pointer(buffer)), readOnly, uintptr(unsafe.Pointer(metadata)))
+	return core.call(wv2Core17PostSharedBufferToScript, uintptr(unsafe.Pointer(buffer)), wv2SharedBufferAccessReadOnly, uintptr(unsafe.Pointer(metadata)))
 }
 
 // Split large 4K frames into at most four disjoint ranges. Only byte slices

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/wincom"
 	"golang.org/x/sys/windows"
 )
 
@@ -16,12 +17,27 @@ const (
 	clsctxInprocServer = 1
 	stgmRead           = 0
 	swShowMinNoActive  = 7
+	comSFalse          = 1
 
 	shcneCreate     = 0x00000002
 	shcneDelete     = 0x00000004
 	shcneUpdateItem = 0x00002000
 	shcnfPathW      = 0x0005
 	shcnfFlush      = 0x1000
+
+	// IPersistFile vtable slots (inherits IPersist [0..3], IsDirty = 4).
+	slotPersistFileLoad = 5
+	slotPersistFileSave = 6
+
+	// IShellLinkW vtable slots (inherits IUnknown [0..2]).
+	slotShellLinkGetPath             = 3
+	slotShellLinkSetDescription      = 7
+	slotShellLinkSetWorkingDirectory = 9
+	slotShellLinkGetArguments        = 10
+	slotShellLinkSetArguments        = 11
+	slotShellLinkSetShowCmd          = 15
+	slotShellLinkSetIconLocation     = 17
+	slotShellLinkSetPath             = 20
 )
 
 var (
@@ -37,16 +53,12 @@ type comObj struct {
 
 //go:uintptrescapes
 func (o *comObj) call(slot int, args ...uintptr) uintptr {
-	params := make([]uintptr, 0, len(args)+1)
-	params = append(params, uintptr(unsafe.Pointer(o)))
-	params = append(params, args...)
-	hr, _, _ := syscall.SyscallN(o.vtbl[slot], params...)
-	return hr
+	return wincom.Call(uintptr(unsafe.Pointer(o)), uintptr(slot), args...)
 }
 
 func (o *comObj) release() {
 	if o != nil {
-		o.call(2)
+		wincom.Release(uintptr(unsafe.Pointer(o)))
 	}
 }
 
@@ -56,7 +68,7 @@ func (o *comObj) queryInterface(iidString string) (*comObj, error) {
 		return nil, err
 	}
 	var out *comObj
-	hr := o.call(0, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&out)))
+	hr := o.call(int(wincom.SlotQueryInterface), uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&out)))
 	if int32(hr) < 0 || out == nil {
 		return nil, fmt.Errorf("QueryInterface(%s) HRESULT 0x%08x", iidString, uint32(hr))
 	}
@@ -123,22 +135,22 @@ func readShellLink(path string) (target, args string, err error) {
 		if convErr != nil {
 			return convErr
 		}
-		hr := persist.call(5, uintptr(unsafe.Pointer(pathPtr)), stgmRead)
+		hr := persist.call(slotPersistFileLoad, uintptr(unsafe.Pointer(pathPtr)), stgmRead)
 		runtime.KeepAlive(pathPtr)
 		if int32(hr) < 0 {
 			return fmt.Errorf("IPersistFile::Load HRESULT 0x%08x", uint32(hr))
 		}
 		targetBuf := make([]uint16, 4096)
-		hr = link.call(3, uintptr(unsafe.Pointer(&targetBuf[0])), uintptr(len(targetBuf)), 0, 0)
+		hr = link.call(slotShellLinkGetPath, uintptr(unsafe.Pointer(&targetBuf[0])), uintptr(len(targetBuf)), 0, 0)
 		runtime.KeepAlive(targetBuf)
 		if int32(hr) < 0 {
 			return fmt.Errorf("IShellLinkW::GetPath HRESULT 0x%08x", uint32(hr))
 		}
-		if hr != 1 { // S_FALSE means no target path stored.
+		if hr != comSFalse { // S_FALSE means no target path stored.
 			target = windows.UTF16ToString(targetBuf)
 		}
 		argBuf := make([]uint16, 4096)
-		hr = link.call(10, uintptr(unsafe.Pointer(&argBuf[0])), uintptr(len(argBuf)))
+		hr = link.call(slotShellLinkGetArguments, uintptr(unsafe.Pointer(&argBuf[0])), uintptr(len(argBuf)))
 		runtime.KeepAlive(argBuf)
 		if int32(hr) < 0 {
 			return fmt.Errorf("IShellLinkW::GetArguments HRESULT 0x%08x", uint32(hr))
@@ -151,26 +163,26 @@ func readShellLink(path string) (target, args string, err error) {
 
 func writeShellLink(path, installRoot, launcherPath, arguments string) error {
 	return withShellLinkCOM(func(link, persist *comObj) error {
-		if err := link.setWide(20, launcherPath); err != nil {
+		if err := link.setWide(slotShellLinkSetPath, launcherPath); err != nil {
 			return err
 		}
-		if err := link.setWide(11, arguments); err != nil {
+		if err := link.setWide(slotShellLinkSetArguments, arguments); err != nil {
 			return err
 		}
-		if err := link.setWide(9, installRoot); err != nil {
+		if err := link.setWide(slotShellLinkSetWorkingDirectory, installRoot); err != nil {
 			return err
 		}
-		if err := link.setWide(7, shortcutDescription); err != nil {
+		if err := link.setWide(slotShellLinkSetDescription, shortcutDescription); err != nil {
 			return err
 		}
-		if hr := link.call(15, swShowMinNoActive); int32(hr) < 0 {
+		if hr := link.call(slotShellLinkSetShowCmd, swShowMinNoActive); int32(hr) < 0 {
 			return fmt.Errorf("IShellLinkW::SetShowCmd HRESULT 0x%08x", uint32(hr))
 		}
 		iconPtr, err := windows.UTF16PtrFromString(launcherPath)
 		if err != nil {
 			return err
 		}
-		hr := link.call(17, uintptr(unsafe.Pointer(iconPtr)), 0)
+		hr := link.call(slotShellLinkSetIconLocation, uintptr(unsafe.Pointer(iconPtr)), 0)
 		runtime.KeepAlive(iconPtr)
 		if int32(hr) < 0 {
 			return fmt.Errorf("IShellLinkW::SetIconLocation HRESULT 0x%08x", uint32(hr))
@@ -179,7 +191,7 @@ func writeShellLink(path, installRoot, launcherPath, arguments string) error {
 		if err != nil {
 			return err
 		}
-		hr = persist.call(6, uintptr(unsafe.Pointer(savePtr)), 1)
+		hr = persist.call(slotPersistFileSave, uintptr(unsafe.Pointer(savePtr)), 1)
 		runtime.KeepAlive(savePtr)
 		if int32(hr) < 0 {
 			return fmt.Errorf("IPersistFile::Save HRESULT 0x%08x", uint32(hr))

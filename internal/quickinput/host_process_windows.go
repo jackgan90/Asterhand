@@ -3,6 +3,8 @@
 package quickinput
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostbundle"
 	"golang.org/x/sys/windows"
 )
@@ -82,7 +85,7 @@ func launchWindowsHostKind(directory, mode string) (hostProcess, error) {
 	}
 	defer statusWrite.Close()
 	p := &windowsHostProcess{input: commandWrite, output: statusRead, exited: make(chan struct{})}
-	p.job, err = newHostJob()
+	p.job, err = userprocess.NewKillOnCloseJob("", 0)
 	if err == nil {
 		err = p.createKind(guard.Name(), token, commandRead, statusWrite, mode)
 	}
@@ -96,21 +99,6 @@ func launchWindowsHostKind(directory, mode string) (hostProcess, error) {
 	}
 	go func() { _, _ = windows.WaitForSingleObject(p.process, windows.INFINITE); close(p.exited) }()
 	return p, nil
-}
-
-func newHostJob() (windows.Handle, error) {
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		return 0, err
-	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
-	if err != nil {
-		windows.CloseHandle(job)
-		return 0, err
-	}
-	return job, nil
 }
 
 func (p *windowsHostProcess) create(path string, token windows.Token, commands, status *os.File) error {
@@ -234,42 +222,27 @@ func (p *windowsHostProcess) Stop() error {
 	p.stop.Do(func() {
 		_ = p.input.Close()
 		_ = p.output.Close()
-		_ = windows.TerminateJobObject(p.job, 1)
+		_ = userprocess.TerminateAndWaitJob(p.job, 1, 0, 0)
 		select {
 		case <-p.exited:
 		case <-time.After(5 * time.Second):
 			p.stopErr = i18n.Err("err.quickinput.host_exit_unconfirmed")
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			count, err := hostJobProcessCount(p.job)
-			if err != nil {
-				p.stopErr = err
-				break
-			}
-			if count == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := userprocess.WaitJobDrained(drainCtx, p.job, 20*time.Millisecond)
+		cancel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
 				p.stopErr = i18n.Err("err.quickinput.host_job_unconfirmed")
-				break
+			} else {
+				p.stopErr = err
 			}
-			time.Sleep(20 * time.Millisecond)
 		}
 		windows.CloseHandle(p.job)
 		// Do not invalidate a process handle still used by the wait goroutine.
 		go func() { <-p.exited; windows.CloseHandle(p.process) }()
 	})
 	return p.stopErr
-}
-
-func hostJobProcessCount(job windows.Handle) (uint32, error) {
-	var info struct {
-		User, Kernel, PeriodUser, PeriodKernel int64
-		Faults, Total, Active, Terminated      uint32
-	}
-	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
-	return info.Active, err
 }
 
 func inheritedPipe(value string, name string) (*os.File, error) {

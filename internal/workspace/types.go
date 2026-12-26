@@ -51,8 +51,8 @@ const (
 	MaxExecHttpPollMs             = 2500
 	DefaultExecTimeoutSec         = 120
 	MaxExecTimeoutSec             = 600
-	MaxExecPollBytes              = 64 << 10
-	MaxExecSessionBytes           = 256 << 10
+	MaxExecPollBytes              = sandbox.MaxOutputPollBytes
+	MaxExecSessionBytes           = sandbox.MaxOutputSessionBytes
 	MaxSandboxTempBytes           = 256 << 20
 	MaxSandboxTempFiles           = 10000
 	ApprovalWaitTimeout           = 5 * time.Minute

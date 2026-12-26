@@ -17,7 +17,7 @@ func logOpenAnchor(ctx context.Context) *hostipc.WindowAnchor {
 
 func fitLogWindow(work windowBounds, dpi uint32, size windowPoint, origin *windowPoint) windowBounds {
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
 	if size.X <= 0 || size.Y <= 0 {
 		size = windowPoint{scaled(920, dpi), scaled(640, dpi)}

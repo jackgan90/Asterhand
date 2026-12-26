@@ -3,8 +3,10 @@
 package config
 
 import (
-	"golang.org/x/sys/windows"
 	"unsafe"
+
+	"github.com/jackgan90/Asterhand/internal/platform/winacl"
+	"golang.org/x/sys/windows"
 )
 
 func protect(b []byte) ([]byte, error) {
@@ -31,17 +33,9 @@ func unprotect(b []byte) ([]byte, error) {
 	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
 }
 func privateDirectory(path string) error {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	userSID, err := winacl.CurrentUserSID()
 	if err != nil {
 		return err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
-	if err != nil {
-		return err
-	}
-	acl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return winacl.ApplyOwnerOnlyDirDACLPath(path, userSID, false)
 }

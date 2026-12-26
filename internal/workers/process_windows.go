@@ -13,40 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
-	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
 	"golang.org/x/sys/windows"
 )
-
-const jobObjectBasicAccountingInformation int32 = 1
-
-type jobObjectBasicAccountingInfo struct {
-	TotalUserTime             int64
-	TotalKernelTime           int64
-	ThisPeriodTotalUserTime   int64
-	ThisPeriodTotalKernelTime int64
-	TotalPageFaultCount       uint32
-	TotalProcesses            uint32
-	ActiveProcesses           uint32
-	TotalTerminatedProcesses  uint32
-}
-
-func queryJobActiveProcesses(job windows.Handle) (uint32, error) {
-	var info jobObjectBasicAccountingInfo
-	err := windows.QueryInformationJobObject(
-		job,
-		jobObjectBasicAccountingInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-		nil,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return info.ActiveProcesses, nil
-}
 
 type managedProc struct {
 	mu          sync.Mutex
@@ -210,19 +181,17 @@ func (p *managedProc) closeOnSpawnFailure(procHandle windows.Handle, wasResumed 
 	var stopErr error
 	deadline := time.Now().Add(2 * time.Second)
 	if job != 0 {
-		jobConfirmed := true
-		if tErr := windows.TerminateJobObject(job, 1); tErr != nil {
-			if active, qErr := queryJobActiveProcesses(job); qErr != nil || active != 0 {
-				jobConfirmed = false
-				if wasResumed {
-					stopErr = fmt.Errorf("%w: terminate worker process tree failed: %v", ErrProcessStopUnconfirmed, tErr)
+		if wasResumed {
+			if err := userprocess.TerminateAndWaitJob(job, 1, time.Until(deadline), 15*time.Millisecond); err != nil {
+				if errors.Is(err, userprocess.ErrJobDrainTimeout) {
+					stopErr = ErrProcessStopUnconfirmed
+				} else {
+					stopErr = fmt.Errorf("%w: terminate worker process tree failed: %v", ErrProcessStopUnconfirmed, err)
 				}
 			}
-		} else if wasResumed && !waitJobEmpty(job, deadline) {
-			jobConfirmed = false
-			stopErr = ErrProcessStopUnconfirmed
+		} else {
+			_ = userprocess.TerminateAndWaitJob(job, 1, 0, 0)
 		}
-		_ = jobConfirmed
 		_ = windows.CloseHandle(job)
 	}
 	if procHandle != 0 {
@@ -294,18 +263,11 @@ func (p *managedProc) killOnceImpl() error {
 	var termErr error
 	jobConfirmed := true
 	if job != 0 {
-		if err := windows.TerminateJobObject(job, 1); err != nil {
-			termErr = err
-			// Independently verify whether the job is actually empty. If we
-			// cannot confirm ActiveProcesses == 0, do NOT trust root-process
-			// exit alone because descendant processes may still be alive.
-			if active, qErr := queryJobActiveProcesses(job); qErr == nil && active == 0 {
-				jobConfirmed = true
-			} else {
-				jobConfirmed = false
+		if err := userprocess.TerminateAndWaitJob(job, 1, time.Until(deadline), 15*time.Millisecond); err != nil {
+			jobConfirmed = false
+			if !errors.Is(err, userprocess.ErrJobDrainTimeout) {
+				termErr = err
 			}
-		} else {
-			jobConfirmed = waitJobEmpty(job, deadline)
 		}
 		_ = windows.CloseHandle(job)
 	}
@@ -340,22 +302,6 @@ func (p *managedProc) killOnceImpl() error {
 		return fmt.Errorf("%w: terminate worker process tree failed: %v", ErrProcessStopUnconfirmed, termErr)
 	}
 	return ErrProcessStopUnconfirmed
-}
-
-func waitJobEmpty(job windows.Handle, deadline time.Time) bool {
-	for {
-		active, err := queryJobActiveProcesses(job)
-		if err != nil {
-			return false
-		}
-		if active == 0 {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
 }
 
 func buildWindowsCommandLine(executable string, args []string) (string, string) {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"golang.org/x/sys/windows"
 )
 
@@ -581,40 +582,25 @@ func (s *windowsSession) Close() error {
 }
 
 func finalPathByHandle(h windows.Handle) (string, error) {
-	var stack [windows.MAX_PATH]uint16
-	n, err := windows.GetFinalPathNameByHandle(h, &stack[0], uint32(len(stack)), 0)
-	if err == nil && n > 0 && n < uint32(len(stack)) {
-		return stripExtendedPrefix(filepath.Clean(windows.UTF16ToString(stack[:n]))), nil
-	}
-	if err == nil && n >= uint32(len(stack)) {
-		buf := make([]uint16, n+1)
-		written, bufErr := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
-		if bufErr == nil && written > 0 && written < uint32(len(buf)) {
-			return stripExtendedPrefix(filepath.Clean(windows.UTF16ToString(buf[:written]))), nil
-		}
-	}
-	return "", err
+	return winfs.FinalPathByHandle(h)
 }
 
 // OpenSharedReadLocked opens an existing regular file (not a directory or reparse point)
 // with FILE_SHARE_READ so concurrent writers/deleters are blocked until Close, while child
 // processes can still read or execute the verified target.
 func OpenSharedReadLocked(path string) (*os.File, string, int64, int64, error) {
-	abs, err := filepath.Abs(stripExtendedPrefix(filepath.Clean(path)))
+	abs, err := filepath.Abs(winfs.StripExtendedPrefix(filepath.Clean(path)))
 	if err != nil {
 		return nil, "", 0, 0, fail("invalid_path")
 	}
-	openPath := stripExtendedPrefix(abs)
-	if len(openPath) >= 248 && len(openPath) >= 3 && openPath[1] == ':' && openPath[2] == '\\' && !strings.HasPrefix(openPath, `\\?\`) {
-		openPath = `\\?\` + openPath
-	}
+	openPath := winfs.ToExtendedPath(winfs.StripExtendedPrefix(abs))
 	ptr, err := windows.UTF16PtrFromString(openPath)
 	if err != nil {
 		return nil, "", 0, 0, fail("invalid_path")
 	}
 	h, err := windows.CreateFile(ptr, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		if os.IsNotExist(err) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
+		if winfs.IsNotExist(err) {
 			return nil, "", 0, 0, os.ErrNotExist
 		}
 		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -622,12 +608,12 @@ func OpenSharedReadLocked(path string) (*os.File, string, int64, int64, error) {
 		}
 		return nil, "", 0, 0, fail("invalid_path")
 	}
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+	id, err := winfs.InspectHandle(h)
+	if err != nil {
 		_ = windows.CloseHandle(h)
 		return nil, "", 0, 0, fail("io_error")
 	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+	if id.IsDir() || id.IsReparsePoint() {
 		_ = windows.CloseHandle(h)
 		return nil, "", 0, 0, fail("unsafe_links_detected")
 	}
@@ -636,9 +622,7 @@ func OpenSharedReadLocked(path string) (*os.File, string, int64, int64, error) {
 		_ = windows.CloseHandle(h)
 		return nil, "", 0, 0, fail("unsafe_links_detected")
 	}
-	size := int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow)
-	modNano := info.LastWriteTime.Nanoseconds()
-	return os.NewFile(uintptr(h), finalPath), finalPath, size, modNano, nil
+	return os.NewFile(uintptr(h), finalPath), finalPath, id.Size, id.LastWriteNanos, nil
 }
 
 func evalRealPath(p string) (string, error) {
@@ -646,24 +630,12 @@ func evalRealPath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	openPath := stripExtendedPrefix(abs)
-	if len(openPath) >= 248 && len(openPath) >= 3 && openPath[1] == ':' && openPath[2] == '\\' && !strings.HasPrefix(openPath, `\\?\`) {
-		openPath = `\\?\` + openPath
+	resolved, err := winfs.ResolveExistingPath(abs)
+	if err == nil {
+		return resolved, nil
 	}
-	ptr, err := windows.UTF16PtrFromString(openPath)
-	if err != nil {
-		return filepath.EvalSymlinks(abs)
-	}
-	h, err := windows.CreateFile(ptr, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", err
-		}
-		return filepath.EvalSymlinks(abs)
-	}
-	defer windows.CloseHandle(h)
-	if finalPath, fpErr := finalPathByHandle(h); fpErr == nil && finalPath != "" {
-		return finalPath, nil
+	if winfs.IsNotExist(err) {
+		return "", err
 	}
 	return filepath.EvalSymlinks(abs)
 }

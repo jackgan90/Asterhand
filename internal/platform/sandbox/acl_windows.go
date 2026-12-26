@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/winacl"
 	"golang.org/x/sys/windows"
 )
 
@@ -21,7 +22,6 @@ const (
 	restrictedMaxPriv      = 0x00000001 // DISABLE_MAX_PRIVILEGE
 	restrictedLUAToken     = 0x00000004 // LUA_TOKEN
 	restrictedWriteOnly    = 0x00000008 // WRITE_RESTRICTED
-	aclRevision            = 2
 	maxGrantDepth          = 64
 	maxGrantVisitedEntries = 50000
 )
@@ -29,7 +29,6 @@ const (
 var (
 	advapi32                = windows.NewLazySystemDLL("advapi32.dll")
 	procCreateRestrictedTok = advapi32.NewProc("CreateRestrictedToken")
-	procInitializeAcl       = advapi32.NewProc("InitializeAcl")
 )
 
 // DeriveSandboxSID computes the deterministic S-1-9-<u1>-<u2>-<u3>-<u4>
@@ -175,21 +174,7 @@ func ReinheritHandleDACL(f *os.File) error {
 }
 
 func reinheritRawHandleDACL(h windows.Handle) error {
-	var emptyACL [8]byte
-	ok, _, callErr := procInitializeAcl.Call(uintptr(unsafe.Pointer(&emptyACL[0])), 8, aclRevision)
-	if ok == 0 {
-		return callErr
-	}
-	err := windows.SetSecurityInfo(
-		h,
-		windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION,
-		nil, nil,
-		(*windows.ACL)(unsafe.Pointer(&emptyACL[0])),
-		nil,
-	)
-	runtime.KeepAlive(emptyACL)
-	return err
+	return winacl.ReinheritHandleDACL(h)
 }
 
 // EnsureDirGrant idempotently grants (OI)(CI) Modify (without WRITE_DAC/WRITE_OWNER)
@@ -312,21 +297,5 @@ func openOwnedHandle(path string, access uint32) (windows.Handle, windows.ByHand
 }
 
 func aclHasGrant(acl *windows.ACL, targetSID *windows.SID, wantMask uint32) bool {
-	if acl == nil || targetSID == nil {
-		return false
-	}
-	for i := uint16(0); i < acl.AceCount; i++ {
-		var raw *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(acl, uint32(i), &raw); err != nil || raw == nil {
-			continue
-		}
-		if raw.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || raw.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
-			continue
-		}
-		aceSID := (*windows.SID)(unsafe.Pointer(&raw.SidStart))
-		if windows.EqualSid(aceSID, targetSID) && uint32(raw.Mask)&wantMask == wantMask {
-			return true
-		}
-	}
-	return false
+	return winacl.HasAccessGrant(acl, wantMask, targetSID)
 }

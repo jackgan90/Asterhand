@@ -1,13 +1,13 @@
 package executor
 
 import (
-	"bytes"
 	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"github.com/jackgan90/Asterhand/internal/workspace"
 )
 
@@ -127,7 +127,7 @@ func ParseIdentityMarkdown(exists bool, raw []byte) IdentityParseResult {
 		return IdentityParseResult{Kind: SourceUnparseable, Reason: "invalid_utf8", LineIndex: -1, ContinuationIndex: -1}
 	}
 
-	content := bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	content := textcodec.TrimUTF8BOM(raw)
 	normalized := strings.ReplaceAll(string(content), "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	lines := strings.Split(normalized, "\n")
@@ -307,8 +307,8 @@ func RewriteIdentityName(exists bool, current []byte, target NameTarget) ([]byte
 		return nil, errors.New("cannot rewrite unparseable IDENTITY.md: " + parsed.Reason)
 	}
 
-	hasBOM := bytes.HasPrefix(current, []byte{0xEF, 0xBB, 0xBF})
-	rawBody := bytes.TrimPrefix(current, []byte{0xEF, 0xBB, 0xBF})
+	rawBody := textcodec.TrimUTF8BOM(current)
+	hasBOM := len(rawBody) != len(current)
 	spans := splitRawLineSpans(rawBody)
 
 	var outBody []byte
@@ -379,11 +379,9 @@ func RewriteIdentityName(exists bool, current []byte, target NameTarget) ([]byte
 		}
 	}
 
-	var out []byte
+	out := outBody
 	if hasBOM {
-		out = append([]byte{0xEF, 0xBB, 0xBF}, outBody...)
-	} else {
-		out = outBody
+		out = append(append(make([]byte, 0, 3+len(outBody)), current[:3]...), outBody...)
 	}
 	if err := verifyIdentityRoundTrip(out, want); err != nil {
 		return nil, err

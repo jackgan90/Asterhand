@@ -191,3 +191,41 @@ func TestPathGuardRootAndEmptyTempBoundaries(t *testing.T) {
 		t.Fatalf("ResolveWorkdir(%q, %q) = %q, %v", volRoot, relFromRoot, gotDir, wErr)
 	}
 }
+
+func TestFileURIPrefixCaseSensitivityBoundaries(t *testing.T) {
+	base := ResolveRealishPath(t.TempDir())
+	ws := filepath.Join(base, "ws")
+	ext := filepath.Join(base, "ext")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ext, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extFile := filepath.Join(ext, "note.txt")
+	extSlash := filepath.ToSlash(extFile)
+
+	// Lowercase file:/// strips and extracts the external candidate.
+	gotLower := ExtractExternalPathCandidates("Write-Output 'file:///"+extSlash+"'", ws, "")
+	if len(gotLower) != 1 || normalizeForCompare(gotLower[0]) != normalizeForCompare(extFile) {
+		t.Fatalf("expected lowercase file:/// to extract external %q, got %v", extFile, gotLower)
+	}
+
+	// Uppercase FILE:/// and mixed-case File:/// stay unstripped by stripTokenPathPrefixes.
+	for _, scheme := range []string{"FILE:///", "File:///"} {
+		cmd := "Write-Output '" + scheme + extSlash + "'"
+		if got := ExtractExternalPathCandidates(cmd, ws, ""); len(got) != 0 {
+			t.Fatalf("expected %s URI not to be extracted as external path, got %v", scheme, got)
+		}
+	}
+
+	// unquotedAllowedSpanCandidates keeps ASCII case-insensitive file:/// handling for allowed roots.
+	wsNorm := normalizeForCompare(ws)
+	wsSlash := filepath.ToSlash(filepath.Join(ws, "my file.txt"))
+	for _, scheme := range []string{"file:///", "FILE:///", "File:///"} {
+		sample := scheme + wsSlash
+		if cands, ok := unquotedAllowedSpanCandidates(sample, 0, wsNorm, ""); !ok || len(cands) == 0 {
+			t.Fatalf("expected unquotedAllowedSpanCandidates(%q) to match allowed workspace", sample)
+		}
+	}
+}

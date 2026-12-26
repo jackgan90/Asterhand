@@ -63,7 +63,7 @@ func runWindowsPDF(ctx context.Context, runtime pdfRuntime, options pdfOptions, 
 		defer w.Close()
 	}
 
-	terminate := func() { _ = windows.TerminateJobObject(job, 1) }
+	terminate := func() { _ = userprocess.TerminateAndWaitJob(job, 1, 0, 0) }
 	cancelled := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(cancelled)

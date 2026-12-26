@@ -7,7 +7,7 @@ package quickinput
 func (s *nativeSurface) setWindowIcons() {
 	dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(s.hwnd.Load())
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
 	for index, metric := range []uintptr{11, 49} { // SM_CXICON, SM_CXSMICON
 		size, _, _ := uiDLL.NewProc("GetSystemMetricsForDpi").Call(metric, dpi)
@@ -18,7 +18,7 @@ func (s *nativeSurface) setWindowIcons() {
 		}
 		if icon != 0 {
 			kind := uintptr(1 - index) // ICON_BIG, ICON_SMALL
-			uiDLL.NewProc("SendMessageW").Call(s.hwnd.Load(), 0x0080, kind, icon)
+			uiDLL.NewProc("SendMessageW").Call(s.hwnd.Load(), wmSetIcon, kind, icon)
 			if old := s.icons[index]; old != 0 {
 				uiDLL.NewProc("DestroyIcon").Call(old)
 			}

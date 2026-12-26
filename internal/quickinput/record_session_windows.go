@@ -178,7 +178,7 @@ func (c *captureSurface) recordCommand(s *nativeSurface, m capturePageMessage) {
 	case "drag":
 		if captureForeground() == s.hwnd.Load() && captureKeyDown(1) {
 			uiDLL.NewProc("ReleaseCapture").Call()
-			uiDLL.NewProc("PostMessageW").Call(s.hwnd.Load(), 0x112, 0xf012, 0)
+			uiDLL.NewProc("PostMessageW").Call(s.hwnd.Load(), wmSysCommand, scMoveDrag, 0)
 		}
 	case "resize":
 		if r.phase == "preview" {
@@ -231,7 +231,7 @@ func (c *captureSurface) applyRecording(s *nativeSurface, r *recordingSession, u
 			placeRecordingWindow(s, fallback, true)
 		}
 		if captureForeground() == s.hwnd.Load() {
-			_ = s.controller.call(12, 0)
+			_ = s.controller.call(wv2ControllerMoveFocus, 0)
 		}
 	}
 	if r.pendingStop && (u.state == "paused" || u.state == "recording") {

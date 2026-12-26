@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/config"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 const (
@@ -191,7 +192,7 @@ func readJSONObject(path string) (map[string]any, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF}))
+	trimmed := bytes.TrimSpace(textcodec.TrimUTF8BOM(b))
 	if len(trimmed) == 0 {
 		return map[string]any{}, true, nil
 	}

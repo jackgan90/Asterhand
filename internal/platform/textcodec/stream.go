@@ -36,7 +36,7 @@ func (d *StreamDecoder) Write(chunk []byte) string {
 		d.bomBuf = nil
 		if len(chunk) >= 2 && chunk[0] == 0xff && chunk[1] == 0xfe {
 			d.encoding = "utf-16le"
-		} else if len(chunk) >= 3 && chunk[0] == 0xef && chunk[1] == 0xbb && chunk[2] == 0xbf {
+		} else if bytes.HasPrefix(chunk, utf8BOM) {
 			d.encoding = "utf-8"
 		}
 	}
@@ -74,8 +74,8 @@ func (d *StreamDecoder) decodeStep(chunk []byte, final bool) string {
 	if len(src) == 0 {
 		return ""
 	}
-	if d.stripBOM && len(src) >= 3 && src[0] == 0xef && src[1] == 0xbb && src[2] == 0xbf {
-		src = src[3:]
+	if d.stripBOM {
+		src = TrimUTF8BOM(src)
 	}
 	d.stripBOM = false
 

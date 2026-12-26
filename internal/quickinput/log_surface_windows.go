@@ -168,40 +168,40 @@ func (s *nativeSurface) logProgress(stage, code string) {
 
 func (s *nativeSurface) logWindowEvent(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 	switch message {
-	case 0x000f:
+	case wmPaint:
 		if !s.pageInitialized || s.log.failed.Load() {
 			s.paintLogShell(hwnd)
 			return 0
 		}
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x0014:
+	case wmEraseBkgnd:
 		if !s.pageInitialized || s.log.failed.Load() {
 			return 1
 		}
 		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	case 0x0005:
+	case wmSize:
 		if s.controller == nil || s.closing || s.log.failed.Load() {
 			return 0
 		}
-		if wParam == 1 {
+		if wParam == sizeMinimized {
 			s.showContent(false)
 			return 0
 		}
 		var rect nativeRect
 		uiDLL.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
-		_ = s.controller.call(6, uintptr(unsafe.Pointer(&rect)))
+		_ = s.controller.call(wv2ControllerPutBounds, uintptr(unsafe.Pointer(&rect)))
 		if visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd); visible != 0 {
 			s.showContent(true)
 		}
-	case 0x0007:
+	case wmSetFocus:
 		if s.controller != nil && s.contentVisible && !s.closing {
-			_ = s.controller.call(12, 0)
+			_ = s.controller.call(wv2ControllerMoveFocus, 0)
 		}
-	case 0x02e0:
+	case wmDPIChanged:
 		if lParam != 0 && !s.placing {
 			var rect *nativeRect
 			*(*uintptr)(unsafe.Pointer(&rect)) = lParam
-			uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(rect.Left), uintptr(rect.Top), uintptr(rect.Right-rect.Left), uintptr(rect.Bottom-rect.Top), 0x14)
+			uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(rect.Left), uintptr(rect.Top), uintptr(rect.Right-rect.Left), uintptr(rect.Bottom-rect.Top), swpNoActivate|swpNoZOrder)
 		}
 		s.setWindowIcons()
 	default:

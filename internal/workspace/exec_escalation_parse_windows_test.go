@@ -440,3 +440,73 @@ func verifyRound4CurlyApostrophePATH(t *testing.T, s *Service, scope Scope, spy 
 	_ = s.CancelCall("c-r4-quoted-ask", "cancelled")
 	_, _ = s.End("c-r4-quoted-ask", "cancelled", "cancelled")
 }
+
+func TestExecFileURICaseSensitivityKeepsTier1Baseline(t *testing.T) {
+	s, _, _, scope := openEscalationTestService(t)
+	spy := &interceptSpawnBackend{inner: s.exec.backend}
+	s.exec.backend = spy
+
+	extAllow := t.TempDir()
+	extDeny := t.TempDir()
+	s.ConfigureTrust(config.ExecutionModeStandard, "rev-file-uri-case", []config.TrustRule{
+		{ID: "rule-allow-ext", Kind: "folder", Action: "allow", Pattern: extAllow, Label: extAllow},
+		{ID: "rule-deny-ext", Kind: "folder", Action: "deny", Pattern: extDeny, Label: extDeny},
+	})
+
+	allowSlash := filepath.ToSlash(filepath.Join(extAllow, "note.txt"))
+	denySlash := filepath.ToSlash(filepath.Join(extDeny, "secret.txt"))
+
+	// Uppercase FILE:/// and mixed-case File:/// must remain Tier 1 restricted
+	// execution (neither auto-escalating to Tier 2 nor triggering policy_denied).
+	tier1Cases := []struct {
+		cid string
+		cmd string
+	}{
+		{"c-uri-allow-upper", "Write-Output 'FILE:///" + allowSlash + "'"},
+		{"c-uri-allow-mixed", "Write-Output 'File:///" + allowSlash + "'"},
+		{"c-uri-deny-upper", "Write-Output 'FILE:///" + denySlash + "'"},
+		{"c-uri-deny-mixed", "Write-Output 'File:///" + denySlash + "'"},
+	}
+	for _, tc := range tier1Cases {
+		before := len(spy.specs)
+		testBeginTurnCall(t, s, scope, tc.cid, "b-"+tc.cid, 0, "exec_command", nil, "uri-tier1", 0)
+		res, err := s.StartExec(context.Background(), ExecStartRequest{
+			CallID: tc.cid, Command: tc.cmd,
+		})
+		_, _ = s.End(tc.cid, "completed", "")
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("%s (%q): expected Tier 1 completed, got res=%+v err=%v", tc.cid, tc.cmd, res, err)
+		}
+		if len(spy.specs) != before+1 || spy.specs[len(spy.specs)-1].Escalated {
+			t.Fatalf("%s (%q): expected Tier 1 (Escalated=false), got specs=%+v", tc.cid, tc.cmd, spy.specs[before:])
+		}
+	}
+
+	// Lowercase file:/// still matches allow rule (auto-escalates to Tier 2).
+	beforeAllow := len(spy.specs)
+	testBeginTurnCall(t, s, scope, "c-uri-allow-lower", "b-uri-allow-lower", 0, "exec_command", nil, "uri-allow", 0)
+	resAllow, err := s.StartExec(context.Background(), ExecStartRequest{
+		CallID: "c-uri-allow-lower", Command: "Write-Output 'file:///" + allowSlash + "'",
+	})
+	_, _ = s.End("c-uri-allow-lower", "completed", "")
+	if err != nil || resAllow.Status != "completed" {
+		t.Fatalf("lowercase allow file:/// failed: res=%+v err=%v", resAllow, err)
+	}
+	if len(spy.specs) != beforeAllow+1 || !spy.specs[len(spy.specs)-1].Escalated {
+		t.Fatalf("expected lowercase file:/// against allow rule to run Escalated=true, got %+v", spy.specs[beforeAllow:])
+	}
+
+	// Lowercase file:/// still matches deny rule (policy_denied, without spawning).
+	beforeDeny := len(spy.specs)
+	testBeginTurnCall(t, s, scope, "c-uri-deny-lower", "b-uri-deny-lower", 0, "exec_command", nil, "uri-deny", 0)
+	resDeny, errDeny := s.StartExec(context.Background(), ExecStartRequest{
+		CallID: "c-uri-deny-lower", Command: "Write-Output 'file:///" + denySlash + "'",
+	})
+	_, _ = s.End("c-uri-deny-lower", "completed", "")
+	if errDeny != nil || resDeny.Status != "policy_denied" || !resDeny.EscalationDenied {
+		t.Fatalf("expected lowercase file:/// against deny rule to return policy_denied, got res=%+v err=%v", resDeny, errDeny)
+	}
+	if len(spy.specs) != beforeDeny {
+		t.Fatalf("expected policy_denied not to spawn backend, got %d extra specs", len(spy.specs)-beforeDeny)
+	}
+}

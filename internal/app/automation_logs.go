@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 type logPosition struct {
@@ -185,22 +186,16 @@ func (a *App) readAutomationLog(v automation.LogRead, encoding string, binding a
 			if p.Fragment > len(text) || p.Fragment > 0 && p.Fragment < len(text) && !utf8.RuneStart(text[p.Fragment]) {
 				return result, automation.Fail("invalid_cursor", "Invalid text fragment")
 			}
-			part := text[p.Fragment:]
-			n := min(len(part), 16*1024)
-			for n > 0 && !utf8.ValidString(part[:n]) {
-				n--
-			}
+			part := textcodec.ClampUTF8String(text[p.Fragment:], 16*1024)
 			for {
-				b, _ := json.Marshal(part[:n])
+				b, _ := json.Marshal(part)
 				if len(b) <= 24*1024 {
 					break
 				}
-				n /= 2
-				for n > 0 && !utf8.ValidString(part[:n]) {
-					n--
-				}
+				part = textcodec.ClampUTF8String(part, len(part)/2)
 			}
-			out.Text = part[:n]
+			n := len(part)
+			out.Text = part
 			if p.Fragment+n < len(text) {
 				p.Offset = strconv.FormatInt(chunk.Start, 10)
 				p.Fragment += n

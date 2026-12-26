@@ -6,9 +6,9 @@
 package hdr
 
 import (
-	"syscall"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/wincom"
 	"golang.org/x/sys/windows"
 )
 
@@ -18,8 +18,7 @@ import (
 type object struct{ vtable *[115]uintptr }
 
 const (
-	queryInterface = 0
-	release        = 2
+	queryInterface = int(wincom.SlotQueryInterface)
 
 	// IDXGIFactory1, IDXGIAdapter1, IDXGIOutput6, IDXGIOutputDuplication
 	enumAdapters1    = 12
@@ -61,14 +60,12 @@ const (
 //
 //go:uintptrescapes
 func (o *object) call(slot int, args ...uintptr) uintptr {
-	p := append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)
-	value, _, _ := syscall.SyscallN(o.vtable[slot], p...)
-	return value
+	return wincom.Call(uintptr(unsafe.Pointer(o)), uintptr(slot), args...)
 }
 
 func (o *object) close() {
 	if o != nil {
-		o.call(release)
+		wincom.Release(uintptr(unsafe.Pointer(o)))
 	}
 }
 

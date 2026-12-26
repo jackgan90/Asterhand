@@ -229,24 +229,23 @@ func (s *nativeSurface) createWindow() error {
 		return err
 	}
 	title, _ := windows.UTF16PtrFromString(i18n.T(s.locale, s.titleKey()))
-	const appWindow = 0x00040000                                              // WS_EX_APPWINDOW; no owner or TOOLWINDOW suppression.
-	windowStyle := uintptr(0x80000000 | 0x00080000 | 0x00020000 | 0x00040000) // POPUP | SYSMENU | MINIMIZEBOX | THICKFRAME
-	extendedStyle := uintptr(appWindow)
+	windowStyle := uintptr(wsPopup | wsSysMenu | wsMinimizeBox | wsThickFrame)
+	extendedStyle := uintptr(wsExAppWindow) // No owner or TOOLWINDOW suppression.
 	if s.capture != nil {
-		extendedStyle = 0x80 | wsExTopmost
-		windowStyle = 0x80000000
+		extendedStyle = wsExToolWindow | wsExTopmost
+		windowStyle = wsPopup
 	} else if s.notification != nil {
-		extendedStyle = 0x08000000 | 0x00000080 | 0x00080000 | wsExTopmost // NOACTIVATE | TOOLWINDOW | LAYERED | TOPMOST
-		windowStyle = 0x80000000
+		extendedStyle = wsExNoActivate | wsExToolWindow | wsExLayered | wsExTopmost
+		windowStyle = wsPopup
 	} else if s.workerAction != nil {
 		// Interactive popup: topmost & toolwindow & layered, without permanent
 		// WS_EX_NOACTIVATE so clicking the text box allows keyboard/IME input.
 		// Reveal still uses SWP_NOACTIVATE so appearing never steals focus.
-		extendedStyle = 0x00000080 | 0x00080000 | wsExTopmost // TOOLWINDOW | LAYERED | TOPMOST
-		windowStyle = 0x80000000
+		extendedStyle = wsExToolWindow | wsExLayered | wsExTopmost
+		windowStyle = wsPopup
 	}
 	if s.log != nil {
-		windowStyle = 0x00cf0000
+		windowStyle = wsOverlappedWindow
 	}
 	hwnd, _, err := uiDLL.NewProc("CreateWindowExW").Call(extendedStyle, uintptr(unsafe.Pointer(s.class)), uintptr(unsafe.Pointer(title)), windowStyle, 0, 0, 680, initialSurfaceHeight, 0, 0, instance, 0)
 	if hwnd == 0 {
@@ -260,7 +259,7 @@ func (s *nativeSurface) createWindow() error {
 		uiHosts.Store(hwnd, s)
 		s.capture.place(s)
 	} else if s.notification != nil || s.workerAction != nil {
-		uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 0, 2)
+		uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, 0, lwaAlpha)
 	} else if s.log == nil {
 		s.geometry.prefs = loadLayout(s.home)
 		s.updateLayoutMenu()
@@ -273,7 +272,7 @@ func (s *nativeSurface) createWindow() error {
 	// dispatch can accept work before CreateWindow publishes its HWND. Those
 	// calls could not post a window message; replay one wakeup per queued item.
 	for range len(s.commands) {
-		uiDLL.NewProc("PostMessageW").Call(hwnd, 0x8021, 0, 0)
+		uiDLL.NewProc("PostMessageW").Call(hwnd, wmSurfaceCommand, 0, 0)
 	}
 	s.setWindowIcons()
 	windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSRegisterSessionNotification").Call(hwnd, 0)
@@ -298,7 +297,7 @@ func (s *nativeSurface) EnvironmentCompleted(code webviewloader.HRESULT, environ
 	}
 	s.environment = (*comRef)(unsafe.Pointer(environment)).retain()
 	s.logProgress("environment_ready", "")
-	s.version, _ = s.environment.text(5)
+	s.version, _ = s.environment.text(wv2EnvGetBrowserVersionString)
 	minimum := packaging.Dependencies().WebView2.MinimumRuntimeVersion
 	if !runtimeVersionAtLeast(s.version, minimum) {
 		s.ready <- i18n.ErrArgs("err.quickinput.webview2_too_old", map[string]string{"version": s.version, "minimum": minimum})
@@ -310,7 +309,7 @@ func (s *nativeSurface) EnvironmentCompleted(code webviewloader.HRESULT, environ
 		return 0
 	}
 	defer extension.release()
-	exitEvent, err := subscribe[browserExitCallback](extension, 12, func(_ uintptr, _ *comRef) uintptr { s.browserExited = true; return 0 })
+	exitEvent, err := subscribe[browserExitCallback](extension, wv2EnvAddBrowserProcessExited, func(_ uintptr, _ *comRef) uintptr { s.browserExited = true; return 0 })
 	if err != nil {
 		s.ready <- err
 		return 0
@@ -319,24 +318,24 @@ func (s *nativeSurface) EnvironmentCompleted(code webviewloader.HRESULT, environ
 	closeExitHandler := exitEvent.close
 	exitEvent.close = func() error { defer extension.release(); return closeExitHandler() }
 	s.exitSubscription = &exitEvent
-	options, err := extension.object(20)
+	options, err := extension.object(wv2EnvCreateControllerOptions)
 	if err != nil {
 		s.ready <- err
 		return 0
 	}
 	defer options.release()
-	if err = options.call(6, 1); err != nil {
+	if err = options.call(wv2ControllerOptsPutIsInPrivateModeEnabled, 1); err != nil {
 		s.ready <- err
 		return 0
 	}
-	if err = options.putText(4, "AsterhandQuickInput"); err != nil {
+	if err = options.putText(wv2ControllerOptsPutProfileName, "AsterhandQuickInput"); err != nil {
 		s.ready <- err
 		return 0
 	}
 	handler := newCallback[controllerCallback](s.controllerCompleted)
 	defer handler.Close()
 	s.creationPending = true
-	if err = extension.call(21, s.hwnd.Load(), uintptr(unsafe.Pointer(options)), handler.Ref()); err != nil {
+	if err = extension.call(wv2EnvCreateControllerWithOptions, s.hwnd.Load(), uintptr(unsafe.Pointer(options)), handler.Ref()); err != nil {
 		s.creationPending = false
 		s.ready <- err
 	}
@@ -365,7 +364,7 @@ func (s *nativeSurface) controllerCompleted(code uintptr, value *comRef) uintptr
 	s.creationPending = false
 	if s.closing || s.log != nil && s.log.failed.Load() {
 		if value != nil {
-			_ = value.call(24)
+			_ = value.call(wv2ControllerClose)
 		}
 		return 0
 	}
@@ -375,7 +374,7 @@ func (s *nativeSurface) controllerCompleted(code uintptr, value *comRef) uintptr
 	}
 	s.logProgress("controller_ready", "")
 	s.controller = value.retain()
-	core, err := s.controller.object(25)
+	core, err := s.controller.object(wv2ControllerGetCoreWebView2)
 	if err == nil {
 		s.core = core
 		err = s.configureContent()
@@ -385,11 +384,11 @@ func (s *nativeSurface) controllerCompleted(code uintptr, value *comRef) uintptr
 		return 0
 	}
 	if s.log == nil {
-		_ = s.controller.call(4, 0)
+		_ = s.controller.call(wv2ControllerPutIsVisible, 0)
 	}
 	var rect nativeRect
 	uiDLL.NewProc("GetClientRect").Call(s.hwnd.Load(), uintptr(unsafe.Pointer(&rect)))
-	_ = s.controller.call(6, uintptr(unsafe.Pointer(&rect)))
+	_ = s.controller.call(wv2ControllerPutBounds, uintptr(unsafe.Pointer(&rect)))
 	s.initialized = true
 	return 0
 }
@@ -397,7 +396,7 @@ func (s *nativeSurface) controllerCompleted(code uintptr, value *comRef) uintptr
 func (s *nativeSurface) dispatch(ctx context.Context, fn func()) error {
 	select {
 	case s.commands <- fn:
-		uiDLL.NewProc("PostMessageW").Call(s.hwnd.Load(), 0x8021, 0, 0)
+		uiDLL.NewProc("PostMessageW").Call(s.hwnd.Load(), wmSurfaceCommand, 0, 0)
 		return nil
 	case <-s.done:
 		return i18n.Err("err.quickinput.window_closed")
@@ -438,13 +437,13 @@ func (s *nativeSurface) beginClose() {
 	}
 	s.subscriptions = nil
 	if s.controller != nil {
-		s.closeError = s.controller.call(24)
+		s.closeError = s.controller.call(wv2ControllerClose)
 	}
 	s.core.release()
 	s.controller.release()
 	s.core, s.controller = nil, nil
 	// Keep pumping STA messages until WebView2 reports that its browser released UDF.
-	uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), 70, 25, 0)
+	uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), timerSurfaceClose, 25, 0)
 }
 
 func (s *nativeSurface) finishClose() {
@@ -460,7 +459,7 @@ func (s *nativeSurface) finishClose() {
 	if s.exitSubscription != nil && !s.browserExited {
 		s.closeError = i18n.Err("err.quickinput.browser_cleaning")
 	}
-	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 70)
+	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerSurfaceClose)
 	uiDLL.NewProc("DestroyWindow").Call(s.hwnd.Load())
 }
 
@@ -471,7 +470,7 @@ func (s *nativeSurface) dispose() {
 		s.subscriptions[i].unsubscribe()
 	}
 	if s.controller != nil {
-		_ = s.controller.call(24)
+		_ = s.controller.call(wv2ControllerClose)
 	}
 	s.core.release()
 	s.controller.release()
@@ -496,13 +495,13 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 	}
 	s := entry.(*nativeSurface)
 	switch message {
-	case 0x8021:
+	case wmSurfaceCommand:
 		select {
 		case fn := <-s.commands:
 			fn()
 		default:
 		}
-	case 0x0010:
+	case wmClose:
 		if s.capture != nil {
 			if s.capture.record != nil {
 				s.capture.recordReply(s, "closeRequested", "")
@@ -520,16 +519,16 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 		} else {
 			s.hide(true)
 		}
-	case 0x0002:
+	case wmDestroy:
 		uiDLL.NewProc("PostQuitMessage").Call(0)
-	case 0x0113:
-		if wParam == 70 {
+	case wmTimer:
+		if wParam == timerSurfaceClose {
 			s.finishClose()
 		} else if s.capture != nil {
 			s.capture.checkFocusTimer(s, wParam)
-		} else if s.notification != nil && wParam == 71 {
+		} else if s.notification != nil && wParam == timerNotificationAnimate {
 			s.animateNotification()
-		} else if s.notification != nil && wParam == 72 {
+		} else if s.notification != nil && wParam == timerNotificationReveal {
 			s.revealNotification()
 		}
 	default:

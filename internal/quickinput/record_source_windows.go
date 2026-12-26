@@ -5,8 +5,8 @@ package quickinput
 import (
 	"os"
 	"path/filepath"
-	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"golang.org/x/sys/windows"
 )
@@ -33,46 +33,42 @@ func openRecordingSource(home, take, format string) (*os.File, int64, error) {
 		parent = dir
 	}
 	name := "recording." + format
-	handle, info, err := openRecordingChild(parent, name, false)
+	handle, id, err := openRecordingChild(parent, name, false)
 	if err != nil {
 		return nil, 0, err
 	}
-	size := int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow)
-	if info.NumberOfLinks != 1 || size <= 0 {
+	if id.NumberOfLinks != 1 || id.Size <= 0 {
 		windows.CloseHandle(handle)
 		return nil, 0, os.ErrInvalid
 	}
-	return os.NewFile(uintptr(handle), filepath.Join(home, recordingCache, take, name)), size, nil
+	return os.NewFile(uintptr(handle), filepath.Join(home, recordingCache, take, name)), id.Size, nil
 }
 
 // Look up each component relative to its pinned parent. Reject junctions and
 // symlinks on the handle itself, without a second absolute path lookup.
-func openRecordingChild(parent windows.Handle, name string, directory bool) (windows.Handle, windows.ByHandleFileInformation, error) {
-	var info windows.ByHandleFileInformation
-	part, err := windows.NewNTUnicodeString(name)
-	if err != nil {
-		return 0, info, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: part, Attributes: windows.OBJ_CASE_INSENSITIVE}
-	oa.Length = uint32(unsafe.Sizeof(oa))
+func openRecordingChild(parent windows.Handle, name string, directory bool) (windows.Handle, winfs.FileIdentity, error) {
 	access, share, kind := uint32(windows.GENERIC_READ), uint32(windows.FILE_SHARE_READ), uint32(windows.FILE_NON_DIRECTORY_FILE)
 	if directory {
 		access = windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES
 		share |= windows.FILE_SHARE_WRITE
 		kind = windows.FILE_DIRECTORY_FILE
 	}
-	options := kind | windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&handle, access|windows.SYNCHRONIZE, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, windows.FILE_OPEN, options, 0, 0); err != nil {
-		return 0, info, err
+	handle, err := winfs.OpenRelative(parent, name, winfs.RelativeOpenSpec{
+		Access:      access | windows.SYNCHRONIZE,
+		Share:       share,
+		Disposition: windows.FILE_OPEN,
+		Options:     kind | windows.FILE_SYNCHRONOUS_IO_NONALERT,
+	})
+	if err != nil {
+		return 0, winfs.FileIdentity{}, err
 	}
-	if err := windows.GetFileInformationByHandle(handle, &info); err != nil || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	id, err := winfs.InspectHandle(handle)
+	if err != nil || id.IsReparsePoint() {
 		windows.CloseHandle(handle)
 		if err == nil {
 			err = os.ErrInvalid
 		}
-		return 0, info, err
+		return 0, winfs.FileIdentity{}, err
 	}
-	return handle, info, nil
+	return handle, id, nil
 }

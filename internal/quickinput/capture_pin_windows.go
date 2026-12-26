@@ -130,7 +130,7 @@ type pinWindow struct {
 }
 
 func (p *pinWindow) requestClose() {
-	uiDLL.NewProc("PostMessageW").Call(p.hwnd, 0x10, 0, 0) // WM_CLOSE
+	uiDLL.NewProc("PostMessageW").Call(p.hwnd, wmClose, 0, 0)
 }
 
 func (p *pinWindow) emit(action string) {
@@ -278,7 +278,7 @@ func (p *pinWindow) drawImage(dc uintptr) {
 	captureGDI.NewProc("SetStretchBltMode").Call(dc, 4)
 	captureGDI.NewProc("SetBrushOrgEx").Call(dc, 0, 0, 0)
 	captureGDI.NewProc("StretchDIBits").Call(dc, 0, 0, uintptr(size.X), uintptr(size.Y), 0, 0, uintptr(p.source.X), uintptr(p.source.Y),
-		uintptr(unsafe.Pointer(&p.dib[40])), uintptr(unsafe.Pointer(&p.dib[0])), 0, 0x00cc0020)
+		uintptr(unsafe.Pointer(&p.dib[40])), uintptr(unsafe.Pointer(&p.dib[0])), 0, srcCopy)
 }
 
 func (p *pinWindow) drawFrame(dc uintptr, focused bool) {
@@ -316,57 +316,57 @@ func pinWindowProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	}
 	p := value.(*pinWindow)
 	switch msg {
-	case 0xf:
+	case wmPaint:
 		p.paint(hwnd)
-	case 0x10: // Destroying the frame also closes both owned windows.
+	case wmClose: // Destroying the frame also closes both owned windows.
 		if previous := p.pins.beginClose(p); previous != nil && p.focused() {
 			uiDLL.NewProc("SetForegroundWindow").Call(previous.hwnd)
 		}
 		uiDLL.NewProc("DestroyWindow").Call(p.hwnd)
-	case 7, 8: // WM_SETFOCUS, WM_KILLFOCUS
+	case wmSetFocus, wmKillFocus:
 		uiDLL.NewProc("InvalidateRect").Call(p.hwnd, 0, 0)
-	case 0x21: // WM_MOUSEACTIVATE: button presses explicitly activate the frame.
-		return 3 // MA_NOACTIVATE
-	case 0x100: // WM_KEYDOWN: ignore auto-repeat and leave menus their Escape.
-		if w != 0x1b { // VK_ESCAPE
+	case wmMouseActivate: // Button presses explicitly activate the frame.
+		return maNoActivate
+	case wmKeyDown: // Ignore auto-repeat and leave menus their Escape.
+		if w != vkEscape {
 			return defaultWindowEvent(hwnd, msg, w, l)
 		}
 		if hwnd == p.hwnd && l&(1<<30) == 0 && !p.menuOpen && p.focused() {
 			p.requestClose()
 		}
-	case 0x201, 0x204: // WM_LBUTTONDOWN, WM_RBUTTONDOWN
+	case wmLButtonDown, wmRButtonDown:
 		uiDLL.NewProc("SetForegroundWindow").Call(p.hwnd)
-		if msg == 0x204 {
+		if msg == wmRButtonDown {
 			break
 		}
 		p.grab = p.dragOffset(hwnd, l)
 		p.dragging = true
 		uiDLL.NewProc("SetCapture").Call(hwnd)
-	case 0x200:
+	case wmMouseMove:
 		if p.dragging && w&1 != 0 {
 			p.pos = p.pos.Add(p.dragOffset(hwnd, l).Sub(p.grab))
 			p.place(false)
 		}
-	case 0x202, 0x215:
+	case wmLButtonUp, wmCaptureChanged:
 		if p.dragging {
 			p.dragging = false
 			uiDLL.NewProc("ReleaseCapture").Call()
 			p.place(true)
 		}
-	case 0x20a:
+	case wmMouseWheel:
 		delta := int(int16(w >> 16))
 		if w&8 != 0 {
 			p.setOpacity(p.opacity + 5*delta/120)
 		} else {
 			p.zoom(cursorPoint(), p.scale*math.Pow(1.1, float64(delta)/120))
 		}
-	case 0x205:
+	case wmRButtonUp:
 		p.menu(cursorPoint())
-	case 0x7e, 0x2e0:
+	case wmDisplayChange, wmDPIChanged:
 		if hwnd == p.hwnd {
 			p.place(true)
 		}
-	case 0x2b1:
+	case wmWTSSessionChange:
 		switch w {
 		case 2, 4, 6, 7:
 			p.locked = true
@@ -379,7 +379,7 @@ func pinWindowProc(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			p.place(true)
 			p.show()
 		}
-	case 2:
+	case wmDestroy:
 		if hwnd == p.hwnd {
 			pinSession.NewProc("WTSUnRegisterSessionNotification").Call(hwnd)
 			uiDLL.NewProc("PostQuitMessage").Call(0)

@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
 )
 
@@ -53,7 +54,7 @@ func parseCommandInvocation(command, workdir, wsRoot, bundledNodeDir string) com
 		inv.rawArgsTail = rawTail
 		arg0 = argv[0]
 	} else {
-		loose := scanLooseCommandTokens(command)
+		loose := commandtext.ScanLooseTokens(command)
 		if len(loose) == 0 {
 			return inv
 		}
@@ -169,53 +170,6 @@ func validDirectPowerShellTokens(tokens []string, hasCallOp, headQuoted bool) bo
 		}
 	}
 	return true
-}
-
-func scanLooseCommandTokens(command string) []string {
-	var tokens []string
-	var cur strings.Builder
-	var quote byte
-	inTok := false
-	flush := func() {
-		if inTok {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
-			inTok = false
-		}
-	}
-	for i := 0; i < len(command); i++ {
-		b := command[i]
-		if quote != 0 {
-			if quote == '\'' && b == '\'' && i+1 < len(command) && command[i+1] == '\'' {
-				cur.WriteByte('\'')
-				i++
-				continue
-			}
-			if quote == '"' && (b == '\\' || b == '`' || b == '"') && i+1 < len(command) && command[i+1] == '"' {
-				cur.WriteByte('"')
-				i++
-				continue
-			}
-			if b == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(b)
-			continue
-		}
-		switch b {
-		case '"', '\'':
-			quote = b
-			inTok = true
-		case ' ', '\t', '\r', '\n', ';', '|', '&', '>', '<', '(', ')', '{', '}':
-			flush()
-		default:
-			cur.WriteByte(b)
-			inTok = true
-		}
-	}
-	flush()
-	return tokens
 }
 
 func parseDirectPowerShellInvocation(command string) ([]string, string, bool) {
@@ -336,7 +290,7 @@ func stepPSQuotedChar(command string, i int, quote byte, cur *strings.Builder) (
 }
 
 func collectCommandTokenStrings(command string) []string {
-	tokens := scanLooseCommandTokens(command)
+	tokens := commandtext.ScanLooseTokens(command)
 	out := make([]string, 0, len(tokens))
 	seen := map[string]bool{}
 	add := func(s string) {
@@ -348,14 +302,14 @@ func collectCommandTokenStrings(command string) []string {
 	}
 	for _, tok := range tokens {
 		add(tok)
-		if idx := strings.IndexByte(tok, '='); idx > 0 && idx+1 < len(tok) {
-			add(tok[idx+1:])
+		if val, ok := commandtext.SplitAssignmentValue(tok); ok {
+			add(val)
 		}
 		if strings.ContainsAny(tok, " \t'\"|&;") {
-			for _, st := range scanLooseCommandTokens(tok) {
+			for _, st := range commandtext.ScanLooseTokens(tok) {
 				add(st)
-				if idx := strings.IndexByte(st, '='); idx > 0 && idx+1 < len(st) {
-					add(st[idx+1:])
+				if val, ok := commandtext.SplitAssignmentValue(st); ok {
+					add(val)
 				}
 			}
 		}
@@ -367,22 +321,15 @@ func hasInvalidDriveColon(t string) bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	idx := strings.IndexByte(t, ':')
-	if idx < 0 {
+	if strings.IndexByte(t, ':') < 0 {
 		return false
 	}
-	if idx == 1 && ((t[0] >= 'a' && t[0] <= 'z') || (t[0] >= 'A' && t[0] <= 'Z')) {
-		if len(t) >= 3 && (t[2] == '\\' || t[2] == '/') && !strings.ContainsRune(t[2:], ':') {
-			return false
-		}
-	}
-	return true
+	return !commandtext.HasWindowsDrivePrefix(t) || strings.ContainsRune(t[2:], ':')
 }
 
 func normalizeCandidatePathToken(tok string) (string, bool) {
 	t := strings.TrimSpace(strings.Trim(tok, `"'`))
-	t = strings.TrimPrefix(t, "file:///")
-	t = strings.TrimPrefix(t, "file://")
+	t, _ = commandtext.StripFileURIPrefixExact(t)
 	if t == "" || strings.HasPrefix(t, "-") || strings.Contains(t, "://") {
 		return "", false
 	}
@@ -390,38 +337,6 @@ func normalizeCandidatePathToken(tok string) (string, bool) {
 		return "", false
 	}
 	return t, true
-}
-
-func splitStatementSegments(command string) []string {
-	var segs []string
-	var quote byte
-	start := 0
-	for i := 0; i < len(command); i++ {
-		b := command[i]
-		if quote != 0 {
-			if quote == '\'' && b == '\'' && i+1 < len(command) && command[i+1] == '\'' {
-				i++
-				continue
-			}
-			if b == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch b {
-		case '"', '\'':
-			quote = b
-		case '\r', '\n', ';', '|':
-			if s := strings.TrimSpace(command[start:i]); s != "" {
-				segs = append(segs, s)
-			}
-			start = i + 1
-		}
-	}
-	if s := strings.TrimSpace(command[start:]); s != "" {
-		segs = append(segs, s)
-	}
-	return segs
 }
 
 func executedTokensInStatement(tokens []string, depth int) []string {
@@ -580,8 +495,8 @@ func collectExecutedRawTokens(command string, depth int) []string {
 		return nil
 	}
 	var out []string
-	for _, seg := range splitStatementSegments(command) {
-		tokens := scanLooseCommandTokens(seg)
+	for _, seg := range commandtext.SplitStatementSegments(command) {
+		tokens := commandtext.ScanLooseTokens(seg)
 		out = append(out, executedTokensInStatement(tokens, depth)...)
 	}
 	return out

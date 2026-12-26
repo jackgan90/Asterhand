@@ -3,6 +3,8 @@ package workers
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 func firstNonEmpty(vals ...string) string {
@@ -30,25 +32,11 @@ func utf8CursorBoundaries(prefix, fullText string) []int {
 }
 
 func clampUTF8Bytes(b []byte, max int) int {
-	if len(b) <= max {
-		return len(b)
-	}
-	n := max
-	for n > 0 && (b[n]&0xc0) == 0x80 {
-		n--
-	}
-	return n
+	return len(textcodec.ClampUTF8Bytes(b, max))
 }
 
 // clampUTF8String returns the largest byte prefix length <= max that does not
 // split a multi-byte UTF-8 rune, operating directly on s with zero allocation.
 func clampUTF8String(s string, max int) int {
-	if len(s) <= max {
-		return len(s)
-	}
-	n := max
-	for n > 0 && (s[n]&0xc0) == 0x80 {
-		n--
-	}
-	return n
+	return len(textcodec.ClampUTF8String(s, max))
 }

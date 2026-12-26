@@ -5,22 +5,11 @@ package quickinput
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"math"
 	"time"
-	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/notifications"
-	"golang.org/x/sys/windows"
-)
-
-var notificationGDI = windows.NewLazySystemDLL("gdi32.dll")
-
-const (
-	wsExTopmost   = 0x00000008
-	swpNoActivate = 0x0010
-	swpNoZOrder   = 0x0004
 )
 
 type notificationSurface struct {
@@ -125,7 +114,7 @@ func (s *nativeSurface) applyNotification(card notifications.Card, bounds native
 	if previous.ID != card.ID || !n.shown {
 		n.waiting = true
 		// Resume controller rendering while the native window remains hidden.
-		_ = s.controller.call(4, 1)
+		_ = s.controller.call(wv2ControllerPutIsVisible, 1)
 		return
 	}
 	if card.Phase == "exiting" {
@@ -147,14 +136,14 @@ func (s *nativeSurface) revealNotification() {
 	}
 	if n.waiting {
 		// An older delay must not reveal a newer frame before its measurement.
-		uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 72)
+		uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationReveal)
 		return
 	}
 	if time.Now().Before(n.revealAfter) {
-		uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), 72, 15, 0)
+		uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), timerNotificationReveal, 15, 0)
 		return
 	}
-	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 72)
+	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationReveal)
 	if n.card.Phase == "exiting" {
 		s.hideNotification()
 		n.emit("exited")
@@ -164,7 +153,7 @@ func (s *nativeSurface) revealNotification() {
 	n.current, n.alpha = n.target, 255
 	if entering {
 		if !n.reduced {
-			offset := scaled(24, max(96, n.dpi))
+			offset := scaled(24, max(baseDPI, n.dpi))
 			n.current.Left += offset
 			n.current.Right += offset
 		}
@@ -191,14 +180,14 @@ func (s *nativeSurface) startNotificationAnimation(alpha float64, duration time.
 	if n.reduced {
 		n.duration = 0
 	}
-	uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), 71, 15, 0)
+	uiDLL.NewProc("SetTimer").Call(s.hwnd.Load(), timerNotificationAnimate, 15, 0)
 	s.animateNotification()
 }
 
 func (s *nativeSurface) animateNotification() {
 	n := s.notification
 	if n.paused || s.closing {
-		uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 71)
+		uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationAnimate)
 		return
 	}
 	t := 1.0
@@ -208,7 +197,7 @@ func (s *nativeSurface) animateNotification() {
 	ease := 1 - math.Pow(1-t, 3)
 	target := n.target
 	if n.targetAlpha == 0 && !n.reduced {
-		offset := scaled(16, max(96, n.dpi))
+		offset := scaled(16, max(baseDPI, n.dpi))
 		target.Left += offset
 		target.Right += offset
 	}
@@ -218,7 +207,7 @@ func (s *nativeSurface) animateNotification() {
 	if !s.positionNotification() || t < 1 {
 		return
 	}
-	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 71)
+	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationAnimate)
 	if n.targetAlpha == 0 {
 		s.hideNotification()
 		n.emit("exited")
@@ -233,52 +222,7 @@ func (s *nativeSurface) animateNotification() {
 
 func (s *nativeSurface) positionNotification() bool {
 	n := s.notification
-	r := n.current
-	s.placing = true
-	hwnd := s.hwnd.Load()
-	ok, _, err := uiDLL.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoActivate|swpNoZOrder)
-	s.placing = false
-	if ok != 0 {
-		ok, _, err = uiDLL.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0, uintptr(math.Round(n.alpha)), 2)
-	}
-	if ok == 0 {
-		s.failNotification(err)
-		return false
-	}
-	return true
-}
-
-func windowTopmost(hwnd uintptr) bool {
-	if hwnd == 0 {
-		return false
-	}
-	ex, _, _ := uiDLL.NewProc("GetWindowLongPtrW").Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE
-	return ex&wsExTopmost != 0
-}
-
-func showNotificationWindow(hwnd uintptr) error {
-	const keepBounds = 0x0001 | 0x0002 | swpNoActivate // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-	const showWindow = 0x0040
-	setPos := uiDLL.NewProc("SetWindowPos")
-	if !windowTopmost(hwnd) {
-		// A direct HWND_TOPMOST request can succeed without promoting the HWND.
-		// Reset its Z position while hidden, before showing any content.
-		if ok, _, err := setPos.Call(hwnd, 1, 0, 0, 0, 0, keepBounds); ok == 0 { // HWND_BOTTOM
-			return err
-		}
-	}
-	if ok, _, err := setPos.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, keepBounds|showWindow); ok == 0 {
-		return err
-	}
-	return checkNotificationWindow(hwnd)
-}
-
-func checkNotificationWindow(hwnd uintptr) error {
-	visible, _, _ := uiDLL.NewProc("IsWindowVisible").Call(hwnd)
-	if visible == 0 || !windowTopmost(hwnd) {
-		return errors.New("notification window did not become visible and topmost")
-	}
-	return nil
+	return s.positionLayeredPopup(n.current, byte(math.Round(n.alpha)), s.failNotification)
 }
 
 func (s *nativeSurface) failNotification(err error) {
@@ -288,49 +232,11 @@ func (s *nativeSurface) failNotification(err error) {
 
 func (s *nativeSurface) hideNotification() {
 	s.notification.shown = false
-	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 71)
-	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), 72)
+	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationAnimate)
+	uiDLL.NewProc("KillTimer").Call(s.hwnd.Load(), timerNotificationReveal)
 	s.hide(false)
 }
 
 func (s *nativeSurface) notificationWindowEvent(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
-	switch message {
-	case 0x0021:
-		return 3 // MA_NOACTIVATE: clicks never steal focus from the current app.
-	case 0x0005:
-		if s.controller != nil && !s.closing {
-			var rect nativeRect
-			uiDLL.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
-			_ = s.controller.call(6, uintptr(unsafe.Pointer(&rect)))
-			// Real rounded native hit area, including Windows 10; no invisible
-			// full-screen overlay or click-catching gaps between card windows.
-			dpi, _, _ := uiDLL.NewProc("GetDpiForWindow").Call(hwnd)
-			radius := max(1, 24*dpi/96)
-			region, _, _ := notificationGDI.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(rect.Right+1), uintptr(rect.Bottom+1), radius, radius)
-			if region != 0 {
-				if ok, _, _ := uiDLL.NewProc("SetWindowRgn").Call(hwnd, region, 1); ok == 0 {
-					notificationGDI.NewProc("DeleteObject").Call(region)
-				}
-			}
-		}
-	case 0x007e, 0x001a, 0x02e0:
-		if !s.placing {
-			s.notification.desktop.refreshEnvironment()
-		}
-	case 0x02b1:
-		if wParam >= 1 && wParam <= 8 {
-			// WTS messages signal a change; query connection and lock together.
-			s.notification.desktop.refreshEnvironment()
-		}
-	case 0x0218:
-		if wParam == 4 {
-			s.notification.desktop.suspend(true)
-		}
-		if wParam == 7 || wParam == 18 {
-			s.notification.desktop.suspend(false)
-		}
-	default:
-		return defaultWindowEvent(hwnd, message, wParam, lParam)
-	}
-	return 0
+	return s.popupWindowEvent(hwnd, message, wParam, lParam, s.notification.desktop, false)
 }

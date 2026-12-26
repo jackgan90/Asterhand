@@ -8,20 +8,18 @@ import "unsafe"
 // layered window loses hit testing, so a window without a drawing surface
 // takes its place. No image pixels are needed to receive mouse input.
 func (p *pinWindow) createWindows(instance uintptr, name *uint16) bool {
-	const style = 0x08000000 | 0x80 | wsExTopmost // NOACTIVATE | TOOLWINDOW | TOPMOST
-	const layered = 0x80000                       // WS_EX_LAYERED
-	const noRedirectionBitmap = 0x00200000        // WS_EX_NOREDIRECTIONBITMAP
+	const style = wsExNoActivate | wsExToolWindow | wsExTopmost
 	create := uiDLL.NewProc("CreateWindowExW")
 	popup := func(extra, owner uintptr) uintptr {
-		hwnd, _, _ := create.Call(style|extra, uintptr(unsafe.Pointer(name)), 0, 0x80000000, 0, 0, 1, 1, owner, 0, instance, 0)
+		hwnd, _, _ := create.Call(style|extra, uintptr(unsafe.Pointer(name)), 0, wsPopup, 0, 0, 1, 1, owner, 0, instance, 0)
 		return hwnd
 	}
 	p.hwnd = popup(0, 0)
 	if p.hwnd == 0 {
 		return false
 	}
-	p.picture = popup(layered, p.hwnd)
-	p.hitArea = popup(noRedirectionBitmap, p.hwnd)
+	p.picture = popup(wsExLayered, p.hwnd)
+	p.hitArea = popup(wsExNoRedirectionBitmap, p.hwnd)
 	if p.picture == 0 || p.hitArea == 0 {
 		uiDLL.NewProc("DestroyWindow").Call(p.hwnd)
 		return false
@@ -45,7 +43,7 @@ func (p *pinWindow) setOpacity(percent int) bool {
 		return false
 	}
 	percent = min(100, max(0, percent))
-	if ok, _, _ := uiDLL.NewProc("SetLayeredWindowAttributes").Call(p.picture, 0, uintptr(percent*255/100), 2); ok == 0 {
+	if ok, _, _ := uiDLL.NewProc("SetLayeredWindowAttributes").Call(p.picture, 0, uintptr(percent*255/100), lwaAlpha); ok == 0 {
 		return false
 	}
 	p.opacity = percent
@@ -76,7 +74,7 @@ func (p *pinWindow) positionWindows() bool {
 		if hwnd != p.hwnd {
 			rect = frame.Inset(pinBorderWidth)
 		}
-		batch, _, _ = move.Call(batch, hwnd, ^uintptr(0), uintptr(rect.Min.X), uintptr(rect.Min.Y), uintptr(rect.Dx()), uintptr(rect.Dy()), 0x10)
+		batch, _, _ = move.Call(batch, hwnd, hwndTopmost, uintptr(rect.Min.X), uintptr(rect.Min.Y), uintptr(rect.Dx()), uintptr(rect.Dy()), swpNoActivate)
 	}
 	if batch == 0 {
 		return false

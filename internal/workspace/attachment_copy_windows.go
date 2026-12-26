@@ -11,9 +11,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"golang.org/x/sys/windows"
 )
 
@@ -83,17 +83,15 @@ func (s *Service) newAttachmentStage() (*os.File, error) {
 	defer dir.close()
 	parent := dir.parents[len(dir.parents)-1]
 	name := rand.Text() + ".new"
-	un, err := windows.NewNTUnicodeString(name)
-	if err != nil {
-		return nil, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: un, Attributes: windows.OBJ_CASE_INSENSITIVE}
-	oa.Length = uint32(unsafe.Sizeof(oa))
 	const access = windows.GENERIC_READ | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC | windows.SYNCHRONIZE
-	const options = windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE
-	var h windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&h, access, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, 0, windows.FILE_CREATE, options, 0, 0); err != nil {
+	const options = windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_NON_DIRECTORY_FILE
+	h, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      access,
+		Share:       0,
+		Disposition: windows.FILE_CREATE,
+		Options:     options,
+	})
+	if err != nil {
 		return nil, err
 	}
 	return checkedHandle(h, filepath.Join(parent.Name(), name))
@@ -148,11 +146,11 @@ func checkAttachmentPublish(ctx context.Context, f *os.File, beforePublish func(
 		}
 	}
 	// Windows permits adding hard links while a file handle is exclusive.
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
+	id, err := winfs.InspectHandle(windows.Handle(f.Fd()))
+	if err != nil {
 		return err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.NumberOfLinks != 1 {
+	if id.IsReparsePoint() || id.NumberOfLinks != 1 {
 		return fail("unsafe_link")
 	}
 	return mediaContextError(ctx)

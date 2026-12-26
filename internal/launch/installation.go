@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 type Installation struct {
@@ -95,7 +96,7 @@ func readJSON(path string, v any) error {
 	if len(b) > 64*1024 {
 		return i18n.Err("err.launch.state_oversized")
 	}
-	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
+	b = textcodec.TrimUTF8BOM(b)
 	d := json.NewDecoder(bytes.NewReader(b))
 	if err = d.Decode(v); err != nil {
 		return err

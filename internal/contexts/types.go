@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 const (
@@ -144,14 +145,10 @@ func formatSourceRef(harnessID, id string) string {
 }
 
 func truncateUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
+	if maxBytes <= 0 {
 		return s
 	}
-	i := maxBytes
-	for i > 0 && (s[i]&0xC0) == 0x80 {
-		i--
-	}
-	return s[:i]
+	return textcodec.ClampUTF8String(s, maxBytes)
 }
 
 func appendWarning(dst []string, msg string) []string {

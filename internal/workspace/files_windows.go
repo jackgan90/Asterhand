@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"golang.org/x/sys/windows"
 )
 
@@ -51,9 +52,7 @@ func (h *heldFile) close() {
 		_ = os.Remove(staged.name)
 	}
 	h.retired = nil
-	for i := len(h.parents) - 1; i >= 0; i-- {
-		h.parents[i].Close()
-	}
+	winfs.CloseFiles(h.parents)
 	h.parents = nil
 }
 
@@ -72,24 +71,19 @@ func openHandle(name string, access, share, disposition uint32) (*os.File, error
 // Each child is opened relative to its pinned parent. Reparse-point changes
 // after validation must never redirect a later absolute-path lookup.
 func openChild(parent *os.File, name string, access, share uint32, createDirectory bool) (*os.File, error) {
-	un, err := windows.NewNTUnicodeString(name)
-	if err != nil {
-		return nil, err
-	}
-	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: un, Attributes: windows.OBJ_CASE_INSENSITIVE}
-	oa.Length = uint32(unsafe.Sizeof(oa))
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT)
+	options := uint32(windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT)
 	disposition := uint32(windows.FILE_OPEN)
 	if createDirectory {
 		options |= windows.FILE_DIRECTORY_FILE
 		disposition = windows.FILE_OPEN_IF
 	}
-	var handle windows.Handle
-	var status windows.IO_STATUS_BLOCK
-	if err = windows.NtCreateFile(&handle, access|windows.SYNCHRONIZE, &oa, &status, nil, windows.FILE_ATTRIBUTE_NORMAL, share, disposition, options, 0, 0); err != nil {
-		if status, ok := err.(windows.NTStatus); ok {
-			return nil, status.Errno()
-		}
+	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
+		Access:      access | windows.SYNCHRONIZE,
+		Share:       share,
+		Disposition: disposition,
+		Options:     options,
+	})
+	if err != nil {
 		return nil, err
 	}
 	f, err := checkedHandle(handle, filepath.Join(parent.Name(), name))
@@ -115,37 +109,21 @@ func canonicalHandleBase(h windows.Handle) (string, error) {
 }
 
 func finalHandlePath(h windows.Handle) (string, error) {
-	const fileNameNormalized = uint32(0)
-	var stack [windows.MAX_PATH]uint16
-	n, err := windows.GetFinalPathNameByHandle(h, &stack[0], uint32(len(stack)), fileNameNormalized)
-	if err != nil || n == 0 {
-		if err != nil {
-			return "", err
+	name, err := winfs.FinalPathByHandle(h)
+	if err != nil {
+		if errors.Is(err, os.ErrInvalid) {
+			return "", fail("invalid_path")
 		}
-		return "", fail("invalid_path")
+		return "", err
 	}
-	if n < uint32(len(stack)) {
-		return windows.UTF16ToString(stack[:n]), nil
-	}
-	buf := make([]uint16, n+1)
-	written, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), fileNameNormalized)
-	if err != nil || written == 0 || written >= uint32(len(buf)) {
-		if err != nil {
-			return "", err
-		}
-		return "", fail("invalid_path")
-	}
-	return windows.UTF16ToString(buf[:written]), nil
+	return name, nil
 }
 
 func checkedHandle(h windows.Handle, name string) (*os.File, error) {
 	f := os.NewFile(uintptr(h), name)
-	var info windows.ByHandleFileInformation
-	err := windows.GetFileInformationByHandle(h, &info)
-	if err == nil {
-		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.NumberOfLinks > 1 {
-			err = fail("unsafe_link")
-		}
+	id, err := winfs.InspectHandle(h)
+	if err == nil && (id.IsReparsePoint() || id.NumberOfLinks > 1) {
+		err = fail("unsafe_link")
 	}
 	if err != nil {
 		f.Close()
@@ -431,8 +409,7 @@ func (h *heldFile) remove() error {
 	if h.file == nil || h.removed {
 		return os.ErrNotExist
 	}
-	flag := byte(1)
-	if err := windows.SetFileInformationByHandle(windows.Handle(h.file.Fd()), windows.FileDispositionInfo, &flag, uint32(unsafe.Sizeof(flag))); err != nil {
+	if err := winfs.MarkDeleteByHandle(windows.Handle(h.file.Fd())); err != nil {
 		return err
 	}
 	h.removed = true
@@ -490,17 +467,16 @@ func scanUnsafeWorkspaceLinks(root string) (bool, error) {
 				}
 				return false, openErr
 			}
-			var bh windows.ByHandleFileInformation
-			statErr := windows.GetFileInformationByHandle(h, &bh)
+			id, statErr := winfs.InspectHandle(h)
 			_ = windows.CloseHandle(h)
 			if statErr != nil {
 				return false, statErr
 			}
-			if bh.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			if id.IsReparsePoint() {
 				return true, nil
 			}
-			isDir := bh.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-			if !isDir && bh.NumberOfLinks > 1 {
+			isDir := id.IsDir()
+			if !isDir && id.NumberOfLinks > 1 {
 				return true, nil
 			}
 			if isDir {

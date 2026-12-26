@@ -3,6 +3,8 @@ package workers
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 const (
@@ -210,7 +212,7 @@ func truncateModelCatalogText(s string, max int) string {
 		return s
 	}
 	if max <= 3 {
-		return s[:clampUTF8Bytes([]byte(s), max)]
+		return textcodec.ClampUTF8String(s, max)
 	}
-	return s[:clampUTF8Bytes([]byte(s), max-3)] + "..."
+	return textcodec.ClampUTF8String(s, max-3) + "..."
 }

@@ -7,6 +7,7 @@ type windowPoint struct{ X, Y int32 }
 type windowPlacement struct{ X, Y int32 }
 
 const (
+	baseDPI              = 96
 	minimumSurfaceHeight = 128 // DIP; below the full one-line chrome, above an unusable request.
 	maximumSurfaceHeight = 800
 	initialSurfaceHeight = 180
@@ -17,7 +18,7 @@ func validSurfaceHeight(height int) bool {
 }
 
 func scaled(value int32, dpi uint32) int32 {
-	return int32(int64(value) * int64(dpi) / 96)
+	return int32(int64(value) * int64(dpi) / baseDPI)
 }
 
 func fitWindow(work windowBounds, dpi uint32, height int, origin *windowPoint) windowBounds {
@@ -26,7 +27,7 @@ func fitWindow(work windowBounds, dpi uint32, height int, origin *windowPoint) w
 
 func fitSizedWindow(work windowBounds, dpi uint32, widthDIP, height int, origin *windowPoint) windowBounds {
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
 	marginX := min(scaled(8, dpi), max(0, (work.Right-work.Left-1)/2))
 	marginY := min(scaled(8, dpi), max(0, (work.Bottom-work.Top-1)/2))
@@ -44,14 +45,14 @@ func fitSizedWindow(work windowBounds, dpi uint32, widthDIP, height int, origin 
 
 func rememberWindow(work windowBounds, dpi uint32, bounds windowBounds) windowPlacement {
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
-	return windowPlacement{int32(int64(bounds.Left-work.Left) * 96 / int64(dpi)), int32(int64(bounds.Top-work.Top) * 96 / int64(dpi))}
+	return windowPlacement{int32(int64(bounds.Left-work.Left) * baseDPI / int64(dpi)), int32(int64(bounds.Top-work.Top) * baseDPI / int64(dpi))}
 }
 
 func (p windowPlacement) point(work windowBounds, dpi uint32) windowPoint {
 	if dpi == 0 {
-		dpi = 96
+		dpi = baseDPI
 	}
 	return windowPoint{work.Left + scaled(p.X, dpi), work.Top + scaled(p.Y, dpi)}
 }

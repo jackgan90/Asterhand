@@ -5,6 +5,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/conversation"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 )
 
 // Lists preserve every message identity and the domain cursor. Full bodies
@@ -37,9 +38,6 @@ func textFragment(text string, offset, limit int) (string, int, error) {
 	if offset < 0 || offset > len(text) || offset < len(text) && !utf8.RuneStart(text[offset]) {
 		return "", 0, automation.Fail("invalid_cursor", "Text cursor is not a UTF-8 boundary")
 	}
-	end := min(offset+limit, len(text))
-	for end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[offset:end], end, nil
+	part := textcodec.ClampUTF8String(text[offset:], limit)
+	return part, offset + len(part), nil
 }

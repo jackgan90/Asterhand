@@ -148,6 +148,7 @@
 - [P0 核心模块职责拆分与维护性重构](development/features/p0-module-structure-refactoring/plan.md)：按完整职责边界整理快捷输入聊天前端、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试与单文件 `install.ps1` 阶段结构，严格保持重构前后行为等价。
 - [Wave 1 架构塑形与安全网重构](development/features/architecture-refactoring-wave1/plan.md)：建立 GitHub Actions CI、动态全量前端单测发现与 `internal/archcheck` 依赖边界守卫，归位 `encodingdata` 至 `internal/platform/textcodec/encodingdata`，收口 Go 去重、Desktop Toggle 四层公共骨架以及前端 `i18n-runtime` 与 `worker-interaction-model` 单源模块。
 - [Wave 2 核心依赖反转解耦与泛型收口重构](development/features/architecture-refactoring-wave2/plan.md)：抽离 `internal/hotkey`、`internal/platform/shellopen`、`desktop.InputHost`、`internal/automation/core`、`internal/automation/workerblock` 与泛型 `Optional[T]`，解除 `privatedirs`/`userprocess`/`sandbox` 对上层业务反转并全面收紧 `internal/archcheck` 叶子包与跨层禁止依赖守卫。
+- [Wave 3 平台原语沉淀与重复治理重构](development/features/architecture-refactoring-wave3/plan.md)：沉淀 4 个零内部依赖平台纯叶子包（`winfs`、`winacl`、`wincom`、`commandtext`）并锁定进 `internal/archcheck`，在各接口包就地具名消除裸 COM 槽位与 Win32 魔数，收敛 `quickinput` 对话框/剪贴板/浮窗、`userprocess` Job 排空、`textcodec` UTF-8 截断/BOM 剥离及 `privatedirs.HarnessHomes()` 单一权威源，同时严格保持三套领域命令策略与各调用方句柄/写盘语义独立。
 
 ## 组织规则
 

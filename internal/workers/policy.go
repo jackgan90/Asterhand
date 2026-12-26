@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
 )
 
@@ -149,7 +150,7 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 	}
 
 	evalCandidate := func(raw, base string) {
-		raw = strings.TrimSpace(strings.Trim(raw, `"'`+"`"))
+		raw = commandtext.TrimShellQuotes(raw)
 		if raw == "" {
 			return
 		}
@@ -186,7 +187,7 @@ func isRecursiveDeleteCommand(cmd string) bool {
 
 func hasSensitiveCredentialRef(cmd, canonWS string) bool {
 	slashCmd := strings.ReplaceAll(cmd, `\`, `/`)
-	lower := asciiLowerString(slashCmd)
+	lower := commandtext.ASCIILower(slashCmd)
 	alwaysBlockedMarkers := []string{
 		"/.ssh/", "/.ssh\"", "/.ssh'", "/.ssh ",
 		"/.aws/", "/.gnupg/", "/.kube/", "/.azure/",
@@ -199,12 +200,12 @@ func hasSensitiveCredentialRef(cmd, canonWS string) bool {
 		}
 	}
 	wsNorm := allowedHarnessMarkerWorkspaceNorm(canonWS)
-	harnessDirMarkers := []string{"/.gemini/", "/.codex/", "/.claude/", "/.dsh/"}
-	for _, m := range harnessDirMarkers {
-		if markerRefsOutsideAllowedWorkspace(slashCmd, lower, m, wsNorm) {
+	for _, name := range privatedirs.HarnessHomes() {
+		trimmed := "/" + commandtext.ASCIILower(name)
+		marker := trimmed + "/"
+		if markerRefsOutsideAllowedWorkspace(slashCmd, lower, marker, wsNorm) {
 			return true
 		}
-		trimmed := strings.TrimRight(m, "/")
 		if strings.HasSuffix(lower, trimmed) {
 			pos := len(lower) - len(trimmed)
 			if !isExemptHarnessMarkerAt(slashCmd, lower, pos, wsNorm) {
@@ -225,7 +226,7 @@ func allowedHarnessMarkerWorkspaceNorm(canonWS string) string {
 func canExemptHarnessMarkerForWorkspace(canonWS string) bool {
 	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 		if cu, err := harnesses.CanonicalPath(homeDir); err == nil {
-			for _, rel := range []string{".gemini", ".codex", ".claude", ".dsh"} {
+			for _, rel := range privatedirs.HarnessHomes() {
 				if harnesses.WithinRoot(filepath.Join(cu, rel), canonWS) {
 					return harnesses.IsAllowedHarnessWorktreePath(canonWS)
 				}
@@ -267,10 +268,8 @@ func isExemptHarnessMarkerAt(slashCmd, lower string, absPos int, wsNorm string) 
 		return false
 	}
 	expanded := expandSlashHomePrefix(span)
-	for _, seg := range strings.Split(expanded, "/") {
-		if seg == ".." {
-			return false
-		}
+	if commandtext.HasDotDotSegment(expanded) {
+		return false
 	}
 	norm := strings.TrimRight(expanded, "/")
 	if runtime.GOOS == "windows" {
@@ -280,7 +279,7 @@ func isExemptHarnessMarkerAt(slashCmd, lower string, absPos int, wsNorm string) 
 }
 
 func expandCandidatePathWithRaw(raw, workspaceRoot string) (string, string) {
-	if rest, ok := stripHomePrefixWithLower(raw, strings.ToLower(raw)); ok {
+	if rest, ok := commandtext.StripHomePrefix(raw); ok {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			raw = filepath.Join(home, rest)
 		}

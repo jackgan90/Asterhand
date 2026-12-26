@@ -14,6 +14,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/llm"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/operations"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 const Version = "0.1.0-alpha.2"
@@ -277,26 +278,7 @@ func (m *Manager) saveLocked(c Config, identity *operations.Identity) error {
 	return nil
 }
 func AtomicFile(path string, b []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".asterhand-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err = f.Chmod(mode); err == nil {
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp, path)
+	return winfs.AtomicWriteFile(path, b, mode, winfs.WithTempPattern(".asterhand-*"))
 }
 func (m *Manager) SetKey(key string) error { return m.SetCredential(m.Get().LLM.CredentialRef, key) }
 func (m *Manager) Key() (string, error)    { return m.Credential(m.Get().LLM.CredentialRef) }

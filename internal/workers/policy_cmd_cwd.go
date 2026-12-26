@@ -6,16 +6,12 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 )
 
 type trackedCommandCandidate struct {
 	raw  string
 	base string
-}
-
-type trackedCmdToken struct {
-	val string
-	sep bool
 }
 
 type subshellCWDState struct {
@@ -74,7 +70,7 @@ func copyStringMatrix(m [][]string) [][]string {
 }
 
 func looksLikePowerShellCommand(cmd string) bool {
-	low := asciiLowerString(cmd)
+	low := commandtext.ASCIILower(cmd)
 	for _, marker := range []string{"set-location", "push-location", "pop-location", "get-content", "set-content", "add-content", "get-childitem", "select-string", "remove-item", "-literalpath", "-erroraction", "$env:"} {
 		if strings.Contains(low, marker) {
 			return true
@@ -101,60 +97,11 @@ func resolveCommandBaseDir(canonWS, workdir, nodeHome string) (string, string) {
 	return relBase, wd
 }
 
-func splitTrackedCommandTokens(cmd string) []trackedCmdToken {
-	var out []trackedCmdToken
-	var cur strings.Builder
-	var quote byte
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, trackedCmdToken{val: cur.String()})
-			cur.Reset()
-		}
-	}
-	for i := 0; i < len(cmd); i++ {
-		c := cmd[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(c)
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-			continue
-		}
-		switch c {
-		case ' ', '\t':
-			flush()
-		case '\r', '\n', ';':
-			flush()
-			out = append(out, trackedCmdToken{val: ";", sep: true})
-		case '|', '&':
-			flush()
-			sepVal := string(c)
-			if i+1 < len(cmd) && cmd[i+1] == c {
-				sepVal = string([]byte{c, c})
-				i++
-			}
-			out = append(out, trackedCmdToken{val: sepVal, sep: true})
-		case '(', ')':
-			flush()
-			out = append(out, trackedCmdToken{val: string(c), sep: true})
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	flush()
-	return out
-}
-
 func isDynamicShellTarget(val string) bool {
 	if val == "" || val == "-" {
 		return true
 	}
-	if rest, ok := stripHomePrefixWithLower(val, asciiLowerString(val)); ok {
+	if rest, ok := commandtext.StripHomePrefix(val); ok {
 		return strings.ContainsAny(rest, "$%`*")
 	}
 	return strings.ContainsAny(val, "$%`*")
@@ -230,7 +177,7 @@ func (tr *cmdCWDTracker) handleCDTarget(rawTok, low string) {
 	tr.expectCDTarget = false
 	pushMode := tr.isPushd
 	tr.isPushd = false
-	val := extractArgPathCandidate(rawTok)
+	val := commandtext.ExtractFlagArgValue(rawTok)
 	if val == "" {
 		tr.trackingLost = true
 		tr.lastWasCD = false
@@ -297,7 +244,7 @@ func (tr *cmdCWDTracker) handleStatementHead(low string) bool {
 }
 
 func (tr *cmdCWDTracker) recordArgPath(rawTok string) {
-	val := extractArgPathCandidate(rawTok)
+	val := commandtext.ExtractFlagArgValue(rawTok)
 	if val == "" {
 		return
 	}
@@ -305,7 +252,7 @@ func (tr *cmdCWDTracker) recordArgPath(rawTok string) {
 		tr.out = append(tr.out, trackedCommandCandidate{raw: val, base: tr.canonWS})
 		return
 	}
-	if !tr.trackingLost && (hasDotDotSegment(val) || looksLikeRelativeNavPath(val) || strings.ContainsAny(val, `/\:`)) {
+	if !tr.trackingLost && (commandtext.HasDotDotSegment(val) || looksLikeRelativeNavPath(val) || strings.ContainsAny(val, `/\:`)) {
 		for _, d := range tr.curDirs {
 			tr.out = append(tr.out, trackedCommandCandidate{raw: val, base: d})
 		}
@@ -319,24 +266,24 @@ func extractTrackedCommandPaths(cmd, baseDir, canonWS string) []trackedCommandCa
 		curDirs:   uniqueNonEmptyDirs([]string{firstNonEmpty(baseDir, canonWS)}),
 		stmtStart: true,
 	}
-	for _, tok := range splitTrackedCommandTokens(cmd) {
-		if tok.sep {
-			tr.handleSeparator(tok.val)
+	for _, tok := range commandtext.SplitShellTokens(cmd) {
+		if tok.Separator {
+			tr.handleSeparator(tok.Value)
 			continue
 		}
-		low := asciiLowerString(strings.TrimSpace(tok.val))
+		low := commandtext.ASCIILower(strings.TrimSpace(tok.Value))
 		if low == "" {
 			continue
 		}
 		if tr.expectCDTarget {
-			tr.handleCDTarget(tok.val, low)
+			tr.handleCDTarget(tok.Value, low)
 			continue
 		}
 		if tr.stmtStart && tr.handleStatementHead(low) {
 			continue
 		}
 		tr.lastWasCD = false
-		tr.recordArgPath(tok.val)
+		tr.recordArgPath(tok.Value)
 	}
 	return tr.out
 }

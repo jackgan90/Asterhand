@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 	unicodeenc "golang.org/x/text/encoding/unicode"
@@ -81,12 +82,11 @@ var htmlMetaCharset = regexp.MustCompile(`(?i)<meta\b[^>]{0,512}\bcharset\s*=\s*
 
 func decodeWebText(body []byte, category, charset string) (string, error) {
 	var enc encoding.Encoding
-	switch {
-	case bytes.HasPrefix(body, []byte{0xef, 0xbb, 0xbf}):
-		body, charset = body[3:], "utf-8"
-	case bytes.HasPrefix(body, []byte{0xff, 0xfe}):
+	if trimmed := textcodec.TrimUTF8BOM(body); len(trimmed) != len(body) {
+		body, charset = trimmed, "utf-8"
+	} else if bytes.HasPrefix(body, []byte{0xff, 0xfe}) {
 		enc = unicodeenc.UTF16(unicodeenc.LittleEndian, unicodeenc.UseBOM)
-	case bytes.HasPrefix(body, []byte{0xfe, 0xff}):
+	} else if bytes.HasPrefix(body, []byte{0xfe, 0xff}) {
 		enc = unicodeenc.UTF16(unicodeenc.BigEndian, unicodeenc.UseBOM)
 	}
 	if enc == nil && charset == "" && category == "html" {

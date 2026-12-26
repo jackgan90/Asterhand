@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 type processRecord struct {
@@ -159,25 +160,13 @@ func saveProcess(home string, process processRecord) error {
 	}
 	// The node may be validating a fresh home concurrently. Keep the temporary
 	// file outside that home so it never looks like unrelated user content.
-	f, err := os.CreateTemp(filepath.Dir(home), ".asterhand-launch-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), filepath.Join(home, "launch-state.json"))
+	return winfs.AtomicWriteFile(
+		filepath.Join(home, "launch-state.json"),
+		b,
+		0600,
+		winfs.WithTempDir(filepath.Dir(home)),
+		winfs.WithTempPattern(".asterhand-launch-*"),
+	)
 }
 
 func startNode(installation Installation) (processRecord, <-chan error, error) {

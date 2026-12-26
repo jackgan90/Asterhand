@@ -17,6 +17,7 @@
 /.gemini/
 /.claude/
 /.cursor/
+/.agents/
 .env
 .env.*
 !.env.example

@@ -2,17 +2,12 @@ package launch
 
 import (
 	"context"
+	"errors"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
-)
-
-const (
-	shortcutOpTTL = 10 * time.Minute
-	shortcutOpCap = 256
 )
 
 type ShortcutStatus struct {
@@ -35,9 +30,12 @@ func (s ShortcutStatus) Localize(locale string) ShortcutStatus {
 	return s
 }
 
+// ShortcutChange requests creating or removing the desktop shortcut idempotently.
+// Authorize, if set, is invoked under platform locks right before mutating OS state.
 type ShortcutChange struct {
-	Operation string `json:"operation_id"`
-	Enabled   bool   `json:"enabled"`
+	Operation string       `json:"operation_id"`
+	Enabled   bool         `json:"enabled"`
+	Authorize func() error `json:"-"`
 }
 
 type ShortcutError struct {
@@ -82,18 +80,11 @@ type ShortcutOptions struct {
 	DesktopDir func() (string, error)
 }
 
-type shortcutOpRecord struct {
-	enabled bool
-	status  ShortcutStatus
-	err     error
-	expires time.Time
-}
-
 type ShortcutManager struct {
 	mu     sync.Mutex
 	opts   ShortcutOptions
 	lastOp string
-	ops    map[string]shortcutOpRecord
+	ops    toggleOpCache[ShortcutStatus]
 }
 
 func NewShortcutManager(home string) *ShortcutManager {
@@ -109,11 +100,14 @@ func NewShortcutManagerWith(opts ShortcutOptions) *ShortcutManager {
 	}
 	return &ShortcutManager{
 		opts: opts,
-		ops:  map[string]shortcutOpRecord{},
+		ops:  newToggleOpCache[ShortcutStatus](toggleOpTTL, toggleOpCap),
 	}
 }
 
 func (m *ShortcutManager) Status() ShortcutStatus {
+	if m == nil {
+		return ShortcutStatus{}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.statusLocked().Localize(i18n.Effective())
@@ -126,15 +120,23 @@ func (m *ShortcutManager) statusLocked() ShortcutStatus {
 }
 
 func (m *ShortcutManager) Set(ctx context.Context, change ShortcutChange) (ShortcutStatus, error) {
-	if !validShortcutOperationID(change.Operation) {
+	if m == nil {
+		return ShortcutStatus{}, NewShortcutError(400, "unsupported", "err.launch.shortcut_unsupported", nil)
+	}
+	if !validToggleOperationID(change.Operation) {
 		return m.Status(), NewShortcutError(400, "invalid_parameters", "err.quickinput.invalid_op_id", nil)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	if prev, ok := m.ops[change.Operation]; ok && now.Before(prev.expires) {
-		if prev.enabled != change.Enabled {
+	if prev, hit, conflict := m.ops.lookup(change.Operation, change.Enabled, now); hit {
+		if conflict {
 			return m.statusLocked().Localize(i18n.Effective()), NewShortcutError(409, "conflict", "err.quickinput.op_id_reused", nil)
+		}
+		if change.Authorize != nil {
+			if authErr := change.Authorize(); authErr != nil {
+				return m.statusLocked().Localize(i18n.Effective()), authErr
+			}
 		}
 		return prev.status.Localize(i18n.Effective()), prev.err
 	}
@@ -142,51 +144,19 @@ func (m *ShortcutManager) Set(ctx context.Context, change ShortcutChange) (Short
 		st := ShortcutStatus{Supported: false}
 		return st, NewShortcutError(400, "unsupported", "err.launch.shortcut_unsupported", nil)
 	}
-	st, err := m.applyPlatformLocked(ctx, change.Enabled)
+	st, err := m.applyPlatformLocked(ctx, change.Enabled, change.Authorize)
 	if err == nil {
 		m.lastOp = change.Operation
 	}
 	st.LastOperation = m.lastOp
 	st = st.Localize(i18n.Effective())
-	m.recordOpLocked(change.Operation, shortcutOpRecord{
-		enabled: change.Enabled,
-		status:  st,
-		err:     err,
-		expires: now.Add(shortcutOpTTL),
-	}, now)
+	var se *ShortcutError
+	if err == nil || errors.As(err, &se) {
+		m.ops.record(change.Operation, toggleOpRecord[ShortcutStatus]{
+			enabled: change.Enabled,
+			status:  st,
+			err:     err,
+		}, now)
+	}
 	return st, err
-}
-
-func (m *ShortcutManager) recordOpLocked(id string, rec shortcutOpRecord, now time.Time) {
-	for k, v := range m.ops {
-		if !now.Before(v.expires) {
-			delete(m.ops, k)
-		}
-	}
-	if len(m.ops) >= shortcutOpCap {
-		oldestKey := ""
-		var oldestTime time.Time
-		for k, v := range m.ops {
-			if oldestKey == "" || v.expires.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = v.expires
-			}
-		}
-		if oldestKey != "" {
-			delete(m.ops, oldestKey)
-		}
-	}
-	m.ops[id] = rec
-}
-
-func validShortcutOperationID(id string) bool {
-	if len(id) < 8 || len(id) > 100 || strings.TrimSpace(id) != id {
-		return false
-	}
-	for i := 0; i < len(id); i++ {
-		if id[i] <= ' ' || id[i] > '~' {
-			return false
-		}
-	}
-	return true
 }

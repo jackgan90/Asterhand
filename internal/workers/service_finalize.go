@@ -193,11 +193,11 @@ func (s *Service) releaseTurnLocks(rt *runningTurn) {
 	s.mu.Lock()
 	syncAndClear := func() {
 		if rt.enteredReconcile && rt.revoked {
-			reason := firstNonEmptyStr(rt.revokeReason, "Authorization was revoked")
+			reason := firstNonEmpty(rt.revokeReason, "Authorization was revoked")
 			if pr, ok := s.pendingReconcile[rt.turnID]; ok {
 				if !pr.revoked {
 					pr.revoked = true
-					pr.revokeReason = firstNonEmptyStr(pr.revokeReason, reason)
+					pr.revokeReason = firstNonEmpty(pr.revokeReason, reason)
 					s.pendingReconcile[rt.turnID] = pr
 				}
 			} else if err := s.store.MarkReconcileTurnRevoked(rt.turnID, reason, s.now().UTC()); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, errTurnStateStale) {

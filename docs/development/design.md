@@ -1,6 +1,6 @@
 # 开发治理设计
 
-状态：规范生效，已有本地 Go 测试和构建脚本；CI 尚未建立。
+状态：规范生效，已建立 GitHub Actions CI 门禁、Go 架构依赖边界守卫及本地 Go/Node 测试与构建脚本。
 
 ## 文档权威
 
@@ -20,7 +20,11 @@ feature 计划连接相关领域和验收用例，不复制完整需求。大型
 
 新增 UI 业务必须注册操作或声明经审查的敏感/展示例外；检查 CLI/MCP 是否指向同一操作定义、是否缺输出/错误 schema、是否缺行为测试关联。静态注册无法发现所有动态 UI 行为，审查仍对照需求和真实入口。业务等价测试比较持久结果、副作用和错误，不比较本地化文字或鼠标步骤。迁移前登记待办，已迁移领域与最终全覆盖的完成门槛由[自动化计划](features/agent-automation/plan.md)定义。
 
-后续 CI 检查 Markdown 链接、feature 文档关联、契约和生成文件一致性；每个 feature 必须有实质领域文档更新，代码审查确认内容。
+自动化 CI 门禁由 [.github/workflows/ci.yml](../../.github/workflows/ci.yml) 在 `push` 与 `pull_request` 上自动运行，锁定 Go 与 Node 版本并分为 `windows-default`（`go vet ./...`、`go test -count=1 ./...`、动态全量 `tests/*.test.mjs`、`scripts/check-i18n.ps1 -Go go`、`scripts/verify-frontend-assets.mjs` 以及编译真实 `asterhand.exe` 验证 CLI/MCP stdio 管道等价）、`linux-cross-build`（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`）与 `windows-native-build`（复用 `scripts/build-input-host.ps1` 构建并核验原生宿主二进制）三项检查；[release.ps1](../../scripts/release.ps1) 在发布前同样强制执行 `go test -count=1 ./...` 并按文件名排序动态发现 `tests/*.test.mjs` 全部前端契约测试，避免新增单测漏检。
+
+架构依赖边界守卫由纯测试包 [internal/archcheck/boundaries_test.go](../../internal/archcheck/boundaries_test.go) 随 `go test ./...` 自动执行：通过 `go list -deps -json ./...` 加载生产依赖图，校验基础包的直接导入与传递内部依赖白名单（当前锁定 `internal/operations`、`internal/model`、`internal/i18n` 零内部包依赖，以及 `internal/platform/textcodec` 仅依赖 `internal/i18n` 与 `internal/platform/textcodec/encodingdata`，禁止反依 `internal/localcommands` 等上层包），并预留跨层禁止依赖规则引擎供后续重构阶段逐步收紧，详见[Wave 1 架构塑形计划](features/architecture-refactoring-wave1/plan.md)。
+
+后续 CI 将继续扩展 Markdown 链接、feature 文档关联、契约和生成文件一致性检查；每个 feature 仍须包含实质领域文档更新并由代码审查确认内容。
 
 按[代码风格](code-style.md)区分提前评估和超限处理。变更后的手写文件达到 800 物理行时，检查是否有不同的变更原因、独立状态或可单独验证的逻辑。达到 1000 行仍属于提醒范围，超过 1000 行再执行超限文件拆分确认规则。规模检查报告物理行数与函数范围，函数检测使用对应语言的语法信息，生成及第三方排除规则必须可见。
 

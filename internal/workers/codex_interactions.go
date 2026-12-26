@@ -90,7 +90,7 @@ func parseCodexInteractionRequest(method string, params json.RawMessage) Interac
 			Paths   []string `json:"paths"`
 		}
 		_ = json.Unmarshal(params, &p)
-		summary := firstNonEmptyStr(truncateSummary(p.Command, 160), p.Reason, "Run command")
+		summary := firstNonEmpty(truncateSummary(p.Command, 160), p.Reason, "Run command")
 		return InteractionRequest{
 			Kind:     InteractionApproval,
 			ToolName: "commandExecution",
@@ -119,7 +119,7 @@ func parseCodexInteractionRequest(method string, params json.RawMessage) Interac
 				paths = append(paths, c.Path)
 			}
 		}
-		summary := firstNonEmptyStr(p.Reason, strings.Join(paths, ", "), "Modify files")
+		summary := firstNonEmpty(p.Reason, strings.Join(paths, ", "), "Modify files")
 		return InteractionRequest{
 			Kind:     InteractionApproval,
 			ToolName: "fileChange",
@@ -147,9 +147,9 @@ func parseCodexInteractionRequest(method string, params json.RawMessage) Interac
 			paths = append(paths, p.Permissions.FileSystem.Write...)
 			paths = append(paths, p.Permissions.FileSystem.Read...)
 		}
-		summary := firstNonEmptyStr(p.Reason, "Grant additional permissions")
+		summary := firstNonEmpty(p.Reason, "Grant additional permissions")
 		if p.Permissions.Network != nil && p.Permissions.Network.Enabled != nil && *p.Permissions.Network.Enabled {
-			summary = firstNonEmptyStr(p.Reason, "Enable network access")
+			summary = firstNonEmpty(p.Reason, "Enable network access")
 		}
 		return InteractionRequest{
 			Kind:     InteractionApproval,
@@ -227,7 +227,7 @@ func buildCodexInteractionReply(method string, params json.RawMessage, req Inter
 		}
 	}
 
-	return nil, map[string]any{"code": -32001, "message": firstNonEmptyStr(dec.Message, "Unsupported interactive request")}, true
+	return nil, map[string]any{"code": -32001, "message": firstNonEmpty(dec.Message, "Unsupported interactive request")}, true
 }
 
 type codexAsyncQuestion struct {
@@ -271,7 +271,7 @@ func handleCodexAsyncQuestions(s *codexSession, at *codexActiveTurn, item codexT
 	if at.handledQuestions == nil {
 		at.handledQuestions = map[string]bool{}
 	}
-	key := firstNonEmptyStr(item.ID, item.Text)
+	key := firstNonEmpty(item.ID, item.Text)
 	if at.handledQuestions[key] {
 		s.mu.Unlock()
 		return
@@ -296,7 +296,7 @@ func handleCodexAsyncQuestions(s *codexSession, at *codexActiveTurn, item codexT
 		}
 		qs = append(qs, InteractionQuestion{
 			ID:       fmt.Sprintf("q%d", i+1),
-			Question: firstNonEmptyStr(q.Title, item.Text),
+			Question: firstNonEmpty(q.Title, item.Text),
 			IsOther:  true,
 			Options:  opts,
 		})
@@ -304,7 +304,7 @@ func handleCodexAsyncQuestions(s *codexSession, at *codexActiveTurn, item codexT
 	req := InteractionRequest{
 		Kind:      InteractionInput,
 		ToolName:  "request_user_input_async",
-		Summary:   truncateSummary(firstNonEmptyStr(qs[0].Question, item.Text, "Codex asked a question"), 160),
+		Summary:   truncateSummary(firstNonEmpty(qs[0].Question, item.Text, "Codex asked a question"), 160),
 		Questions: qs,
 	}
 

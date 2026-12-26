@@ -63,12 +63,14 @@ func resourceTypes() map[string]string {
 }
 
 var sharedWebAssets = map[string]string{
-	"command-run.mjs":     "application/javascript; charset=utf-8",
-	"live-editors.mjs":    "application/javascript; charset=utf-8",
-	"markdown-markup.mjs": "application/javascript; charset=utf-8",
-	"markdown-table.mjs":  "application/javascript; charset=utf-8",
-	"markdown-render.mjs": "application/javascript; charset=utf-8",
-	"markdown.css":        "text/css; charset=utf-8",
+	"command-run.mjs":              "application/javascript; charset=utf-8",
+	"i18n-runtime.mjs":             "application/javascript; charset=utf-8",
+	"live-editors.mjs":             "application/javascript; charset=utf-8",
+	"markdown-markup.mjs":          "application/javascript; charset=utf-8",
+	"markdown-table.mjs":           "application/javascript; charset=utf-8",
+	"markdown-render.mjs":          "application/javascript; charset=utf-8",
+	"markdown.css":                 "text/css; charset=utf-8",
+	"worker-interaction-model.mjs": "application/javascript; charset=utf-8",
 }
 
 // inputResource is also used by the native resource callback. Query strings,

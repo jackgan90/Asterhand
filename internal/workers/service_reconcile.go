@@ -301,7 +301,7 @@ func (s *Service) flushPendingReconcile(turnID string) (Turn, bool, error) {
 		}, func(cur *Turn) {
 			if cur.State == TurnReconcile {
 				cur.RevocationRequested = true
-				cur.RevocationReason = firstNonEmptyStr(cur.RevocationReason, pr.revokeReason, "Authorization was revoked")
+				cur.RevocationReason = firstNonEmpty(cur.RevocationReason, pr.revokeReason, "Authorization was revoked")
 				cur.UpdatedAt = now
 				return
 			}

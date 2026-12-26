@@ -125,7 +125,7 @@ func (s *acpSession) handleAgyElicitationRequest(proc workerProcess, idVal any, 
 			if s.active == active {
 				if dec.Actor == "policy" {
 					s.active.blockedCode = TurnBlockedUserInput
-					s.active.blockedMsg = firstNonEmptyStr(dec.Message, "Blocked interactive question")
+					s.active.blockedMsg = firstNonEmpty(dec.Message, "Blocked interactive question")
 				} else {
 					s.active.interrupted = true
 				}

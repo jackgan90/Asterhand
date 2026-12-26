@@ -160,7 +160,7 @@ func (s *Service) applyReplyLocked(pi *pendingInteraction, in ReplyInput, now ti
 	if in.DeferSeconds > 0 && (in.EscalateToHuman || hasAnswer) {
 		return ReplyResult{}, automation.Fail("invalid_parameters", "Cannot combine defer_seconds with escalation or answers")
 	}
-	actor := firstNonEmptyStr(in.Actor, "caller")
+	actor := firstNonEmpty(in.Actor, "caller")
 	res := ReplyResult{RequestID: snap.RequestID}
 	if in.EscalateToHuman || in.DeferSeconds > 0 {
 		err := s.updateReplyEscalationLocked(pi, in, now, actor, &res)

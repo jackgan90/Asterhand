@@ -71,46 +71,26 @@ func ObserveCodexMCP(ctx context.Context, runner CommandRunner, codexExe string,
 // ReconcileCodexMCP registers or removes the "asterhand" server using the official
 // `codex mcp add` / `codex mcp remove` commands with unmanaged conflict protection.
 func ReconcileCodexMCP(ctx context.Context, runner CommandRunner, codexExe string, spec MCPEntrySpec, desired, takeOver bool) (string, *ManagedMCPRecord, error) {
-	if codexExe == "" {
-		return MCPObservedError, nil, errors.New("codex executable not found")
-	}
-	obs, obsErr := ObserveCodexMCP(ctx, runner, codexExe, spec)
-	if obsErr != nil {
-		return MCPObservedError, nil, obsErr
-	}
-	if obs == MCPObservedConflict && !takeOver {
-		return MCPObservedConflict, nil, errors.New("unmanaged asterhand MCP entry already exists in Codex")
-	}
-	if !desired {
-		if obs == MCPObservedNotConfigured {
-			return MCPObservedNotConfigured, nil, nil
-		}
-		rCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		if stdout, stderr, err := runner(rCtx, codexExe, "mcp", "remove", "asterhand"); err != nil {
-			return MCPObservedError, nil, fmt.Errorf("codex mcp remove failed: %w (%s)", err, strings.TrimSpace(stderr+" "+stdout))
-		}
-		return MCPObservedNotConfigured, nil, nil
-	}
-
-	if obs == MCPObservedRegistered || obs == MCPObservedConflict {
-		rCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, _, _ = runner(rCtx, codexExe, "mcp", "remove", "asterhand")
-		cancel()
-	}
-
-	addArgs := make([]string, 0, len(spec.Args)+5)
-	addArgs = append(addArgs, "mcp", "add", "asterhand", "--", spec.Command)
-	addArgs = append(addArgs, spec.Args...)
-	aCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if stdout, stderr, err := runner(aCtx, codexExe, addArgs...); err != nil {
-		return MCPObservedError, nil, fmt.Errorf("codex mcp add failed: %w (%s)", err, strings.TrimSpace(stderr+" "+stdout))
-	}
-	cfgPath, _ := DefaultCodexConfigPath()
-	return MCPObservedRegistered, &ManagedMCPRecord{
-		ConfigPath: cfgPath,
-		Command:    spec.Command,
-		Args:       append([]string(nil), spec.Args...),
-	}, nil
+	return reconcileCLIMCP(ctx, cliMCPReconcileOps{
+		cliName:     "codex",
+		displayName: "Codex",
+		executable:  codexExe,
+		spec:        spec,
+		observe: func(oCtx context.Context) (string, error) {
+			return ObserveCodexMCP(oCtx, runner, codexExe, spec)
+		},
+		remove: func(rCtx context.Context) (string, string, error) {
+			return runner(rCtx, codexExe, "mcp", "remove", "asterhand")
+		},
+		add: func(aCtx context.Context) (string, string, error) {
+			addArgs := make([]string, 0, len(spec.Args)+5)
+			addArgs = append(addArgs, "mcp", "add", "asterhand", "--", spec.Command)
+			addArgs = append(addArgs, spec.Args...)
+			return runner(aCtx, codexExe, addArgs...)
+		},
+		configPath: func() string {
+			cfgPath, _ := DefaultCodexConfigPath()
+			return cfgPath
+		},
+	}, desired, takeOver)
 }

@@ -36,7 +36,7 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 
 ## 已有测试框架
 
-状态：已有可执行 Go 测试和本机真实模型验证；完整故障注入框架仍是后续设计。
+状态：已有可执行 Go/Node 单元测试、架构依赖边界守卫、GitHub Actions CI 门禁、发布前动态全量单测与本机真实模型验证；完整协议故障注入框架仍是后续设计。
 
 ## 分层与运行条件
 
@@ -50,7 +50,7 @@ UI 层分别覆盖注册/列表操作与独立日志窗口：类型/超时、停
 | 真实产品 | 两 Windows + DeepSeek | [安装、聊天、离线与权限验收](acceptance.md) | 功能验收 / 发布前 |
 | 安装 | 干净 VM 或独立测试环境 | 新安装、已有依赖、中断重试、升级边界 | 发布前 |
 
-基础命令为 go test ./... 和 go vet ./...，完整门槛由 scripts/verify-dependencies.ps1 编排；依赖锁定见 packaging/dependencies.json。功能验证方法见[多节点网络](../development/features/agent-node-network/plan.md)与[单机实例](../development/features/local-node-instances/plan.md)。
+基础命令为 `go test -count=1 ./...` 和 `go vet ./...`（自动包含 [internal/archcheck/boundaries_test.go](../../internal/archcheck/boundaries_test.go) 生产依赖边界守卫，校验 `internal/operations`、`internal/model`、`internal/i18n` 零内部包依赖及 `internal/platform/textcodec` 仅依赖 `internal/i18n` 与 `internal/platform/textcodec/encodingdata`）；发布前门禁 [scripts/release.ps1](../../scripts/release.ps1) 执行无缓存 Go 单测并动态发现 `tests/*.test.mjs` 全部前端测试；完整依赖门槛由 `scripts/verify-dependencies.ps1` 编排，依赖锁定见 `packaging/dependencies.json`。功能验证方法见[多节点网络](../development/features/agent-node-network/plan.md)与[单机实例](../development/features/local-node-instances/plan.md)。
 
 ## Test controller
 
@@ -90,7 +90,7 @@ passed / failed / skipped / blocked 为执行状态；计划未执行的用例�
 
 原始执行数据保存在忽略目录，发布所需证据随对应版本发布物归档。功能文档不得包含本机路径、临时流水或仅本机可见的证据链接。
 
-拟实现 CI：格式、相关 Go 测试、契约校验、文档链接、feature 关联和代码规模提醒。文档准确性由审查确认，行数超限由理由与拆分确认流程处理，不机械拒绝构建。
+自动化 CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）已按三层 Job 分层执行：`windows-default` 覆盖 `go vet ./...`、`go test -count=1 ./...`（含架构依赖边界守卫）、动态全量 `tests/*.test.mjs`、`scripts/check-i18n.ps1 -Go go`、`scripts/verify-frontend-assets.mjs` 以及编译 `asterhand.exe` 验证真实 CLI/MCP stdio 管道等价；`linux-cross-build` 覆盖 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`；`windows-native-build` 覆盖 `scripts/build-input-host.ps1` 原生录屏与快捷输入宿主构建（详见[Wave 1 架构塑形计划](../development/features/architecture-refactoring-wave1/plan.md)）。CI 用于拦截日常回归，不能替代真实双机、真实模型与桌面人工验收；Markdown 链接、feature 关联与代码规模报告仍由本地检查与代码审查确认，行数超限继续走理由与拆分确认流程，不机械拒绝构建。
 
 当前多节点集成测试在一个测试进程内运行独立 App/SQLite/HTTP/TLS 实例，A 退出测试关闭完整 App；Windows 进程树测试另外启动真实父子进程。尚未有协议故障代理、可控时钟或整机崩溃测试，不将这些计划项计为通过。
 

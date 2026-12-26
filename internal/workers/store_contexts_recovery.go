@@ -268,7 +268,7 @@ func (s *Store) MarkReconcileTurnRevoked(turnID, reason string, now time.Time) e
 		return nil
 	}
 	t.RevocationRequested = true
-	t.RevocationReason = firstNonEmptyStr(t.RevocationReason, reason, "Authorization was revoked")
+	t.RevocationReason = firstNonEmpty(t.RevocationReason, reason, "Authorization was revoked")
 	t.UpdatedAt = now
 	if err := saveTurnWorkerTx(tx, t, true, Worker{}, false, now); err != nil {
 		return err

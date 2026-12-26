@@ -253,7 +253,7 @@ func parseCodexAutoApprovalReview(params json.RawMessage) (string, bool) {
 	if json.Unmarshal(params, &p) != nil {
 		return "", false
 	}
-	msg := fmt.Sprintf("Codex Guardian review %s", firstNonEmptyStr(p.Review.Status, "completed"))
+	msg := fmt.Sprintf("Codex Guardian review %s", firstNonEmpty(p.Review.Status, "completed"))
 	if p.Review.RiskLevel != "" {
 		msg += " (risk: " + p.Review.RiskLevel + ")"
 	}

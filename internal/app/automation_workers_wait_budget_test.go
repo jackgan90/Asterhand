@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
@@ -794,5 +795,77 @@ func TestMCPTextOnlyClientReconstructsHTMLTableReportFromWaitAndResult(t *testin
 	}
 	if fromStart32K := readAllResultViaMCPTextOnly(t, cs, turn.ID, ws.ID, "0", 32<<10); fromStart32K != htmlReport {
 		t.Fatalf("MCP text-only fromStart(32KiB) mismatch: got %d bytes, want %d bytes", len(fromStart32K), len(htmlReport))
+	}
+}
+
+func TestCompactWaitInteractionPreservesWhitespaceAndDiffersFromBatchDefault(t *testing.T) {
+	escAt := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
+	// 3 leading spaces + 67 Chinese runes (201 bytes) + trailing spaces: byte 200 lands mid-rune.
+	longSummary := "   " + strings.Repeat("中", 67) + "尾  "
+	longReason := "  " + strings.Repeat("因", 68) + "  "
+	orig := &workers.InteractionView{
+		RequestID:      "req_wait_1",
+		Kind:           workers.InteractionInput,
+		WorkerID:       "wkr_wait",
+		TurnID:         "turn_wait",
+		Summary:        longSummary,
+		Command:        "go test ./internal/app",
+		Paths:          []string{"internal/app/a.go"},
+		Reason:         longReason,
+		EscalationNote: "  短备注  ",
+		EscalateAt:     &escAt,
+		Questions: []workers.InteractionQuestion{
+			{
+				ID:       "q1",
+				Question: "请确认",
+				Options:  []workers.InteractionOption{{Label: "确认", Description: "继续"}},
+			},
+		},
+	}
+
+	// Single-turn wait compaction preserves leading/trailing whitespace and retains questions when dropQuestions=false.
+	waitKeepQ := workers.CloneInteractionView(orig)
+	compactWaitInteraction(waitKeepQ, "wkr_wait", "turn_wait", false)
+	wantWaitSummary := "   " + strings.Repeat("中", 65) + "..."
+	if !waitKeepQ.DetailsTruncated || waitKeepQ.Summary != wantWaitSummary || !utf8.ValidString(waitKeepQ.Summary) {
+		t.Fatalf("wait summary = %q (len=%d), want %q", waitKeepQ.Summary, len(waitKeepQ.Summary), wantWaitSummary)
+	}
+	if waitKeepQ.EscalationNote != "  短备注  " {
+		t.Fatalf("wait compaction must preserve short whitespace-padded escalation_note, got %q", waitKeepQ.EscalationNote)
+	}
+	if len(waitKeepQ.Questions) != 1 || len(waitKeepQ.Questions[0].Options) != 1 {
+		t.Fatalf("dropQuestions=false must keep nested Questions/Options, got %+v", waitKeepQ.Questions)
+	}
+	wantWaitHint := `Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via workers_get(worker_id="wkr_wait") for turn "turn_wait".`
+	if waitKeepQ.InspectHint != wantWaitHint {
+		t.Fatalf("wait inspect_hint = %q, want %q", waitKeepQ.InspectHint, wantWaitHint)
+	}
+
+	// dropQuestions=true drops questions while keeping single-turn wait hint for approval too.
+	waitDropQ := workers.CloneInteractionView(orig)
+	waitDropQ.Kind = workers.InteractionApproval
+	compactWaitInteraction(waitDropQ, "wkr_wait", "turn_wait", true)
+	if len(waitDropQ.Questions) != 0 || waitDropQ.InspectHint != wantWaitHint {
+		t.Fatalf("dropQuestions=true mismatch: questions=%d hint=%q", len(waitDropQ.Questions), waitDropQ.InspectHint)
+	}
+
+	// Short whitespace-only padding without heavy fields must remain untouched by compactWaitInteraction.
+	shortOnly := &workers.InteractionView{RequestID: "req_short", Kind: workers.InteractionInput, Summary: "  保留空白  "}
+	compactWaitInteraction(shortOnly, "wkr_wait", "turn_wait", false)
+	if shortOnly.DetailsTruncated || shortOnly.Summary != "  保留空白  " || shortOnly.InspectHint != "" {
+		t.Fatalf("short whitespace-padded view should not be truncated by wait compaction: %+v", shortOnly)
+	}
+
+	// Contrast with default workers.CompactInteractionView (uses truncateSummary which trims whitespace).
+	workersDefault := workers.CloneInteractionView(orig)
+	workers.CompactInteractionView(workersDefault, workers.CompactInteractionOptions{DropQuestions: false})
+	wantDefaultSummary := strings.Repeat("中", 66) + "..."
+	if workersDefault.Summary != wantDefaultSummary || workersDefault.EscalationNote != "短备注" {
+		t.Fatalf("workers default summary/note = (%q, %q), want (%q, %q)", workersDefault.Summary, workersDefault.EscalationNote, wantDefaultSummary, "短备注")
+	}
+
+	// Original InteractionView must be completely untouched.
+	if orig.Command != "go test ./internal/app" || len(orig.Paths) != 1 || orig.Summary != longSummary || orig.Reason != longReason || len(orig.Questions) != 1 || orig.Questions[0].Options[0].Label != "确认" || orig.DetailsTruncated {
+		t.Fatalf("original InteractionView was mutated: %+v", orig)
 	}
 }

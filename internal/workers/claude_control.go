@@ -126,7 +126,7 @@ func (s *claudeSession) handleControlRequest(reqID string, raw json.RawMessage) 
 						} else {
 							s.active.blockedCode = TurnBlockedApproval
 						}
-						s.active.blockedMsg = firstNonEmptyStr(dec.Message, "Blocked interactive request")
+						s.active.blockedMsg = firstNonEmpty(dec.Message, "Blocked interactive request")
 					} else {
 						s.active.interrupted = true
 					}

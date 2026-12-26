@@ -1,6 +1,18 @@
 package workers
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
 
 func utf8CursorBoundaries(prefix, fullText string) []int {
 	ends := make([]int, 0, len(prefix))

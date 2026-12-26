@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/web"
 )
 
 func TestFormulaResourceInventoryAndIntegrity(t *testing.T) {
@@ -46,5 +48,29 @@ func TestFormulaResourceInventoryAndIntegrity(t *testing.T) {
 	}
 	if !strings.Contains(inputCSP, "font-src 'self'") || strings.Contains(inputCSP, "unsafe-") {
 		t.Fatal("formula CSP widened beyond local fonts")
+	}
+}
+
+func TestSharedWebAssetsWhitelist(t *testing.T) {
+	for _, name := range []string{"i18n-runtime.mjs", "worker-interaction-model.mjs"} {
+		want, err := web.Files.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read embedded web/%s: %v", name, err)
+		}
+		got, mime, status := inputResource("GET", surfaceOrigin+"/web/"+name)
+		if status != 200 || mime != "application/javascript; charset=utf-8" || string(got) != string(want) {
+			t.Fatalf("shared web asset %s: status=%d mime=%q len=%d want=%d", name, status, mime, len(got), len(want))
+		}
+	}
+	for _, blocked := range []string{
+		"app.js",
+		"i18n.mjs",
+		"workers-panel.mjs",
+		"../app.js",
+		"i18n-runtime.mjs?query=1",
+	} {
+		if _, _, status := inputResource("GET", surfaceOrigin+"/web/"+blocked); status != 403 {
+			t.Fatalf("unauthorized web asset %s returned status=%d, want 403", blocked, status)
+		}
 	}
 }

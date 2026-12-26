@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {desktopSettings} from "../web/desktop-settings.mjs";
-import {applyI18n, getLocale, setLocale, t} from "../web/i18n.mjs";
+import {applyI18n, getLocale, hasKey, onLocaleChange, setLocale, t} from "../web/i18n.mjs";
 import {localeController, resolveWebLocale} from "../web/locale-controller.mjs";
 import {nodeSettings} from "../web/node-settings.mjs";
-import {setLocale as setQuickLocale, t as qt} from "../internal/quickinput/assets/i18n.mjs";
+import {
+  getLocale as getQuickLocale,
+  hasKey as quickHasKey,
+  onLocaleChange as onQuickLocaleChange,
+  setLocale as setQuickLocale,
+  t as qt,
+} from "../internal/quickinput/assets/i18n.mjs";
 import {messageRenderer} from "../internal/quickinput/assets/chat-renderer.mjs";
 import {rendererDocument, withClass} from "./chat-renderer-fixture.mjs";
 import {descendants, domFixture, tick} from "./web-fixture.mjs";
@@ -493,4 +499,54 @@ test("localeController storage events respect pre-login sessionStorage override 
   assert.equal(getLocale(), "en-US");
   assert.equal(topSelect.value, "en-US");
   ctrl.dispose();
+});
+
+test("web and quickinput i18n runtimes isolate locale state, listeners, and catalogs in the same process", ctx => {
+  const prevWebLocale = getLocale();
+  const prevQuickLocale = getQuickLocale();
+  setLocale("zh-CN");
+  setQuickLocale("zh-CN");
+
+  const webEvents = [];
+  const quickEvents = [];
+  const offWeb = onLocaleChange(next => webEvents.push(next));
+  const offQuick = onQuickLocaleChange(next => quickEvents.push(next));
+  ctx.after(() => {
+    offWeb();
+    offQuick();
+    setLocale(prevWebLocale);
+    setQuickLocale(prevQuickLocale);
+  });
+
+  // Switching Web must not mutate QuickInput locale or fire QuickInput listeners.
+  setLocale("en-US");
+  assert.equal(getLocale(), "en-US");
+  assert.equal(getQuickLocale(), "zh-CN");
+  assert.deepEqual(webEvents, ["en-US"]);
+  assert.deepEqual(quickEvents, []);
+  assert.notEqual(t("common.worker_action.badge_approval"), qt("common.worker_action.badge_approval"));
+
+  // Switching QuickInput must not mutate Web locale or fire Web listeners.
+  setQuickLocale("en-US");
+  assert.equal(getLocale(), "en-US");
+  assert.equal(getQuickLocale(), "en-US");
+  assert.deepEqual(webEvents, ["en-US"]);
+  assert.deepEqual(quickEvents, ["en-US"]);
+  assert.equal(t("common.worker_action.badge_approval"), qt("common.worker_action.badge_approval"));
+
+  // Switching Web back leaves QuickInput on en-US.
+  setLocale("zh-CN");
+  assert.equal(getLocale(), "zh-CN");
+  assert.equal(getQuickLocale(), "en-US");
+  assert.deepEqual(webEvents, ["en-US", "zh-CN"]);
+  assert.deepEqual(quickEvents, ["en-US"]);
+
+  // Surface-exclusive catalogs remain strictly isolated.
+  assert.equal(hasKey("web.topbar.settings"), true);
+  assert.equal(quickHasKey("web.topbar.settings"), false);
+  assert.equal(qt("web.topbar.settings"), "web.topbar.settings");
+
+  assert.equal(quickHasKey("quickinput.capture.editor.title"), true);
+  assert.equal(hasKey("quickinput.capture.editor.title"), false);
+  assert.equal(t("quickinput.capture.editor.title"), "quickinput.capture.editor.title");
 });

@@ -271,7 +271,7 @@ func promoteSnapshotDeliveredTx(tx *sql.Tx, w *Worker, t *Turn, turnID, candidat
 	}
 	workerChanged := false
 	turnChanged := false
-	sid := firstNonEmptyStr(candidateSID, snap.AttemptNativeSessionID)
+	sid := firstNonEmpty(candidateSID, snap.AttemptNativeSessionID)
 	if w.NativeSessionID == "" && sid != "" {
 		w.NativeSessionID = sid
 		w.UpdatedAt = now.UTC()

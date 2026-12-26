@@ -267,3 +267,24 @@ func removeTempDirWithRetry(dir string) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func spawnProbeProcess(spawn spawnProcessFunc, spawnAdmit spawnWithAdmitFunc, spec ModelProbeSpec, args []string, workdir string) (workerProcess, error) {
+	env := sanitizedWorkerEnv()
+	if spawnAdmit != nil {
+		return spawnAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
+	}
+	if spawn != nil {
+		mp, err := spawn(spec.Executable, args, workdir, env)
+		if err != nil {
+			return nil, err
+		}
+		if spec.AdmitResume != nil {
+			if aErr := spec.AdmitResume(mp, func() error { return nil }); aErr != nil {
+				_ = mp.Kill()
+				return nil, aErr
+			}
+		}
+		return mp, nil
+	}
+	return defaultSpawnWorkerProcessWithAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
+}

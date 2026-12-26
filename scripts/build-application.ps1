@@ -44,7 +44,7 @@ function Copy-ApplicationLicenses {
     Copy-Item -LiteralPath (Join-Path $repo 'internal/quickinput/assets/vendor/katex/LICENSE'),(Join-Path $repo 'internal/quickinput/assets/vendor/katex/manifest.json') -Destination $mathRoot
     $encodingRoot = Join-Path $OutputDirectory 'licenses/whatwg-encoding'
     [IO.Directory]::CreateDirectory($encodingRoot) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repo 'internal/localcommands/encodingdata/LICENSE'),(Join-Path $repo 'internal/localcommands/encodingdata/README.md') -Destination $encodingRoot
+    Copy-Item -LiteralPath (Join-Path $repo 'internal/platform/textcodec/encodingdata/LICENSE'),(Join-Path $repo 'internal/platform/textcodec/encodingdata/README.md') -Destination $encodingRoot
 }
 
 try {

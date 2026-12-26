@@ -32,7 +32,7 @@ func (s *Service) handleContextTurnAccepted(rt *runningTurn, workerID, turnID st
 		return
 	}
 	expectedEpoch := rt.contextAttemptEpoch
-	sid := firstNonEmptyStr(ev.NativeSessionID, rt.contextCandidateSID)
+	sid := firstNonEmpty(ev.NativeSessionID, rt.contextCandidateSID)
 	_, _, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(workerID, turnID, "", sid, expectedEpoch, false, now)
 	rt.contextAccepted = true
 	rt.contextDeliveredAt = now
@@ -91,7 +91,7 @@ func (s *Service) ensureContextAcceptedPersisted(rt *runningTurn, w *Worker, t *
 	if deliveredAt.IsZero() {
 		deliveredAt = s.now().UTC()
 	}
-	nativeTurnID := firstNonEmptyStr(t.NativeTurnID, rt.nativeTurnID)
+	nativeTurnID := firstNonEmpty(t.NativeTurnID, rt.nativeTurnID)
 	_, updatedW, _, err := s.store.CommitSnapshotDeliveredAndPromoteSID(w.ID, t.ID, nativeTurnID, rt.contextCandidateSID, rt.contextAttemptEpoch, false, deliveredAt)
 	if err != nil {
 		s.mu.Unlock()

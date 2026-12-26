@@ -23,7 +23,7 @@ func parseClaudeInteractionRequest(toolName string, input json.RawMessage) Inter
 		_ = json.Unmarshal(input, &p)
 		qs := make([]InteractionQuestion, 0, len(p.Questions))
 		for i, q := range p.Questions {
-			id := firstNonEmptyStr(q.ID, q.Question, fmt.Sprintf("q%d", i+1))
+			id := firstNonEmpty(q.ID, q.Question, fmt.Sprintf("q%d", i+1))
 			opts := make([]InteractionOption, 0, len(q.Options))
 			for _, o := range q.Options {
 				opts = append(opts, InteractionOption{Label: o.Label, Description: o.Description})
@@ -65,7 +65,7 @@ func parseClaudeInteractionRequest(toolName string, input json.RawMessage) Inter
 		paths = append(paths, fields.Path)
 	}
 	_, toolDesc := summarizeClaudeToolUse(toolName, input)
-	summary := firstNonEmptyStr(toolDesc, fields.Description, truncateSummary(fields.Command, 160), fields.URL, toolName)
+	summary := firstNonEmpty(toolDesc, fields.Description, truncateSummary(fields.Command, 160), fields.URL, toolName)
 	return InteractionRequest{
 		Kind:     InteractionApproval,
 		ToolName: toolName,
@@ -81,7 +81,7 @@ func buildClaudeInteractionReply(toolName string, origInput json.RawMessage, req
 		if dec.Decision == DecisionCancelTurn {
 			return map[string]any{
 				"behavior":  "deny",
-				"message":   firstNonEmptyStr(dec.Message, "User cancelled the turn"),
+				"message":   firstNonEmpty(dec.Message, "User cancelled the turn"),
 				"interrupt": true,
 			}, true
 		}
@@ -130,13 +130,13 @@ func buildClaudeInteractionReply(toolName string, origInput json.RawMessage, req
 	case DecisionDeny:
 		return map[string]any{
 			"behavior":  "deny",
-			"message":   firstNonEmptyStr(dec.Message, "User denied this tool invocation; continue with a safer alternative if possible."),
+			"message":   firstNonEmpty(dec.Message, "User denied this tool invocation; continue with a safer alternative if possible."),
 			"interrupt": false,
 		}, false
 	default:
 		return map[string]any{
 			"behavior":  "deny",
-			"message":   firstNonEmptyStr(dec.Message, "Turn cancelled by user"),
+			"message":   firstNonEmpty(dec.Message, "Turn cancelled by user"),
 			"interrupt": true,
 		}, true
 	}

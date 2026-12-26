@@ -77,7 +77,7 @@ func parseACPPermissionRequest(params, fallbackRaw json.RawMessage, fallbackTitl
 	if len(rawInput) > 0 {
 		_ = json.Unmarshal(rawInput, &inFields)
 	}
-	cmd := firstNonEmptyStr(inFields.Command, inFields.CommandLine, inFields.Cmd, inFields.Script)
+	cmd := firstNonEmpty(inFields.Command, inFields.CommandLine, inFields.Cmd, inFields.Script)
 	var paths []string
 	for _, cand := range []string{inFields.Path, inFields.FilePath, inFields.FilePathCamel, inFields.TargetFile, inFields.Destination} {
 		if cand != "" && !containsString(paths, cand) {
@@ -89,7 +89,7 @@ func parseACPPermissionRequest(params, fallbackRaw json.RawMessage, fallbackTitl
 			paths = append(paths, loc.Path)
 		}
 	}
-	title := firstNonEmptyStr(p.ToolCall.Title, fallbackTitle, p.ToolCall.Name, inFields.Mode, "permission request")
+	title := firstNonEmpty(p.ToolCall.Title, fallbackTitle, p.ToolCall.Name, inFields.Mode, "permission request")
 	titleHasCmdPrefix := false
 	for _, pfx := range []string{"pwsh:", "powershell:", "bash:", "sh:", "cmd:"} {
 		if len(title) > len(pfx) && strings.EqualFold(title[:len(pfx)], pfx) {
@@ -106,12 +106,12 @@ func parseACPPermissionRequest(params, fallbackRaw json.RawMessage, fallbackTitl
 	}
 	return InteractionRequest{
 		Kind:          InteractionApproval,
-		ToolName:      firstNonEmptyStr(p.ToolCall.Kind, p.ToolCall.Name, fallbackKind, "permission"),
+		ToolName:      firstNonEmpty(p.ToolCall.Kind, p.ToolCall.Name, fallbackKind, "permission"),
 		Summary:       truncateSummary(summary, 160),
 		Command:       cmd,
-		Workdir:       firstNonEmptyStr(inFields.Cwd, inFields.Workdir),
+		Workdir:       firstNonEmpty(inFields.Cwd, inFields.Workdir),
 		Paths:         paths,
-		Reason:        firstNonEmptyStr(inFields.Justification, inFields.Reason, inFields.Description, inFields.ToolSummary, inFields.Mode),
+		Reason:        firstNonEmpty(inFields.Justification, inFields.Reason, inFields.Description, inFields.ToolSummary, inFields.Mode),
 		NativeOptions: nativeOpts,
 	}, opts
 }
@@ -181,7 +181,7 @@ func resolveACPPermission(s *acpSession, proc workerProcess, idVal any, sid stri
 		s.mu.Lock()
 		if s.active == active {
 			if dec.Actor == "policy" {
-				s.active.blockedCode, s.active.blockedMsg = TurnBlockedApproval, firstNonEmptyStr(dec.Message, "Blocked interactive approval")
+				s.active.blockedCode, s.active.blockedMsg = TurnBlockedApproval, firstNonEmpty(dec.Message, "Blocked interactive approval")
 			} else {
 				s.active.interrupted = true
 			}

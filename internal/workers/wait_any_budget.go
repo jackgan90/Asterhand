@@ -47,38 +47,13 @@ func interactionInspectHint(workerID, turnID, kind string) string {
 }
 
 func compactInteractionDetails(pi *InteractionView, workerID, turnID string, dropQuestions bool) {
-	if pi == nil {
-		return
-	}
-	changed := false
-	if pi.Command != "" {
-		pi.Command = ""
-		changed = true
-	}
-	if len(pi.Paths) > 0 {
-		pi.Paths = nil
-		changed = true
-	}
-	if s := truncateSummary(pi.Summary, 200); s != pi.Summary {
-		pi.Summary = s
-		changed = true
-	}
-	if r := truncateSummary(pi.Reason, 200); r != pi.Reason {
-		pi.Reason = r
-		changed = true
-	}
-	if n := truncateSummary(pi.EscalationNote, 200); n != pi.EscalationNote {
-		pi.EscalationNote = n
-		changed = true
-	}
-	if dropQuestions && len(pi.Questions) > 0 {
-		pi.Questions = nil
-		changed = true
-	}
-	if changed {
-		pi.DetailsTruncated = true
-		pi.InspectHint = interactionInspectHint(workerID, turnID, pi.Kind)
-	}
+	CompactInteractionView(pi, CompactInteractionOptions{
+		DropQuestions: dropQuestions,
+		TrimText:      truncateSummary,
+		TruncatedHint: func(v InteractionView) string {
+			return interactionInspectHint(workerID, turnID, v.Kind)
+		},
+	})
 }
 
 func waitAnyJSONSize(v any) int {

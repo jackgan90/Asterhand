@@ -24,4 +24,6 @@ import "embed"
 //go:embed credential-settings.mjs
 //go:embed node-group.mjs node-network.css
 //go:embed settings-feedback.mjs
+//go:embed desktop-toggle.mjs
+//go:embed i18n-runtime.mjs worker-interaction-model.mjs
 var Files embed.FS

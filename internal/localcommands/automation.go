@@ -2,7 +2,6 @@ package localcommands
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
@@ -39,23 +38,7 @@ func (r *Registry) completePublication() error {
 	if r.journal == nil {
 		return problem("unavailable", "err.localcmd.config_unreadable")
 	}
-	receipt, err := r.journal.Lookup(p.Actor, p.Node, p.ID)
-	if errors.Is(err, operations.ErrMissing) {
-		if at, e := operations.IDTime(p.ID); e == nil && time.Since(at) > operations.Retention {
-			return nil
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if receipt.Identity != p.Identity {
-		return operations.ErrConflict
-	}
-	if receipt.Terminal() {
-		return nil
-	}
-	receipt.State, receipt.Accepted, receipt.Result = "completed", true, p.Result
-	return r.journal.Finish(receipt, time.Now())
+	return operations.CompletePublication(r.journal, p.Identity, p.Result, time.Now())
 }
 
 func (r *Registry) Get(id string) (Command, error) {

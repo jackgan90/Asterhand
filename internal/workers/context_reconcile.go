@@ -149,7 +149,7 @@ func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnReco
 			cur.ResultBytes = 0
 			cur.ResultTruncated = false
 			cur.ErrorCode = "authorization_revoked"
-			cur.ErrorMessage = firstNonEmptyStr(cur.RevocationReason, "Authorization was revoked")
+			cur.ErrorMessage = firstNonEmpty(cur.RevocationReason, "Authorization was revoked")
 		} else {
 			cur.State = matched.Status
 			cur.PendingInteraction = nil

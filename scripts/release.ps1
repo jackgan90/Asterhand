@@ -76,15 +76,12 @@ try {
         Write-Host 'Building and checking the platform bundle.'
         & (Join-Path $repo $target.builder) -Go $builderGo -NodeDistribution $prepared.node_distribution -RuntimeRoot $prepared.runtime_root -OutputDir $assets -Repository $Repository -ReleaseTag $Tag
         Write-Host 'Running source and installation regression checks.'
-        & $builderGo -C $repo test ./... 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'go-tests.log')
+        & $builderGo -C $repo test -count=1 ./... 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'go-tests.log')
         if ($LASTEXITCODE -ne 0) { throw 'Go regression tests failed.' }
         & $builderGo -C $repo vet ./... 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'go-vet.log')
         if ($LASTEXITCODE -ne 0) { throw 'Go vet failed.' }
-        $nodeTests = foreach ($file in @('plugin-contract', 'web-node-settings', 'web-node-group', 'web-settings-concurrency', 'web-interactions', 'web-credentials', 'web-dev-harnesses')) {
-            $testPath = Join-Path $repo "tests/$file.test.mjs"
-            if (-not (Test-Path -LiteralPath $testPath -PathType Leaf)) { throw "Missing release test: $testPath" }
-            $testPath
-        }
+        $nodeTests = @(Get-ChildItem -LiteralPath (Join-Path $repo 'tests') -Filter '*.test.mjs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+        if ($nodeTests.Count -eq 0) { throw 'No frontend contract tests found under tests/.' }
         & $prepared.node_executable --test @nodeTests 2>&1 | Tee-Object -FilePath (Join-Path $workspace 'node-tests.log')
         if ($LASTEXITCODE -ne 0) { throw 'Node contract tests failed.' }
         & (Join-Path $PSScriptRoot 'test-release.ps1') -OutputDirectory (Join-Path $workspace 'release-contract') | Out-Host
@@ -104,8 +101,20 @@ try {
         $manifest.release_tree_sha256 = $tree
         $manifest | ConvertTo-Json -Depth 8 | Set-Content $manifestPath -Encoding utf8NoBOM
         $catalog = Read-DependencyCatalog (Join-Path $repo 'packaging/dependencies.json')
-        @{schema=1;platform=$Platform;source_sha256=$source;created_utc=[DateTime]::UtcNow.ToString('o');os=[Environment]::OSVersion.VersionString;powershell=$PSVersionTable.PSVersion.ToString();go=$catalog.go.version;node=$catalog.node.version;vc_runtime=$catalog.vc_runtime.version;go_tests='passed';go_vet='passed';node_contracts='passed';release_selection_contracts='passed';system_dependency_contracts='passed';vendor_installer_hashes_and_signatures='passed';windows_install_regression='passed';clean_windows='not_run';tailscale_fresh_install='not_run';vc_runtime_fresh_install='not_run';model_validation='not_run'} |
-            ConvertTo-Json | Set-Content (Join-Path $assets 'validation.json') -Encoding utf8NoBOM
+        $browserEnvConfigured = (-not [string]::IsNullOrWhiteSpace($env:ASTERHAND_PLAYWRIGHT_MODULE)) -and (-not [string]::IsNullOrWhiteSpace($env:ASTERHAND_BROWSER_EXECUTABLE))
+        $recordingMp4Configured = -not [string]::IsNullOrWhiteSpace($env:ASTERHAND_RECORD_MP4)
+        $browserTestsValidation = if ($browserEnvConfigured) {
+            if ($recordingMp4Configured) {
+                @{status='passed';reason='Playwright browser tests ran with ASTERHAND_PLAYWRIGHT_MODULE, ASTERHAND_BROWSER_EXECUTABLE, and ASTERHAND_RECORD_MP4 configured.';required_env=@('ASTERHAND_PLAYWRIGHT_MODULE','ASTERHAND_BROWSER_EXECUTABLE');optional_env=@('ASTERHAND_RECORD_MP4')}
+            } else {
+                @{status='passed';reason='Playwright browser tests ran; tests/recording-ui.test.mjs movie subtest skipped because ASTERHAND_RECORD_MP4 was not set.';required_env=@('ASTERHAND_PLAYWRIGHT_MODULE','ASTERHAND_BROWSER_EXECUTABLE');optional_env=@('ASTERHAND_RECORD_MP4')}
+            }
+        } else {
+            @{status='skipped';reason='Playwright browser tests (tests/button-selection-browser.test.mjs, tests/capture-browser.test.mjs, tests/chat-files-browser.test.mjs, tests/recording-ui.test.mjs browser suite) require ASTERHAND_PLAYWRIGHT_MODULE and ASTERHAND_BROWSER_EXECUTABLE.';required_env=@('ASTERHAND_PLAYWRIGHT_MODULE','ASTERHAND_BROWSER_EXECUTABLE');optional_env=@('ASTERHAND_RECORD_MP4')}
+        }
+        $recordingEngineValidation = @{status='skipped';reason='tests/recording/engine-test.mjs is outside top-level tests/*.test.mjs and must be executed separately per docs/development/features/screen-recording/validation.md.'}
+        @{schema=1;platform=$Platform;source_sha256=$source;created_utc=[DateTime]::UtcNow.ToString('o');os=[Environment]::OSVersion.VersionString;powershell=$PSVersionTable.PSVersion.ToString();go=$catalog.go.version;node=$catalog.node.version;vc_runtime=$catalog.vc_runtime.version;go_tests='passed';go_vet='passed';node_contracts='passed';browser_tests=$browserTestsValidation;recording_engine_tests=$recordingEngineValidation;release_selection_contracts='passed';system_dependency_contracts='passed';vendor_installer_hashes_and_signatures='passed';windows_install_regression='passed';clean_windows='not_run';tailscale_fresh_install='not_run';vc_runtime_fresh_install='not_run';model_validation='not_run'} |
+            ConvertTo-Json -Depth 5 | Set-Content (Join-Path $assets 'validation.json') -Encoding utf8NoBOM
         @"
 # Asterhand $Tag
 

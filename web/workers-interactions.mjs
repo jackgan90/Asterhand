@@ -1,24 +1,30 @@
 import {node} from "./ui.mjs";
 import {t} from "./i18n.mjs";
+import {
+  INTERACTION_SWITCH_GUARD_MS,
+  classifyInteractionRisk,
+  collectAnswers,
+  hasSecretQuestions,
+  interactionQuestions,
+  isInteractionGuarded,
+  isPerQuestionMode,
+  shouldArmSwitchGuard,
+  shouldPreserveSecretInputs,
+  shouldWrapCommand,
+  validateAnswers,
+  workspaceFolderName,
+} from "./worker-interaction-model.mjs";
 
-const INTERACTION_SWITCH_GUARD_MS = 400;
-
-function folderName(rootPath) {
-  if (!rootPath) return "";
-  const cleaned = rootPath.replace(/[\\/]+$/, "");
-  const parts = cleaned.split(/[\\/]/);
-  return parts[parts.length - 1] || rootPath;
-}
-
-function questionHasSecret(questions) {
-  return Array.isArray(questions) && questions.some(q => Boolean(q?.is_secret));
-}
-
-function itemQuestions(item) {
-  return Array.isArray(item?.questions) && item.questions.length
-    ? item.questions
-    : [{id: "q1", question: item?.summary || ""}];
-}
+const RISK_LABEL_KEYS = {
+  critical: "common.worker_action.risk_critical",
+  outside: "common.worker_action.risk_outside",
+  workspace: "common.worker_action.risk_workspace",
+};
+const RISK_TONES = {
+  critical: "error",
+  outside: "warn",
+  workspace: "",
+};
 
 export function createWorkersInteractionsController({
   interactionsEl,
@@ -69,7 +75,7 @@ export function createWorkersInteractionsController({
   }
 
   function isGuarded() {
-    return now() < interactionGuardUntil;
+    return isInteractionGuarded(now(), interactionGuardUntil);
   }
 
   function armInteractionGuard() {
@@ -160,7 +166,7 @@ export function createWorkersInteractionsController({
     kindBadge.dataset.tone = item.kind === "approval" ? "warn" : "ok";
     const src = `${item.worker_alias || item.worker_id} · ${item.harness_id}`;
     left.append(kindBadge, node("strong", src));
-    if (item.workspace_root) left.append(node("span", folderName(item.workspace_root), "worker-meta-line"));
+    if (item.workspace_root) left.append(node("span", workspaceFolderName(item.workspace_root), "worker-meta-line"));
     head.append(left);
 
     if (interactions.length > 1) {
@@ -214,7 +220,6 @@ export function createWorkersInteractionsController({
     }
 
     const prevActiveID = activeInteractionID;
-    const autoSwitched = Boolean(prevActiveID && !liveIDs.has(prevActiveID));
     if (!liveIDs.has(activeInteractionID)) {
       if (renderedSecretReqID && renderedSecretReqID !== interactions[0].request_id) {
         clearSecretState();
@@ -222,7 +227,7 @@ export function createWorkersInteractionsController({
       activeInteractionID = interactions[0].request_id;
       interactionCmdExpanded = false;
     }
-    if (autoSwitched && activeInteractionID && activeInteractionID !== prevActiveID) {
+    if (shouldArmSwitchGuard(prevActiveID, activeInteractionID, liveIDs)) {
       armInteractionGuard();
     }
 
@@ -233,13 +238,18 @@ export function createWorkersInteractionsController({
     const actionDisabled = busyAction || guarded;
     const draft = getInteractionDraft(item.request_id);
     const localeTag = t("common.worker_action.badge_approval");
-    const qs = itemQuestions(item);
-    const isSecretCard = item.kind !== "approval" && questionHasSecret(qs);
+    const qs = interactionQuestions(item);
+    const isSecretCard = item.kind !== "approval" && hasSecretQuestions(qs);
 
     // Keep live secret input DOM intact when the same secret card stays active
     // across background polls, newly queued interactions from other workers, or
     // busy/guard state transitions. Update header pager & disabled states in place.
-    if (isSecretCard && renderedSecretReqID === item.request_id && secretHeadEl && localeTag === lastLocaleTag) {
+    if (shouldPreserveSecretInputs({
+      item,
+      renderedRequestID: renderedSecretReqID,
+      hasLiveDom: Boolean(secretHeadEl),
+      localeChanged: localeTag !== lastLocaleTag,
+    })) {
       const freshHead = buildHead(item, idx);
       secretHeadEl.replaceChildren(...freshHead.children);
       for (const btn of secretActionButtons) {
@@ -290,10 +300,9 @@ export function createWorkersInteractionsController({
   function renderApprovalBody(item, actionDisabled) {
     const meta = node("div", null, "workers-int-actions");
     if (item.tool_name) meta.append(node("span", item.tool_name, "badge"));
-    const riskKey = item.hard_redline ? "common.worker_action.risk_critical" : (item.outside_workspace ? "common.worker_action.risk_outside" : "common.worker_action.risk_workspace");
-    const riskBadge = node("span", t(riskKey), "badge");
-    if (item.hard_redline) riskBadge.dataset.tone = "error";
-    else if (item.outside_workspace) riskBadge.dataset.tone = "warn";
+    const risk = classifyInteractionRisk(item);
+    const riskBadge = node("span", t(RISK_LABEL_KEYS[risk.tier]), "badge");
+    if (RISK_TONES[risk.tier]) riskBadge.dataset.tone = RISK_TONES[risk.tier];
     meta.append(riskBadge);
     interactionsEl.append(meta);
 
@@ -301,7 +310,7 @@ export function createWorkersInteractionsController({
     if (item.command) {
       const pre = node("pre", item.command, interactionCmdExpanded ? "workers-int-cmd expanded" : "workers-int-cmd");
       interactionsEl.append(pre);
-      if (item.command.length > 140 || item.command.includes("\n")) {
+      if (shouldWrapCommand(item.command)) {
         const toggle = node("button", t(interactionCmdExpanded ? "common.worker_action.cmd_collapse" : "common.worker_action.cmd_expand"), "secondary");
         toggle.type = "button";
         toggle.addEventListener("click", () => { interactionCmdExpanded = !interactionCmdExpanded; render(true); });
@@ -315,7 +324,7 @@ export function createWorkersInteractionsController({
     bOnce.addEventListener("click", () => void onDecide({request_id: item.request_id, decision: "allow_once"}));
     actions.append(bOnce);
 
-    if (item.allow_session_ok && !item.hard_redline) {
+    if (risk.allowSession) {
       const bSess = node("button", t("common.worker_action.allow_session"), "secondary");
       bSess.type = "button";
       bSess.disabled = actionDisabled;
@@ -347,8 +356,8 @@ export function createWorkersInteractionsController({
     if (item.escalation_note) {
       interactionsEl.append(node("p", t("common.worker_action.escalation_note", {note: item.escalation_note}), "worker-meta-line"));
     }
-    const hasSecret = questionHasSecret(qs);
-    const perQuestion = hasSecret || qs.length > 1;
+    const hasSecret = hasSecretQuestions(qs);
+    const perQuestion = isPerQuestionMode(qs);
     const questionInputs = new Map();
     const questionChips = new Map();
     let focusTarget = null;
@@ -464,51 +473,25 @@ export function createWorkersInteractionsController({
         secretHeadEl = headEl;
       }
       submitAns = () => {
-        const answers = {};
-        let hasAny = false;
-        for (const [qID, set] of Object.entries(draft.selected)) {
-          if (set && set.size > 0) {
-            answers[qID] = Array.from(set);
-            hasAny = true;
-          }
-        }
-        for (const [qID, set] of secretSelected.entries()) {
-          if (set && set.size > 0) {
-            answers[qID] = Array.from(set);
-            hasAny = true;
-          }
-        }
-        for (const [qID, val] of Object.entries(draft.answers)) {
-          const trimmed = (val || "").trim();
-          if (trimmed) {
-            answers[qID] = answers[qID] ? [...answers[qID], trimmed] : [trimmed];
-            hasAny = true;
-          }
-        }
+        const secretValues = new Map();
         for (const [qID, input] of secretInputs.entries()) {
-          const val = input.value || "";
-          if (val !== "") {
-            answers[qID] = answers[qID] ? [...answers[qID], val] : [val];
-            hasAny = true;
-          }
+          secretValues.set(qID, input.value || "");
         }
-        const hasExplicitReq = Boolean(item.explicit_required) || qs.some(q => Boolean(q?.required));
-        if (hasExplicitReq || qs.length > 1) {
-          for (const q of qs) {
-            const qID = q.id || "q1";
-            const isReq = hasExplicitReq ? Boolean(q?.required) : qs.length > 1;
-            if (isReq && (!answers[qID] || answers[qID].length === 0)) {
-              (secretInputs.get(qID) || questionInputs.get(qID) || focusTarget)?.focus?.();
-              return;
-            }
-          }
-        }
-        if (!hasAny) {
-          focusTarget?.focus?.();
+        const collected = collectAnswers({item, draft, secretSelected, secretValues});
+        const validation = validateAnswers(item, collected);
+        if (!validation.valid) {
+          const missing = validation.missingQuestionID;
+          const firstChip = questionChips.values().next().value?.[0];
+          const target = (missing && (
+            secretInputs.get(missing)
+            || questionInputs.get(missing)
+            || questionChips.get(missing)?.[0]
+          )) || focusTarget || firstChip;
+          target?.focus?.();
           return;
         }
         if (hasSecret) clearSecretState();
-        void onDecide({request_id: item.request_id, decision: "answer", answers});
+        void onDecide({request_id: item.request_id, decision: "answer", answers: collected.answers});
       };
     } else {
       const textarea = node("textarea", null, "workers-int-input");
@@ -533,14 +516,18 @@ export function createWorkersInteractionsController({
       textarea.addEventListener("compositionend", () => { composing = false; syncSingleTextarea(); });
       textarea.addEventListener("input", syncSingleTextarea);
       submitAns = () => {
-        const text = (draft.text || "").trim();
-        const answers = {};
-        let hasSel = false;
-        for (const [qID, set] of Object.entries(draft.selected)) {
-          if (set && set.size > 0) { answers[qID] = Array.from(set); hasSel = true; }
+        const collected = collectAnswers({item, draft});
+        const validation = validateAnswers(item, collected);
+        if (!validation.valid) {
+          textarea.focus?.();
+          return;
         }
-        if (!text && !hasSel) { textarea.focus(); return; }
-        void onDecide({request_id: item.request_id, decision: "answer", text, answers});
+        void onDecide({
+          request_id: item.request_id,
+          decision: "answer",
+          text: collected.text,
+          answers: collected.answers,
+        });
       };
       textarea.addEventListener("keydown", ev => {
         if (ev.key === "Enter" && !ev.shiftKey && !composing && !ev.isComposing) {

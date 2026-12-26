@@ -201,6 +201,135 @@ func TestDesktopShortcutHTTPAndAutomationEquivalence(t *testing.T) {
 	}
 }
 
+func TestDesktopShortcutHTTPValidationExplicitDisableAndPostLockStop(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows shortcut COM integration")
+	}
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	desktopDir, lnkPath := stageInstalledShortcutManager(t, a)
+	cookie, csrf := loginTestSession(t, a)
+
+	postJSON := func(raw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/desktop/shortcut", bytes.NewBufferString(raw))
+		req.Host = a.Address()
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", "http://"+a.Address())
+		req.Header.Set("X-Asterhand-CSRF", csrf)
+		req.Header.Set("X-Asterhand-Locale", "en-US")
+		rec := httptest.NewRecorder()
+		a.local(rec, req)
+		return rec
+	}
+
+	// Enable shortcut first so we can prove invalid payloads never mutate disk state.
+	enableRec := postJSON(`{"operation_id":"web-shortcut-on-1","enabled":true}`)
+	if enableRec.Code != 200 {
+		t.Fatalf("enable failed: %d %s", enableRec.Code, enableRec.Body.String())
+	}
+	if _, err := os.Stat(lnkPath); err != nil {
+		t.Fatalf("expected shortcut created: %v", err)
+	}
+
+	// Missing or null enabled returns 400 with shortcut payload and leaves shortcut intact.
+	for _, rawBody := range []string{
+		`{"operation_id":"web-shortcut-missing-enabled"}`,
+		`{"operation_id":"web-shortcut-null-enabled","enabled":null}`,
+	} {
+		rec := postJSON(rawBody)
+		if rec.Code != 400 {
+			t.Fatalf("expected 400 for %s, got %d %s", rawBody, rec.Code, rec.Body.String())
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode error payload: %v", err)
+		}
+		if _, hasShortcut := payload["shortcut"]; !hasShortcut {
+			t.Fatalf("expected shortcut payload key in %s", rec.Body.String())
+		}
+		if _, hasAutoStart := payload["autostart"]; hasAutoStart {
+			t.Fatalf("unexpected autostart payload key in %s", rec.Body.String())
+		}
+		var errBody struct {
+			MessageKey string                `json:"message_key"`
+			Shortcut   launch.ShortcutStatus `json:"shortcut"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &errBody)
+		if errBody.MessageKey != "err.launch.autostart_invalid_enabled" || !errBody.Shortcut.Enabled {
+			t.Fatalf("unexpected 400 payload for %s: %+v", rawBody, errBody)
+		}
+		if _, err := os.Stat(lnkPath); err != nil {
+			t.Fatalf("shortcut unexpectedly removed for %s: %v", rawBody, err)
+		}
+	}
+
+	// Unknown fields and trailing JSON are rejected with 400 and shortcut payload.
+	for _, rawBody := range []string{
+		`{"operation_id":"web-shortcut-extra-field","enabled":false,"extra":1}`,
+		`{"operation_id":"web-shortcut-trailing","enabled":false}{"extra":true}`,
+	} {
+		rec := postJSON(rawBody)
+		if rec.Code != 400 {
+			t.Fatalf("expected 400 for %s, got %d %s", rawBody, rec.Code, rec.Body.String())
+		}
+		var payload map[string]json.RawMessage
+		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+		if _, hasShortcut := payload["shortcut"]; !hasShortcut {
+			t.Fatalf("expected shortcut field in 400 payload: %s", rec.Body.String())
+		}
+		if _, err := os.Stat(lnkPath); err != nil {
+			t.Fatalf("shortcut unexpectedly removed for %s: %v", rawBody, err)
+		}
+	}
+
+	// Explicit enabled=false removes the shortcut cleanly.
+	offRec := postJSON(`{"operation_id":"web-shortcut-off-1","enabled":false}`)
+	if offRec.Code != 200 {
+		t.Fatalf("explicit false failed: %d %s", offRec.Code, offRec.Body.String())
+	}
+	var offStatus launch.ShortcutStatus
+	if err := json.Unmarshal(offRec.Body.Bytes(), &offStatus); err != nil {
+		t.Fatal(err)
+	}
+	if offStatus.Enabled {
+		t.Fatalf("expected enabled=false after explicit disable, got: %+v", offStatus)
+	}
+	if _, err := os.Stat(lnkPath); !os.IsNotExist(err) {
+		t.Fatalf("expected shortcut removed after explicit false, err=%v", err)
+	}
+
+	// Transitioning to stopping after entering the operation rejects via post-lock Authorize without writing .lnk.
+	base := filepath.Dir(desktopDir)
+	exePath := filepath.Join(base, "Program Files", "versions", "v1", "asterhand.exe")
+	triggered := false
+	a.Shortcut = launch.NewShortcutManagerWith(launch.ShortcutOptions{
+		Home:       a.Config.Home,
+		Executable: func() (string, error) { return exePath, nil },
+		DesktopDir: func() (string, error) {
+			if !triggered {
+				triggered = true
+				a.RequestStop(true)
+			}
+			return desktopDir, nil
+		},
+	})
+	stopRec := postJSON(`{"operation_id":"web-shortcut-mid-stop","enabled":true}`)
+	if stopRec.Code != 503 {
+		t.Fatalf("expected 503 when stopping mid-operation, got %d %s", stopRec.Code, stopRec.Body.String())
+	}
+	var stopPayload struct {
+		MessageKey string                `json:"message_key"`
+		Shortcut   launch.ShortcutStatus `json:"shortcut"`
+	}
+	_ = json.Unmarshal(stopRec.Body.Bytes(), &stopPayload)
+	if stopPayload.MessageKey != "err.app.node_stopping" || stopPayload.Shortcut.Enabled {
+		t.Fatalf("unexpected mid-stop payload: %+v", stopPayload)
+	}
+	if _, err := os.Stat(lnkPath); !os.IsNotExist(err) {
+		t.Fatalf("expected shortcut not written when Authorize rejected stopping node, err=%v", err)
+	}
+}
+
 func TestDesktopShortcutAutomationReconcilesInterruptedReceipt(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows shortcut COM integration")

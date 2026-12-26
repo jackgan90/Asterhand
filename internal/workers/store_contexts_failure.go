@@ -108,7 +108,7 @@ func applyBreakpoint3State(t *Turn, w *Worker, in breakpoint3Commit, now time.Ti
 	t.UpdatedAt = now
 
 	if in.zeroWrite && !in.stopUnconfirmed {
-		t.State = firstNonEmptyStr(in.turnState, TurnFailed)
+		t.State = firstNonEmpty(in.turnState, TurnFailed)
 		t.WriteLockRetained = false
 		t.WriteLockRoot = ""
 		t.WriteLockKey = ""
@@ -127,8 +127,8 @@ func applyBreakpoint3State(t *Turn, w *Worker, in breakpoint3Commit, now time.Ti
 	t.State = TurnReconcile
 	if in.stopUnconfirmed && t.AccessMode == harnesses.AccessWorkspaceWrite {
 		t.WriteLockRetained = true
-		t.WriteLockRoot = firstNonEmptyStr(t.WriteLockRoot, in.lockRoot)
-		t.WriteLockKey = firstNonEmptyStr(t.WriteLockKey, in.lockKey)
+		t.WriteLockRoot = firstNonEmpty(t.WriteLockRoot, in.lockRoot)
+		t.WriteLockKey = firstNonEmpty(t.WriteLockKey, in.lockKey)
 		t.WriteLockReason = in.errCode
 	} else {
 		t.WriteLockRetained = false
@@ -203,7 +203,7 @@ func applyPendingReconcileTurn(t *Turn, pr pendingReconcileInfo, now time.Time) 
 	if t.State == TurnReconcile {
 		if pr.revoked {
 			t.RevocationRequested = true
-			t.RevocationReason = firstNonEmptyStr(t.RevocationReason, pr.revokeReason, "Authorization was revoked")
+			t.RevocationReason = firstNonEmpty(t.RevocationReason, pr.revokeReason, "Authorization was revoked")
 			t.UpdatedAt = now
 		}
 		return
@@ -223,8 +223,8 @@ func applyPendingReconcileTurn(t *Turn, pr pendingReconcileInfo, now time.Time) 
 	}
 	if pr.retainLock && t.AccessMode == harnesses.AccessWorkspaceWrite {
 		t.WriteLockRetained = true
-		t.WriteLockRoot = firstNonEmptyStr(t.WriteLockRoot, pr.lockRoot)
-		t.WriteLockKey = firstNonEmptyStr(t.WriteLockKey, pr.lockKey)
+		t.WriteLockRoot = firstNonEmpty(t.WriteLockRoot, pr.lockRoot)
+		t.WriteLockKey = firstNonEmpty(t.WriteLockKey, pr.lockKey)
 		t.WriteLockReason = pr.errCode
 	} else {
 		t.WriteLockRetained = false
@@ -254,7 +254,7 @@ func applyPendingReconcileSnapshotTx(tx *sql.Tx, w *Worker, pr pendingReconcileI
 		); err != nil {
 			return false, err
 		}
-		sid := firstNonEmptyStr(pr.attemptNativeSID, snap.AttemptNativeSessionID)
+		sid := firstNonEmpty(pr.attemptNativeSID, snap.AttemptNativeSessionID)
 		if w.NativeSessionID == "" && sid != "" {
 			w.NativeSessionID = sid
 			return true, nil

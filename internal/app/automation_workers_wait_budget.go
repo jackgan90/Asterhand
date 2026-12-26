@@ -61,7 +61,7 @@ func buildWorkerWaitViewBudgeted(
 		StreamEvents:        t.StreamEvents,
 		StreamBytes:         t.StreamBytes,
 		LatestCommentarySeq: t.LatestCommentarySeq,
-		PendingInteraction:  cloneWaitInteraction(t.PendingInteraction),
+		PendingInteraction:  workers.CloneInteractionView(t.PendingInteraction),
 	}
 	return fitWorkerWaitViewBudget(t, base, preview, origTrunc, commentaries, hasAfterSeq, afterSeq, maxBytes)
 }
@@ -403,7 +403,7 @@ func cloneWaitTurn(t workers.Turn) workers.Turn {
 	cp := t
 	cp.BaselineVCS = cloneWaitVCS(t.BaselineVCS)
 	cp.AfterVCS = cloneWaitVCS(t.AfterVCS)
-	cp.PendingInteraction = cloneWaitInteraction(t.PendingInteraction)
+	cp.PendingInteraction = workers.CloneInteractionView(t.PendingInteraction)
 	return cp
 }
 
@@ -418,62 +418,12 @@ func cloneWaitVCS(v *workers.VCSSnapshot) *workers.VCSSnapshot {
 	return &cp
 }
 
-func cloneWaitInteraction(v *workers.InteractionView) *workers.InteractionView {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	if len(v.Paths) > 0 {
-		cp.Paths = append([]string(nil), v.Paths...)
-	}
-	if len(v.Questions) > 0 {
-		qs := make([]workers.InteractionQuestion, len(v.Questions))
-		for i, q := range v.Questions {
-			if len(q.Options) > 0 {
-				q.Options = append([]workers.InteractionOption(nil), q.Options...)
-			}
-			qs[i] = q
-		}
-		cp.Questions = qs
-	}
-	if v.EscalateAt != nil {
-		ts := *v.EscalateAt
-		cp.EscalateAt = &ts
-	}
-	return &cp
-}
-
 func compactWaitInteraction(pi *workers.InteractionView, workerID, turnID string, dropQuestions bool) {
-	if pi == nil {
-		return
-	}
-	changed := false
-	if pi.Command != "" {
-		pi.Command = ""
-		changed = true
-	}
-	if len(pi.Paths) > 0 {
-		pi.Paths = nil
-		changed = true
-	}
-	if s := truncateWaitText(pi.Summary, 200); s != pi.Summary {
-		pi.Summary = s
-		changed = true
-	}
-	if r := truncateWaitText(pi.Reason, 200); r != pi.Reason {
-		pi.Reason = r
-		changed = true
-	}
-	if n := truncateWaitText(pi.EscalationNote, 200); n != pi.EscalationNote {
-		pi.EscalationNote = n
-		changed = true
-	}
-	if dropQuestions && len(pi.Questions) > 0 {
-		pi.Questions = nil
-		changed = true
-	}
-	if changed {
-		pi.DetailsTruncated = true
-		pi.InspectHint = fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via workers_get(worker_id=%q) for turn %q.", workerID, turnID)
-	}
+	workers.CompactInteractionView(pi, workers.CompactInteractionOptions{
+		DropQuestions: dropQuestions,
+		TrimText:      truncateWaitText,
+		TruncatedHint: func(workers.InteractionView) string {
+			return fmt.Sprintf("Full interaction details omitted to fit response budget; inspect full details in Asterhand desktop/Web UI or via workers_get(worker_id=%q) for turn %q.", workerID, turnID)
+		},
+	})
 }

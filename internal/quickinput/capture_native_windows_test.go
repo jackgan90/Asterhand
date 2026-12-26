@@ -20,12 +20,23 @@ func TestCaptureResourceOrigin(t *testing.T) {
 	const id = "capture-1234"
 	c := &captureSurface{id: id, frame: captureFrame{mime: "image/png", pixels: []byte{8}}}
 	const epoch = "page-1234"
-	for _, name := range []string{"capture.html?epoch=" + epoch, "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "frame-" + epoch} {
+	for _, name := range []string{"capture.html?epoch=" + epoch, "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "i18n.mjs", "web/i18n-runtime.mjs", "frame-" + epoch} {
 		if data, _, status := c.resource("GET", captureOrigin+"/"+name, epoch); status != 200 || len(data) == 0 {
 			t.Fatal(name)
 		}
 	}
-	for _, url := range []string{surfaceURL, captureOrigin + "/input.js", captureOrigin + "/frame-" + id, captureOrigin + "/frame-" + epoch + "?x", captureOrigin + "/../capture.html", captureOrigin + "/capture.html?epoch=other"} {
+	for _, url := range []string{
+		surfaceURL,
+		captureOrigin + "/input.js",
+		captureOrigin + "/frame-" + id,
+		captureOrigin + "/frame-" + epoch + "?x",
+		captureOrigin + "/../capture.html",
+		captureOrigin + "/capture.html?epoch=other",
+		captureOrigin + "/web/app.js",
+		captureOrigin + "/web/i18n.mjs",
+		captureOrigin + "/web/worker-interaction-model.mjs",
+		captureOrigin + "/web/i18n-runtime.mjs?x",
+	} {
 		if _, _, status := c.resource("GET", url, epoch); status != 403 {
 			t.Fatal(url)
 		}
@@ -33,6 +44,9 @@ func TestCaptureResourceOrigin(t *testing.T) {
 	c.closed = true
 	if _, _, status := c.resource("GET", captureOrigin+"/frame-"+epoch, epoch); status != 403 {
 		t.Fatal("expired frame")
+	}
+	if _, _, status := c.resource("GET", captureOrigin+"/web/i18n-runtime.mjs", epoch); status != 403 {
+		t.Fatal("closed capture surface allowed shared i18n-runtime.mjs")
 	}
 }
 

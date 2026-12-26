@@ -1,14 +1,26 @@
 import {webview2Bridge} from './webview2-bridge.mjs';
 import {applyI18n, setLocale, t} from './i18n.mjs';
+import {
+  INTERACTION_SWITCH_GUARD_MS,
+  classifyInteractionRisk,
+  collectAnswers,
+  hasSecretQuestions,
+  interactionQuestions,
+  isInteractionGuarded,
+  isPerQuestionMode,
+  shouldArmSwitchGuard,
+  shouldPreserveSecretInputs,
+  shouldWrapCommand,
+  validateAnswers,
+  workspaceFolderName,
+} from '../../../web/worker-interaction-model.mjs';
 
-function projectBase(root) {
-  if (!root) return '';
-  const parts = String(root).replace(/[/\\]+$/, '').split(/[/\\]/);
-  return parts[parts.length - 1] || root;
-}
-
-const SWITCH_GUARD_MS = 400;
 const RESIZE_FALLBACK_MS = 120;
+const RISK_LABEL_KEYS = {
+  critical: 'common.worker_action.risk_critical',
+  outside: 'common.worker_action.risk_outside',
+  workspace: 'common.worker_action.risk_workspace',
+};
 
 export function workerActionView({
   bridge,
@@ -42,6 +54,9 @@ export function workerActionView({
   const drafts = new Map(); // request_id -> { text, answers: { [qID]: string }, selected: { [qID]: Set<string> } } (never stores secret values or secret option selections)
   const secretInputs = new Map(); // question_id -> HTMLInputElement (type=password)
   const secretSelected = new Map(); // question_id -> Set<string> (current secret card only)
+  const questionInputs = new Map(); // question_id -> HTMLInputElement (type=text)
+  const questionChips = new Map(); // question_id -> HTMLButtonElement[]
+  let firstInputFocusTarget = null;
   let secretRenderedReqID = '';
 
   const post = (kind, fields = {}) => bridge.send({version: 1, kind, generation: epoch, ...fields});
@@ -55,12 +70,14 @@ export function workerActionView({
     secretRenderedReqID = '';
   }
 
-  function questionHasSecret(questions) {
-    return Array.isArray(questions) && questions.some(q => Boolean(q?.is_secret));
+  function clearRenderedQuestionControls() {
+    questionInputs.clear();
+    questionChips.clear();
+    firstInputFocusTarget = null;
   }
 
   function isActionGuarded() {
-    return now() < guardUntil;
+    return isInteractionGuarded(now(), guardUntil);
   }
 
   function clearSwitchGuard() {
@@ -73,11 +90,11 @@ export function workerActionView({
 
   function armSwitchGuard() {
     clearSwitchGuard();
-    guardUntil = now() + SWITCH_GUARD_MS;
+    guardUntil = now() + INTERACTION_SWITCH_GUARD_MS;
     guardTimer = schedule(() => {
       guardTimer = null;
       if (items.length) paint();
-    }, SWITCH_GUARD_MS);
+    }, INTERACTION_SWITCH_GUARD_MS);
   }
 
   function finishResizeMask() {
@@ -177,20 +194,17 @@ export function workerActionView({
     byID('action-input-body').hidden = isApproval;
     const busy = submittingID === item.request_id;
     const actionDisabled = busy || isActionGuarded();
-    const proj = projectBase(item.workspace_root);
+    const proj = workspaceFolderName(item.workspace_root);
 
     if (isApproval) {
       if (secretInputs.size > 0) clearSecretInputs();
+      clearRenderedQuestionControls();
       const toolPill = byID('action-tool-pill');
       toolPill.textContent = item.tool_name || 'action';
       const riskPill = byID('action-risk-pill');
-      const risk = item.hard_redline ? 'critical' : (item.risk_level || (item.outside_workspace ? 'high' : 'medium'));
-      riskPill.dataset.risk = risk;
-      riskPill.textContent = t(
-        item.hard_redline ? 'common.worker_action.risk_critical'
-          : item.outside_workspace ? 'common.worker_action.risk_outside'
-            : 'common.worker_action.risk_workspace'
-      );
+      const risk = classifyInteractionRisk(item);
+      riskPill.dataset.risk = risk.riskLevel;
+      riskPill.textContent = t(RISK_LABEL_KEYS[risk.tier]);
       byID('action-project').textContent = proj;
       byID('action-summary').textContent = item.summary || '';
 
@@ -201,7 +215,7 @@ export function workerActionView({
         cmdWrap.hidden = false;
         cmdPre.textContent = item.command;
         cmdPre.classList.toggle('expanded', cmdExpanded);
-        const longCmd = item.command.length > 140 || item.command.includes('\n');
+        const longCmd = shouldWrapCommand(item.command);
         cmdToggle.hidden = !longCmd;
         cmdToggle.textContent = t(cmdExpanded ? 'common.worker_action.cmd_collapse' : 'common.worker_action.cmd_expand');
       } else {
@@ -226,7 +240,7 @@ export function workerActionView({
 
       byID('btn-allow-once').disabled = actionDisabled;
       const allowSessBtn = byID('btn-allow-session');
-      allowSessBtn.hidden = !item.allow_session_ok || Boolean(item.hard_redline);
+      allowSessBtn.hidden = !risk.allowSession;
       allowSessBtn.disabled = actionDisabled;
       byID('btn-deny').disabled = actionDisabled;
       byID('btn-cancel-approval').disabled = actionDisabled;
@@ -243,17 +257,31 @@ export function workerActionView({
       }
       const draft = getDraft(item.request_id);
       const qWrap = byID('action-questions');
-      const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
-      const hasSecret = questionHasSecret(qs);
-      const perQuestion = hasSecret || qs.length > 1;
-      if (hasSecret && secretRenderedReqID === item.request_id) {
+      const qs = interactionQuestions(item);
+      const hasSecret = hasSecretQuestions(qs);
+      const perQuestion = isPerQuestionMode(qs);
+      if (shouldPreserveSecretInputs({
+        item,
+        renderedRequestID: secretRenderedReqID,
+        hasLiveDom: secretInputs.size > 0,
+      })) {
+        const placeholder = t('common.worker_action.answer_placeholder');
         for (const input of secretInputs.values()) {
           input.disabled = busy;
+          input.placeholder = placeholder;
+        }
+        for (const input of questionInputs.values()) {
+          input.disabled = busy;
+          input.placeholder = placeholder;
+        }
+        for (const chips of questionChips.values()) {
+          for (const chip of chips) chip.disabled = busy;
         }
         answerInput.hidden = true;
         answerInput.value = '';
       } else {
         if (secretInputs.size > 0) clearSecretInputs();
+        clearRenderedQuestionControls();
         qWrap.replaceChildren();
         for (const q of qs) {
           const qID = q.id || 'q1';
@@ -267,6 +295,7 @@ export function workerActionView({
           if (q.options && q.options.length) {
             optWrap = document.createElement('div');
             optWrap.className = 'action-q-opts';
+            const chips = [];
             let sel;
             if (q.is_secret) {
               if (!secretSelected.has(qID)) secretSelected.set(qID, new Set());
@@ -294,6 +323,8 @@ export function workerActionView({
                     sel.add(opt.label);
                     if (!q.is_secret) {
                       draft.answers[qID] = '';
+                      const qi = questionInputs.get(qID);
+                      if (qi) qi.value = '';
                       if (!perQuestion) {
                         draft.text = '';
                         answerInput.value = '';
@@ -313,8 +344,10 @@ export function workerActionView({
                 }
               });
               chip.dataset.optionLabel = opt.label;
+              chips.push(chip);
               optWrap.appendChild(chip);
             }
+            questionChips.set(qID, chips);
             qBox.appendChild(optWrap);
           }
           if (perQuestion) {
@@ -334,6 +367,7 @@ export function workerActionView({
                 }
               });
               secretInputs.set(qID, secInput);
+              if (!firstInputFocusTarget) firstInputFocusTarget = secInput;
               qBox.appendChild(secInput);
             } else if (!q.options || !q.options.length || q.is_other) {
               const txtInput = document.createElement('input');
@@ -366,6 +400,8 @@ export function workerActionView({
                   submitAnswer();
                 }
               });
+              questionInputs.set(qID, txtInput);
+              if (!firstInputFocusTarget) firstInputFocusTarget = txtInput;
               qBox.appendChild(txtInput);
             }
           }
@@ -403,67 +439,38 @@ export function workerActionView({
     const item = currentItem();
     if (!item || submittingID === item.request_id || isActionGuarded()) return;
     const draft = getDraft(item.request_id);
-    const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
-    const hasSecret = questionHasSecret(qs);
-    const perQuestion = hasSecret || qs.length > 1;
-    const answers = {};
-    let hasAnswer = false;
-    for (const [qID, set] of Object.entries(draft.selected)) {
-      if (set && set.size > 0) {
-        answers[qID] = Array.from(set);
-        hasAnswer = true;
-      }
+    const qs = interactionQuestions(item);
+    const hasSecret = hasSecretQuestions(qs);
+    const secretValues = new Map();
+    for (const [qID, input] of secretInputs.entries()) {
+      secretValues.set(qID, input.value || '');
     }
-    let text = '';
-    if (perQuestion) {
-      for (const [qID, set] of secretSelected.entries()) {
-        if (set && set.size > 0) {
-          answers[qID] = Array.from(set);
-          hasAnswer = true;
-        }
+    const collected = collectAnswers({item, draft, secretSelected, secretValues});
+    const validation = validateAnswers(item, collected);
+    if (!validation.valid) {
+      if (collected.perQuestion) {
+        const missing = validation.missingQuestionID;
+        const firstChip = questionChips.values().next().value?.[0];
+        const target = (missing && (
+          secretInputs.get(missing)
+          || questionInputs.get(missing)
+          || questionChips.get(missing)?.[0]
+        )) || firstInputFocusTarget || firstChip;
+        target?.focus?.();
+      } else {
+        answerInput.focus?.();
       }
-      for (const [qID, val] of Object.entries(draft.answers)) {
-        const trimmed = (val || '').trim();
-        if (trimmed) {
-          answers[qID] = answers[qID] ? [...answers[qID], trimmed] : [trimmed];
-          hasAnswer = true;
-        }
-      }
-      let firstSecret = null;
-      for (const [qID, input] of secretInputs.entries()) {
-        if (!firstSecret) firstSecret = input;
-        const val = input.value || '';
-        if (val !== '') {
-          answers[qID] = answers[qID] ? [...answers[qID], val] : [val];
-          hasAnswer = true;
-        }
-      }
-      const hasExplicitReq = Boolean(item.explicit_required) || qs.some(q => Boolean(q?.required));
-      if (hasExplicitReq || qs.length > 1) {
-        for (const q of qs) {
-          const qID = q.id || 'q1';
-          const isReq = hasExplicitReq ? Boolean(q?.required) : qs.length > 1;
-          if (isReq && (!answers[qID] || answers[qID].length === 0)) {
-            secretInputs.get(qID)?.focus?.();
-            return;
-          }
-        }
-      }
-      if (!hasAnswer) {
-        firstSecret?.focus?.();
-        return;
-      }
-      if (hasSecret) clearSecretInputs();
-    } else {
-      text = (draft.text || '').trim();
-      if (!text && !hasAnswer) {
-        answerInput.focus();
-        return;
-      }
+      return;
     }
+    if (collected.perQuestion && hasSecret) clearSecretInputs();
     submittingID = item.request_id;
     paint();
-    post('decide', {request_id: item.request_id, decision: 'answer', text, answers});
+    post('decide', {
+      request_id: item.request_id,
+      decision: 'answer',
+      text: collected.text,
+      answers: collected.answers,
+    });
   }
 
   byID('action-collapse-btn').addEventListener('click', () => {
@@ -512,7 +519,7 @@ export function workerActionView({
     if (!item) return;
     const draft = getDraft(item.request_id);
     draft.text = answerInput.value;
-    const qs = item.questions && item.questions.length ? item.questions : [{id: 'q1', question: item.summary}];
+    const qs = interactionQuestions(item);
     if (qs.length === 1 && !qs[0].multi_select && answerInput.value.trim()) {
       const qID = qs[0].id || 'q1';
       if (draft.selected[qID]?.size) {
@@ -551,19 +558,20 @@ export function workerActionView({
         if (!liveIDs.has(k)) drafts.delete(k);
       }
       if (!liveIDs.has(submittingID)) submittingID = '';
-      const autoSwitched = Boolean(prevActiveID && !liveIDs.has(prevActiveID));
       if (!liveIDs.has(activeRequestID)) {
         clearSecretInputs();
+        clearRenderedQuestionControls();
         activeRequestID = items.length ? items[0].request_id : '';
         cmdExpanded = false;
       }
       if (!items.length) {
         clearSecretInputs();
+        clearRenderedQuestionControls();
         collapsed = false;
         lastReportedHeight = 0;
         clearSwitchGuard();
         finishResizeMask();
-      } else if (autoSwitched && activeRequestID && activeRequestID !== prevActiveID) {
+      } else if (shouldArmSwitchGuard(prevActiveID, activeRequestID, liveIDs)) {
         armSwitchGuard();
         if (!wasResizing) beginResizeMask();
       }

@@ -58,21 +58,5 @@ func (c *Controller) finishPublication(p *operations.Publication) error {
 	if c.journal == nil {
 		return operations.ErrMissing
 	}
-	r, err := c.journal.Lookup(p.Actor, p.Node, p.ID)
-	if errors.Is(err, operations.ErrMissing) {
-		if at, e := operations.IDTime(p.ID); e == nil && time.Since(at) > operations.Retention {
-			return nil
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if r.Identity != p.Identity {
-		return operations.ErrConflict
-	}
-	if r.Terminal() {
-		return nil
-	}
-	r.State, r.Accepted, r.Result = "completed", true, p.Result
-	return c.journal.Finish(r, time.Now())
+	return operations.CompletePublication(c.journal, p.Identity, p.Result, time.Now())
 }

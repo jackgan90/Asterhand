@@ -146,6 +146,7 @@
 - [快捷输入进程隔离计划](development/features/quick-input-process-isolation/plan.md)与[隔离验证](development/features/quick-input-process-isolation/validation.md)（独立非提权宿主、主进程草稿、有限恢复与真实可用状态；本机用户验收完成，其余权限与桌面专项待验证）。
 - [Web 与快捷输入的维护性重构](development/features/web-ui-maintainability/plan.md)、[维护性验证](development/features/web-ui-maintainability/validation.md)（保留现有功能、原生 ES module 和 Windows 宿主）。
 - [P0 核心模块职责拆分与维护性重构](development/features/p0-module-structure-refactoring/plan.md)：按完整职责边界整理快捷输入聊天前端、Web 角色设置、Worker 策略与交互、Harness 服务、自动化/MCP 测试与单文件 `install.ps1` 阶段结构，严格保持重构前后行为等价。
+- [Wave 1 架构塑形与安全网重构](development/features/architecture-refactoring-wave1/plan.md)：建立 GitHub Actions CI、动态全量前端单测发现与 `internal/archcheck` 依赖边界守卫，归位 `encodingdata` 至 `internal/platform/textcodec/encodingdata`，收口 Go 去重、Desktop Toggle 四层公共骨架以及前端 `i18n-runtime` 与 `worker-interaction-model` 单源模块。
 
 ## 组织规则
 

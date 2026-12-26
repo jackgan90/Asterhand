@@ -107,18 +107,56 @@ func TestAutoStartManagerIdempotencyValidationAndEviction(t *testing.T) {
 
 	// Evict expired entry and enforce cap cleanly.
 	mgr.mu.Lock()
-	mgr.ops["expired-op"] = autoStartOpRecord{enabled: false, expires: time.Now().Add(-time.Minute)}
-	for i := 0; i < autoStartOpCap+10; i++ {
-		mgr.recordOpLocked(fmt.Sprintf("op-cap-%03d", i), autoStartOpRecord{
+	now := time.Now()
+	mgr.ops.entries["expired-op"] = toggleOpRecord[AutoStartStatus]{enabled: false, expires: now.Add(-time.Minute)}
+	for i := 0; i < toggleOpCap+10; i++ {
+		mgr.ops.record(fmt.Sprintf("op-cap-%03d", i), toggleOpRecord[AutoStartStatus]{
 			enabled: true,
-			expires: time.Now().Add(time.Duration(i+1) * time.Second),
-		}, time.Now())
+			expires: now.Add(time.Duration(i+1) * time.Second),
+		}, now)
 	}
-	if _, ok := mgr.ops["expired-op"]; ok {
+	if _, ok := mgr.ops.entries["expired-op"]; ok {
 		t.Fatalf("expected expired op evicted")
 	}
-	if len(mgr.ops) > autoStartOpCap {
-		t.Fatalf("expected cache bounded at %d, got %d", autoStartOpCap, len(mgr.ops))
+	if len(mgr.ops.entries) > toggleOpCap {
+		t.Fatalf("expected cache bounded at %d, got %d", toggleOpCap, len(mgr.ops.entries))
 	}
 	mgr.mu.Unlock()
+}
+
+func TestToggleOpCacheAndValidOperationID(t *testing.T) {
+	if validToggleOperationID("short") || validToggleOperationID("has space id") || validToggleOperationID("op-id-\x7f-bad") {
+		t.Fatalf("expected invalid operation IDs rejected")
+	}
+	if !validToggleOperationID("valid-op-1234") {
+		t.Fatalf("expected valid operation ID accepted")
+	}
+
+	cache := newToggleOpCache[string](10*time.Minute, 2)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	cache.record("op-1", toggleOpRecord[string]{enabled: true, status: "s1"}, base)
+	cache.record("op-2", toggleOpRecord[string]{enabled: false, status: "s2"}, base.Add(time.Second))
+
+	rec, hit, conflict := cache.lookup("op-1", true, base.Add(time.Minute))
+	if !hit || conflict || rec.status != "s1" {
+		t.Fatalf("expected hit for op-1, got rec=%+v hit=%v conflict=%v", rec, hit, conflict)
+	}
+	_, hit, conflict = cache.lookup("op-1", false, base.Add(time.Minute))
+	if !hit || !conflict {
+		t.Fatalf("expected conflict on mismatched desired value, got hit=%v conflict=%v", hit, conflict)
+	}
+
+	// Recording a third entry evicts the oldest expiry (op-1).
+	cache.record("op-3", toggleOpRecord[string]{enabled: true, status: "s3"}, base.Add(2*time.Second))
+	if _, hit, _ := cache.lookup("op-1", true, base.Add(time.Minute)); hit {
+		t.Fatalf("expected oldest entry op-1 evicted when cap exceeded")
+	}
+	if _, hit, _ := cache.lookup("op-2", false, base.Add(time.Minute)); !hit {
+		t.Fatalf("expected op-2 retained")
+	}
+
+	// Entries expire at TTL boundary.
+	if _, hit, _ := cache.lookup("op-2", false, base.Add(10*time.Minute+time.Second)); hit {
+		t.Fatalf("expected op-2 expired at TTL boundary")
+	}
 }

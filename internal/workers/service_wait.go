@@ -137,31 +137,6 @@ func cloneVCSSnapshot(v *VCSSnapshot) *VCSSnapshot {
 	return &cp
 }
 
-func cloneInteractionView(v *InteractionView) *InteractionView {
-	if v == nil {
-		return nil
-	}
-	cp := *v
-	if len(v.Paths) > 0 {
-		cp.Paths = append([]string(nil), v.Paths...)
-	}
-	if len(v.Questions) > 0 {
-		qs := make([]InteractionQuestion, len(v.Questions))
-		for i, q := range v.Questions {
-			if len(q.Options) > 0 {
-				q.Options = append([]InteractionOption(nil), q.Options...)
-			}
-			qs[i] = q
-		}
-		cp.Questions = qs
-	}
-	if v.EscalateAt != nil {
-		t := *v.EscalateAt
-		cp.EscalateAt = &t
-	}
-	return &cp
-}
-
 func (s *Service) buildWaitAnyItems(turnIDs []string, expectedWorkspaceID string) ([]WaitAnyItem, string, error) {
 	items := make([]WaitAnyItem, 0, len(turnIDs))
 	candidates := make([]waitAnyCandidate, 0, len(turnIDs))
@@ -214,7 +189,7 @@ func (s *Service) buildWaitAnyItems(turnIDs []string, expectedWorkspaceID string
 			ErrorCode:           t.ErrorCode,
 			ErrorMessage:        t.ErrorMessage,
 			AfterVCS:            cloneVCSSnapshot(t.AfterVCS),
-			PendingInteraction:  cloneInteractionView(t.PendingInteraction),
+			PendingInteraction:  CloneInteractionView(t.PendingInteraction),
 			LatestCommentarySeq: t.LatestCommentarySeq,
 		})
 		candidates = append(candidates, waitAnyCandidate{

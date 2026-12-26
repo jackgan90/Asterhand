@@ -67,8 +67,8 @@ func (s *Service) handleTurnOutcome(rt *runningTurn, w *Worker, t *Turn, adapter
 	}
 	if s.isContextDispatched(rt) && !s.isContextAccepted(rt) {
 		revoked, reason := s.checkRevoked(rt)
-		code := firstNonEmptyStr(outcome.ErrorCode, "context_delivery_unconfirmed")
-		msg := firstNonEmptyStr(outcome.ErrorMessage, "Turn ended before native context acceptance was confirmed")
+		code := firstNonEmpty(outcome.ErrorCode, "context_delivery_unconfirmed")
+		msg := firstNonEmpty(outcome.ErrorMessage, "Turn ended before native context acceptance was confirmed")
 		if revoked {
 			code, msg = "authorization_revoked", reason
 		}

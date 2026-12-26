@@ -10,6 +10,7 @@ const modulePath = process.env.ASTERHAND_PLAYWRIGHT_MODULE;
 const executablePath = process.env.ASTERHAND_BROWSER_EXECUTABLE;
 const screenshots = process.env.ASTERHAND_CAPTURE_OUTPUT;
 const assets = new URL('../internal/quickinput/assets/', import.meta.url);
+const web = new URL('../web/', import.meta.url);
 const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob:";
 
 const fixture = `
@@ -79,6 +80,10 @@ window.loaded = true;
 async function setup(page, mode, canvas = false, windows = false) {
   await page.route('**/*', async route => {
     const file = new URL(route.request().url()).pathname.slice(1);
+    if (file === 'web/i18n-runtime.mjs') {
+      const body = await readFile(new URL('i18n-runtime.mjs', web));
+      return route.fulfill({body, contentType: 'text/javascript; charset=utf-8', headers: {'Content-Security-Policy': csp}});
+    }
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?)\.(?:html|css|mjs)$/.test(file)) return route.abort();
     const type = {html: 'text/html', css: 'text/css', mjs: 'text/javascript'}[file.split('.')[1]];
     const body = file === 'capture-bridge.mjs' ? fixture : await readFile(new URL(file, assets));

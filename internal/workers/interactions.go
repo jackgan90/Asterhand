@@ -231,11 +231,11 @@ func (s *Service) evaluateApprovalAutoPolicy(turnID string, effWorker Worker, re
 		return InteractionDecision{Decision: DecisionDeny, Message: strings.Join(risk.Reasons, "; "), Actor: "policy"}, true
 	}
 	if effWorker.ApprovalMode == ApprovalModeStrictDeny {
-		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmptyStr(req.Summary, req.ToolName)))
+		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmpty(req.Summary, req.ToolName)))
 		return InteractionDecision{Decision: DecisionCancelTurn, Message: "Approval rejected under strict_deny approval_mode", Actor: "policy"}, true
 	}
 	if effWorker.SessionAutoApprove && !risk.HardRedline {
-		s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmptyStr(req.ToolName, "action"), firstNonEmptyStr(req.Summary, truncateSummary(req.Command, 120))))
+		s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmpty(req.ToolName, "action"), firstNonEmpty(req.Summary, truncateSummary(req.Command, 120))))
 		return InteractionDecision{Decision: DecisionAllowOnce, Actor: "policy"}, true
 	}
 	return InteractionDecision{}, false
@@ -247,7 +247,7 @@ func buildInteractionView(reqID string, effWorker Worker, turnID string, req Int
 		if req.Kind == InteractionInput && len(req.Questions) > 0 {
 			summary = truncateSummary(req.Questions[0].Question, 160)
 		} else {
-			summary = firstNonEmptyStr(truncateSummary(req.Command, 160), req.ToolName, "Interactive request")
+			summary = firstNonEmpty(truncateSummary(req.Command, 160), req.ToolName, "Interactive request")
 		}
 	}
 	view := InteractionView{
@@ -538,7 +538,7 @@ func formatDecisionLog(req InteractionRequest, dec InteractionDecision) string {
 			return fmt.Sprintf("Input cancelled (%s)", dec.Actor)
 		}
 		if hasSecretQuestion(req.Questions) {
-			return fmt.Sprintf("Input answered by %s (secret redacted)", firstNonEmptyStr(dec.Actor, "user"))
+			return fmt.Sprintf("Input answered by %s (secret redacted)", firstNonEmpty(dec.Actor, "user"))
 		}
 		ans := strings.TrimSpace(dec.Text)
 		if ans == "" && len(dec.Answers) > 0 {
@@ -549,16 +549,7 @@ func formatDecisionLog(req InteractionRequest, dec InteractionDecision) string {
 				}
 			}
 		}
-		return fmt.Sprintf("Input answered by %s: %s", firstNonEmptyStr(dec.Actor, "user"), truncateSummary(ans, 140))
+		return fmt.Sprintf("Input answered by %s: %s", firstNonEmpty(dec.Actor, "user"), truncateSummary(ans, 140))
 	}
-	return fmt.Sprintf("Approval %s by %s (%s)", dec.Decision, firstNonEmptyStr(dec.Actor, "user"), firstNonEmptyStr(req.ToolName, "action"))
-}
-
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return fmt.Sprintf("Approval %s by %s (%s)", dec.Decision, firstNonEmpty(dec.Actor, "user"), firstNonEmpty(req.ToolName, "action"))
 }

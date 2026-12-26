@@ -9,11 +9,6 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 )
 
-const (
-	autoStartOpTTL = 10 * time.Minute
-	autoStartOpCap = 256
-)
-
 // AutoStartStatus represents the live OS login auto-start state for this node.
 type AutoStartStatus struct {
 	Supported     bool              `json:"supported"`
@@ -109,20 +104,13 @@ func (unsupportedAutoStartBackend) Apply(context.Context, bool, func() error) (A
 		NewAutoStartError(400, "unsupported", "err.launch.autostart_unsupported", nil)
 }
 
-type autoStartOpRecord struct {
-	enabled bool
-	status  AutoStartStatus
-	err     error
-	expires time.Time
-}
-
 // AutoStartManager serializes auto-start queries and idempotent mutations across
 // Web HTTP handlers and automation operations using the injected platform backend.
 type AutoStartManager struct {
 	mu      sync.Mutex
 	backend AutoStartBackend
 	lastOp  string
-	ops     map[string]autoStartOpRecord
+	ops     toggleOpCache[AutoStartStatus]
 }
 
 // NewAutoStartManager creates a manager bound to the current platform backend.
@@ -137,7 +125,7 @@ func NewAutoStartManagerWithBackend(backend AutoStartBackend) *AutoStartManager 
 	}
 	return &AutoStartManager{
 		backend: backend,
-		ops:     map[string]autoStartOpRecord{},
+		ops:     newToggleOpCache[AutoStartStatus](toggleOpTTL, toggleOpCap),
 	}
 }
 
@@ -166,14 +154,14 @@ func (m *AutoStartManager) Set(ctx context.Context, change AutoStartChange) (Aut
 		return AutoStartStatus{Mechanism: "unsupported"},
 			NewAutoStartError(400, "unsupported", "err.launch.autostart_unsupported", nil)
 	}
-	if !validShortcutOperationID(change.Operation) {
+	if !validToggleOperationID(change.Operation) {
 		return m.Status(), NewAutoStartError(400, "invalid_parameters", "err.quickinput.invalid_op_id", nil)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	if prev, ok := m.ops[change.Operation]; ok && now.Before(prev.expires) {
-		if prev.enabled != change.Enabled {
+	if prev, hit, conflict := m.ops.lookup(change.Operation, change.Enabled, now); hit {
+		if conflict {
 			return m.statusLocked().Localize(i18n.Effective()),
 				NewAutoStartError(409, "conflict", "err.quickinput.op_id_reused", nil)
 		}
@@ -204,34 +192,11 @@ func (m *AutoStartManager) Set(ctx context.Context, change AutoStartChange) (Aut
 	st = st.Localize(i18n.Effective())
 	var ae *AutoStartError
 	if err == nil || errors.As(err, &ae) {
-		m.recordOpLocked(change.Operation, autoStartOpRecord{
+		m.ops.record(change.Operation, toggleOpRecord[AutoStartStatus]{
 			enabled: change.Enabled,
 			status:  st,
 			err:     err,
-			expires: now.Add(autoStartOpTTL),
 		}, now)
 	}
 	return st, err
-}
-
-func (m *AutoStartManager) recordOpLocked(id string, rec autoStartOpRecord, now time.Time) {
-	for k, v := range m.ops {
-		if !now.Before(v.expires) {
-			delete(m.ops, k)
-		}
-	}
-	if len(m.ops) >= autoStartOpCap {
-		oldestKey := ""
-		var oldestTime time.Time
-		for k, v := range m.ops {
-			if oldestKey == "" || v.expires.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = v.expires
-			}
-		}
-		if oldestKey != "" {
-			delete(m.ops, oldestKey)
-		}
-	}
-	m.ops[id] = rec
 }

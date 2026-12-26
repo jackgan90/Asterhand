@@ -3,7 +3,6 @@ package localcommands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/operations"
@@ -30,24 +29,8 @@ func (m *RunManager) reconcilePublicationsLocked() error {
 		if m.journal == nil {
 			return operations.ErrMissing
 		}
-		receipt, err := m.journal.Lookup(p.Actor, p.Node, p.ID)
-		if errors.Is(err, operations.ErrMissing) {
-			if at, e := operations.IDTime(p.ID); e == nil && time.Since(at) > operations.Retention {
-				continue
-			}
-		}
-		if err != nil {
-			return err
-		}
-		if receipt.Identity != *p {
-			return operations.ErrConflict
-		}
-		if receipt.Terminal() {
-			continue
-		}
-		receipt.State, receipt.Accepted = "completed", true
-		receipt.Result, _ = json.Marshal(RunReference{CommandID: run.record.Command.ID, RunID: run.record.ID})
-		if err = m.journal.Finish(receipt, time.Now()); err != nil {
+		result, _ := json.Marshal(RunReference{CommandID: run.record.Command.ID, RunID: run.record.ID})
+		if err := operations.CompletePublication(m.journal, *p, result, time.Now()); err != nil {
 			return err
 		}
 	}

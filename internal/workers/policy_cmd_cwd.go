@@ -316,7 +316,7 @@ func extractTrackedCommandPaths(cmd, baseDir, canonWS string) []trackedCommandCa
 	tr := cmdCWDTracker{
 		canonWS:   canonWS,
 		isPWSH:    looksLikePowerShellCommand(cmd),
-		curDirs:   uniqueNonEmptyDirs([]string{firstNonEmptyStr(baseDir, canonWS)}),
+		curDirs:   uniqueNonEmptyDirs([]string{firstNonEmpty(baseDir, canonWS)}),
 		stmtStart: true,
 	}
 	for _, tok := range splitTrackedCommandTokens(cmd) {

@@ -24,7 +24,7 @@ func (a *ClaudeAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (H
 	defer removeTempDirWithRetry(tmpDir)
 
 	args := buildClaudeModelProbeArgs()
-	proc, err := a.spawnProbeProcess(spec, args, tmpDir)
+	proc, err := spawnProbeProcess(a.spawn, a.spawnAdmit, spec, args, tmpDir)
 	if err != nil {
 		return HarnessModelCatalog{}, err
 	}
@@ -84,27 +84,6 @@ func (a *ClaudeAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (H
 	case <-time.After(250 * time.Millisecond):
 	}
 	return classifyClaudeProbeInit(ctx, waitErr, hasInit, initMsg, stderrBuf)
-}
-
-func (a *ClaudeAdapter) spawnProbeProcess(spec ModelProbeSpec, args []string, workdir string) (workerProcess, error) {
-	env := sanitizedWorkerEnv()
-	if a.spawnAdmit != nil {
-		return a.spawnAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
-	}
-	if a.spawn != nil {
-		mp, err := a.spawn(spec.Executable, args, workdir, env)
-		if err != nil {
-			return nil, err
-		}
-		if spec.AdmitResume != nil {
-			if aErr := spec.AdmitResume(mp, func() error { return nil }); aErr != nil {
-				_ = mp.Kill()
-				return nil, aErr
-			}
-		}
-		return mp, nil
-	}
-	return defaultSpawnWorkerProcessWithAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
 }
 
 func buildClaudeModelProbeArgs() []string {

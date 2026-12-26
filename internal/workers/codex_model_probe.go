@@ -25,7 +25,7 @@ func (a *CodexAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (Ha
 	defer removeTempDirWithRetry(tmpDir)
 
 	args := buildCodexModelProbeArgs()
-	proc, err := a.spawnProbeProcess(spec, args, tmpDir)
+	proc, err := spawnProbeProcess(a.spawn, a.spawnAdmit, spec, args, tmpDir)
 	if err != nil {
 		return HarnessModelCatalog{}, err
 	}
@@ -56,27 +56,6 @@ func (a *CodexAdapter) ProbeModels(ctx context.Context, spec ModelProbeSpec) (Ha
 		return HarnessModelCatalog{}, probeErr
 	}
 	return cat, nil
-}
-
-func (a *CodexAdapter) spawnProbeProcess(spec ModelProbeSpec, args []string, workdir string) (workerProcess, error) {
-	env := sanitizedWorkerEnv()
-	if a.spawnAdmit != nil {
-		return a.spawnAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
-	}
-	if a.spawn != nil {
-		mp, err := a.spawn(spec.Executable, args, workdir, env)
-		if err != nil {
-			return nil, err
-		}
-		if spec.AdmitResume != nil {
-			if aErr := spec.AdmitResume(mp, func() error { return nil }); aErr != nil {
-				_ = mp.Kill()
-				return nil, aErr
-			}
-		}
-		return mp, nil
-	}
-	return defaultSpawnWorkerProcessWithAdmit(spec.Executable, args, workdir, env, spec.AdmitResume)
 }
 
 func buildCodexModelProbeArgs() []string {

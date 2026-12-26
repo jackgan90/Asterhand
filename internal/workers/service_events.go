@@ -52,7 +52,7 @@ func (s *Service) handleTurnAdapterEvent(rt *runningTurn, w *Worker, t *Turn, ev
 			fullText = strings.TrimSpace(ev.Summary)
 		}
 		seq := s.recordCommentary(rt, fullText, now)
-		prog := firstNonEmptyStr(ev.Summary, truncateSummary(fullText, 160))
+		prog := firstNonEmpty(ev.Summary, truncateSummary(fullText, 160))
 		if seq > 0 || prog != "" {
 			s.persistTurnCommentary(rt, t.ID, seq, prog, now)
 			s.notifyWaiters(t.ID)

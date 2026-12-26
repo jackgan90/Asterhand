@@ -1,0 +1,163 @@
+export const INTERACTION_SWITCH_GUARD_MS = 400;
+export const COMMAND_WRAP_THRESHOLD = 140;
+
+export function isInteractionGuarded(nowMs, guardUntilMs) {
+  return Number(nowMs) < Number(guardUntilMs);
+}
+
+export function shouldArmSwitchGuard(prevActiveID, nextActiveID, liveIDs) {
+  if (!prevActiveID || !nextActiveID || nextActiveID === prevActiveID) return false;
+  if (liveIDs instanceof Set) return !liveIDs.has(prevActiveID);
+  if (Array.isArray(liveIDs)) return !liveIDs.includes(prevActiveID);
+  return true;
+}
+
+export function shouldWrapCommand(command) {
+  const text = String(command || '');
+  return text.length > COMMAND_WRAP_THRESHOLD || text.includes('\n');
+}
+
+export function classifyInteractionRisk(item) {
+  const hardRedline = Boolean(item?.hard_redline);
+  const outsideWorkspace = Boolean(item?.outside_workspace);
+  const tier = hardRedline ? 'critical' : outsideWorkspace ? 'outside' : 'workspace';
+  const riskLevel = hardRedline ? 'critical' : (item?.risk_level || (outsideWorkspace ? 'high' : 'medium'));
+  const allowSession = Boolean(item?.allow_session_ok) && !hardRedline;
+  return {
+    tier,
+    riskLevel,
+    hardRedline,
+    outsideWorkspace,
+    allowSession,
+  };
+}
+
+export function workspaceFolderName(rootPath) {
+  if (!rootPath) return '';
+  const raw = String(rootPath);
+  const cleaned = raw.replace(/[\\/]+$/, '');
+  const parts = cleaned.split(/[\\/]/);
+  return parts[parts.length - 1] || raw;
+}
+
+export function interactionQuestions(item) {
+  return Array.isArray(item?.questions) && item.questions.length > 0
+    ? item.questions
+    : [{id: 'q1', question: item?.summary || ''}];
+}
+
+export function hasSecretQuestions(questions) {
+  return Array.isArray(questions) && questions.some(q => Boolean(q?.is_secret));
+}
+
+export function isPerQuestionMode(questions) {
+  return hasSecretQuestions(questions) || (Array.isArray(questions) && questions.length > 1);
+}
+
+export function shouldPreserveSecretInputs({
+  item,
+  renderedRequestID,
+  hasLiveDom = true,
+  localeChanged = false,
+} = {}) {
+  if (!item || item.kind === 'approval') return false;
+  if (!hasLiveDom || localeChanged) return false;
+  if (!renderedRequestID || item.request_id !== renderedRequestID) return false;
+  return hasSecretQuestions(interactionQuestions(item));
+}
+
+function readSelectedValues(source, key) {
+  if (!source) return [];
+  const raw = source instanceof Map ? source.get(key) : source[key];
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : Array.from(raw);
+  return list.filter(value => value !== '' && value !== null && value !== undefined);
+}
+
+function readTextValue(source, key) {
+  if (!source) return '';
+  const raw = source instanceof Map ? source.get(key) : source[key];
+  return typeof raw === 'string' ? raw : '';
+}
+
+export function collectAnswers({
+  item,
+  draft = null,
+  secretSelected = null,
+  secretValues = null,
+} = {}) {
+  const qs = interactionQuestions(item);
+  const perQuestion = isPerQuestionMode(qs);
+  const draftSelected = draft?.selected || null;
+  const draftAnswers = draft?.answers || null;
+  const answers = {};
+  let hasAnswer = false;
+
+  if (perQuestion) {
+    for (const q of qs) {
+      const qID = q.id || 'q1';
+      const parts = [];
+      const selected = q.is_secret
+        ? readSelectedValues(secretSelected, qID)
+        : readSelectedValues(draftSelected, qID);
+      if (selected.length > 0) parts.push(...selected);
+      if (q.is_secret) {
+        const secretText = readTextValue(secretValues, qID);
+        if (secretText !== '') parts.push(secretText);
+      } else {
+        const trimmed = readTextValue(draftAnswers, qID).trim();
+        if (trimmed) parts.push(trimmed);
+      }
+      if (parts.length > 0) {
+        answers[qID] = parts;
+        hasAnswer = true;
+      }
+    }
+    return {perQuestion: true, text: '', answers, hasAnswer};
+  }
+
+  const text = typeof draft?.text === 'string' ? draft.text.trim() : '';
+  for (const q of qs) {
+    const qID = q.id || 'q1';
+    const selected = readSelectedValues(draftSelected, qID);
+    if (selected.length > 0) {
+      answers[qID] = selected;
+      hasAnswer = true;
+    }
+  }
+  if (text) hasAnswer = true;
+  return {perQuestion: false, text, answers, hasAnswer};
+}
+
+export function validateAnswers(item, collected) {
+  const qs = interactionQuestions(item);
+  const perQuestion = collected?.perQuestion ?? isPerQuestionMode(qs);
+  const answers = collected?.answers || {};
+  const text = typeof collected?.text === 'string' ? collected.text.trim() : '';
+  const hasAnswer = Boolean(
+    collected?.hasAnswer ??
+    (text.length > 0 || Object.values(answers).some(list => Array.isArray(list) && list.length > 0)),
+  );
+
+  if (!perQuestion) {
+    if (!hasAnswer) {
+      return {valid: false, reason: 'empty', missingQuestionID: qs[0]?.id || 'q1'};
+    }
+    return {valid: true, reason: '', missingQuestionID: ''};
+  }
+
+  const hasExplicitReq = Boolean(item?.explicit_required) || qs.some(q => Boolean(q?.required));
+  if (hasExplicitReq || qs.length > 1) {
+    for (const q of qs) {
+      const qID = q.id || 'q1';
+      const isReq = hasExplicitReq ? Boolean(q?.required) : qs.length > 1;
+      if (isReq && (!answers[qID] || answers[qID].length === 0)) {
+        return {valid: false, reason: 'required', missingQuestionID: qID};
+      }
+    }
+  }
+  if (!hasAnswer) {
+    return {valid: false, reason: 'empty', missingQuestionID: qs[0]?.id || 'q1'};
+  }
+  return {valid: true, reason: '', missingQuestionID: ''};
+}

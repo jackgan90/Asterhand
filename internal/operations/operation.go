@@ -133,3 +133,35 @@ type Publication struct {
 	Identity
 	Result json.RawMessage `json:"result,omitempty"`
 }
+
+// CompletePublication reconciles a persisted publication marker against journal.
+// Missing receipts older than Retention are ignored, mismatched identities fail
+// with ErrConflict, terminal receipts are not rewritten, and non-terminal
+// receipts are marked completed with result.
+func CompletePublication(journal Journal, identity Identity, result json.RawMessage, now time.Time) error {
+	if journal == nil {
+		return ErrMissing
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	receipt, err := journal.Lookup(identity.Actor, identity.Node, identity.ID)
+	if errors.Is(err, ErrMissing) {
+		if at, e := IDTime(identity.ID); e == nil && now.Sub(at) > Retention {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if receipt.Identity != identity {
+		return ErrConflict
+	}
+	if receipt.Terminal() {
+		return nil
+	}
+	receipt.State = "completed"
+	receipt.Accepted = true
+	receipt.Result = result
+	return journal.Finish(receipt, now)
+}

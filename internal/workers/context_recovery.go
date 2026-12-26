@@ -22,12 +22,12 @@ func (s *Service) recordPersistFailureWithContext(
 	defer s.mu.Unlock()
 	if !revoked && t != nil && t.RevocationRequested {
 		revoked = true
-		revokeReason = firstNonEmptyStr(revokeReason, t.RevocationReason)
+		revokeReason = firstNonEmpty(revokeReason, t.RevocationReason)
 	}
 	if !revoked {
 		if rev, rsn := s.effectiveRevocationLocked(rt, w); rev {
 			revoked = true
-			revokeReason = firstNonEmptyStr(revokeReason, rsn)
+			revokeReason = firstNonEmpty(revokeReason, rsn)
 		}
 	}
 	s.recordPersistFailureLocked(rt, w.ID, t.ID, w.AccessMode, errCode, errMsg, retainLock, lockRoot, lockKey, nativeTurnID, revoked, revokeReason, ctxAttempt, ctxZeroWrite, persistErr)

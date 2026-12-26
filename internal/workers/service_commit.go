@@ -35,7 +35,7 @@ func (s *Service) effectiveRevocationLocked(rt *runningTurn, w *Worker) (bool, s
 		return false, ""
 	}
 	if rt.revoked {
-		return true, firstNonEmptyStr(rt.revokeReason, "Authorization was revoked")
+		return true, firstNonEmpty(rt.revokeReason, "Authorization was revoked")
 	}
 	if s.harnesses != nil && w != nil {
 		var rev bool
@@ -70,7 +70,7 @@ func (s *Service) withCompletionPolicyLocked(rt *runningTurn, w *Worker, commit 
 		return commit(false, "")
 	}
 	if rt.revoked {
-		return commit(true, firstNonEmptyStr(rt.revokeReason, "Authorization was revoked"))
+		return commit(true, firstNonEmpty(rt.revokeReason, "Authorization was revoked"))
 	}
 	if s.harnesses == nil || w == nil {
 		return commit(false, "")
@@ -113,7 +113,7 @@ func (s *Service) commitFinalizedTurn(
 	err := s.withCompletionPolicyLocked(rt, w, func(revoked bool, reason string) error {
 		if revoked {
 			revokedCommit = true
-			revokeReason = firstNonEmptyStr(revokeReason, reason)
+			revokeReason = firstNonEmpty(revokeReason, reason)
 		}
 		resAction := residentActionEvict
 		if state == TurnCompleted && !revokedCommit {
@@ -123,7 +123,7 @@ func (s *Service) commitFinalizedTurn(
 		curTurn, workerUpdated, evicted, cErr = s.commitTurnAndWorkerLocked(t.ID, w.ID, resAction, checkTurn, func(cur *Turn) {
 			if revokedCommit {
 				cur.RevocationRequested = true
-				cur.RevocationReason = firstNonEmptyStr(cur.RevocationReason, revokeReason, "Authorization was revoked")
+				cur.RevocationReason = firstNonEmpty(cur.RevocationReason, revokeReason, "Authorization was revoked")
 				if t.NativeTurnID != "" && cur.NativeTurnID == "" {
 					cur.NativeTurnID = t.NativeTurnID
 				}
@@ -210,7 +210,7 @@ func (s *Service) commitReconciliationWithEffectiveRevocation(
 	err := s.withCompletionPolicyLocked(rt, w, func(revoked bool, reason string) error {
 		if revoked {
 			revFlag = true
-			revReason = firstNonEmptyStr(revReason, reason)
+			revReason = firstNonEmpty(revReason, reason)
 		}
 		var cErr error
 		curTurn, workerUpdated, _, cErr = s.commitTurnAndWorkerLocked(t.ID, w.ID, residentActionNone, nil, func(cur *Turn) {
@@ -225,7 +225,7 @@ func (s *Service) commitReconciliationWithEffectiveRevocation(
 			}
 			if revFlag {
 				cur.RevocationRequested = true
-				cur.RevocationReason = firstNonEmptyStr(cur.RevocationReason, revReason, "Authorization was revoked")
+				cur.RevocationReason = firstNonEmpty(cur.RevocationReason, revReason, "Authorization was revoked")
 			}
 			if retainLock && cur.AccessMode == harnesses.AccessWorkspaceWrite {
 				cur.WriteLockRetained = true

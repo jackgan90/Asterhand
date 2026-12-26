@@ -31,39 +31,52 @@ func defaultDesktopDir() (string, error) {
 	return filepath.Clean(dir), nil
 }
 
-func resolveShortcutTarget(opts ShortcutOptions) (installRoot, launcherPath, desktopDir string, st ShortcutStatus, err *ShortcutError) {
-	st = ShortcutStatus{Supported: true}
-	exe, exeErr := opts.Executable()
+type launcherTargetFailure string
+
+const (
+	launcherTargetNotInstalled   launcherTargetFailure = "not_installed"
+	launcherTargetDirUnavailable launcherTargetFailure = "dir_unavailable"
+)
+
+func resolveInstalledLauncherTarget(home string, executable, targetDir func() (string, error)) (installRoot, launcherPath, dir string, failure launcherTargetFailure) {
+	exe, exeErr := executable()
 	if exeErr != nil || strings.TrimSpace(exe) == "" {
-		st.Reason = "not_installed"
-		st.MessageKey = "status.desktop.shortcut_not_installed"
-		return "", "", "", st, NewShortcutError(503, "not_installed", "status.desktop.shortcut_not_installed", nil)
+		return "", "", "", launcherTargetNotInstalled
 	}
 	if canonical, cErr := canonicalPath(exe); cErr == nil {
 		exe = canonical
 	}
-	installPath := FindInstallation(exe, opts.Home)
+	installPath := FindInstallation(exe, home)
 	if installPath == "" {
-		st.Reason = "not_installed"
-		st.MessageKey = "status.desktop.shortcut_not_installed"
-		return "", "", "", st, NewShortcutError(503, "not_installed", "status.desktop.shortcut_not_installed", nil)
+		return "", "", "", launcherTargetNotInstalled
 	}
 	installRoot = filepath.Dir(installPath)
 	launcherPath = filepath.Join(installRoot, "AsterhandLauncher.exe")
 	info, statErr := os.Stat(launcherPath)
 	if statErr != nil || !info.Mode().IsRegular() {
+		return "", "", "", launcherTargetNotInstalled
+	}
+	rawDir, dErr := targetDir()
+	rawDir = strings.TrimSpace(rawDir)
+	if dErr != nil || rawDir == "" || !filepath.IsAbs(rawDir) {
+		return "", "", "", launcherTargetDirUnavailable
+	}
+	return installRoot, launcherPath, filepath.Clean(rawDir), ""
+}
+
+func resolveShortcutTarget(opts ShortcutOptions) (installRoot, launcherPath, desktopDir string, st ShortcutStatus, err *ShortcutError) {
+	st = ShortcutStatus{Supported: true}
+	installRoot, launcherPath, desktopDir, failure := resolveInstalledLauncherTarget(opts.Home, opts.Executable, opts.DesktopDir)
+	switch failure {
+	case launcherTargetNotInstalled:
 		st.Reason = "not_installed"
 		st.MessageKey = "status.desktop.shortcut_not_installed"
 		return "", "", "", st, NewShortcutError(503, "not_installed", "status.desktop.shortcut_not_installed", nil)
-	}
-	desktop, dErr := opts.DesktopDir()
-	desktop = strings.TrimSpace(desktop)
-	if dErr != nil || desktop == "" || !filepath.IsAbs(desktop) {
+	case launcherTargetDirUnavailable:
 		st.Reason = "desktop_unavailable"
 		st.MessageKey = "err.launch.shortcut_desktop_unavailable"
 		return "", "", "", st, NewShortcutError(503, "desktop_unavailable", "err.launch.shortcut_desktop_unavailable", nil)
 	}
-	desktopDir = filepath.Clean(desktop)
 	st.Available = true
 	return installRoot, launcherPath, desktopDir, st, nil
 }
@@ -124,7 +137,7 @@ func (m *ShortcutManager) inspectLocked() ShortcutStatus {
 	return st
 }
 
-func (m *ShortcutManager) applyPlatformLocked(ctx context.Context, enabled bool) (ShortcutStatus, error) {
+func (m *ShortcutManager) applyPlatformLocked(ctx context.Context, enabled bool, authorize func() error) (ShortcutStatus, error) {
 	installRoot, launcherPath, desktopDir, st, resolveErr := resolveShortcutTarget(m.opts)
 	if resolveErr != nil {
 		return st, resolveErr
@@ -139,6 +152,11 @@ func (m *ShortcutManager) applyPlatformLocked(ctx context.Context, enabled bool)
 
 	shortcutPath := filepath.Join(desktopDir, shortcutFileName)
 	exists, owned := inspectShortcutFile(shortcutPath, installRoot, launcherPath)
+	if authorize != nil {
+		if authErr := authorize(); authErr != nil {
+			return m.inspectLocked(), authErr
+		}
+	}
 	if enabled {
 		if exists && !owned {
 			conflict := m.inspectLocked()

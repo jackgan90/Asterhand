@@ -106,7 +106,7 @@ func TestDesktopAutoStartHTTPAndAutomationEquivalence(t *testing.T) {
 		t.Fatalf("POST /api/desktop/autostart failed: %d %s", postRec.Code, postRec.Body.String())
 	}
 
-	// Missing or null enabled returns 400 and does not mutate enabled auto-start state.
+	// Missing or null enabled returns 400 with autostart payload and does not mutate enabled auto-start state.
 	for _, rawBody := range []string{`{"operation_id":"web-auto-missing-enabled"}`, `{"operation_id":"web-auto-null-enabled","enabled":null}`} {
 		badReq := httptest.NewRequest(http.MethodPost, "/api/desktop/autostart", bytes.NewBufferString(rawBody))
 		badReq.Host = a.Address()
@@ -118,6 +118,44 @@ func TestDesktopAutoStartHTTPAndAutomationEquivalence(t *testing.T) {
 		if badRec.Code != 400 || !backend.status.Enabled {
 			t.Fatalf("expected 400 keeping enabled=true for %s, got %d %s", rawBody, badRec.Code, badRec.Body.String())
 		}
+		var rawMap map[string]json.RawMessage
+		_ = json.Unmarshal(badRec.Body.Bytes(), &rawMap)
+		if _, hasAutoStart := rawMap["autostart"]; !hasAutoStart {
+			t.Fatalf("expected autostart payload field for %s: %s", rawBody, badRec.Body.String())
+		}
+		if _, hasShortcut := rawMap["shortcut"]; hasShortcut {
+			t.Fatalf("unexpected shortcut payload field for %s: %s", rawBody, badRec.Body.String())
+		}
+		var badPayload struct {
+			MessageKey string                 `json:"message_key"`
+			AutoStart  launch.AutoStartStatus `json:"autostart"`
+		}
+		_ = json.Unmarshal(badRec.Body.Bytes(), &badPayload)
+		if badPayload.MessageKey != "err.launch.autostart_invalid_enabled" || !badPayload.AutoStart.Enabled {
+			t.Fatalf("unexpected 400 autostart payload for %s: %+v", rawBody, badPayload)
+		}
+	}
+
+	// Explicit enabled=false via HTTP disables auto-start cleanly, then re-enable for automation checks.
+	offHTTPReq := httptest.NewRequest(http.MethodPost, "/api/desktop/autostart", bytes.NewBufferString(`{"operation_id":"web-auto-disable-1","enabled":false}`))
+	offHTTPReq.Host = a.Address()
+	offHTTPReq.AddCookie(cookie)
+	offHTTPReq.Header.Set("Origin", "http://"+a.Address())
+	offHTTPReq.Header.Set("X-Asterhand-CSRF", csrf)
+	offHTTPRec := httptest.NewRecorder()
+	a.local(offHTTPRec, offHTTPReq)
+	if offHTTPRec.Code != 200 || backend.status.Enabled {
+		t.Fatalf("expected explicit false HTTP disable to succeed, got %d %s", offHTTPRec.Code, offHTTPRec.Body.String())
+	}
+	reEnableReq := httptest.NewRequest(http.MethodPost, "/api/desktop/autostart", bytes.NewBufferString(`{"operation_id":"web-auto-enable-2","enabled":true}`))
+	reEnableReq.Host = a.Address()
+	reEnableReq.AddCookie(cookie)
+	reEnableReq.Header.Set("Origin", "http://"+a.Address())
+	reEnableReq.Header.Set("X-Asterhand-CSRF", csrf)
+	reEnableRec := httptest.NewRecorder()
+	a.local(reEnableRec, reEnableReq)
+	if reEnableRec.Code != 200 || !backend.status.Enabled {
+		t.Fatalf("expected re-enable HTTP POST to succeed, got %d %s", reEnableRec.Code, reEnableRec.Body.String())
 	}
 
 	_, token := grantTestAutomation(t, a, []string{"read", "edit"}, map[string][]string{"node": {"*"}})
@@ -129,7 +167,7 @@ func TestDesktopAutoStartHTTPAndAutomationEquivalence(t *testing.T) {
 		AutoStart launch.AutoStartStatus `json:"auto_start"`
 	}
 	_ = json.Unmarshal(compactResult(getReply.Data), &settingsData)
-	if !settingsData.AutoStart.Enabled || settingsData.AutoStart.LastOperation != "web-auto-enable-1" {
+	if !settingsData.AutoStart.Enabled || settingsData.AutoStart.LastOperation != "web-auto-enable-2" {
 		t.Fatalf("settings_get mismatch: %+v", settingsData.AutoStart)
 	}
 
@@ -240,6 +278,62 @@ func TestDesktopAutoStartConflictsStoppingAndRecovery(t *testing.T) {
 	a.local(sRec, sReq)
 	if sRec.Code != 503 {
 		t.Fatalf("expected 503 while stopping, got %d %s", sRec.Code, sRec.Body.String())
+	}
+}
+
+func TestDesktopAutoStartHTTPPostLockStopRejectsWrite(t *testing.T) {
+	n := newNode(t, &fakeExecutor{})
+	a := n.app
+	cookie, csrf := loginTestSession(t, a)
+	backend := &stubAppAutoStartBackend{
+		status: launch.AutoStartStatus{
+			Supported: true,
+			Available: true,
+			Mechanism: "stub_autostart",
+		},
+	}
+	backend.applyFn = func(_ context.Context, _ bool, authorize func() error) (launch.AutoStartStatus, error) {
+		a.RequestStop(true)
+		if authorize != nil {
+			if err := authorize(); err != nil {
+				return backend.status, err
+			}
+		}
+		backend.mutated++
+		backend.status.Enabled = true
+		return backend.status, nil
+	}
+	a.AutoStart = launch.NewAutoStartManagerWithBackend(backend)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/desktop/autostart", bytes.NewBufferString(`{"operation_id":"web-auto-mid-stop","enabled":true}`))
+	req.Host = a.Address()
+	req.AddCookie(cookie)
+	req.Header.Set("Origin", "http://"+a.Address())
+	req.Header.Set("X-Asterhand-CSRF", csrf)
+	req.Header.Set("X-Asterhand-Locale", "en-US")
+	rec := httptest.NewRecorder()
+	a.local(rec, req)
+	if rec.Code != 503 {
+		t.Fatalf("expected 503 when stopping after entering operation, got %d %s", rec.Code, rec.Body.String())
+	}
+	if backend.mutated != 0 || backend.status.Enabled {
+		t.Fatalf("expected zero mutations when post-lock Authorize rejected, mutated=%d status=%+v", backend.mutated, backend.status)
+	}
+	var rawMap map[string]json.RawMessage
+	_ = json.Unmarshal(rec.Body.Bytes(), &rawMap)
+	if _, hasAutoStart := rawMap["autostart"]; !hasAutoStart {
+		t.Fatalf("expected autostart payload field in %s", rec.Body.String())
+	}
+	if _, hasShortcut := rawMap["shortcut"]; hasShortcut {
+		t.Fatalf("unexpected shortcut payload field in %s", rec.Body.String())
+	}
+	var payload struct {
+		MessageKey string                 `json:"message_key"`
+		AutoStart  launch.AutoStartStatus `json:"autostart"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+	if payload.MessageKey != "err.app.node_stopping" || payload.AutoStart.Enabled {
+		t.Fatalf("unexpected mid-stop autostart payload: %+v", payload)
 	}
 }
 

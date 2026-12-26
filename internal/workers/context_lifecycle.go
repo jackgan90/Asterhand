@@ -193,7 +193,7 @@ func (s *Service) adjudicateBreakpoint3(
 		if revoked && zeroWrite && !stopUnconfirmed {
 			turnState = TurnCancelledRevoked
 			errCode = "authorization_revoked"
-			errMsg = firstNonEmptyStr(revokeReason, "Authorization was revoked")
+			errMsg = firstNonEmpty(revokeReason, "Authorization was revoked")
 		}
 		var cErr error
 		curTurn, curWorker, workerUpdated, cErr = s.store.CommitBreakpoint3(breakpoint3Commit{
@@ -233,7 +233,7 @@ func (s *Service) adjudicateBreakpoint3(
 	}
 	if !revoked && t.RevocationRequested {
 		revoked = true
-		revokeReason = firstNonEmptyStr(revokeReason, t.RevocationReason)
+		revokeReason = firstNonEmpty(revokeReason, t.RevocationReason)
 	}
 	if revoked {
 		err = runCommit()
@@ -241,7 +241,7 @@ func (s *Service) adjudicateBreakpoint3(
 		err = s.withCompletionPolicyLocked(rt, w, func(rev bool, rsn string) error {
 			if rev {
 				revoked = true
-				revokeReason = firstNonEmptyStr(revokeReason, rsn)
+				revokeReason = firstNonEmpty(revokeReason, rsn)
 			}
 			return runCommit()
 		})

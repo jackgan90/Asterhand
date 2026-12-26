@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type shortcutFixture struct {
@@ -231,5 +233,78 @@ func TestShortcutExternalConflictAndNotInstalledAndIdempotency(t *testing.T) {
 	_, err = fx.manager.Set(ctx, ShortcutChange{Operation: "op-uninstalled-1", Enabled: true})
 	if !errors.As(err, &se) || se.Code != "not_installed" {
 		t.Fatalf("expected not_installed error, got: %v", err)
+	}
+}
+
+func TestShortcutAuthorizeRunsUnderLockAndPreservesReplayContract(t *testing.T) {
+	fx := newShortcutFixture(t)
+	ctx := context.Background()
+	lnkPath := filepath.Join(fx.desktopDir, shortcutFileName)
+
+	// Hold the platform launch lock; Authorize must wait until the lock is acquired.
+	unlock, err := acquireLaunchLock(ctx, fx.homeDir)
+	if err != nil {
+		t.Fatalf("acquire launch lock: %v", err)
+	}
+	var authCalls atomic.Int32
+	denyErr := errors.New("authorization denied")
+	done := make(chan error, 1)
+	go func() {
+		_, setErr := fx.manager.Set(ctx, ShortcutChange{
+			Operation: "op-auth-lock-1",
+			Enabled:   true,
+			Authorize: func() error {
+				authCalls.Add(1)
+				return denyErr
+			},
+		})
+		done <- setErr
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	if authCalls.Load() != 0 {
+		unlock()
+		t.Fatalf("expected Authorize not invoked before launch lock acquired, got %d calls", authCalls.Load())
+	}
+	unlock()
+
+	if setErr := <-done; !errors.Is(setErr, denyErr) {
+		t.Fatalf("expected denyErr after lock release, got: %v", setErr)
+	}
+	if authCalls.Load() != 1 {
+		t.Fatalf("expected Authorize called once under lock, got %d", authCalls.Load())
+	}
+	if _, statErr := os.Stat(lnkPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected no shortcut written when Authorize failed, err=%v", statErr)
+	}
+
+	// Non-ShortcutError authorization failure must not pollute the idempotency cache.
+	st, err := fx.manager.Set(ctx, ShortcutChange{
+		Operation: "op-auth-lock-1",
+		Enabled:   true,
+		Authorize: func() error { return nil },
+	})
+	if err != nil || !st.Enabled {
+		t.Fatalf("expected retry with passing Authorize to succeed, st=%+v err=%v", st, err)
+	}
+
+	// Replay enforces Authorize when set and otherwise returns the original cached ShortcutStatus.
+	if err := os.Remove(lnkPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.manager.Set(ctx, ShortcutChange{
+		Operation: "op-auth-lock-1",
+		Enabled:   true,
+		Authorize: func() error { return denyErr },
+	}); !errors.Is(err, denyErr) {
+		t.Fatalf("expected Authorize enforced on replay, got: %v", err)
+	}
+	replay, err := fx.manager.Set(ctx, ShortcutChange{
+		Operation: "op-auth-lock-1",
+		Enabled:   true,
+		Authorize: func() error { return nil },
+	})
+	if err != nil || !replay.Enabled {
+		t.Fatalf("expected cached Enabled=true on authorized shortcut replay, st=%+v err=%v", replay, err)
 	}
 }

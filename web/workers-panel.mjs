@@ -1,6 +1,7 @@
 import {$, localizeError, node, trapDialogWheel} from "./ui.mjs";
 import {t} from "./i18n.mjs";
 import {createWorkersInteractionsController} from "./workers-interactions.mjs";
+import {workspaceFolderName} from "./worker-interaction-model.mjs";
 import {createTurnTimeline, createWorkerSummaryUpdater, stateTone} from "./workers-timeline.mjs";
 import {contextBadgeNode, contextMetaNode, contextSnapshotSignature} from "./workers-context.mjs";
 import {workerSelection} from "./workers-selection.mjs";
@@ -17,13 +18,6 @@ function approvalModeLabel(mode) {
   if (mode === "ask_human") return t("web.workers.approval_ask_human");
   if (mode === "strict_deny") return t("web.workers.approval_strict_deny");
   return "";
-}
-
-function folderName(rootPath) {
-  if (!rootPath) return "";
-  const cleaned = rootPath.replace(/[\\/]+$/, "");
-  const parts = cleaned.split(/[\\/]/);
-  return parts[parts.length - 1] || rootPath;
 }
 
 function workerStateLabel(state) {
@@ -236,7 +230,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
 
       const sub = node("div", null, "worker-item-sub");
       sub.append(
-        node("span", folderName(w.workspace_root)),
+        node("span", workspaceFolderName(w.workspace_root)),
         node("span", `${w.harness_id} · ${accessLabel(w.access_mode)}`),
       );
       btn.append(top, sub);

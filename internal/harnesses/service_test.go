@@ -650,3 +650,66 @@ func TestCallerCredentialSaveFailureIsAtomic(t *testing.T) {
 		t.Fatalf("expected OnRevokeCaller second time on revoke, hits=%d epoch=%d", revokeHits, revokedEpoch)
 	}
 }
+
+func TestCLIMCPReconcileArgsAndErrorSemantics(t *testing.T) {
+	home := t.TempDir()
+	claudeCfg := filepath.Join(t.TempDir(), ".claude.json")
+	claudeSpec := MCPEntrySpec{
+		CallerID: HarnessClaudeCode, NodeHome: home,
+		Command: `C:\Asterhand\asterhand-mcp.exe`, Args: []string{"--caller", HarnessClaudeCode},
+		StableCommand: `C:\Asterhand\asterhand-mcp.exe`,
+	}
+	codexSpec := MCPEntrySpec{
+		CallerID: HarnessCodex, NodeHome: home,
+		Command: `C:\Asterhand\asterhand-mcp.exe`, Args: []string{"--caller", HarnessCodex},
+		StableCommand: `C:\Asterhand\asterhand-mcp.exe`,
+	}
+
+	// Missing executables fail with CLI-specific error before invoking runner.
+	if obs, rec, err := ReconcileClaudeMCP(context.Background(), nil, "", claudeCfg, claudeSpec, true, false); obs != MCPObservedError || rec != nil || err == nil || err.Error() != "claude executable not found" {
+		t.Fatalf("claude missing exe: obs=%s rec=%v err=%v", obs, rec, err)
+	}
+	if obs, rec, err := ReconcileCodexMCP(context.Background(), nil, "", codexSpec, true, false); obs != MCPObservedError || rec != nil || err == nil || err.Error() != "codex executable not found" {
+		t.Fatalf("codex missing exe: obs=%s rec=%v err=%v", obs, rec, err)
+	}
+
+	// Removing when already not_configured is a no-op without calling remove.
+	var claudeCalls [][]string
+	obs, rec, err := ReconcileClaudeMCP(context.Background(), func(_ context.Context, _ string, args ...string) (string, string, error) {
+		claudeCalls = append(claudeCalls, append([]string(nil), args...))
+		return "", "", nil
+	}, "claude.exe", claudeCfg, claudeSpec, false, false)
+	if err != nil || obs != MCPObservedNotConfigured || rec != nil || len(claudeCalls) != 0 {
+		t.Fatalf("claude no-op remove: obs=%s rec=%v err=%v calls=%v", obs, rec, err, claudeCalls)
+	}
+
+	// Claude add/remove must include --scope user and format failures accurately.
+	obs, rec, err = ReconcileClaudeMCP(context.Background(), func(_ context.Context, _ string, args ...string) (string, string, error) {
+		claudeCalls = append(claudeCalls, append([]string(nil), args...))
+		return "out", "err", errors.New("exit 2")
+	}, "claude.exe", claudeCfg, claudeSpec, true, false)
+	if obs != MCPObservedError || rec != nil || err == nil || err.Error() != "claude mcp add failed: exit 2 (err out)" {
+		t.Fatalf("claude add err: obs=%s rec=%v err=%v", obs, rec, err)
+	}
+	wantClaudeAdd := []string{"mcp", "add", "--scope", "user", "asterhand", "--", claudeSpec.Command, "--caller", HarnessClaudeCode}
+	if len(claudeCalls) != 1 || !slices.Equal(claudeCalls[0], wantClaudeAdd) {
+		t.Fatalf("claude add args = %v, want %v", claudeCalls, wantClaudeAdd)
+	}
+
+	// Codex observes via `mcp get asterhand --json` and removes without `--scope`.
+	var codexCalls [][]string
+	obs, rec, err = ReconcileCodexMCP(context.Background(), func(_ context.Context, _ string, args ...string) (string, string, error) {
+		codexCalls = append(codexCalls, append([]string(nil), args...))
+		if len(args) >= 2 && args[1] == "get" {
+			b, _ := json.Marshal(codexMCPGetResponse{Name: "asterhand", Command: codexSpec.Command, Args: codexSpec.Args})
+			return string(b), "", nil
+		}
+		return "rm-out", "rm-err", errors.New("exit 3")
+	}, "codex.exe", codexSpec, false, false)
+	if obs != MCPObservedError || rec != nil || err == nil || err.Error() != "codex mcp remove failed: exit 3 (rm-err rm-out)" {
+		t.Fatalf("codex remove err: obs=%s rec=%v err=%v", obs, rec, err)
+	}
+	if len(codexCalls) != 2 || !slices.Equal(codexCalls[0], []string{"mcp", "get", "asterhand", "--json"}) || !slices.Equal(codexCalls[1], []string{"mcp", "remove", "asterhand"}) {
+		t.Fatalf("codex calls = %v", codexCalls)
+	}
+}

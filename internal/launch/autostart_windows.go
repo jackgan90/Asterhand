@@ -118,37 +118,17 @@ func (b *windowsAutoStartBackend) Mechanism() string { return autoStartMechanism
 
 func (b *windowsAutoStartBackend) resolveTarget() (installRoot, launcherPath, startupDir string, st AutoStartStatus, err *AutoStartError) {
 	st = AutoStartStatus{Supported: true, Mechanism: autoStartMechanismWindows}
-	exe, exeErr := b.opts.Executable()
-	if exeErr != nil || strings.TrimSpace(exe) == "" {
+	installRoot, launcherPath, startupDir, failure := resolveInstalledLauncherTarget(b.opts.Home, b.opts.Executable, b.opts.StartupDir)
+	switch failure {
+	case launcherTargetNotInstalled:
 		st.Reason = "not_installed"
 		st.MessageKey = "status.desktop.autostart_not_installed"
 		return "", "", "", st, NewAutoStartError(503, "not_installed", "status.desktop.autostart_not_installed", nil)
-	}
-	if canonical, cErr := canonicalPath(exe); cErr == nil {
-		exe = canonical
-	}
-	installPath := FindInstallation(exe, b.opts.Home)
-	if installPath == "" {
-		st.Reason = "not_installed"
-		st.MessageKey = "status.desktop.autostart_not_installed"
-		return "", "", "", st, NewAutoStartError(503, "not_installed", "status.desktop.autostart_not_installed", nil)
-	}
-	installRoot = filepath.Dir(installPath)
-	launcherPath = filepath.Join(installRoot, "AsterhandLauncher.exe")
-	info, statErr := os.Stat(launcherPath)
-	if statErr != nil || !info.Mode().IsRegular() {
-		st.Reason = "not_installed"
-		st.MessageKey = "status.desktop.autostart_not_installed"
-		return "", "", "", st, NewAutoStartError(503, "not_installed", "status.desktop.autostart_not_installed", nil)
-	}
-	dir, dErr := b.opts.StartupDir()
-	dir = strings.TrimSpace(dir)
-	if dErr != nil || dir == "" || !filepath.IsAbs(dir) {
+	case launcherTargetDirUnavailable:
 		st.Reason = "startup_unavailable"
 		st.MessageKey = "err.launch.autostart_dir_unavailable"
 		return "", "", "", st, NewAutoStartError(503, "startup_unavailable", "err.launch.autostart_dir_unavailable", nil)
 	}
-	startupDir = filepath.Clean(dir)
 	st.Available = true
 	return installRoot, launcherPath, startupDir, st, nil
 }

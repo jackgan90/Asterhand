@@ -62,7 +62,7 @@ func validateInputReplyAnswers(qs []InteractionQuestion, explicitRequired bool, 
 			required = true
 		}
 		if required && !answered {
-			missing = append(missing, firstNonEmptyStr(q.ID, q.Question))
+			missing = append(missing, firstNonEmpty(q.ID, q.Question))
 		}
 	}
 	if len(missing) > 0 {

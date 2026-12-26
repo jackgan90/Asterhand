@@ -12,6 +12,7 @@ const executablePath = process.env.ASTERHAND_BROWSER_EXECUTABLE;
 const screenshots = process.env.ASTERHAND_RECORD_OUTPUT;
 const pattern = process.env.ASTERHAND_RECORD_MP4;
 const assets = new URL('../internal/quickinput/assets/', import.meta.url);
+const web = new URL('../web/', import.meta.url);
 const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' blob:; media-src 'self'";
 const full = {width: 1050, height: 680};
 const bar = {width: 436, height: 54};
@@ -43,6 +44,10 @@ async function setup(page, mode) {
       const start = Number(low), end = high ? Number(high) : body.length - 1;
       return route.fulfill({body: body.subarray(start, end + 1), status: 206, contentType: 'video/mp4',
         headers: {'Content-Range': 'bytes ' + start + '-' + end + '/' + body.length, 'Accept-Ranges': 'bytes'}});
+    }
+    if (file === 'web/i18n-runtime.mjs') {
+      return route.fulfill({body: await readFile(new URL('i18n-runtime.mjs', web)), contentType: 'text/javascript',
+        headers: {'Content-Security-Policy': csp}});
     }
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?|webview2-bridge)\.(?:html|css|mjs)$/.test(file)) return route.abort();
     const type = {html: 'text/html', css: 'text/css', mjs: 'text/javascript'}[file.split('.')[1]];

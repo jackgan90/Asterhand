@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
-	"github.com/jackgan90/Asterhand/internal/localcommands/encodingdata"
+	"github.com/jackgan90/Asterhand/internal/platform/textcodec/encodingdata"
 	"golang.org/x/text/encoding"
 	textunicode "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"

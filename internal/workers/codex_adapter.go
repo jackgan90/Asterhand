@@ -590,7 +590,7 @@ func (s *codexSession) handleServerRequest(rawID json.RawMessage, method string,
 						} else {
 							s.active.blockedCode = TurnBlockedApproval
 						}
-						s.active.blockedMsg = firstNonEmptyStr(dec.Message, "Blocked interactive request")
+						s.active.blockedMsg = firstNonEmpty(dec.Message, "Blocked interactive request")
 					}
 					tid = s.active.turnID
 				}

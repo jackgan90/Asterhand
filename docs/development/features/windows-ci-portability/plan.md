@@ -15,11 +15,15 @@
 - 大批量审批遵守 [EXEC-HARNESS-06、EXEC-HARNESS-09](../../../executors/requirements.md)，按[执行器设计](../../../executors/design.md)复用同一次评估的受保护目录解析结果，逐个解析目标。覆盖末尾敏感路径、联接变化、三条并发审批及单条完整命令和多条压缩响应。
 - 并发问答用可推进的时钟检验等待期间暂停和恢复后的两种超时边界。真实 PowerShell 用例分别等待进程退出与后台记录完成，前台转后台时核对原会话的输出和锁释放。沿用产品的执行时限和 CI 作业时限。
 - [后台执行测试](../../../../internal/workspace/exec_background_windows_test.go)直接在沙箱宿主执行脚本。另用[沙箱进程树测试](../../../../internal/platform/sandbox/sandbox_windows_test.go)确认真实子进程的创建、终止和输出管道收尾。
+- 按 [AST-PEER-04、AST-CHAT-10](../../../assistant/requirements.md) 验证委派撤销。控制准备和派发的先后顺序，检查撤销返回时的消息状态、失败记录重试和运行时提交次数。直连与同机转交按[同一授权来源](../../../assistant/conversations.md)撤销。
+- [提权脚本测试](../../../../internal/workspace/exec_escalation_verify_windows_test.go)在沙箱宿主直接执行脚本，覆盖前台和立即转后台。分别验证 PowerShell 的 `-File` 和 `-Command` 参数指向的脚本被正确识别和锁定。
 - [安装器和启动器互斥锁测试](../../../../internal/launch/mutex_windows_test.go)按 [INST-20、INST-26](../../../installation/requirements.md)核对两种 PowerShell 下的五组目录。每个宿主分别初始化一次，每组重新获取和释放真实命名互斥量。
 - [快捷输入草稿测试](../../../../tests/live-editors.test.mjs)等待实际编辑器回复并核对请求 ID，保留异步修订计算、草稿冲突、受限目标和提交次数断言。可单独运行 `node --test tests/live-editors.test.mjs`。
 - [WEB-UX-08](../../../web/requirements.md) 要求操作控件的文字不可拖选。按[控件选择测试](../control-text-selection/plan.md)同时验证录屏的设备下拉框和播放速度控件。
 
 ## 验收
+
+运行 `go test -count=5 -run 'Test(LocalDelegationPropagatesPeerAuthAndRevokes|PeerRevoke|ExecEscalationReauditFinalVerify|PowerShellScriptLock)' ./internal/app ./internal/conversation ./internal/workspace ./internal/workspace/exec`。撤销后立即按原操作查询，确认未派发消息被拒绝且不会提交。脚本须在最终校验、启动和规则写入时防止替换，正常退出后可再次写入。
 
 运行 `go test -count=3 -run 'Test(InstallerLauncherMutexInterop|ExecDetachedUnpolled|DetachedExitCleansSandboxTemp|E2EnvScrubJobKillAndTLSHint|WindowsSessionDiagnostics)' ./internal/launch ./internal/workspace ./internal/platform/sandbox`。用 `-v` 查看互斥锁各阶段用时，确认路径组均执行，后台脚本的标记输出、日志、临时目录和进程树断言均通过。
 

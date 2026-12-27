@@ -2,6 +2,14 @@ package conversation
 
 import "time"
 
+func (entry *queuedOperation) rejectPendingSend() {
+	if entry.item.Kind == "send" && entry.turn.Delivery == "queued" {
+		entry.turn.Delivery, entry.turn.Run = "rejected", "failed"
+		entry.turn.UpdatedAt = time.Now().UTC()
+		entry.rejectionPending = true
+	}
+}
+
 // A failed operation is terminal, not a user-managed queue item. Retain a
 // bounded RAM snapshot for presentation and host reconstruction, outside FIFO.
 func (s *Service) settleQueueFailureLocked(slot *roleSlot, entry *queuedOperation) bool {
@@ -17,15 +25,14 @@ func (s *Service) settleQueueFailureLocked(slot *roleSlot, entry *queuedOperatio
 	// Publish terminal metadata before releasing custody. A storage error leaves
 	// the failed head in place for metadata-only retry, never another Submit.
 	for _, item := range failed {
-		if item.item.Kind != "send" || item.turn.Delivery != "queued" {
+		item.rejectPendingSend()
+		if !item.rejectionPending {
 			continue
 		}
-		turn := item.turn
-		turn.Delivery, turn.Run, turn.UpdatedAt = "rejected", "failed", time.Now().UTC()
-		if err := s.saveQueueIntent(item.request, turn); err != nil {
+		if err := s.saveQueueIntent(item.request, item.turn); err != nil {
 			return false
 		}
-		item.turn = turn
+		item.rejectionPending = false
 	}
 	remove := make(map[*queuedOperation]bool, len(failed))
 	for _, item := range failed {

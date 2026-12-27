@@ -226,6 +226,34 @@ func TestNodesList32RolesFitsPlatformBudgetWithPagination(t *testing.T) {
 	_ = time.Second
 }
 
+type gatedDelegationRuntime struct {
+	*peerTestRuntime
+	release chan struct{}
+}
+
+func (rt *gatedDelegationRuntime) Submit(ctx context.Context, b conversation.Binding, s conversation.Submission) (conversation.Receipt, error) {
+	receipt, err := rt.peerTestRuntime.Submit(ctx, b, s)
+	select {
+	case <-rt.release:
+		return receipt, err
+	case <-ctx.Done():
+		return conversation.Receipt{}, ctx.Err()
+	}
+}
+
+func (rt *gatedDelegationRuntime) releaseAndCheckWithdrawal(t *testing.T, chat *conversation.Service, target wire.Target, operation string) {
+	t.Helper()
+	close(rt.release)
+	await(t, "withdrawn local delegation leaves the queue", func() bool {
+		resp, err := chat.Call(t.Context(), conversation.Request{Action: "queue", Target: target})
+		return err == nil && resp.Queue != nil && len(resp.Queue.Entries) == 0 &&
+			len(resp.Queue.Failures) == 1 && resp.Queue.Failures[0].Operation == operation
+	})
+	if rt.sends.Load() != 1 || len(rt.turns) != 0 {
+		t.Fatal("withdrawn local delegation reached the runtime")
+	}
+}
+
 func TestLocalDelegationPropagatesPeerAuthAndRevokes(t *testing.T) {
 	node := newNode(t, &fakeExecutor{})
 	a := node.app
@@ -239,8 +267,11 @@ func TestLocalDelegationPropagatesPeerAuthAndRevokes(t *testing.T) {
 	}
 
 	rt := &peerTestRuntime{turns: make(chan conversation.Submission, 8)}
+	// Keep the first dispatch in flight until the second turn has been
+	// reconciled. The queue worker cannot publish a failure on our behalf.
+	gated := &gatedDelegationRuntime{peerTestRuntime: rt, release: make(chan struct{})}
 	_ = a.Chat.Close()
-	a.Chat = conversation.New(a.Config.Get().NodeID, a.Store, rt)
+	a.Chat = conversation.New(a.Config.Get().NodeID, a.Store, gated)
 	a.Chat.SetRoleLookup(a.LookupRoleState)
 	a.Chat.Start()
 
@@ -278,9 +309,10 @@ func TestLocalDelegationPropagatesPeerAuthAndRevokes(t *testing.T) {
 	}
 
 	// Destination conversation remains local (Shared=false) while carrying derived peer auth.
+	target := wire.Target{Node: a.Chat.Target().Node, Role: teacher.ID}
 	sel, err := a.Chat.Call(t.Context(), conversation.Request{
 		Action:       "select",
-		Target:       wire.Target{Node: a.Chat.Target().Node, Role: teacher.ID},
+		Target:       target,
 		Conversation: destConv,
 	})
 	if err != nil || sel.Conversation == nil || sel.Conversation.Shared || !sel.Conversation.Delegated {
@@ -309,16 +341,17 @@ func TestLocalDelegationPropagatesPeerAuthAndRevokes(t *testing.T) {
 	a.Chat.RevokePeer("peer-node-A")
 	st, err := a.Chat.Call(t.Context(), conversation.Request{
 		Action:       "reconcile",
-		Target:       wire.Target{Node: a.Chat.Target().Node, Role: teacher.ID},
+		Target:       target,
 		Conversation: destConv,
 		Operation:    op2Out,
 	})
 	if err != nil {
 		t.Fatalf("reconcile after RevokePeer: %v", err)
 	}
-	if st.Turn == nil || (st.Turn.Delivery != "rejected" && st.Turn.Run != "cancelled") {
+	if st.Turn == nil || st.Turn.Operation != op2Out || st.Turn.Delivery != "rejected" || st.Turn.Run != "failed" {
 		t.Fatalf("expected peer-derived local delegation turn to be withdrawn on RevokePeer, got %+v", st.Turn)
 	}
+	gated.releaseAndCheckWithdrawal(t, a.Chat, target, op2Out)
 }
 
 func TestDelegationCannotHijackBlankPrivateConversation(t *testing.T) {

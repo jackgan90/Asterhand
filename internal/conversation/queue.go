@@ -14,6 +14,8 @@ type queuedOperation struct {
 	request Request
 	item    QueueItem
 	turn    Turn
+	// The caller can see a rejection before the worker durably settles it.
+	rejectionPending bool
 	// Keep the original request intact for idempotency even after revocation.
 	imagesRevoked bool
 }
@@ -41,6 +43,23 @@ func (s *Service) saveQueueIntent(request Request, turn Turn) error {
 		SourceRole: request.SourceRole, DelegationID: request.DelegationID,
 		Digest: requestDigest(request), Turn: turn,
 	})
+}
+
+// Until the worker persists a rejection, duplicate sends and status reads
+// must see the same decision as reconcile. Keep the stored digest for dedup.
+func (s *Service) loadQueueIntentLocked(operation string, intent *queueIntent) error {
+	if err := s.catalog.store.Get("chat-intent", operation, intent); err != nil {
+		return err
+	}
+	if slot := s.existingSlotLocked(intent.roleID()); slot != nil && intent.Turn.Delivery == "queued" {
+		for _, entry := range slot.queue {
+			if entry.rejectionPending && entry.item.Operation == operation {
+				intent.Turn = entry.turn
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) recoverQueueIntents() {
@@ -201,7 +220,7 @@ func (s *Service) enqueue(request Request) (*Turn, error) {
 		return nil, err
 	}
 	var old queueIntent
-	if err := s.catalog.store.Get("chat-intent", request.Operation, &old); err == nil {
+	if err := s.loadQueueIntentLocked(request.Operation, &old); err == nil {
 		if old.roleID() != roleID || !digestMatches(old.Digest, request) {
 			return nil, FailKey("conflict", "err.conv.op_bound_other")
 		}

@@ -7,6 +7,75 @@ import (
 	"github.com/jackgan90/Asterhand/internal/model"
 )
 
+func TestPeerRevokeBeforeDispatchRejectsWithoutWaitingForWorker(t *testing.T) {
+	for _, origin := range []string{"direct", "delegated"} {
+		t.Run(origin, func(t *testing.T) {
+			s, rt, records := queueFixture(t)
+			id := createFixture(t, s)
+			storage := &failingQueueSettlementStore{metadataStore: records}
+			storage.fail.Store(true)
+			s.catalog.store = storage
+			rt.prepareGate = make(chan struct{})
+			const source = "A.pair"
+			req := queuedRequest(id, "withdraw before submit")
+			req.Target = s.Target()
+			if origin == "direct" {
+				req.Source = source
+			} else {
+				req.AuthSource = source
+			}
+			queued := queueCallOK(t, s, req).Turn
+			select {
+			case <-rt.prepared:
+			case <-time.After(3 * time.Second):
+				t.Fatal("queue did not start preparing")
+			}
+			s.RevokePeer("A.other")
+			if got := queueCallOK(t, s, req).Turn; got.Delivery != "queued" {
+				t.Fatalf("another pairing withdrew the message: %+v", got)
+			}
+			s.RevokePeer(source)
+			checkRejected := func(turn *Turn) {
+				t.Helper()
+				if turn == nil || turn.ID != queued.ID || turn.Operation != req.Operation ||
+					turn.Delivery != "rejected" || turn.Run != "failed" {
+					t.Fatalf("revoked turn: %+v", turn)
+				}
+			}
+			// The worker cannot have settled the failed head yet.
+			checkRejected(queueCallOK(t, s, Request{Action: "reconcile", Conversation: id, Operation: req.Operation}).Turn)
+			checkRejected(queueCallOK(t, s, Request{Action: "queue_item", Conversation: id, Operation: req.Operation}).QueueItem.Turn)
+			checkRejected(queueCallOK(t, s, req).Turn)
+			_, status, err := s.OperationStatus(req.Operation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(status)
+			// Recheck the same request at the last admission lock, as if the
+			// worker had already finished preparing when revocation took the lock.
+			submit := req
+			submit.Action = "submit"
+			if _, err := s.dispatch(t.Context(), submit, true); PublicError(err).Code != "rejected" {
+				t.Fatalf("revoked dispatch was not refused: %v", err)
+			}
+			close(rt.prepareGate)
+			awaitQueue(t, s, func(q *QueueState) bool {
+				return storage.failures.Load() > 0 && len(q.Entries) == 1 && q.Entries[0].State == "failed" && len(q.Failures) == 0
+			})
+			storage.fail.Store(false)
+			awaitQueue(t, s, func(q *QueueState) bool { return len(q.Entries) == 0 && len(q.Failures) == 1 })
+			var intent queueIntent
+			if err := records.Get("chat-intent", req.Operation, &intent); err != nil {
+				t.Fatal(err)
+			}
+			checkRejected(&intent.Turn)
+			if len(rt.calls) != 0 {
+				t.Fatal("revoked message was submitted to the runtime")
+			}
+		})
+	}
+}
+
 func TestPeerRevokeReleasesPendingAndFailedImages(t *testing.T) {
 	s, rt, _ := queueFixture(t)
 	s.EnableImages(t.TempDir())

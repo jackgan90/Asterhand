@@ -140,6 +140,9 @@ func (s *Service) executeQueued(slot *roleSlot, entry *queuedOperation) {
 	} else if turn != nil && turn.Delivery == "unknown" {
 		entry.item.State = "unknown"
 		slot.queuePaused = "unknown"
+	} else if entry.item.State == "failed" {
+		// Revocation may have won the lock after dispatch returned busy.
+		s.settleQueueFailureLocked(slot, entry)
 	} else if PublicError(err).Code == "busy" {
 		entry.item.State = "queued"
 	} else {

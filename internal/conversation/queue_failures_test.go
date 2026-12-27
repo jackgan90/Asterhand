@@ -50,7 +50,8 @@ func TestPreparationFailureKeepsBoundedFeedbackAndReleasesAdmission(t *testing.T
 
 type failingQueueSettlementStore struct {
 	metadataStore
-	fail atomic.Bool
+	fail     atomic.Bool
+	failures atomic.Int32
 }
 
 func (s *failingQueueSettlementStore) Put(kind, id string, value any) error {
@@ -58,6 +59,7 @@ func (s *failingQueueSettlementStore) Put(kind, id string, value any) error {
 	var intent queueIntent
 	_ = json.Unmarshal(data, &intent)
 	if kind == "chat-intent" && intent.Turn.Delivery == "rejected" && s.fail.Load() {
+		s.failures.Add(1)
 		return errors.New("controlled metadata write failure")
 	}
 	return s.metadataStore.Put(kind, id, value)

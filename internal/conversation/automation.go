@@ -122,7 +122,7 @@ func (s *Service) OperationStatus(operation string) (*Conversation, *Turn, error
 		return nil, nil, err
 	}
 	var intent queueIntent
-	if err := s.catalog.store.Get("chat-intent", operation, &intent); err == nil {
+	if err := s.loadQueueIntentLocked(operation, &intent); err == nil {
 		s.mu.Unlock()
 		return nil, &intent.Turn, nil
 	} else if !isMissing(err) {

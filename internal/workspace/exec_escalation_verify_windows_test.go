@@ -40,7 +40,9 @@ func TestExecEscalationReauditFinalVerifyLockAndPostVerifyRulePublish(t *testing
 
 	// 1. Modifying external script after claim before spawn aborts spawn and writes 0 rules.
 	s.exec.SetAfterClaimHook(func(string) {
-		_ = os.WriteFile(extScript, []byte("Write-Output 'tampered-after-claim'\r\n"), 0o600)
+		if err := os.WriteFile(extScript, []byte("Write-Output 'tampered-after-claim'\r\n"), 0o600); err != nil {
+			t.Errorf("tamper script after claim: %v", err)
+		}
 	})
 
 	testBeginTurnCall(t, s, scope, "c-re-tamper", "b-re-tamper", 0, "exec_command", nil, "tamper", 0)
@@ -89,19 +91,22 @@ func testAuditScriptLockedDuringSpawn(t *testing.T, s *Service, baseBackend sand
 		return nil
 	}, nil)
 
+	// The sandbox already launched PowerShell. TestPowerShellScriptLock
+	// exercises the two explicit host syntaxes without nesting shells here.
+	command := "& '" + strings.ReplaceAll(extScript, "'", "''") + "'"
 	immediate := 0
 	for _, tc := range []struct {
-		cid, cmd string
-		yieldMs  *int
+		cid     string
+		yieldMs *int
 	}{
-		{"c-re-lock-file", `powershell -File "` + extScript + `"`, nil},
-		{"c-re-lock-cmd", `powershell -Command "& '` + strings.ReplaceAll(extScript, `'`, `''`) + `'"`, nil},
-		{"c-re-lock-detached", `powershell -File "` + extScript + `"`, &immediate},
+		{"c-re-lock-direct", nil},
+		{"c-re-lock-detached", &immediate},
 	} {
+		t.Logf("verify script lock for %s", tc.cid)
 		startWriteErr = nil
 		persistWriteErr = nil
 		res := runApprovedFlow(t, s, scope, tc.cid, "allow_always", ExecStartRequest{
-			CallID: tc.cid, Command: tc.cmd, YieldMs: tc.yieldMs,
+			CallID: tc.cid, Command: command, YieldMs: tc.yieldMs,
 			Escalated: true, EscalationReason: "Run locked script", ExternalPaths: []string{extDir},
 		})
 		if tc.yieldMs != nil && res.Status != "running" {

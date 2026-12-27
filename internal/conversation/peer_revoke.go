@@ -33,6 +33,7 @@ func (s *Service) RevokePeer(source string) {
 			}
 			entry.item.State = "failed"
 			entry.item.Error = PublicError(FailKey("rejected", "err.peer.chat_denied"))
+			entry.rejectPendingSend()
 		}
 		if slot.active != nil && slot.active.effectiveAuthSource() == source && slot.active.Unsettled {
 			if slot.dispatching {

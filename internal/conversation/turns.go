@@ -66,7 +66,8 @@ func (s *Service) reserve(request Request, queued bool) (*turnRecord, bool, erro
 	if slot.fault != nil {
 		return nil, false, slot.fault
 	}
-	if queued && request.Source != "" && (len(slot.queue) == 0 || slot.queue[0].item.Operation != request.Operation || slot.queue[0].item.State == "failed") {
+	// Same-node delegation keeps the original pairing in AuthSource.
+	if queued && request.EffectiveAuthSource() != "" && (len(slot.queue) == 0 || slot.queue[0].item.Operation != request.Operation || slot.queue[0].item.State == "failed") {
 		return nil, false, FailKey("rejected", "err.peer.chat_denied")
 	}
 	existing, intent, err := s.findExistingTurnLocked(request, roleID)
@@ -92,7 +93,7 @@ func (s *Service) findExistingTurnLocked(request Request, roleID string) (*turnR
 		return nil, queueIntent{}, err
 	}
 	var intent queueIntent
-	if err := s.catalog.store.Get("chat-intent", request.Operation, &intent); err == nil {
+	if err := s.loadQueueIntentLocked(request.Operation, &intent); err == nil {
 		if intent.roleID() != roleID || !digestMatches(intent.Digest, request) {
 			return nil, queueIntent{}, FailKey("conflict", "err.conv.op_bound_other")
 		}

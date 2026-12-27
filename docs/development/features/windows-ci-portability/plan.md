@@ -14,10 +14,14 @@
 - 工作区故障注入前检查每个准备步骤，在失败或断言中止时也要解除锁和恢复注入状态。
 - 大批量审批遵守 [EXEC-HARNESS-06、EXEC-HARNESS-09](../../../executors/requirements.md)，按[执行器设计](../../../executors/design.md)复用同一次评估的受保护目录解析结果，逐个解析目标。覆盖末尾敏感路径、联接变化、三条并发审批及单条完整命令和多条压缩响应。
 - 并发问答用可推进的时钟检验等待期间暂停和恢复后的两种超时边界。真实 PowerShell 用例分别等待进程退出与后台记录完成，前台转后台时核对原会话的输出和锁释放。沿用产品的执行时限和 CI 作业时限。
+- [后台执行测试](../../../../internal/workspace/exec_background_windows_test.go)直接在沙箱宿主执行脚本。另用[沙箱进程树测试](../../../../internal/platform/sandbox/sandbox_windows_test.go)确认真实子进程的创建、终止和输出管道收尾。
+- [安装器和启动器互斥锁测试](../../../../internal/launch/mutex_windows_test.go)按 [INST-20、INST-26](../../../installation/requirements.md)核对两种 PowerShell 下的五组目录。每个宿主分别初始化一次，每组重新获取和释放真实命名互斥量。
 - [快捷输入草稿测试](../../../../tests/live-editors.test.mjs)等待实际编辑器回复并核对请求 ID，保留异步修订计算、草稿冲突、受限目标和提交次数断言。可单独运行 `node --test tests/live-editors.test.mjs`。
 - [WEB-UX-08](../../../web/requirements.md) 要求操作控件的文字不可拖选。按[控件选择测试](../control-text-selection/plan.md)同时验证录屏的设备下拉框和播放速度控件。
 
 ## 验收
+
+运行 `go test -count=3 -run 'Test(InstallerLauncherMutexInterop|ExecDetachedUnpolled|DetachedExitCleansSandboxTemp|E2EnvScrubJobKillAndTLSHint|WindowsSessionDiagnostics)' ./internal/launch ./internal/workspace ./internal/platform/sandbox`。用 `-v` 查看互斥锁各阶段用时，确认路径组均执行，后台脚本的标记输出、日志、临时目录和进程树断言均通过。
 
 在下述环境重复运行 `go test -count=3 -run 'Test(PublicWorkersWaitAnyOversized|WaitAnyBudgetOversized|ConcurrentTwoQuestions|ExecDetachedUnpolled|DetachedExitCleansSandboxTemp|ExecEscalationReauditFinalVerify|EvaluateInteractionRisk)' ./internal/app ./internal/workers ./internal/workspace`。核对每轮的结果和耗时，随后运行全量检查。
 

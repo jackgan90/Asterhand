@@ -76,6 +76,8 @@ OpenClaw 适配器通过[角色映射](../../internal/executor/chatbridge/role.j
 
 ## 持续会话原生工具与轮内并发调度
 
+[Windows 沙箱](../../internal/platform/sandbox/sandbox_windows.go)的 `Done()` 表示根进程和两条输出管道已经收尾。确认整棵进程树停止还需检查 Job 内的活跃进程数。[工作区回收流程](../../internal/workspace/exec/shutdown.go)有界等待该计数归零。内部诊断 `InspectWindowsSession` 按需查询根进程、Job 和管道状态，不读取输出、不推进轮询游标，也不释放执行名额。
+
 OpenClaw adapter 按实际授权生成工具白名单，涵盖文件、记忆、进度、受限脚本、联网、本机媒体读取、预注册命令、编程协作者和配对节点助手消息。可信插件 `asterhand-workspace` 使用公开 `api.registerTool` 注册执行包装。提示词钩子与 `llm_input` 校验有效工具集合，生产配置离线预检验证核心工具重名与插件归属。完整清单见[本机工具能力设计](../assistant/runtime-capabilities.md)。
 
 [提取聊天附件](../assistant/runtime-capabilities.md#提取聊天附件到工作区)使用 `materialize_attachment` 和私有桥动作 `attachment/materialize`。插件在批次封存时传入接收方的附件 ID，执行时只携带会话、轮次及调用身份。Go 依据工作区绑定调用会话服务，直接从归档流式复制并返回相对路径、字节数和摘要。Gateway 与模型无需接收归档路径或传输原始字节。

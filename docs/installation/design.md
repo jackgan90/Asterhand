@@ -113,6 +113,8 @@ scripts/release.ps1 是维护者发布入口，要求 Windows PowerShell 7、Git
 普通安装用户无需 Git、Go、npm 或 PowerShell 7。前端静态资源内嵌，完整运行时和第三方许可随平台包分发。发布者登录只用于上传，公开安装下载无需 GitHub 账户。设计决策见 [安装配置分离](adr/002-release-and-install-boundary.md)。
 ## Windows 桌面入口与生命周期
 
+[安装器与启动器的互斥验证](../../internal/launch/mutex_windows_test.go)在两种 PowerShell 宿主中加载安装脚本的实际函数。每个宿主只解析和编译一次，逐个用新目录验证 ASCII、中文空格、Unicode 大小写与目录联接。每个用例都要等安装器确认持锁，验证启动器报告锁忙，再等释放确认后重新获取。标准输入以 Base64 传递 UTF-8 路径，避免控制台编码影响锁名。
+
 固定安装根目录提供 AsterhandLauncher.exe，读取 installation.json 中当前版本 executable 和 data，以无控制台方式启动节点并等待健康检查。`cmd/asterhand-launcher` 与 `internal/launch` 通过无状态基础包 `internal/platform/shellopen`（`Open` / `Error`）打开本机 Web 与展示原生错误对话框，不依赖托盘包 `internal/desktop`、快捷输入宿主 `internal/quickinput` 或任何 Web/WebView2 资源。可执行文件必须位于该安装的 versions 目录，程序与数据目录独立，路径检查解析实际目录别名。已有节点复用；读取本机登录 token 前先核对 loopback health 的节点 ID 和进程身份，禁止 HTTP 重定向。CLI 的 status/open 使用相同只读探测，不初始化数据或争抢运行中节点的服务锁。
 
 启动阶段按规范化数据目录使用命名互斥量串行化，等待锁与等待节点就绪各最多 20 秒。安装器与启动器先解析实际目录，再统一调用 Windows LCMapStringEx 的 invariant locale + LCMAP_LOWERCASE，以 UTF-8 编码求 SHA-256；不使用各语言运行时的大小写表，确保 Unicode 路径与目录别名使用同一锁。launch-state.json 保存早期子进程 PID、创建时间和程序路径，覆盖尚未创建服务锁的启动窗口；超时、未知身份或服务锁占用时保留现场并提示日志位置，不强杀或追加实例。节点 stdout/stderr 分别追加到数据目录的 startup.log/error.log，启动器错误追加到 launcher.log；无法安全使用数据目录时写入安装目录。标准输出不包含带登录 token 的地址。start.ps1 转调启动器并保留 -NoBrowser，原生入口支持 --no-browser，CLI 仍支持直接启动与诊断。

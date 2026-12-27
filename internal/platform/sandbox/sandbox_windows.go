@@ -203,6 +203,9 @@ type windowsSession struct {
 	job            windows.Handle
 	process        windows.Handle
 	stdout, stderr *os.File
+	stdoutDone     chan struct{}
+	stderrDone     chan struct{}
+	drainTimedOut  bool
 	output         *OutputBuffer
 	started        time.Time
 	cancelReason   string
@@ -297,6 +300,8 @@ func spawnWindowsSession(ctx context.Context, token windows.Token, jobName strin
 		process:    res.Process,
 		stdout:     outRead,
 		stderr:     errRead,
+		stdoutDone: make(chan struct{}),
+		stderrDone: make(chan struct{}),
 		output:     NewOutputBuffer(MaxOutputSessionBytes),
 		started:    time.Now(),
 		done:       make(chan struct{}),
@@ -408,8 +413,7 @@ func (s *windowsSession) monitor(ctx context.Context, timeout time.Duration) {
 	defer close(s.done)
 	defer s.releaseMonitorHandles()
 
-	outDone := make(chan struct{})
-	errDone := make(chan struct{})
+	outDone, errDone := s.stdoutDone, s.stderrDone
 	go s.pumpPipe(s.stdout, outDone)
 	go s.pumpPipe(s.stderr, errDone)
 
@@ -457,6 +461,7 @@ func (s *windowsSession) monitor(ctx context.Context, timeout time.Duration) {
 		// Terminate remaining job members without overwriting cancelReason and close pipes
 		// so stalled grandchild pipe holders cannot block session teardown.
 		s.mu.Lock()
+		s.drainTimedOut = true
 		if !s.closed && s.job != 0 {
 			_ = windows.TerminateJobObject(s.job, uint32(exitCode))
 		}
@@ -507,6 +512,63 @@ func (s *windowsSession) OutputSnapshot(offset int64, limit int) OutputSlice {
 }
 
 func (s *windowsSession) Done() <-chan struct{} { return s.done }
+
+// WindowsSessionDiagnostics separates root exit from pipe drain and job
+// lifetime. It contains no command, environment, paths or captured output.
+type WindowsSessionDiagnostics struct {
+	RootExited      bool
+	RootExitCode    uint32
+	StdoutDone      bool
+	StderrDone      bool
+	DrainTimedOut   bool
+	JobClosed       bool
+	ActiveProcesses uint32
+}
+
+// InspectWindowsSession samples the live handles without polling the workspace
+// session, consuming output, releasing a slot, or changing completion state.
+func InspectWindowsSession(proc SessionProcess) (WindowsSessionDiagnostics, error) {
+	s, ok := proc.(*windowsSession)
+	if !ok {
+		return WindowsSessionDiagnostics{}, errors.New("not a Windows sandbox session")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := WindowsSessionDiagnostics{DrainTimedOut: s.drainTimedOut, JobClosed: s.job == 0}
+	select {
+	case <-s.stdoutDone:
+		d.StdoutDone = true
+	default:
+	}
+	select {
+	case <-s.stderrDone:
+		d.StderrDone = true
+	default:
+	}
+	if s.process == 0 {
+		d.RootExited = s.exitInfo.Exited
+		d.RootExitCode = uint32(s.exitInfo.ExitCode)
+	} else {
+		status, err := windows.WaitForSingleObject(s.process, 0)
+		if err != nil {
+			return d, err
+		}
+		if status == windows.WAIT_OBJECT_0 {
+			d.RootExited = true
+			if err := windows.GetExitCodeProcess(s.process, &d.RootExitCode); err != nil {
+				return d, err
+			}
+		}
+	}
+	if !d.JobClosed {
+		count, err := userprocess.JobProcessCount(s.job)
+		if err != nil {
+			return d, err
+		}
+		d.ActiveProcesses = count
+	}
+	return d, nil
+}
 
 func (s *windowsSession) ExitInfo() ExitInfo {
 	s.mu.Lock()

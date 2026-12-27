@@ -5,12 +5,18 @@ package launch
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/i18n"
 )
 
 func TestInstallerLauncherMutexInterop(t *testing.T) {
@@ -24,6 +30,7 @@ func TestInstallerLauncherMutexInterop(t *testing.T) {
 			if err != nil {
 				t.Skipf("PowerShell host unavailable: %s", shell)
 			}
+			helper := startInstallerMutexHelper(t, program, installer)
 			cases := []struct {
 				name     string
 				junction bool
@@ -42,15 +49,18 @@ func TestInstallerLauncherMutexInterop(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					releaseInstaller := holdInstallerMutex(t, program, installer, home, test.junction)
+					helper.acquire(t, home, test.junction)
 					ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 					defer cancel()
 					unlock, err := acquireLaunchLock(ctx, home)
 					if err == nil {
 						unlock()
-						t.Fatal("launcher acquired lock while installer held the same data directory")
+						t.Error("launcher acquired lock while installer held the same data directory")
+					} else if key, _, _ := i18n.ErrorDetails(err); key != "err.launch.mutex_busy" || ctx.Err() != context.DeadlineExceeded {
+						t.Errorf("expected contention on installer lock, got %v (context: %v)", err, ctx.Err())
 					}
-					releaseInstaller()
+					helper.send(t, "release")
+					helper.expect(t, "released")
 					ctx, cancel = context.WithTimeout(context.Background(), time.Second)
 					defer cancel()
 					unlock, err = acquireLaunchLock(ctx, home)
@@ -64,12 +74,11 @@ func TestInstallerLauncherMutexInterop(t *testing.T) {
 	}
 }
 
-func holdInstallerMutex(t *testing.T, shell, installer, home string, junction bool) func() {
-	t.Helper()
-	// Load the real installer functions without running installation or touching
-	// Desktop/Startup. Keep the owning PowerShell thread alive until released.
-	const script = `param([string]$Installer, [string]$Data, [switch]$Junction)
+// One host per PowerShell version. Only the parsed functions and native type
+// are shared. Each request creates, owns and disposes its mutex on this thread.
+const installerMutexScript = `param([string]$Installer)
 $ErrorActionPreference = 'Stop'
+[Console]::WriteLine('started')
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Installer syntax is invalid' }
@@ -78,29 +87,52 @@ foreach ($name in @('Initialize-InstallNative', 'Get-InstallMutexName', 'Get-Lau
     if (-not $fn) { throw "Missing installer function: $name" }
     . ([scriptblock]::Create($fn.Extent.Text))
 }
-$alias = $null
-if ($Junction) {
-    $alias = Join-Path ([IO.Path]::GetDirectoryName($Data)) 'install-alias'
-    New-Item -ItemType Junction -Path $alias -Target $Data | Out-Null
-    $Data = $alias
-}
-$mutex = New-Object Threading.Mutex($false, (Get-LaunchMutexName $Data))
-if (-not $mutex.WaitOne(1000)) { throw 'Isolated installer mutex is already held' }
-try { [Console]::WriteLine('ready'); [Console]::In.ReadLine() | Out-Null }
-finally {
-    $mutex.ReleaseMutex(); $mutex.Dispose()
-    if ($alias) { Remove-Item -LiteralPath $alias -Force }
+[Console]::WriteLine('parsed')
+Initialize-InstallNative
+[Console]::WriteLine('compiled')
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    if ($line -notmatch '^([01]) (.+)$') { throw 'Invalid mutex request' }
+    $junction = $Matches[1] -eq '1'
+    $data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[2]))
+    $alias = $null
+    if ($junction) {
+        $alias = Join-Path ([IO.Path]::GetDirectoryName($data)) 'install-alias'
+        New-Item -ItemType Junction -Path $alias -Target $data | Out-Null
+        $data = $alias
+    }
+    try {
+        $mutex = New-Object Threading.Mutex($false, (Get-LaunchMutexName $data))
+        try {
+            if (-not $mutex.WaitOne(1000)) { throw 'Isolated installer mutex is already held' }
+            try {
+                [Console]::WriteLine('locked')
+                if ([Console]::In.ReadLine() -ne 'release') { throw 'Expected release' }
+            } finally { $mutex.ReleaseMutex() }
+        } finally { $mutex.Dispose() }
+    } finally {
+        if ($alias) { Remove-Item -LiteralPath $alias -Force }
+    }
+    [Console]::WriteLine('released')
 }
 `
+
+type installerMutexHelper struct {
+	input  io.WriteCloser
+	output *bufio.Scanner
+	cancel context.CancelFunc
+}
+
+func startInstallerMutexHelper(t *testing.T, shell, installer string) *installerMutexHelper {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "hold-installer-mutex.ps1")
-	if err := os.WriteFile(path, []byte(script), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(installerMutexScript), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path, "-Installer", installer, "-Data", home)
-	if junction {
-		cmd.Args = append(cmd.Args, "-Junction")
-	}
+	// Keep the original aggregate ceiling of five 20-second cases per host.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	cmd := exec.CommandContext(ctx, shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path, "-Installer", installer)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.WaitDelay = 2 * time.Second
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
@@ -119,24 +151,53 @@ finally {
 		cancel()
 		t.Fatal(err)
 	}
-	released := false
-	release := func() {
-		if released {
-			return
-		}
-		released = true
+	t.Cleanup(func() {
 		stdin.Close()
+		stop := time.AfterFunc(5*time.Second, cancel)
 		err := cmd.Wait()
+		stop.Stop()
+		ctxErr := ctx.Err()
 		cancel()
-		if err != nil {
-			t.Errorf("installer lock helper: %v: %s", err, stderr.String())
+		if err != nil || ctxErr != nil {
+			t.Errorf("installer lock helper exit: %v context=%v stderr=%s", err, ctxErr, stderr.String())
 		}
+	})
+	h := &installerMutexHelper{input: stdin, output: bufio.NewScanner(stdout), cancel: cancel}
+	for _, stage := range []string{"started", "parsed", "compiled"} {
+		h.expect(t, stage)
 	}
-	t.Cleanup(release)
-	scanner := bufio.NewScanner(stdout)
-	if !scanner.Scan() || scanner.Text() != "ready" {
-		release()
-		t.Fatalf("installer lock helper did not become ready: %v: %s", scanner.Err(), stderr.String())
+	return h
+}
+
+func (h *installerMutexHelper) expect(t *testing.T, stage string) {
+	t.Helper()
+	start := time.Now()
+	timer := time.AfterFunc(20*time.Second, h.cancel)
+	ok := h.output.Scan()
+	if !timer.Stop() {
+		t.Fatalf("installer helper timed out waiting for %q after %s", stage, time.Since(start))
 	}
-	return release
+	if !ok || h.output.Text() != stage {
+		h.cancel()
+		t.Fatalf("installer helper expected %q after %s, got %q (read error: %v)", stage, time.Since(start), h.output.Text(), h.output.Err())
+	}
+	t.Logf("installer helper %s in %s", stage, time.Since(start))
+}
+
+func (h *installerMutexHelper) send(t *testing.T, line string) {
+	t.Helper()
+	if _, err := fmt.Fprintln(h.input, line); err != nil {
+		t.Fatalf("writing installer helper request: %v", err)
+	}
+}
+
+func (h *installerMutexHelper) acquire(t *testing.T, home string, junction bool) {
+	t.Helper()
+	// The two hosts can use different console encodings. Keep the wire ASCII.
+	flag := "0"
+	if junction {
+		flag = "1"
+	}
+	h.send(t, flag+" "+base64.StdEncoding.EncodeToString([]byte(home)))
+	h.expect(t, "locked")
 }

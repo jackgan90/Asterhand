@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
 	"golang.org/x/sys/windows"
 )
 
@@ -200,7 +201,7 @@ func TestE2EnvScrubJobKillAndTLSHint(t *testing.T) {
 		WorkspaceRoot: ws,
 		TempRoot:      tmp,
 		HomeRoot:      home,
-		Command:       `Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30'; Write-Output 'TREE_READY'; Start-Sleep -Seconds 30`,
+		Command:       `Start-Process powershell.exe -WindowStyle Hidden -ErrorAction Stop -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30'; Write-Output 'TREE_READY'; Start-Sleep -Seconds 30`,
 		Timeout:       20 * time.Second,
 	})
 	if err != nil {
@@ -208,11 +209,16 @@ func TestE2EnvScrubJobKillAndTLSHint(t *testing.T) {
 	}
 	defer treeProc.Close()
 	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		if strings.Contains(treeProc.OutputSnapshot(0, 4096).Output, "TREE_READY") {
-			break
+	for !strings.Contains(treeProc.OutputSnapshot(0, 4096).Output, "TREE_READY") {
+		if time.Now().After(deadline) || treeProc.ExitInfo().Exited {
+			status, err := InspectWindowsSession(treeProc)
+			t.Fatalf("process tree never became ready: %+v err=%v", status, err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	status, err := InspectWindowsSession(treeProc)
+	if err != nil || status.RootExited || status.ActiveProcesses < 2 {
+		t.Fatalf("expected a live shell and child in the same job: %+v err=%v", status, err)
 	}
 	stopStart := time.Now()
 	treeProc.Terminate("cancelled")
@@ -230,6 +236,41 @@ func TestE2EnvScrubJobKillAndTLSHint(t *testing.T) {
 	}
 	if ti := treeProc.ExitInfo(); ti.Reason != "cancelled" {
 		t.Fatalf("expected reason=cancelled, got %+v", ti)
+	}
+	status, err = InspectWindowsSession(treeProc)
+	if err != nil || !status.RootExited || status.ActiveProcesses != 0 || !status.StdoutDone || !status.StderrDone {
+		t.Fatalf("expected terminated tree and drained pipes: %+v err=%v", status, err)
+	}
+}
+
+func TestWindowsSessionDiagnosticsAfterChildExit(t *testing.T) {
+	// Keep a real external child and both pipes in the normal exit path.
+	proc, out := runInSandbox(t, NewBackend(), t.TempDir(), t.TempDir(), t.TempDir(),
+		`cmd.exe /d /c "echo child-ok & echo child-stderr 1>&2"
+if ($LASTEXITCODE -ne 0) { exit 2 }
+exit 7`, 15*time.Second)
+	defer proc.Close()
+	if !strings.Contains(out, "child-ok") || !strings.Contains(out, "child-stderr") {
+		t.Fatal("child output missing from stdout or stderr")
+	}
+	// Done covers the root process and its pipes. Job accounting can still
+	// include a descendant, so enforce the workspace's separate drain bound.
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	if err := userprocess.WaitJobDrained(ctx, proc.(*windowsSession).job, 15*time.Millisecond); err != nil {
+		status, _ := InspectWindowsSession(proc)
+		t.Fatalf("job did not drain after child exit: %+v err=%v", status, err)
+	}
+	status, err := InspectWindowsSession(proc)
+	if err != nil || !status.RootExited || status.RootExitCode != 7 || status.DrainTimedOut ||
+		!status.StdoutDone || !status.StderrDone || status.JobClosed || status.ActiveProcesses != 0 {
+		t.Fatalf("unexpected session after child exit: %+v err=%v", status, err)
+	}
+	if err := proc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if closed, err := InspectWindowsSession(proc); err != nil || !closed.JobClosed || closed.RootExitCode != 7 {
+		t.Fatalf("unexpected closed session: %+v err=%v", closed, err)
 	}
 }
 

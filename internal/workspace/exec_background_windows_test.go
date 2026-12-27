@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
 )
 
 func assertConcurrentToolsDuringDetached(t *testing.T, s *Service, scope Scope, sessionID string) {
@@ -120,10 +122,12 @@ func waitUnpolledExecCompleted(t *testing.T, s *Service, sessionID string, settl
 	select {
 	case <-proc.Done():
 	case <-time.After(30 * time.Second):
-		t.Fatalf("detached process %s did not exit in 30s: %+v", sessionID, proc.ExitInfo())
+		diag, err := sandbox.InspectWindowsSession(proc)
+		t.Fatalf("detached session %s did not finish in 30s: %+v inspectErr=%v", sessionID, diag, err)
 	}
 	if info := proc.ExitInfo(); !info.Exited || info.ExitCode != 0 || info.Reason != "" {
-		t.Fatalf("detached process %s failed: %+v output=%q", sessionID, info, proc.OutputSnapshot(0, 1024).Output)
+		diag, err := sandbox.InspectWindowsSession(proc)
+		t.Fatalf("detached process %s failed: %+v diagnostics=%+v inspectErr=%v", sessionID, info, diag, err)
 	}
 	deadline := time.Now().Add(settle)
 	for {
@@ -132,7 +136,8 @@ func waitUnpolledExecCompleted(t *testing.T, s *Service, sessionID string, settl
 			return
 		}
 		if err != nil || op.Phase == PhaseTerminal || time.Now().After(deadline) {
-			t.Fatalf("expected completed journal entry after %s exited: op=%+v err=%v", sessionID, op, err)
+			diag, inspectErr := sandbox.InspectWindowsSession(proc)
+			t.Fatalf("expected completed journal entry after %s exited: phase=%s state=%s err=%v diagnostics=%+v inspectErr=%v", sessionID, op.Phase, op.State, err, diag, inspectErr)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -140,8 +145,9 @@ func waitUnpolledExecCompleted(t *testing.T, s *Service, sessionID string, settl
 
 func TestExecDetachedUnpolledCrashAndRuntimeStopped(t *testing.T) {
 	s, scope := testTurnService(t)
-	sessionID := startDetachedScriptForTest(t, s, scope, "ex-u", `powershell -NoProfile -Command "Start-Sleep -Milliseconds 250; Write-Output 'done-unpolled'"`, 50)
+	sessionID := startDetachedScriptForTest(t, s, scope, "ex-u", `Start-Sleep -Milliseconds 250; Write-Output 'done-unpolled'`, 50)
 	waitUnpolledExecCompleted(t, s, sessionID, 5*time.Second)
+	assertDetachedMarker(t, s, sessionID, "done-unpolled")
 	acts, _ := s.Activities("", scope.Turn, 0)
 	foundAct := false
 	for _, a := range acts {
@@ -192,7 +198,7 @@ func TestExecDetachedUnpolledCrashAndRuntimeStopped(t *testing.T) {
 
 	// RuntimeStopped() with empty callsByID while detached es_* runs -> "unknown" + s.blocked = true.
 	s2, scope2 := testTurnService(t)
-	rtID := startDetachedScriptForTest(t, s2, scope2, "ex-rt", `powershell -NoProfile -Command "Start-Sleep -Seconds 30"`, 50)
+	rtID := startDetachedScriptForTest(t, s2, scope2, "ex-rt", `Start-Sleep -Seconds 30`, 50)
 	s2.mu.Lock()
 	activeCalls := len(s2.callsByID)
 	s2.mu.Unlock()
@@ -210,6 +216,14 @@ func TestExecDetachedUnpolledCrashAndRuntimeStopped(t *testing.T) {
 	}
 }
 
+func assertDetachedMarker(t *testing.T, s *Service, sessionID, marker string) {
+	t.Helper()
+	proc := s.exec.SessionProcess(sessionID)
+	if proc == nil || !strings.Contains(proc.OutputSnapshot(0, 1024).Output, marker) {
+		t.Fatalf("session %s did not emit %q before exit", sessionID, marker)
+	}
+}
+
 func TestDetachedExitCleansSandboxTempBeforeTurnRelease(t *testing.T) {
 	s, scope := testTurnService(t)
 	defer func() {
@@ -217,9 +231,14 @@ func TestDetachedExitCleansSandboxTempBeforeTurnRelease(t *testing.T) {
 		waitForReleaseTurnTrue(t, s, scope.Turn)
 	}()
 
-	cmd := `powershell -NoProfile -Command 'Set-Content -LiteralPath (Join-Path $env:TEMP ''bg-junk.tmp'') -Value ''temp-data'' -ErrorAction Stop; Start-Sleep -Milliseconds 150; Write-Output ''bg-done'''`
+	cmd := `$file = Join-Path $env:TEMP 'bg-junk.tmp'
+Set-Content -LiteralPath $file -Value 'temp-data' -ErrorAction Stop
+if ((Get-Content -LiteralPath $file -ErrorAction Stop) -ne 'temp-data') { exit 2 }
+Start-Sleep -Milliseconds 150
+Write-Output 'bg-done'`
 	sessionID := startDetachedScriptForTest(t, s, scope, "bg-temp-clean", cmd, 10)
 	waitUnpolledExecCompleted(t, s, sessionID, 8*time.Second)
+	assertDetachedMarker(t, s, sessionID, "bg-done")
 	tmpDir := s.exec.TempRoot()
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {

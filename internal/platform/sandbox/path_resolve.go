@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 // CanonicalExistingPath resolves an existing path through symlinks, junctions, and short names.
@@ -172,7 +174,7 @@ func ResolveEscalatedWorkdir(workspaceRoot, rawWorkdir string, allowedExternalDi
 		return realTarget, nil
 	}
 	for _, allowed := range allowedExternalDirs {
-		if PathWithin(realTarget, allowed) {
+		if PathWithin(realTarget, winfs.ExpandShortPath(allowed)) {
 			return realTarget, nil
 		}
 	}

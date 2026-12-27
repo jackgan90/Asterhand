@@ -400,6 +400,16 @@ func TestLeadingZeroPortAllowsDiscoveryAndInFlightRetryCancelsOnClose(t *testing
 	wildPort := strconv.Itoa(probeWild.Addr().(*net.TCPAddr).Port)
 	probeWild.Close()
 	a4, c4 := newRawTestApp(t, ":"+wildPort)
+	// Exercise the real wildcard listener and discovery route without querying
+	// a developer's tailnet. Reaching Candidates proves the listen guard passed.
+	var discoveries atomic.Int32
+	a4.Peers.Candidates = func(_ context.Context, listen string) ([]network.Device, error) {
+		if listen != ":"+wildPort {
+			t.Errorf("unexpected discovery listener %q", listen)
+		}
+		discoveries.Add(1)
+		return nil, nil
+	}
 	cfg4 := c4.Get()
 	cfg4.Endpoint = "https://192.168.1.23:" + wildPort
 	if err := c4.Save(cfg4); err != nil {
@@ -412,10 +422,10 @@ func TestLeadingZeroPortAllowsDiscoveryAndInFlightRetryCancelsOnClose(t *testing
 	}
 	cookie4, csrf4 := loginTestSession(t, a4)
 	invRec4 := authedAPIRequest(t, a4, http.MethodPost, "/api/group/discover", nil, cookie4, csrf4)
-	if invRec4.Code != 200 {
+	if invRec4.Code != 200 || discoveries.Load() != 1 {
 		cancel4()
 		_ = a4.Close()
-		t.Fatalf("expected 200 from /api/group/discover with wildcard :%s listener, got %d %s", wildPort, invRec4.Code, invRec4.Body.String())
+		t.Fatalf("expected 200 and one discovery with wildcard :%s listener, got %d %s, calls=%d", wildPort, invRec4.Code, invRec4.Body.String(), discoveries.Load())
 	}
 	cancel4()
 	if err := a4.Close(); err != nil {

@@ -274,6 +274,7 @@ func TestClaudeAncestryCompactAndDeadBranchExclusion(t *testing.T) {
 }
 
 func TestAntigravityActiveWALZeroWriteAndIdleAndExclusiveBusy(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	home := t.TempDir()
 	ws := filepath.Join(t.TempDir(), "ag-repo")
 	_ = os.MkdirAll(ws, 0700)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 type Installation struct {
@@ -70,7 +71,7 @@ func ReadInstallation(path string) (Installation, error) {
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
 	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
+		return strings.EqualFold(winfs.ExpandShortPath(a), winfs.ExpandShortPath(b))
 	}
 	return a == b
 }

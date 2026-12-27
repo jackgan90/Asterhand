@@ -167,6 +167,8 @@ Codex（[会话实现](../../internal/workers/codex_session.go)）、ACP 会话�
 
 ### 跨 Harness 上下文投递与恢复
 
+Windows 上的 [Antigravity 索引镜像](../../internal/contexts/mirror_root_windows.go)在创建私有镜像根目录时就指定当前用户为所有者并设置受保护的 DACL，避免管理员进程的默认所有者落到管理员组。目录若已存在，先从打开的句柄核验实际所有者，发现不一致立即拒绝。验证过程中始终固定父目录并拒绝重解析点。
+
 1. [创建](../../internal/workers/context_create.go)在服务锁外[提取快照](../../internal/workers/context_extract.go)，提交时再次核对授权。来源为另一个 Worker 时，[只读查询](../../internal/workers/store_contexts_reader.go)在同一事务中选取轮次并读取正文，离开事务后脱敏和裁剪。[快照存储](../../internal/workers/store_contexts.go)负责创建、配额、过期和清理。
 2. [编码预算](../../internal/workers/context_budget.go)按实际请求格式计量。[首轮投递](../../internal/workers/context_delivery.go)保留写入前的检查，先记录发送尝试和候选会话 ID，再把快照与首轮提示词一起发送。[接收确认](../../internal/workers/context_acceptance.go)将适配器回执与本次尝试匹配，交给[投递事务](../../internal/workers/store_contexts_delivery.go)更新快照、轮次和 Worker。迟到的回执沿用原轮次与原会话代次。
 3. [未确认的投递](../../internal/workers/context_lifecycle.go)分别判断是否确定零写入、进程是否已停止。[异常处理事务](../../internal/workers/store_contexts_failure.go)原子保存结果。进程停止未确认时，只读和可写轮次都进入待核对状态并报告 `process_stop_unconfirmed`。只有可写轮次保留工作树写锁。正常完成和进入待核对状态都由[轮次提交](../../internal/workers/service_commit.go)在服务锁内合并撤权信息，策略复查与持久化处于同一个回调。

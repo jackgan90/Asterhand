@@ -1,5 +1,7 @@
 # 测试需求
 
+[Windows CI](../development/features/windows-ci-portability/plan.md)按 TEST-01 至 TEST-03 覆盖临时目录长短名一致性、私有目录实际所有者以及失败清理。监听和写锁回归应在未安装 Tailscale、Codex 的 Windows 上运行，保留真实端口、持久化与重启验证。
+
 **TEST-CHAT-FILE**　[聊天文件](../development/features/chat-file-attachments/plan.md)覆盖本机和配对会话、空文件、超过图片上限的原件、取消与续传、错序及错误摘要、撤销访问、消息去重、历史恢复、原件另存，以及文本模型和视觉模型收到的实际输入。提取工作副本须覆盖原件独立、二进制一致性、重复调用、改动冲突、会话隔离、执行权限、取消和容量限制。
 
 **TEST-REC-02**　[本地录屏](../development/features/screen-recording/plan.md)验证音频混合与暂停恢复、合法选区、状态转换、控制栏排除、受限预览、保存失败重试、取消回收、安装产物和截图回归。覆盖预览直发的本机和配对目标、原件一致性、草稿隔离、取消恢复及回执丢失防重。

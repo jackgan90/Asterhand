@@ -75,7 +75,7 @@ var (
 // PathEqual compares two filesystem paths using platform case semantics.
 func PathEqual(a, b string) bool {
 	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
+		return strings.EqualFold(winfs.ExpandShortPath(a), winfs.ExpandShortPath(b))
 	}
 	return a == b
 }
@@ -84,7 +84,7 @@ func PathEqual(a, b string) bool {
 func PathKey(p string) string {
 	trimmed := TrimPathEnd(p)
 	if runtime.GOOS == "windows" {
-		return strings.ToLower(trimmed)
+		return strings.ToLower(winfs.ExpandShortPath(trimmed))
 	}
 	return trimmed
 }
@@ -170,8 +170,8 @@ func TestPathInside(candidate, parent string) bool {
 	if err != nil {
 		parentAbs = parent
 	}
-	candFull := TrimPathEnd(candAbs)
-	parentFull := TrimPathEnd(parentAbs)
+	candFull := winfs.ExpandShortPath(TrimPathEnd(candAbs))
+	parentFull := winfs.ExpandShortPath(TrimPathEnd(parentAbs))
 	if strings.EqualFold(candFull, parentFull) {
 		return true
 	}

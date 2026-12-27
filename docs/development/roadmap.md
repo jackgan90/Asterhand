@@ -1,5 +1,7 @@
 # 开发路线图
 
+[Windows CI 的路径兼容与测试隔离](features/windows-ci-portability/plan.md)覆盖 NTFS 长短名、目录所有者和无外部客户端时的回归验证。
+
 [Windows 本地录屏](features/screen-recording/plan.md)的前两阶段覆盖独立录制引擎、取景控制、MP4/GIF 预览和本地保存。预览直发复用[通用文件附件](features/chat-file-attachments/plan.md)，模型视频输入另行评估。
 
 [停止回复与旧会话恢复](features/chat-cancel-recovery/plan.md)按原轮次识别处理前取消，升级后自动释放被旧状态占用的角色，并限制超时停止次数。

@@ -450,8 +450,13 @@ func verifyRound5CmdSystemAndUserProfileSubdir(t *testing.T, s *Service, scope S
 	opSub, _ := s.Operation("c-r5-home-sub")
 	_ = s.CancelCall("c-r5-home-sub", "cancelled")
 	_, _ = s.End("c-r5-home-sub", "cancelled", "cancelled")
-	if errSub != nil || subRes.Status != "approval_required" || opSub.Approval == nil || !wsexec.PathsEqualOS(opSub.Approval.Target, subDir) || !opSub.Approval.CanAlways {
-		t.Fatalf("non-existent subdir under USERPROFILE should ask narrowed target=%q, res=%+v op=%+v err=%v", subDir, subRes, opSub.Approval, errSub)
+	resolvedHome, err := filepath.EvalSymlinks(fakeHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(resolvedHome, filepath.Base(subDir))
+	if errSub != nil || subRes.Status != "approval_required" || opSub.Approval == nil || !wsexec.PathsEqualOS(opSub.Approval.Target, want) || !opSub.Approval.CanAlways {
+		t.Fatalf("non-existent subdir under USERPROFILE should ask narrowed target=%q, res=%+v op=%+v err=%v", want, subRes, opSub.Approval, errSub)
 	}
 }
 

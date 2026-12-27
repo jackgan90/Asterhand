@@ -15,11 +15,12 @@ import (
 // parent directory handle. OpenRelative always enforces OBJ_CASE_INSENSITIVE
 // and FILE_OPEN_REPARSE_POINT so symlinks and junctions are never followed.
 type RelativeOpenSpec struct {
-	Access      uint32
-	Share       uint32
-	Disposition uint32
-	Options     uint32
-	Attributes  uint32 // Defaults to FILE_ATTRIBUTE_NORMAL when zero.
+	Access         uint32
+	Share          uint32
+	Disposition    uint32
+	Options        uint32
+	Attributes     uint32                       // Defaults to FILE_ATTRIBUTE_NORMAL when zero.
+	CreateSecurity *windows.SECURITY_DESCRIPTOR // Applied only if NtCreateFile creates a new object.
 }
 
 // FileIdentity captures NTFS handle identity, size, link count, attributes,
@@ -60,9 +61,10 @@ func OpenRelative(parent windows.Handle, name string, spec RelativeOpenSpec) (wi
 		return 0, err
 	}
 	oa := windows.OBJECT_ATTRIBUTES{
-		RootDirectory: parent,
-		ObjectName:    un,
-		Attributes:    windows.OBJ_CASE_INSENSITIVE,
+		RootDirectory:      parent,
+		ObjectName:         un,
+		Attributes:         windows.OBJ_CASE_INSENSITIVE,
+		SecurityDescriptor: spec.CreateSecurity,
 	}
 	oa.Length = uint32(unsafe.Sizeof(oa))
 	attrs := spec.Attributes

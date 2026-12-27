@@ -142,11 +142,23 @@ func runLifecycleAndQuotaMutations(t *testing.T) {
 
 	t.Run("mutation_07_unpinned_active_journal", func(t *testing.T) {
 		s, pubScope := testService(t)
-		_, _ = s.Mutate("seed7", pubScope, []Mutation{{Action: "write", Path: "p.txt", Expected: MissingRevision, Content: "v0"}})
+		if _, err := s.Mutate("seed7", pubScope, []Mutation{{Action: "write", Path: "p.txt", Expected: MissingRevision, Content: "v0"}}); err != nil {
+			t.Fatalf("seed active journal: %v", err)
+		}
 		scope := Scope{Conversation: "c7", Turn: "t7", Policy: pubScope.Policy}
-		_ = s.AcquireTurnScope(scope)
-		_, _ = s.Begin(Begin{ID: "p7", Scope: scope, Tool: "write_file", Targets: []Target{{Path: "p.txt"}}, NewBytes: 3, Fingerprint: "p7"})
+		if err := s.AcquireTurnScope(scope); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Begin(Begin{ID: "p7", Scope: scope, Tool: "write_file", Targets: []Target{{Path: "p.txt"}}, NewBytes: 3, Fingerprint: "p7"}); err != nil {
+			t.Fatalf("begin active journal: %v", err)
+		}
+		defer func() {
+			if _, err := s.End("p7", "cancelled", ""); err != nil {
+				t.Errorf("end active journal: %v", err)
+			}
+		}()
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		for i := 1; i <= 22; i++ {
 			id := fmt.Sprintf("hist-%02d", i)
 			s.sequence++
@@ -155,17 +167,26 @@ func runLifecycleAndQuotaMutations(t *testing.T) {
 				Started: time.Now().UTC().Add(time.Duration(i) * time.Second), State: "completed",
 				Changes: []Change{{Path: "p.txt", Before: "a", After: "b", State: "changed", Restorable: true, Content: []byte("x")}},
 			}
-			_, _ = s.persist(op)
+			if _, err := s.persist(op); err != nil {
+				t.Fatalf("persist %s: %v", id, err)
+			}
 			s.records[id] = publicOperation(op)
 		}
-		_ = s.pruneLocked()
-		normalRestorable := s.records["p7"].Changes[0].Restorable
+		pruneAndCheck := func() bool {
+			t.Helper()
+			if err := s.pruneLocked(); err != nil {
+				t.Fatalf("prune active journal: %v", err)
+			}
+			changes := s.records["p7"].Changes
+			if len(changes) != 1 || changes[0].Path != "p.txt" {
+				t.Fatalf("expected one change for p.txt, got %+v", changes)
+			}
+			return changes[0].Restorable
+		}
+		normalRestorable := pruneAndCheck()
 		s.sched.setFaultsForTest(&mutationFaultHooks{skipPinActiveJournals: true})
-		_ = s.pruneLocked()
-		faultRestorable := s.records["p7"].Changes[0].Restorable
-		s.sched.setFaultsForTest(nil)
-		s.mu.Unlock()
-		_, _ = s.End("p7", "cancelled", "")
+		defer s.sched.setFaultsForTest(nil)
+		faultRestorable := pruneAndCheck()
 		if !normalRestorable || faultRestorable {
 			t.Fatalf("expected normalRestorable=true and faultRestorable=false, got %v / %v", normalRestorable, faultRestorable)
 		}

@@ -213,11 +213,17 @@ func TestRetainedWriteLockSurvivesServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hs.DisableVersionProbe = true
+	fakeExe := filepath.Join(home, "codex.exe")
+	if err := os.WriteFile(fakeExe, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	tr := true
 	if _, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{
 		HarnessID:           harnesses.HarnessCodex,
 		CollabWorkerEnabled: &tr,
 		AllowWorkspaceWrite: &tr,
+		ManualPath:          &fakeExe,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +243,7 @@ func TestRetainedWriteLockSurvivesServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc1.SetBudgets(Budgets{InterruptGrace: 30 * time.Millisecond})
+	defer func() { _ = svc1.Close(context.Background()) }()
 
 	w1, err := svc1.Create(context.Background(), CreateInput{
 		OperationID: "op_restart_lock_w1", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: wsDir,

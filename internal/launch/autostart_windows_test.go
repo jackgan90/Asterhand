@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 type fakeStartupApprovalStore struct {
@@ -47,12 +49,12 @@ type autoStartFixture struct {
 	manager     *AutoStartManager
 }
 
-func newAutoStartFixture(t *testing.T) autoStartFixture {
+func newAutoStartFixture(t *testing.T, prefix string) autoStartFixture {
 	t.Helper()
-	base := t.TempDir()
-	installRoot := filepath.Join(base, "星伴 Program")
+	base := winfs.ExpandShortPath(t.TempDir())
+	installRoot := filepath.Join(base, prefix+" Program")
 	homeDir := filepath.Join(base, "星伴 Data")
-	startupDir := filepath.Join(base, "星伴 Startup")
+	startupDir := filepath.Join(base, prefix+" Startup")
 	exeDir := filepath.Join(installRoot, "versions", "v-test")
 	if err := os.MkdirAll(exeDir, 0755); err != nil {
 		t.Fatal(err)
@@ -102,7 +104,7 @@ func newAutoStartFixture(t *testing.T) autoStartFixture {
 }
 
 func TestAutoStartLifecycleAndWScriptInterop(t *testing.T) {
-	fx := newAutoStartFixture(t)
+	fx := newAutoStartFixture(t, wscriptPrefix())
 	ctx := context.Background()
 
 	st := fx.manager.Status()
@@ -182,7 +184,7 @@ func TestAutoStartLifecycleAndWScriptInterop(t *testing.T) {
 }
 
 func TestAutoStartExternalConflictApprovalFailureAndNotInstalled(t *testing.T) {
-	fx := newAutoStartFixture(t)
+	fx := newAutoStartFixture(t, wscriptPrefix())
 	ctx := context.Background()
 	lnkPath := filepath.Join(fx.startupDir, shortcutFileName)
 
@@ -259,9 +261,9 @@ func TestAutoStartExternalConflictApprovalFailureAndNotInstalled(t *testing.T) {
 	// Non-existent Startup folder reports disabled on Inspect and is created on Apply(true).
 	missingStartup := filepath.Join(fx.homeDir, "Missing", "Startup")
 	missingMgr := NewAutoStartManagerWithBackend(NewWindowsAutoStartBackend(WindowsAutoStartOptions{
-		Home:       fx.homeDir,
-		Executable: func() (string, error) { return fx.exePath, nil },
-		StartupDir: func() (string, error) { return missingStartup, nil },
+		Home:           fx.homeDir,
+		Executable:     func() (string, error) { return fx.exePath, nil },
+		StartupDir:     func() (string, error) { return missingStartup, nil },
 		IsOSDisabled:   fx.approval.IsDisabled,
 		ClearOSDisable: fx.approval.Clear,
 	}))

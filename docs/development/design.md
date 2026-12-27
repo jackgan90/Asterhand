@@ -2,6 +2,8 @@
 
 状态：规范生效，已建立 GitHub Actions CI 门禁、Go 架构依赖边界守卫及本地 Go/Node 测试与构建脚本。
 
+[日常 CI](../../.github/workflows/ci.yml) 的检出与工具链准备使用 Node 24 运行的官方 Actions，按完整提交 SHA 固定内容。升级时核对上游发布标签、`action.yml` 的执行环境及输入和 MIT 许可证。当前使用 [checkout v6.1.0](https://github.com/actions/checkout/releases/tag/v6.1.0)、[setup-go v6.5.0](https://github.com/actions/setup-go/releases/tag/v6.5.0) 和 [setup-node v6.5.0](https://github.com/actions/setup-node/releases/tag/v6.5.0)。项目自身的 Go 和 Node 版本仍由[依赖清单](../../packaging/dependencies.json)确定。
+
 ## 文档权威
 
 AGENTS.md 提供开发约束和入口；overview 描述产品目标与跨领域边界；各领域 requirements/design 是相应需求与当前设计的权威。ADR 保存已接受决定及替代关系。

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 // DefaultProtectedDirs collects symbolic labels and normalized host paths for
@@ -47,11 +48,15 @@ type normProtected struct {
 func prenormalizeProtected(protected []ProtectedDir) []normProtected {
 	out := make([]normProtected, 0, len(protected))
 	for _, p := range protected {
-		n := normalizeForCompare(p.Path)
+		n := normalizeForCompare(winfs.ExpandShortPath(p.Path))
 		if n == "" {
 			continue
 		}
 		out = append(out, normProtected{label: p.Label, norm: n, lower: strings.ToLower(n)})
+		// Keep scanning for the literal spelling as well as the expanded one.
+		if raw := normalizeForCompare(p.Path); raw != n {
+			out = append(out, normProtected{label: p.Label, norm: n, lower: strings.ToLower(raw)})
+		}
 	}
 	return out
 }
@@ -89,20 +94,19 @@ func CheckSensitiveReferencesAt(text, workspaceRoot, tempRoot, workdir string, p
 	if label, bad := protectedTarget(workdir, workdir, wsNorm, tmpNorm, norms); bad {
 		return label, true
 	}
-	wsLower := strings.ToLower(wsNorm)
-	tmpLower := strings.ToLower(tmpNorm)
+	prefixes := grantSpellings(workspaceRoot, tempRoot, wsNorm, tmpNorm)
 
 	for _, sample := range sampleVariants(text) {
 		// Check full normalized string for literal/env-expanded prefixes of protected paths,
 		// skipping spans that actually point inside allowed workspaceRoot or tempRoot.
 		sampleSlash := strings.ToLower(strings.ReplaceAll(sample, `\`, "/"))
 		for _, p := range norms {
-			if containsProtectedOutsideAllowed(sampleSlash, p.lower, wsLower, tmpLower) {
+			if containsProtectedOutsideAllowed(sampleSlash, p, wsNorm, tmpNorm, prefixes) {
 				return p.label, true
 			}
 		}
 		// Inspect tokenized path candidates for ~/, short 8.3 names, or symlinks.
-		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm) {
+		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm, prefixes) {
 			if label, bad := checkTokenCandidate(tok, wsNorm, tmpNorm, workdir, norms); bad {
 				return label, true
 			}
@@ -127,7 +131,7 @@ func checkTokenCandidate(tok, wsNorm, tmpNorm, workdir string, protected []normP
 // An explicitly granted workspace within a node's own home remains usable.
 // A broader repository grant cannot override a private root inside the repo.
 func protectedTarget(abs, real, wsNorm, tmpNorm string, protected []normProtected) (string, bool) {
-	raw, norm := normalizeForCompare(abs), normalizeForCompare(real)
+	raw, norm := normalizeForCompare(winfs.ExpandShortPath(abs)), normalizeForCompare(real)
 	for _, p := range protected {
 		if !withinNormalized(norm, p.norm) && !withinNormalized(raw, p.norm) {
 			continue
@@ -214,8 +218,25 @@ func isTokenDelim(b byte) bool {
 	return b == ' ' || b == '\t' || b == '"' || b == '\'' || b == '`' || b == '=' || commandtext.IsStatementBreak(b)
 }
 
-func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) ([]string, bool) {
-	maxPref := max(len(wsNorm), len(tmpNorm))
+// Token boundaries must be measured in the original spelling, especially
+// when an unquoted path has spaces after an 8.3 component. Aliases only
+// affect tokenization. Grant checks still use the resolved roots.
+func grantSpellings(workspace, temp, wsNorm, tmpNorm string) []string {
+	prefixes := []string{wsNorm, tmpNorm}
+	for i, path := range []string{workspace, temp} {
+		raw := normalizeForCompare(path)
+		if raw != prefixes[i] && normalizeForCompare(winfs.ExpandShortPath(path)) == prefixes[i] {
+			prefixes = append(prefixes, raw)
+		}
+	}
+	return prefixes
+}
+
+func unquotedAllowedSpanCandidates(s string, start int, prefixes ...string) ([]string, bool) {
+	maxPref := 0
+	for _, prefix := range prefixes {
+		maxPref = max(maxPref, len(prefix))
+	}
 	if maxPref == 0 {
 		return nil, false
 	}
@@ -231,7 +252,7 @@ func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) 
 	if runtime.GOOS == "windows" {
 		headNorm = strings.ToLower(headNorm)
 	}
-	prefixLen := allowedPrefixMatchLen(headNorm, wsNorm, tmpNorm)
+	prefixLen := allowedPrefixMatchLen(headNorm, prefixes)
 	if prefixLen == 0 {
 		return nil, false
 	}
@@ -251,7 +272,7 @@ func unquotedAllowedSpanCandidates(s string, start int, wsNorm, tmpNorm string) 
 	return cands, true
 }
 
-func extractPathTokens(s, wsNorm, tmpNorm string) []string {
+func extractPathTokens(s, wsNorm, tmpNorm string, prefixes []string) []string {
 	var tokens []string
 	seen := make(map[string]bool)
 	addTok := func(tok string) {
@@ -281,7 +302,7 @@ func extractPathTokens(s, wsNorm, tmpNorm string) []string {
 		if safeQuoteStarts[start] {
 			continue
 		}
-		if cands, ok := unquotedAllowedSpanCandidates(s, start, wsNorm, tmpNorm); ok {
+		if cands, ok := unquotedAllowedSpanCandidates(s, start, prefixes...); ok {
 			for _, c := range cands {
 				addTok(c)
 			}
@@ -292,7 +313,9 @@ func extractPathTokens(s, wsNorm, tmpNorm string) []string {
 	return tokens
 }
 
-func containsProtectedOutsideAllowed(haystackSlash, needleNorm, wsNorm, tmpNorm string) bool {
+func containsProtectedOutsideAllowed(haystackSlash string, protected normProtected, wsNorm, tmpNorm string, prefixes []string) bool {
+	wsNorm, tmpNorm = strings.ToLower(wsNorm), strings.ToLower(tmpNorm)
+	needleNorm := protected.lower
 	idx := 0
 	for {
 		pos := strings.Index(haystackSlash[idx:], needleNorm)
@@ -304,8 +327,10 @@ func containsProtectedOutsideAllowed(haystackSlash, needleNorm, wsNorm, tmpNorm 
 		beforeOK := absPos == 0 || !isIdentChar(haystackSlash[absPos-1])
 		afterOK := endPos == len(haystackSlash) || haystackSlash[endPos] == '/' || !isIdentChar(haystackSlash[endPos])
 		if beforeOK && afterOK {
-			span := extractPathSpanAt(haystackSlash, absPos, len(needleNorm), wsNorm, tmpNorm)
-			if !grantedChild(normalizeForCompare(span), wsNorm, needleNorm) && !grantedChild(normalizeForCompare(span), tmpNorm, needleNorm) {
+			span := extractPathSpanAt(haystackSlash, absPos, len(needleNorm), prefixes)
+			norm := normalizeForCompare(winfs.ExpandShortPath(span))
+			private := strings.ToLower(protected.norm)
+			if !grantedChild(norm, wsNorm, private) && !grantedChild(norm, tmpNorm, private) {
 				return true
 			}
 		}
@@ -329,9 +354,9 @@ func detectEnclosingQuote(haystackSlash string, absPos int) byte {
 	return 0
 }
 
-func allowedPrefixMatchLen(rest, wsNorm, tmpNorm string) int {
+func allowedPrefixMatchLen(rest string, prefixes []string) int {
 	best := 0
-	for _, prefix := range []string{wsNorm, tmpNorm} {
+	for _, prefix := range prefixes {
 		if prefix == "" || len(rest) < len(prefix) || !strings.HasPrefix(rest, prefix) {
 			continue
 		}
@@ -360,7 +385,7 @@ func isUnquotedSpanDelimiter(b byte) bool {
 	}
 }
 
-func extractPathSpanAt(haystackSlash string, absPos, needleLen int, wsNorm, tmpNorm string) string {
+func extractPathSpanAt(haystackSlash string, absPos, needleLen int, prefixes []string) string {
 	rest := haystackSlash[absPos:]
 	if q := detectEnclosingQuote(haystackSlash, absPos); q != 0 {
 		for i := needleLen; i < len(rest); i++ {
@@ -372,7 +397,7 @@ func extractPathSpanAt(haystackSlash string, absPos, needleLen int, wsNorm, tmpN
 		return strings.TrimRight(rest, "/")
 	}
 	start := needleLen
-	if n := allowedPrefixMatchLen(rest, wsNorm, tmpNorm); n > start {
+	if n := allowedPrefixMatchLen(rest, prefixes); n > start {
 		start = n
 	}
 	for i := start; i < len(rest); i++ {
@@ -401,10 +426,11 @@ func ExtractExternalPathCandidates(text, workspaceRoot, tempRoot string) []strin
 	}
 	wsNorm := normalizeForCompare(ResolveRealishPath(workspaceRoot))
 	tmpNorm := normalizeForCompare(ResolveRealishPath(tempRoot))
+	prefixes := grantSpellings(workspaceRoot, tempRoot, wsNorm, tmpNorm)
 	seen := map[string]bool{}
 	var out []string
 	for _, sample := range sampleVariants(text) {
-		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm) {
+		for _, tok := range extractPathTokens(sample, wsNorm, tmpNorm, prefixes) {
 			_, real, ok := normalizeTokenPath(tok)
 			if !ok {
 				continue

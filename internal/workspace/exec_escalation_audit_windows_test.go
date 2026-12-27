@@ -131,8 +131,12 @@ func TestExecEscalationAuditCommandBindingNoCrossHit(t *testing.T) {
 	if res1.Status != "completed" || !strings.Contains(res1.Output, "from-dir1") {
 		t.Fatalf("unexpected tool1 result: %+v", res1)
 	}
-	if len(persisted) != 1 || persisted[0].Kind != "command" || !wsexec.PathsEqualOS(persisted[0].Pattern, tool1) {
-		t.Fatalf("expected rule bound to canonical path %q, got %+v", tool1, persisted)
+	canonicalTool, err := filepath.EvalSymlinks(tool1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted) != 1 || persisted[0].Kind != "command" || !wsexec.PathsEqualOS(persisted[0].Pattern, canonicalTool) {
+		t.Fatalf("expected rule bound to canonical path %q, got %+v", canonicalTool, persisted)
 	}
 	s.ConfigureTrust(config.ExecutionModeStandard, "rev-cmd-exact", persisted)
 

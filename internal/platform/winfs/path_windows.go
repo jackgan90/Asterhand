@@ -6,12 +6,47 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
 const maxFinalPathUTF16 = 32768
+
+// ExpandShortPath expands existing DOS aliases on a local drive without
+// replacing junctions by their targets. Keep missing suffixes verbatim.
+// This is a spelling adjustment, never proof of identity or authorization.
+func ExpandShortPath(path string) string {
+	if !strings.Contains(path, "~") || !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 {
+		return path
+	}
+	path = filepath.FromSlash(path)
+	for end := len(path); end > 3; {
+		prefix := path[:end]
+		if !strings.Contains(prefix, "~") {
+			break
+		}
+		p, err := windows.UTF16PtrFromString(ToExtendedPath(prefix))
+		if err != nil {
+			break
+		}
+		buf := make([]uint16, windows.MAX_PATH)
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		if err == nil && n >= uint32(len(buf)) && n < maxFinalPathUTF16 {
+			buf = make([]uint16, n+1)
+			n, err = windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		}
+		if err == nil && n > 0 && n < uint32(len(buf)) {
+			return StripExtendedPrefix(windows.UTF16ToString(buf[:n])) + path[end:]
+		}
+		if !IsNotExist(err) {
+			break
+		}
+		end = strings.LastIndexByte(prefix, '\\')
+	}
+	return path
+}
 
 // IsNotExist reports whether err represents a missing file or directory across
 // Go os/syscall and Win32 error types.

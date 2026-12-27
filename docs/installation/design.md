@@ -173,6 +173,8 @@ start.ps1 只等待短生命周期启动器进程完成，最多 45 秒；不用
 
 ## 安装契约
 
+Windows [安装识别](../../internal/launch/installation.go)在比较程序和数据目录时展开已有的 NTFS 短名。因此启动器、自动化入口和开机启动管理可以识别同一份安装记录。版本目录归属、可执行文件类型、数据目录隔离和开发实例所有权标记仍须分别验证。
+
 Windows x64 包为完整自包含目录，PowerShell 5.1+ 校验 manifest schema/version、zip SHA-256 和大小，安全解压到 staging，检查 Asterhand/Node 版本后激活不可变版本目录。没有 Go/npm/Git 安装前置；第三方模块和许可随包保留。当前包未 Authenticode 签名，可信分发依赖官方仓库来源和同一 Release 清单，不宣称抵抗发布账户被攻陷。
 
 默认程序目录 LocalAppData/Programs/Asterhand，数据目录 AppData/Asterhand。桌面快捷方式、固定启动器和 start.ps1 复用同一启动流程；命名互斥量协调启动，节点用 service.lock 防止双实例，已有运行节点直接打开。setup/start 初始化相同服务和设置页；doctor 可在节点运行时读取诊断，repair 重新发现同包运行时，缺文件时要求重装。

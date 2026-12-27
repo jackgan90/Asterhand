@@ -21,6 +21,7 @@ import (
 )
 
 func TestSQLiteHotJournalHeaderAndSafeMirrorCleanup(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "conversation_summaries.db")
 	db, err := sql.Open("sqlite", dbPath)
@@ -73,6 +74,7 @@ func TestSQLiteHotJournalHeaderAndSafeMirrorCleanup(t *testing.T) {
 }
 
 func TestPrivateMirrorRootOwnerCheckedAndNeverSweepsSharedTemp(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	root, err := ensurePinnedMirrorRoot()
 	if err != nil {
 		t.Fatalf("ensurePinnedMirrorRoot failed: %v", err)
@@ -221,6 +223,7 @@ func runPF15Helper(dbPath, mode string) error {
 }
 
 func TestPF15CrossProcessLockProofAndSHMSwap(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "conversation_summaries.db")
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(2000)")
@@ -412,6 +415,7 @@ func verifyPF15SHMSwapRecovery(t *testing.T, dbPath string) {
 }
 
 func TestPF15ControlledConcurrentWriterAndCheckpointZeroHostMutation(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "conversation_summaries.db")
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(2000)")

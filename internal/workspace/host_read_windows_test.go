@@ -728,13 +728,17 @@ func TestHostContentSearchSkipsOfflinePlaceholderAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	search := hostSearch{rootKey: hostPathKey(filepath.Dir(name)), needle: "needle", checkpoint: hostSearchCursor{Content: true}}
-	if !search.matchContent(entry(name, info), hostPathKey(name), info) {
+	resolved, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := hostSearch{rootKey: hostPathKey(filepath.Dir(resolved)), needle: "needle", checkpoint: hostSearchCursor{Content: true}}
+	if !search.matchContent(entry(name, info), hostPathKey(resolved), info) {
 		t.Fatal("local fixture contents were not searched")
 	}
 	for _, flag := range []uint32{0x1000, 0x400000} {
 		before := search.bytesRead
-		if !search.consume(name, name, hostPathKey(name), offlineHostFixture{info, flag}, true) || search.bytesRead != before || len(search.page.Items) != 0 || search.last != name {
+		if !search.consume(name, name, hostPathKey(resolved), offlineHostFixture{info, flag}, true) || search.bytesRead != before || len(search.page.Items) != 0 || search.last != name {
 			t.Fatalf("cloud placeholder %#x was read or not checkpointed: %+v", flag, search)
 		}
 	}

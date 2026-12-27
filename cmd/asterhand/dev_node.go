@@ -11,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 // Private entry point for scripts/dev-nodes.ps1. Using a separate flag set
@@ -67,12 +68,14 @@ func runDevelopmentNode(args []string) error {
 // Do not adopt an existing home (including a normal, non-development node).
 // The ownership marker is deliberately outside the locked config directory.
 func ensureDevelopmentHome(instance devnodes.Instance, protected []string) error {
+	instance.Home = winfs.ExpandShortPath(instance.Home)
 	parent := filepath.Dir(instance.Home)
 	for _, path := range protected {
 		if path == "" {
 			continue
 		}
 		abs, err := filepath.Abs(path)
+		abs = winfs.ExpandShortPath(abs)
 		if err != nil || strings.EqualFold(abs, instance.Home) ||
 			strings.HasPrefix(strings.ToLower(instance.Home), strings.ToLower(abs)+string(os.PathSeparator)) {
 			return i18n.Err("err.devnodes.invalid_group")

@@ -400,6 +400,10 @@ func verifyRound4CurlyApostrophePATH(t *testing.T, s *Service, scope Scope, spy 
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", oneilDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	canonicalTool, err := filepath.EvalSymlinks(toolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var persisted []config.TrustRule
 	s.SetTrustCallbacks(func(rules []config.TrustRule) error {
@@ -426,8 +430,8 @@ func verifyRound4CurlyApostrophePATH(t *testing.T, s *Service, scope Scope, spy 
 		if err != nil || res.Status != "completed" || !strings.Contains(res.Output, "from-oneil-ping") {
 			t.Fatalf("%s (%q) expected bound auto-allowed execution, got res=%+v err=%v", tc.cid, tc.cmd, res, err)
 		}
-		if !wsexec.PathsEqualOS(spy.specs[len(spy.specs)-1].DirectExe, toolPath) {
-			t.Fatalf("%s DirectExe mismatch: got %q want %q", tc.cid, spy.specs[len(spy.specs)-1].DirectExe, toolPath)
+		if !wsexec.PathsEqualOS(spy.specs[len(spy.specs)-1].DirectExe, canonicalTool) {
+			t.Fatalf("%s DirectExe mismatch: got %q want %q", tc.cid, spy.specs[len(spy.specs)-1].DirectExe, canonicalTool)
 		}
 	}
 

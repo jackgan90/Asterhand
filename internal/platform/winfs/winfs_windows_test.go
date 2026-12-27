@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/jackgan90/Asterhand/internal/testutil/ntfsfixture"
 )
 
 func createTestJunction(t *testing.T, link, target string) {
@@ -18,6 +20,19 @@ func createTestJunction(t *testing.T, link, target string) {
 	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
 	if err != nil {
 		t.Fatalf("mklink /J %s -> %s failed: %v (%s)", link, target, err, string(out))
+	}
+}
+
+func TestExpandShortPathPreservesJunctionAndMissingSuffix(t *testing.T) {
+	long, short := ntfsfixture.Directory(t, t.TempDir())
+	target := t.TempDir()
+	createTestJunction(t, filepath.Join(long, "link"), target)
+	for _, suffix := range []string{"", "link", "link/future/file.txt", "missing/subdir/file.txt"} {
+		got := ExpandShortPath(filepath.Join(short, suffix))
+		want := filepath.Join(long, suffix)
+		if !strings.EqualFold(got, want) {
+			t.Fatalf("expanded %q to %q, want %q", suffix, got, want)
+		}
 	}
 }
 

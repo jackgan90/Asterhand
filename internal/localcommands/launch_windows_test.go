@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -57,7 +58,7 @@ func TestWindowsPowerShellActualArgumentsAndDirectory(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("%s: %v", data, err)
 	}
-	if !reflect.DeepEqual(got.Values, values) || !strings.EqualFold(got.Directory, dir) || got.Private != "" {
+	if !reflect.DeepEqual(got.Values, values) || !strings.EqualFold(winfs.ExpandShortPath(got.Directory), winfs.ExpandShortPath(dir)) || got.Private != "" {
 		t.Fatalf("got %+v, want %q", got, values)
 	}
 }

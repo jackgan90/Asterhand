@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
 	"github.com/jackgan90/Asterhand/internal/workspace/web"
 )
@@ -91,6 +92,10 @@ func Open(root, journal, id string) (*Service, error) {
 			return nil, err
 		}
 	}
+	// Handle pinning and relative effect checks must use the same spelling.
+	// Expand only these trusted bases, never names from a tool request.
+	root = winfs.ExpandShortPath(root)
+	journal = winfs.ExpandShortPath(journal)
 	if err := cleanStagingOrphans(filepath.Join(journal, "staging")); err != nil {
 		return nil, err
 	}

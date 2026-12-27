@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// ExpandShortPath is a no-op on platforms without Windows DOS aliases.
+func ExpandShortPath(path string) string { return path }
+
 // IsNotExist reports whether err represents a missing file or directory.
 func IsNotExist(err error) bool {
 	if err == nil {

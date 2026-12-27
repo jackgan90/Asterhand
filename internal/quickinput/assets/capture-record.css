@@ -12,6 +12,7 @@
 }
 .rec-line button { flex-shrink: 0; white-space: nowrap; }
 .rec-line select {
+  user-select: none;
   color: var(--fg);
   font: inherit;
   border: 1px solid var(--line);

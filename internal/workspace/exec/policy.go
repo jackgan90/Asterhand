@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"github.com/jackgan90/Asterhand/internal/workspace/contract"
 )
 
@@ -54,6 +55,14 @@ func (m *Manager) ConfigureTrust(mode, trustRev string, rules []config.TrustRule
 		mode = config.ExecutionModeStandard
 	}
 	cloned := append([]config.TrustRule(nil), rules...)
+	// The planner compares resolved directory names. Expand the folder aliases
+	// once, before the lock, for deny, ask and allow alike. Command rules stay
+	// bound to the exact executable recorded at approval.
+	for i := range cloned {
+		if cloned[i].Kind == "folder" {
+			cloned[i].Pattern = winfs.ExpandShortPath(cloned[i].Pattern)
+		}
+	}
 	m.policyMu.Lock()
 	prevMode := m.execMode
 	prevAllows := filterTrustRules(m.trustRules, "allow")

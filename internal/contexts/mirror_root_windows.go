@@ -119,7 +119,14 @@ func ensurePinnedMirrorRoot() (*pinnedMirrorRoot, error) {
 	// Open/create ctxmirrors with owner-safe rights first (READ_CONTROL|WRITE_DAC|FILE_READ_ATTRIBUTES)
 	// so we can verify ownership and enforce the current-user protected DACL even if a prior ACL restricted listing.
 	aclAccess := uint32(windows.READ_CONTROL | windows.WRITE_DAC | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
-	aclLeaf, err := openOrCreatePinnedChildDir(asterDir, "ctxmirrors", aclAccess, noDeleteShare, windows.FILE_OPEN_IF)
+	// Supply an owner and protected DACL at creation. FILE_OPEN_IF leaves an
+	// existing directory untouched until its actual owner has been verified.
+	security, err := winacl.CurrentUserDirectorySecurity(true)
+	if err != nil {
+		closeFiles(parents)
+		return nil, err
+	}
+	aclLeaf, err := openPinnedChildWithSecurity(asterDir, "ctxmirrors", aclAccess, noDeleteShare, windows.FILE_OPEN_IF, security)
 	if err != nil {
 		closeFiles(parents)
 		return nil, err
@@ -152,11 +159,16 @@ func ensurePinnedMirrorRoot() (*pinnedMirrorRoot, error) {
 }
 
 func openOrCreatePinnedChildDir(parent *os.File, name string, access, share, createDisposition uint32) (*os.File, error) {
+	return openPinnedChildWithSecurity(parent, name, access, share, createDisposition, nil)
+}
+
+func openPinnedChildWithSecurity(parent *os.File, name string, access, share, createDisposition uint32, security *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
 	handle, err := winfs.OpenRelative(windows.Handle(parent.Fd()), name, winfs.RelativeOpenSpec{
-		Access:      access,
-		Share:       share,
-		Disposition: createDisposition,
-		Options:     windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT | windows.FILE_DIRECTORY_FILE,
+		CreateSecurity: security,
+		Access:         access,
+		Share:          share,
+		Disposition:    createDisposition,
+		Options:        windows.FILE_SYNCHRONOUS_IO_NONALERT | windows.FILE_OPEN_FOR_BACKUP_INTENT | windows.FILE_DIRECTORY_FILE,
 	})
 	if err != nil {
 		return nil, err

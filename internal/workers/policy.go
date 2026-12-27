@@ -11,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
 type RiskAssessment struct {
@@ -273,7 +274,7 @@ func isExemptHarnessMarkerAt(slashCmd, lower string, absPos int, wsNorm string) 
 	}
 	norm := strings.TrimRight(expanded, "/")
 	if runtime.GOOS == "windows" {
-		norm = strings.ToLower(norm)
+		norm = strings.ToLower(filepath.ToSlash(winfs.ExpandShortPath(norm)))
 	}
 	return norm == wsNorm || strings.HasPrefix(norm, wsNorm+"/")
 }
@@ -333,7 +334,7 @@ func isHardRedlineTarget(canon, rawAbs, nodeHome, canonWS string) bool {
 			}
 			hitCanon := (rawSens != "" && harnesses.WithinRoot(rawSens, canon)) || harnesses.MatchesSensitiveRootPath(canonSens, "", canon)
 			hitRaw := rawAbs != "" && ((rawSens != "" && harnesses.WithinRoot(rawSens, rawAbs)) || harnesses.MatchesSensitiveRootPath(canonSens, rawAbs, ""))
-			if (hitCanon || hitRaw) && !(canonWS != "" && harnesses.WithinRoot(canonWS, canon) && harnesses.IsAllowedHarnessWorktreePath(canonWS) && (!hitRaw || harnesses.WithinRoot(canonWS, rawAbs))) {
+			if (hitCanon || hitRaw) && !(canonWS != "" && harnesses.WithinRoot(canonWS, canon) && harnesses.IsAllowedHarnessWorktreePath(canonWS) && (!hitRaw || harnesses.WithinRoot(canonWS, winfs.ExpandShortPath(rawAbs)))) {
 				return true
 			}
 		}

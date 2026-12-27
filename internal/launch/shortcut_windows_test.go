@@ -14,6 +14,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
+	"golang.org/x/sys/windows"
 )
 
 type shortcutFixture struct {
@@ -25,12 +28,23 @@ type shortcutFixture struct {
 	manager     *ShortcutManager
 }
 
-func newShortcutFixture(t *testing.T) shortcutFixture {
+// WScript.Shell saves through the system ANSI code page. Use a representable
+// path for COM interop and exercise Unicode independently on every machine.
+func wscriptPrefix() string {
+	switch windows.GetACP() {
+	case 936, 65001:
+		return "星伴"
+	default:
+		return "Asterhand"
+	}
+}
+
+func newShortcutFixture(t *testing.T, prefix string) shortcutFixture {
 	t.Helper()
-	base := t.TempDir()
-	installRoot := filepath.Join(base, "星伴 Program")
+	base := winfs.ExpandShortPath(t.TempDir())
+	installRoot := filepath.Join(base, prefix+" Program")
 	homeDir := filepath.Join(base, "星伴 Data")
-	desktopDir := filepath.Join(base, "星伴 Desktop")
+	desktopDir := filepath.Join(base, prefix+" Desktop")
 	exeDir := filepath.Join(installRoot, "versions", "v-test")
 	if err := os.MkdirAll(exeDir, 0755); err != nil {
 		t.Fatal(err)
@@ -77,6 +91,7 @@ func newShortcutFixture(t *testing.T) shortcutFixture {
 
 func runPowerShellEnv(t *testing.T, script string, env map[string]string) string {
 	t.Helper()
+	script = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); " + script
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-Command", script)
 	cmd.Env = append([]string{}, os.Environ()...)
 	for k, v := range env {
@@ -90,7 +105,7 @@ func runPowerShellEnv(t *testing.T, script string, env map[string]string) string
 }
 
 func TestShortcutLifecycleAndWScriptInterop(t *testing.T) {
-	fx := newShortcutFixture(t)
+	fx := newShortcutFixture(t, wscriptPrefix())
 	ctx := context.Background()
 
 	st := fx.manager.Status()
@@ -163,7 +178,7 @@ func TestShortcutLifecycleAndWScriptInterop(t *testing.T) {
 }
 
 func TestShortcutExternalConflictAndNotInstalledAndIdempotency(t *testing.T) {
-	fx := newShortcutFixture(t)
+	fx := newShortcutFixture(t, wscriptPrefix())
 	ctx := context.Background()
 	lnkPath := filepath.Join(fx.desktopDir, shortcutFileName)
 
@@ -237,7 +252,7 @@ func TestShortcutExternalConflictAndNotInstalledAndIdempotency(t *testing.T) {
 }
 
 func TestShortcutAuthorizeRunsUnderLockAndPreservesReplayContract(t *testing.T) {
-	fx := newShortcutFixture(t)
+	fx := newShortcutFixture(t, "星伴")
 	ctx := context.Background()
 	lnkPath := filepath.Join(fx.desktopDir, shortcutFileName)
 

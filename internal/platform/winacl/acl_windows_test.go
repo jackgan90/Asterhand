@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -92,8 +93,52 @@ func TestForEachACEAndHasAccessGrant(t *testing.T) {
 	}
 }
 
+// Request only ownership here so the test still has to replace an inherited DACL.
+func newUserOwnedDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "owned")
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:" + user.User.Sid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.CreateDirectory(p, &sa); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestCurrentUserDirectorySecurityPinsOwnerAndDACL(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := CurrentUserDirectorySecurity(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.KeepAlive(sd)
+	owner, defaulted, err := sd.Owner()
+	if err != nil || defaulted || owner == nil || !owner.Equals(user.User.Sid) {
+		t.Fatalf("expected explicit current-user owner, got %v (defaulted=%v): %v", owner, defaulted, err)
+	}
+	control, _, err := sd.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		t.Fatalf("expected protected DACL, control=%#x err=%v", control, err)
+	}
+}
+
 func TestOwnerOnlyAndReinheritHandleDACL(t *testing.T) {
-	dir := t.TempDir()
+	dir := newUserOwnedDir(t)
 	ptr, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +240,7 @@ func openACLHandleForTest(t *testing.T, path string, isDir bool) windows.Handle 
 }
 
 func TestReinheritHandleDACLRestoresParentGrant(t *testing.T) {
-	dir := t.TempDir()
+	dir := newUserOwnedDir(t)
 	hDir := openACLHandleForTest(t, dir, true)
 	defer windows.CloseHandle(hDir)
 

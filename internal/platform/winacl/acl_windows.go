@@ -123,7 +123,7 @@ func buildOwnerOnlyDirDACL(ownerSID *windows.SID, includeAdmins bool) (*windows.
 	} else {
 		sddl = fmt.Sprintf("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;%s)", ownerSID.String())
 	}
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := windows.SecurityDescriptorFromString("O:" + ownerSID.String() + sddl)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build owner-only ACL: %w", err)
 	}
@@ -132,6 +132,17 @@ func buildOwnerOnlyDirDACL(ownerSID *windows.SID, includeAdmins bool) (*windows.
 		return nil, nil, fmt.Errorf("extract owner-only DACL: %w", err)
 	}
 	return sd, dacl, nil
+}
+
+// CurrentUserDirectorySecurity sets the creator's user SID explicitly.
+// An elevated token may otherwise assign ownership to the Administrators group.
+func CurrentUserDirectorySecurity(includeAdmins bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	sid, err := CurrentUserSID()
+	if err != nil {
+		return nil, err
+	}
+	sd, _, err := buildOwnerOnlyDirDACL(sid, includeAdmins)
+	return sd, err
 }
 
 // ApplyOwnerOnlyDirDACLHandle replaces the DACL on an open directory handle

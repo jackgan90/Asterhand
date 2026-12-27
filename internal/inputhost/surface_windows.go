@@ -313,17 +313,20 @@ func (r *quickInputRole) cancelSnapshot(s *webviewhost.Surface, id string) {
 	}
 }
 
+func (r *quickInputRole) placementOrigin(monitor webviewhost.Monitor) *webviewhost.WindowPoint {
+	if saved, exists := r.placements[monitor.Name]; exists {
+		point := saved.Point(monitor.Work, monitor.DPI)
+		return &point
+	}
+	return nil
+}
+
 func (r *quickInputRole) positionForShow(s *webviewhost.Surface) {
 	monitor, ok := webviewhost.MonitorDetails(webviewhost.ForegroundMonitor())
 	if !ok {
 		return
 	}
-	var origin *webviewhost.WindowPoint
-	if saved, exists := r.placements[monitor.Name]; exists {
-		point := saved.Point(monitor.Work, monitor.DPI)
-		origin = &point
-	}
-	r.applyBounds(s, r.fitInput(monitor, origin))
+	r.applyBounds(s, r.fitInput(monitor, r.placementOrigin(monitor)))
 }
 
 func (r *quickInputRole) positionCurrent(s *webviewhost.Surface, suggested *webviewhost.NativeRect) {
@@ -345,11 +348,12 @@ func (r *quickInputRole) positionCurrent(s *webviewhost.Surface, suggested *webv
 	if !ok {
 		return
 	}
-	origin := webviewhost.WindowPoint{X: current.Left, Y: current.Top}
-	if saved, exists := r.placements[monitor.Name]; exists && suggested == nil {
-		origin = saved.Point(monitor.Work, monitor.DPI)
+	origin := r.placementOrigin(monitor)
+	if suggested != nil {
+		point := webviewhost.WindowPoint{X: current.Left, Y: current.Top}
+		origin = &point
 	}
-	r.applyBounds(s, r.fitInput(monitor, &origin))
+	r.applyBounds(s, r.fitInput(monitor, origin))
 }
 
 func (r *quickInputRole) applyBounds(s *webviewhost.Surface, bounds webviewhost.WindowBounds) {

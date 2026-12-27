@@ -61,3 +61,34 @@ func TestWindowPlacementKeepsVisibleControlsOnWorkAreaChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultAnchorStableAcrossHeightsAndWorkAreaClamp(t *testing.T) {
+	tall := WindowBounds{0, 0, 3840, 2088}
+	compact := FitWindow(tall, 144, InitialSurfaceHeight, nil)
+	grown := FitWindow(tall, 144, 320, nil)
+	expanded := FitWindow(tall, 144, 760, nil)
+	if compact.Left != grown.Left || compact.Top != grown.Top || compact.Left != expanded.Left || compact.Top != expanded.Top {
+		t.Fatalf("default anchor shifted across heights: compact=%+v grown=%+v expanded=%+v", compact, grown, expanded)
+	}
+
+	customCompact := FitSizedWindow(tall, 144, 900, 240, nil)
+	customExpanded := FitSizedWindow(tall, 144, 900, 760, nil)
+	if customCompact.Left != customExpanded.Left || customCompact.Top != customExpanded.Top {
+		t.Fatalf("custom width default anchor shifted across heights: compact=%+v expanded=%+v", customCompact, customExpanded)
+	}
+
+	// On shorter displays, expanded height clamps into the work area
+	// deterministically and collapsing restores the default compact anchor.
+	short := WindowBounds{0, 0, 1920, 1032}
+	shortCompact := FitWindow(short, 96, InitialSurfaceHeight, nil)
+	shortExpanded := FitWindow(short, 96, 760, nil)
+	if shortExpanded.Bottom > short.Bottom-8 || shortExpanded.Top < short.Top+8 {
+		t.Fatalf("expanded window escaped short work area: %+v", shortExpanded)
+	}
+	if again := FitWindow(short, 96, 760, nil); again != shortExpanded {
+		t.Fatalf("expanded show bounds were not deterministic: %+v != %+v", again, shortExpanded)
+	}
+	if restored := FitWindow(short, 96, InitialSurfaceHeight, nil); restored != shortCompact {
+		t.Fatalf("collapse did not restore default compact anchor: %+v != %+v", restored, shortCompact)
+	}
+}

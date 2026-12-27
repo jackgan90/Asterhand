@@ -68,7 +68,7 @@ Windows 快捷输入使用同版本的独立 GUI 宿主 AsterhandInputHost.exe�
 
 启动期间的待发消息由节点主进程 RAM 托管，聊天宿主重建不丢队列。托盘或 Web 停止节点时，存在待发消息、原生创建或在途聊天均触发退出确认，明确告知尚未发送内容将丢弃；实际退出后不自动续发，已派发轮次按原身份核对。模型配置变更与排队准入使用同一节点锁，防止已收下的消息中途改变执行配置。详见[聊天操作队列](../development/features/chat-operation-queue/plan.md)。
 
-标题拖动交给原生移动机制，前端只声明区域；Windows WebView2 启用非客户区拖动，交互控件明确排除。位置记录仅在 UI 进程内按显示器保留，内容 resize 与首次定位分开，DPI/屏幕变化按工作区修正。图标、激活、工作区等 Windows 细节不进入会话或 IPC 公共协议；macOS Dock 和 Linux 桌面入口留给各平台宿主实现。决策及验证见[桌面入口 ADR](adr/008-chat-window-desktop-presence.md)与[聊天体验计划](../development/features/chat-desktop-experience/plan.md)。
+标题拖动交给原生移动机制，前端只声明区域；Windows WebView2 启用非客户区拖动，交互控件明确排除。位置记录仅在 UI 进程内按显示器保留，未手动拖动前，同一显示器的首次显示、展开/收起、自动高度变化与快捷键显隐共用按初始收起高度计算的固定默认锚点（仅受当前工作区裁切），避免在切换模式与显隐时上下跳动；手动拖动结束后才更新该显示器的已记忆锚点，之后内容 resize、展开/收起与同屏重显均以已记忆锚点为基准，DPI/屏幕变化按工作区修正。图标、激活、工作区等 Windows 细节不进入会话或 IPC 公共协议；macOS Dock 和 Linux 桌面入口留给各平台宿主实现。决策及验证见[桌面入口 ADR](adr/008-chat-window-desktop-presence.md)与[聊天体验计划](../development/features/chat-desktop-experience/plan.md)。
 
 收起态自动高度复用受限 resize 消息；前端自动测量的请求限制在 128—800 DIP，允许完整单行窗口低于原 240 DIP 下限。隐藏创建目标为 180 DIP，实际高度由前端测量决定，先完成同步排版再通知就绪；显示器宽度/DPI 生效后补测。前端以逻辑像素请求，宿主统一换算 DPI 并受工作区裁定。增长/回缩不写回用户首选锚点、不激活窗口；工作区不足时由输入区滚动容纳正文。展开态默认请求 760 DIP。原生手动尺寸独立于测量上限，宽度最小 480 DIP、聊天高度最小 420 DIP，受实际工作区限制。拖动期间由 Windows 跟踪边框，结束时只保存用户调整的轴。布局回执同时返回小窗基础高度，等待下一次回执时保留已确认的编辑空间。详见[自动高度计划](../development/features/compact-input-auto-height/plan.md)。
 

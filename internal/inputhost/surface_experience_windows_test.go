@@ -174,6 +174,66 @@ func TestNativeChatConstrainedPlacement(t *testing.T) {
 	})
 }
 
+func TestNativeDefaultAnchorAcrossExpandAndToggle(t *testing.T) {
+	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
+		t.Skip("explicit desktop gate required")
+	}
+	if os.Getenv("ASTERHAND_CHAT_GATE_CHILD") != "1" {
+		runChatGateAtMedium(t)
+		return
+	}
+	s := backgroundExperienceSurface(t)
+	var monitor webviewhost.Monitor
+	surfaceSync(t, s, func() {
+		s.role.placements = nil
+		s.role.positionForShow(s.Surface)
+		id, _, _ := webviewhost.User32DLL.NewProc("MonitorFromWindow").Call(s.HWND(), 2)
+		var ok bool
+		monitor, ok = webviewhost.MonitorDetails(id)
+		if !ok {
+			t.Error("monitor missing")
+		}
+	})
+	compactInitial := experienceState(t, s).bounds
+	evaluate(t, s, `document.querySelector('#chat-history').click();true`)
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
+	expandedBeforeToggle := experienceState(t, s).bounds
+	marginY := min(webviewhost.Scaled(8, monitor.DPI), max(0, (monitor.Work.Bottom-monitor.Work.Top-1)/2))
+	if compactInitial.Top+(expandedBeforeToggle.Bottom-expandedBeforeToggle.Top) <= monitor.Work.Bottom-marginY &&
+		(expandedBeforeToggle.Left != compactInitial.Left || expandedBeforeToggle.Top != compactInitial.Top) {
+		t.Fatalf("expand shifted default anchor on tall work area: compact=%+v expanded=%+v", compactInitial, expandedBeforeToggle)
+	}
+	toggleHideShow := func() {
+		surfaceSync(t, s, func() {
+			s.Hide(false)
+			s.role.positionForShow(s.Surface)
+			s.ShowContent(true)
+			webviewhost.User32DLL.NewProc("ShowWindow").Call(s.HWND(), 4)
+		})
+	}
+	toggleHideShow()
+	waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
+	if expandedAfterToggle := experienceState(t, s).bounds; expandedAfterToggle != expandedBeforeToggle {
+		t.Fatalf("hide/show shifted expanded window: before=%+v after=%+v", expandedBeforeToggle, expandedAfterToggle)
+	}
+	evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
+	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden && innerHeight<240`)
+	compactAfterCollapse := experienceState(t, s).bounds
+	if compactAfterCollapse != compactInitial {
+		t.Fatalf("collapse did not restore default compact bounds: initial=%+v after=%+v", compactInitial, compactAfterCollapse)
+	}
+	toggleHideShow()
+	waitChatScript(t, s, `document.querySelector('#chat-panel').hidden && innerHeight<240`)
+	if compactAfterToggle := experienceState(t, s).bounds; compactAfterToggle != compactInitial {
+		t.Fatalf("hide/show shifted collapsed window: initial=%+v after=%+v", compactInitial, compactAfterToggle)
+	}
+	surfaceSync(t, s, func() {
+		if len(s.role.placements) != 0 {
+			t.Errorf("programmatic expand/collapse/toggle wrote user placements: %+v", s.role.placements)
+		}
+	})
+}
+
 func TestNativeChatMathAndStatus(t *testing.T) {
 	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
 		t.Skip("explicit desktop gate required")

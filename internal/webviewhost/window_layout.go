@@ -33,8 +33,11 @@ func FitSizedWindow(work WindowBounds, dpi uint32, widthDIP, height int, origin 
 	marginY := min(Scaled(8, dpi), max(0, (work.Bottom-work.Top-1)/2))
 	width := min(Scaled(int32(widthDIP), dpi), max(1, work.Right-work.Left-2*marginX))
 	h := min(Scaled(int32(max(MinimumSurfaceHeight, height)), dpi), max(1, work.Bottom-work.Top-2*marginY))
+	// Anchor default vertical placement to the initial compact height so
+	// expand/collapse and hide/show keep the same top edge until dragged.
+	anchorH := min(Scaled(InitialSurfaceHeight, dpi), max(1, work.Bottom-work.Top-2*marginY))
 	x := work.Left + (work.Right-work.Left-width)/2
-	y := work.Top + (work.Bottom-work.Top-h)/3
+	y := work.Top + (work.Bottom-work.Top-anchorH)/3
 	if origin != nil {
 		x, y = origin.X, origin.Y
 	}

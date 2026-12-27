@@ -33,11 +33,18 @@ func TestInputLayoutPreferences(t *testing.T) {
 		t.Fatalf("saved %+v, want %+v", got, p)
 	}
 	check(902, 240)
+	compactAnchor := role.fitInput(m, nil)
 	role.height = 510
 	check(902, 510)
+	if grownAnchor := role.fitInput(m, nil); grownAnchor.Left != compactAnchor.Left || grownAnchor.Top != compactAnchor.Top {
+		t.Fatalf("compact growth shifted default anchor: %+v -> %+v", compactAnchor, grownAnchor)
+	}
 	role.inputExpanded = true
 	role.height = 760
 	check(902, 980)
+	if expandedAnchor := role.fitInput(m, nil); expandedAnchor.Left != compactAnchor.Left || expandedAnchor.Top != compactAnchor.Top {
+		t.Fatalf("chat expansion shifted default anchor: %+v -> %+v", compactAnchor, expandedAnchor)
+	}
 	m.Work = webviewhost.WindowBounds{Left: 0, Top: 0, Right: 820, Bottom: 690}
 	b := role.fitInput(m, nil)
 	if b.Right > 820 || b.Bottom > 690 || role.geometry.prefs != p {

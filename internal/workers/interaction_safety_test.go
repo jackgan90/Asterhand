@@ -122,57 +122,65 @@ func TestSecretQuestionImmediateHumanRedactedLogAndCallerForbidden(t *testing.T)
 	}
 }
 
-// When two questions are pending in the same turn, answering the first
-// keeps the turn in waiting_input, exposes the second question, and keeps
-// StallTimeout/WallClockTimeout paused until the final question is resolved.
-func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.T) {
-	var ans1, ans2 string
-	adapter := &interactiveFakeAdapter{
+func concurrentQuestionsAdapter() *interactiveFakeAdapter {
+	return &interactiveFakeAdapter{
 		harnessID: harnesses.HarnessCodex,
 		run: func(ctx context.Context, spec TurnStartSpec, onEvent func(AdapterEvent)) TurnOutcome {
+			var answers [2]string
 			var wg sync.WaitGroup
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				d, err := spec.OnInteraction(ctx, InteractionRequest{
-					Kind:      InteractionInput,
-					ToolName:  "requestUserInput",
-					Summary:   "First question",
-					Questions: []InteractionQuestion{{ID: "q1", Question: "First question"}},
+			for i, q := range []InteractionQuestion{{ID: "q1", Question: "First question"}, {ID: "q2", Question: "Second question"}} {
+				wg.Go(func() {
+					d, err := spec.OnInteraction(ctx, InteractionRequest{
+						Kind: InteractionInput, ToolName: "requestUserInput",
+						Summary: q.Question, Questions: []InteractionQuestion{q},
+					})
+					if err == nil {
+						answers[i] = d.Text
+					}
 				})
-				if err == nil {
-					ans1 = d.Text
-				}
-			}()
-			go func() {
-				defer wg.Done()
-				// Small stagger so creation order is deterministic.
-				time.Sleep(25 * time.Millisecond)
-				d, err := spec.OnInteraction(ctx, InteractionRequest{
-					Kind:      InteractionInput,
-					ToolName:  "requestUserInput",
-					Summary:   "Second question",
-					Questions: []InteractionQuestion{{ID: "q2", Question: "Second question"}},
-				})
-				if err == nil {
-					ans2 = d.Text
-				}
-			}()
+			}
 			wg.Wait()
 			return TurnOutcome{
 				State: TurnCompleted,
-				Items: []NativeItem{{ItemID: "f", Type: "agentMessage", Phase: "final_answer", Text: ans1 + "+" + ans2}},
+				Items: []NativeItem{{ItemID: "f", Type: "agentMessage", Phase: "final_answer", Text: strings.Join(answers[:], "+")}},
 			}
 		},
 	}
+}
 
-	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, adapter)
-	svc.SetBudgets(Budgets{
+func waitForConcurrentQuestions(t *testing.T, svc *Service, turnID string) (*runningTurn, []InteractionView) {
+	t.Helper()
+	// The adapter can issue either question first, even before StartTurn returns.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pending := svc.ListAllPendingInteractions()
+		svc.mu.Lock()
+		rt := svc.activeTurns[turnID]
+		started := rt != nil && !rt.execStarted.IsZero()
+		svc.mu.Unlock()
+		if started && len(pending) == 2 && len(pending[0].Questions) == 1 && len(pending[1].Questions) == 1 {
+			return rt, pending
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected running turn with 2 pending questions, started=%v pending=%+v", started, pending)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Both timeouts stay paused until the last pending question is answered.
+func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.T) {
+	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, concurrentQuestionsAdapter())
+	start := time.Now().UTC()
+	var elapsed atomic.Int64
+	svc.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	budgets := Budgets{
 		WallClockTimeout:   300 * time.Millisecond,
 		StallTimeout:       200 * time.Millisecond,
 		InputCallerGrace:   5 * time.Second,
 		InteractionTimeout: 5 * time.Second,
-	})
+	}
+	svc.SetBudgets(budgets)
 
 	w, err := svc.Create(context.Background(), CreateInput{
 		OperationID: "op_twoq_c1", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws,
@@ -188,25 +196,14 @@ func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.
 		t.Fatal(err)
 	}
 
-	// Wait until both questions are pending simultaneously.
-	var pending []InteractionView
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		pending = svc.ListAllPendingInteractions()
-		if len(pending) == 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(pending) != 2 {
-		t.Fatalf("expected 2 concurrent pending interactions, got %d", len(pending))
-	}
+	rt, pending := waitForConcurrentQuestions(t, svc, turn.ID)
+	answers := map[string]string{"q1": "A1", "q2": "A2"}
 
 	// Answer the first question.
 	afterFirst, _, err := svc.ReplyTurn(ReplyInput{
 		TurnID:    turn.ID,
 		RequestID: pending[0].RequestID,
-		Text:      "A1",
+		Text:      answers[pending[0].Questions[0].ID],
 	})
 	if err != nil {
 		t.Fatalf("ReplyTurn first question failed: %v", err)
@@ -218,9 +215,11 @@ func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.
 		t.Fatalf("expected pending_interaction to advance to second question %s, got %+v", pending[1].RequestID, afterFirst.PendingInteraction)
 	}
 
-	// Sleep longer than StallTimeout (200ms) and WallClockTimeout (300ms):
-	// timer MUST remain paused while the second question is still pending.
-	time.Sleep(380 * time.Millisecond)
+	// Advance past both limits and run the actual timeout check synchronously.
+	elapsed.Add(int64(380 * time.Millisecond))
+	if code := svc.turnTimeout(rt, budgets.WallClockTimeout); code != "" {
+		t.Fatalf("timeout while a question was still pending: %s", code)
+	}
 	midTurn, err := svc.GetTurn(turn.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -233,14 +232,29 @@ func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.
 	if _, _, err := svc.ReplyTurn(ReplyInput{
 		TurnID:    turn.ID,
 		RequestID: pending[1].RequestID,
-		Text:      "A2",
+		Text:      answers[pending[1].Questions[0].ID],
 	}); err != nil {
 		t.Fatalf("ReplyTurn second question failed: %v", err)
 	}
 
 	doneTurn, preview, _, err := svc.Wait(context.Background(), turn.ID, "", 3*time.Second)
 	if err != nil || doneTurn.State != TurnCompleted || preview != "A1+A2" {
-		t.Fatalf("expected completed turn with A1+A2, got state=%s preview=%q err=%v", doneTurn.State, preview, err)
+		t.Fatalf("expected completed turn with A1+A2, got state=%s code=%s preview=%q err=%v", doneTurn.State, doneTurn.ErrorCode, preview, err)
+	}
+	// Use the completed turn's timing state so the live ticker cannot race
+	// these exact boundary probes or interrupt a valid answer.
+	for _, tc := range []struct {
+		advance time.Duration
+		want    string
+	}{
+		{budgets.StallTimeout - time.Nanosecond, ""},
+		{time.Nanosecond, "stall_timeout"},
+		{budgets.WallClockTimeout - budgets.StallTimeout, "wall_clock_timeout"},
+	} {
+		elapsed.Add(int64(tc.advance))
+		if code := svc.turnTimeout(rt, budgets.WallClockTimeout); code != tc.want {
+			t.Fatalf("after resume at %s: timeout=%q want %q", time.Duration(elapsed.Load()), code, tc.want)
+		}
 	}
 }
 

@@ -361,6 +361,7 @@ func makeOversizedGofmtCommand() string {
 
 func TestWaitAnyBudgetOversizedPendingInteractionsPreservesHumanFullCommand(t *testing.T) {
 	bigCmd := makeOversizedGofmtCommand()
+	resolved := make(chan string, 3)
 	if len(bigCmd) < 20000 {
 		t.Fatalf("expected >=20KB command, got %d", len(bigCmd))
 	}
@@ -369,13 +370,14 @@ func TestWaitAnyBudgetOversizedPendingInteractionsPreservesHumanFullCommand(t *t
 		startFn: func(ctx context.Context, handle ThreadHandle, spec TurnStartSpec, onEvent func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
 			ch := make(chan TurnOutcome, 1)
 			go func() {
-				_, _ = spec.OnInteraction(context.Background(), InteractionRequest{
+				decision, err := spec.OnInteraction(context.Background(), InteractionRequest{
 					Kind:     InteractionApproval,
 					ToolName: "bash",
 					Summary:  "Run gofmt across 584 files",
 					Command:  bigCmd,
 					Paths:    []string{"internal/a.go", "internal/b.go"},
 				})
+				resolved <- fmt.Sprintf("decision=%s actor=%s err=%v", decision.Decision, decision.Actor, err)
 				<-release
 				ch <- TurnOutcome{State: TurnCancelled, NativeTurnID: "nt_big_app"}
 			}()
@@ -414,6 +416,11 @@ func TestWaitAnyBudgetOversizedPendingInteractionsPreservesHumanFullCommand(t *t
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if len(svc.ListHumanInteractions()) == 3 {
 			break
+		}
+		select {
+		case result := <-resolved:
+			t.Fatalf("approval resolved before human review: %s", result)
+		default:
 		}
 	}
 	if len(svc.ListHumanInteractions()) != 3 {

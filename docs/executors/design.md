@@ -127,6 +127,8 @@ Codex（[会话实现](../../internal/workers/codex_session.go)）、ACP 会话�
 
 [交互协调](../../internal/workers/interactions.go)、[人工决策入口](../../internal/workers/interaction_human.go)和[调用方回复](../../internal/workers/interaction_reply.go)共用[回答校验](../../internal/workers/interaction_validation.go)，审批风险裁决按[硬底线策略](../../internal/workers/policy.go)、[命令路径提取](../../internal/workers/policy_cmd_paths.go)和[命令工作目录跟踪](../../internal/workers/policy_cmd_cwd.go)分层；三者与 `internal/platform/sandbox/pathguard.go`、`internal/workspace/exec/command_parse.go` 仅共享零策略词法与路径前缀原语 [internal/platform/commandtext](../../internal/platform/commandtext/tokens.go)（各自安全与执行策略保持独立），受控 Harness 用户主目录清单在 [policy.go](../../internal/workers/policy.go) 与 [internal/harnesses/path.go](../../internal/harnesses/path.go) 中统一收敛至 `privatedirs.HarnessHomes()` 单一权威源（保留各域专属附加项）。按问题 ID 或题面匹配答案，单条自由文本最多补足一个尚未作答的问题。未显式声明必填规则的多问题请求沿用全部必答的兼容行为。
 
+对包含多个目标的审批，[风险评估](../../internal/workers/policy.go)只在本次调用内复用用户、私有数据、Harness 与系统目录的原路径和解析结果。每个命令参数仍按当时的工作目录解析并检查两种路径，工作树例外仍需逐项验证。返回前复核保护目录，若发现目录指向变化则阻止会话自动放行。后续请求重新读取目录。
+
 ### Claude Code 会话
 
 [适配器](../../internal/workers/claude_adapter.go)持有会话、活动轮次和当前进程。切换模型或推理强度时，已有轮次或指定原生会话的请求沿用原会话恢复。进程退出时先核对进程身份，再唤醒等待控制回复的调用方并结束活动轮次。长角色提示文件由会话随进程更换和关闭清理。

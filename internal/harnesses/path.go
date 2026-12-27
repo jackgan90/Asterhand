@@ -314,8 +314,38 @@ func MatchesSensitiveRootPath(rootRaw, rawAbs, canon string) bool {
 	return false
 }
 
+// SensitiveRoot captures both names of one protected directory for a single
+// batch of path checks. Never retain it across requests or authorization steps.
+type SensitiveRoot struct {
+	abs, canon string
+}
+
+func ResolveSensitiveRoot(root string) SensitiveRoot {
+	abs, _ := AbsCleanPath(root)
+	canon, _ := CanonicalPath(root)
+	return SensitiveRoot{abs: abs, canon: canon}
+}
+
+func (r SensitiveRoot) Contains(path string) bool {
+	return path != "" && ((r.abs != "" && WithinRoot(r.abs, path)) ||
+		(r.canon != "" && r.canon != r.abs && WithinRoot(r.canon, path)))
+}
+
+func privateDataRoots(nodeHome string) []privatedirs.Root {
+	return privatedirs.Common(nodeHome, devnodes.ProtectedRoots()...)
+}
+
+func ResolvePrivateDataRoots(nodeHome string) []SensitiveRoot {
+	roots := privateDataRoots(nodeHome)
+	resolved := make([]SensitiveRoot, len(roots))
+	for i, root := range roots {
+		resolved[i] = ResolveSensitiveRoot(root.Path)
+	}
+	return resolved
+}
+
 func MatchesPrivateDataPath(nodeHome, rawAbs, canon string) bool {
-	for _, root := range privatedirs.Common(nodeHome, devnodes.ProtectedRoots()...) {
+	for _, root := range privateDataRoots(nodeHome) {
 		if MatchesSensitiveRootPath(root.Path, rawAbs, canon) {
 			return true
 		}

@@ -12,9 +12,14 @@
 - 新建私有镜像时明确指定当前用户为所有者。打开旧目录仍按实际所有者和重解析点检查，拒绝异主目录。
 - 发现测试控制候选设备来源，写锁测试固定假适配器对应的可执行文件。保留真实监听、HTTP、数据库、跨重启互斥、快捷方式互操作和中文路径读写测试。
 - 工作区故障注入前检查每个准备步骤，在失败或断言中止时也要解除锁和恢复注入状态。
+- 大批量审批遵守 [EXEC-HARNESS-06、EXEC-HARNESS-09](../../../executors/requirements.md)，按[执行器设计](../../../executors/design.md)复用同一次评估的受保护目录解析结果，逐个解析目标。覆盖末尾敏感路径、联接变化、三条并发审批及单条完整命令和多条压缩响应。
+- 并发问答用可推进的时钟检验等待期间暂停和恢复后的两种超时边界。真实 PowerShell 用例分别等待进程退出与后台记录完成，前台转后台时核对原会话的输出和锁释放。沿用产品的执行时限和 CI 作业时限。
+- [快捷输入草稿测试](../../../../tests/live-editors.test.mjs)等待实际编辑器回复并核对请求 ID，保留异步修订计算、草稿冲突、受限目标和提交次数断言。可单独运行 `node --test tests/live-editors.test.mjs`。
 - [WEB-UX-08](../../../web/requirements.md) 要求操作控件的文字不可拖选。按[控件选择测试](../control-text-selection/plan.md)同时验证录屏的设备下拉框和播放速度控件。
 
 ## 验收
+
+在下述环境重复运行 `go test -count=3 -run 'Test(PublicWorkersWaitAnyOversized|WaitAnyBudgetOversized|ConcurrentTwoQuestions|ExecDetachedUnpolled|DetachedExitCleansSandboxTemp|ExecEscalationReauditFinalVerify|EvaluateInteractionRisk)' ./internal/app ./internal/workers ./internal/workspace`。核对每轮的结果和耗时，随后运行全量检查。
 
 按[测试设计](../../../testing/design.md)在 Windows 运行 [CI](../../../../.github/workflows/ci.yml) 的完整命令，使用同一 NTFS 临时目录的长名和真实短名复测。确认同一工作区的文件可读写，保护目录拒绝、别名拒绝、联接替换拦截、所有者和 ACL 校验仍生效。没有 Tailscale 和 Codex 时也要执行监听和写锁断言。完整保留 Linux 交叉编译、Windows 原生构建和 CLI/MCP 实进程验证。
 

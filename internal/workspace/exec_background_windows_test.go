@@ -109,22 +109,39 @@ func TestExecDetachedConcurrencyAndExecActiveBarrier(t *testing.T) {
 	waitForReleaseTurnTrue(t, s, scope.Turn)
 }
 
-func TestExecDetachedUnpolledCrashAndRuntimeStopped(t *testing.T) {
-	s, scope := testTurnService(t)
-	sessionID := startDetachedScriptForTest(t, s, scope, "ex-u", `powershell -NoProfile -Command "Start-Sleep -Milliseconds 250; Write-Output 'done-unpolled'"`, 50)
-
-	var termOp Operation
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if op, err := s.Operation(sessionID); err == nil && op.Phase == PhaseTerminal {
-			termOp = op
-			break
+// Observe the process and journal independently. PollExec and ControlExec can
+// release a process slot themselves, which would mask a broken exit watcher.
+func waitUnpolledExecCompleted(t *testing.T, s *Service, sessionID string, settle time.Duration) {
+	t.Helper()
+	proc := s.exec.SessionProcess(sessionID)
+	if proc == nil {
+		t.Fatalf("missing process for detached session %q", sessionID)
+	}
+	select {
+	case <-proc.Done():
+	case <-time.After(30 * time.Second):
+		t.Fatalf("detached process %s did not exit in 30s: %+v", sessionID, proc.ExitInfo())
+	}
+	if info := proc.ExitInfo(); !info.Exited || info.ExitCode != 0 || info.Reason != "" {
+		t.Fatalf("detached process %s failed: %+v output=%q", sessionID, info, proc.OutputSnapshot(0, 1024).Output)
+	}
+	deadline := time.Now().Add(settle)
+	for {
+		op, err := s.Operation(sessionID)
+		if err == nil && op.Phase == PhaseTerminal && op.State == "completed" {
+			return
+		}
+		if err != nil || op.Phase == PhaseTerminal || time.Now().After(deadline) {
+			t.Fatalf("expected completed journal entry after %s exited: op=%+v err=%v", sessionID, op, err)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if termOp.State != "completed" {
-		t.Fatalf("expected unpolled detached terminal state=completed, got %+v", termOp)
-	}
+}
+
+func TestExecDetachedUnpolledCrashAndRuntimeStopped(t *testing.T) {
+	s, scope := testTurnService(t)
+	sessionID := startDetachedScriptForTest(t, s, scope, "ex-u", `powershell -NoProfile -Command "Start-Sleep -Milliseconds 250; Write-Output 'done-unpolled'"`, 50)
+	waitUnpolledExecCompleted(t, s, sessionID, 5*time.Second)
 	acts, _ := s.Activities("", scope.Turn, 0)
 	foundAct := false
 	for _, a := range acts {
@@ -200,21 +217,9 @@ func TestDetachedExitCleansSandboxTempBeforeTurnRelease(t *testing.T) {
 		waitForReleaseTurnTrue(t, s, scope.Turn)
 	}()
 
-	cmd := `powershell -NoProfile -Command "Set-Content -Path (Join-Path $env:TEMP 'bg-junk.tmp') -Value 'temp-data'; Start-Sleep -Milliseconds 150; Write-Output 'bg-done'"`
-	callID := startDetachedScriptForTest(t, s, scope, "bg-temp-clean", cmd, 10)
-
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		op, err := s.Operation(callID)
-		if err == nil && op.State == "completed" {
-			break
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-	op, err := s.Operation(callID)
-	if err != nil || op.State != "completed" {
-		t.Fatalf("expected detached session completed, got op=%+v err=%v", op, err)
-	}
+	cmd := `powershell -NoProfile -Command 'Set-Content -LiteralPath (Join-Path $env:TEMP ''bg-junk.tmp'') -Value ''temp-data'' -ErrorAction Stop; Start-Sleep -Milliseconds 150; Write-Output ''bg-done'''`
+	sessionID := startDetachedScriptForTest(t, s, scope, "bg-temp-clean", cmd, 10)
+	waitUnpolledExecCompleted(t, s, sessionID, 8*time.Second)
 	tmpDir := s.exec.TempRoot()
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {

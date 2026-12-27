@@ -197,19 +197,47 @@ func makePublicOversizedGofmtCommand() string {
 	return b.String()
 }
 
+func waitForPublicApprovals(t *testing.T, a *App, resolved <-chan string, want int) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case result := <-resolved:
+			t.Fatalf("approval resolved before human review: %s", result)
+		case <-deadline.C:
+			if got := len(a.Workers.ListHumanInteractions()); got != want {
+				t.Fatalf("expected %d pending human approvals, got %d", want, got)
+			}
+			return
+		case <-tick.C:
+			if len(a.Workers.ListHumanInteractions()) == want {
+				return
+			}
+		}
+	}
+}
+
 func TestPublicWorkersWaitAnyOversizedPendingApprovalsFitRegistryAndMCP(t *testing.T) {
 	bigCmd := makePublicOversizedGofmtCommand()
+	resolved := make(chan string, 3)
+	if len(bigCmd) < 20000 {
+		t.Fatalf("expected >=20KB command, got %d", len(bigCmd))
+	}
 	release := make(chan struct{})
 	adapter := &stubWorkerAdapter{
 		startFn: func(ctx context.Context, handle workers.ThreadHandle, spec workers.TurnStartSpec, onEvent func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
 			ch := make(chan workers.TurnOutcome, 1)
 			go func() {
-				_, _ = spec.OnInteraction(context.Background(), workers.InteractionRequest{
+				decision, err := spec.OnInteraction(context.Background(), workers.InteractionRequest{
 					Kind:     workers.InteractionApproval,
 					ToolName: "bash",
 					Summary:  "Format 584 Go files with gofmt",
 					Command:  bigCmd,
 				})
+				resolved <- fmt.Sprintf("decision=%s actor=%s err=%v", decision.Decision, decision.Actor, err)
 				<-release
 				ch <- workers.TurnOutcome{State: workers.TurnCancelled, NativeTurnID: "nt_pub_app"}
 			}()
@@ -244,11 +272,7 @@ func TestPublicWorkersWaitAnyOversizedPendingApprovalsFitRegistryAndMCP(t *testi
 		workerIDs = append(workerIDs, w.ID)
 		turnIDs = append(turnIDs, sr.Data.(workers.Turn).ID)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if len(a.Workers.ListHumanInteractions()) == 3 {
-			break
-		}
-	}
+	waitForPublicApprovals(t, a, resolved, len(turnIDs))
 
 	for _, count := range []int{1, 2, 3} {
 		subset := turnIDs[:count]

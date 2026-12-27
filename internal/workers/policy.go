@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
@@ -112,6 +113,19 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 		}
 	}
 
+	out.assessCommandPaths(nodeHome, canonWS, cmd, req)
+
+	// Escalation keywords (e.g. danger-full-access) elevate risk to high when not already critical.
+	combined := strings.ToLower(req.ToolName + " " + req.Summary + " " + req.Reason)
+	if strings.Contains(combined, "danger-full-access") || strings.Contains(combined, "full-access") || strings.Contains(combined, "escalat") {
+		if out.RiskLevel == "low" || out.RiskLevel == "medium" {
+			out.RiskLevel = "high"
+		}
+	}
+	return out
+}
+
+func (out *RiskAssessment) assessCommandPaths(nodeHome, canonWS, cmd string, req InteractionRequest) {
 	relBase, wdErrPath := resolveCommandBaseDir(canonWS, req.Workdir, nodeHome)
 	var pathCands []string
 	pathCands = append(pathCands, req.Paths...)
@@ -125,11 +139,21 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 		trackedCands = extractTrackedCommandPaths(cmd, relBase, canonWS)
 	}
 
-	evalResolved := func(resolved, rawAbs string) {
+	recursiveDelete := isRecursiveDeleteCommand(cmd)
+	var roots *redlineRoots
+	evalCandidate := func(raw, base string) {
+		raw = commandtext.TrimShellQuotes(raw)
+		if raw == "" {
+			return
+		}
+		if roots == nil {
+			roots = resolveRedlineRoots(nodeHome)
+		}
+		resolved, rawAbs := expandCandidatePathWithRaw(raw, base)
 		if resolved == "" {
 			return
 		}
-		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
+		if roots.protects(resolved, rawAbs, canonWS) {
 			out.RiskLevel = "critical"
 			out.HardRedline = true
 			out.OutsideWorkspace = true
@@ -142,21 +166,12 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 				out.RiskLevel = "high"
 			}
 			out.Reasons = appendUniqueReason(out.Reasons, "Targets path outside worker workspace")
-			if isRecursiveDeleteCommand(cmd) {
+			if recursiveDelete {
 				out.RiskLevel = "critical"
 				out.HardRedline = true
 				out.Reasons = appendUniqueReason(out.Reasons, "Recursive deletion outside worker workspace")
 			}
 		}
-	}
-
-	evalCandidate := func(raw, base string) {
-		raw = commandtext.TrimShellQuotes(raw)
-		if raw == "" {
-			return
-		}
-		resolved, rawAbs := expandCandidatePathWithRaw(raw, base)
-		evalResolved(resolved, rawAbs)
 	}
 
 	for _, raw := range pathCands {
@@ -165,15 +180,12 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 	for _, item := range trackedCands {
 		evalCandidate(item.raw, item.base)
 	}
-
-	// Escalation keywords (e.g. danger-full-access) elevate risk to high when not already critical.
-	combined := strings.ToLower(req.ToolName + " " + req.Summary + " " + req.Reason)
-	if strings.Contains(combined, "danger-full-access") || strings.Contains(combined, "full-access") || strings.Contains(combined, "escalat") {
-		if out.RiskLevel == "low" || out.RiskLevel == "medium" {
-			out.RiskLevel = "high"
-		}
+	// A relocated protected directory during a batch requires manual review.
+	if roots != nil && !out.HardRedline && !roots.unchanged(nodeHome) {
+		out.RiskLevel = "critical"
+		out.HardRedline = true
+		out.Reasons = append(out.Reasons, "Protected directory changed during risk assessment")
 	}
-	return out
 }
 
 func isRecursiveDeleteCommand(cmd string) bool {
@@ -309,47 +321,75 @@ func isHardRedlinePath(canon, nodeHome, canonWS string) bool {
 }
 
 func isHardRedlineTarget(canon, rawAbs, nodeHome, canonWS string) bool {
-	if canon == "" {
-		return false
-	}
-	if filepath.Dir(canon) == canon || harnesses.MatchesPrivateDataPath(nodeHome, rawAbs, canon) {
-		return true
-	}
+	return canon != "" && resolveRedlineRoots(nodeHome).protects(canon, rawAbs, canonWS)
+}
+
+type harnessRoot struct {
+	raw      string
+	resolved harnesses.SensitiveRoot
+}
+
+type redlineRoots struct {
+	user      [2]string
+	protected []harnesses.SensitiveRoot
+	harness   []harnessRoot
+}
+
+func resolveRedlineRoots(nodeHome string) *redlineRoots {
+	roots := &redlineRoots{protected: harnesses.ResolvePrivateDataRoots(nodeHome)}
 	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 		rawUser, _ := harnesses.AbsCleanPath(homeDir)
 		cu, _ := harnesses.CanonicalPath(homeDir)
-		for _, u := range []string{rawUser, cu} {
-			if u != "" && (harnesses.SamePath(u, canon) || (rawAbs != "" && harnesses.SamePath(u, rawAbs))) {
-				return true
-			}
-		}
+		roots.user = [2]string{rawUser, cu}
 		for _, rel := range privatedirs.HarnessHomes() {
-			rawSens := ""
+			var root harnessRoot
 			if rawUser != "" {
-				rawSens = filepath.Join(rawUser, rel)
+				root.raw = filepath.Join(rawUser, rel)
 			}
-			canonSens := ""
 			if cu != "" {
-				canonSens = filepath.Join(cu, rel)
+				root.resolved = harnesses.ResolveSensitiveRoot(filepath.Join(cu, rel))
 			}
-			hitCanon := (rawSens != "" && harnesses.WithinRoot(rawSens, canon)) || harnesses.MatchesSensitiveRootPath(canonSens, "", canon)
-			hitRaw := rawAbs != "" && ((rawSens != "" && harnesses.WithinRoot(rawSens, rawAbs)) || harnesses.MatchesSensitiveRootPath(canonSens, rawAbs, ""))
-			if (hitCanon || hitRaw) && !(canonWS != "" && harnesses.WithinRoot(canonWS, canon) && harnesses.IsAllowedHarnessWorktreePath(canonWS) && (!hitRaw || harnesses.WithinRoot(canonWS, winfs.ExpandShortPath(rawAbs)))) {
-				return true
-			}
+			roots.harness = append(roots.harness, root)
 		}
 	}
 	if runtime.GOOS == "windows" {
 		for _, env := range []string{"SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
-			if v := os.Getenv(env); v != "" && harnesses.MatchesSensitiveRootPath(v, rawAbs, canon) {
-				return true
+			if v := os.Getenv(env); v != "" {
+				roots.protected = append(roots.protected, harnesses.ResolveSensitiveRoot(v))
 			}
 		}
 	} else {
 		for _, sysDir := range []string{"/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/proc", "/sys"} {
-			if harnesses.MatchesSensitiveRootPath(sysDir, rawAbs, canon) {
-				return true
-			}
+			roots.protected = append(roots.protected, harnesses.ResolveSensitiveRoot(sysDir))
+		}
+	}
+	return roots
+}
+
+func (r *redlineRoots) unchanged(nodeHome string) bool {
+	current := resolveRedlineRoots(nodeHome)
+	return r.user == current.user && slices.Equal(r.protected, current.protected) && slices.Equal(r.harness, current.harness)
+}
+
+func (r *redlineRoots) protects(canon, rawAbs, canonWS string) bool {
+	if filepath.Dir(canon) == canon {
+		return true
+	}
+	for _, root := range r.protected {
+		if root.Contains(canon) || root.Contains(rawAbs) {
+			return true
+		}
+	}
+	for _, u := range r.user {
+		if u != "" && (harnesses.SamePath(u, canon) || (rawAbs != "" && harnesses.SamePath(u, rawAbs))) {
+			return true
+		}
+	}
+	for _, root := range r.harness {
+		hitCanon := (root.raw != "" && harnesses.WithinRoot(root.raw, canon)) || root.resolved.Contains(canon)
+		hitRaw := rawAbs != "" && ((root.raw != "" && harnesses.WithinRoot(root.raw, rawAbs)) || root.resolved.Contains(rawAbs))
+		if (hitCanon || hitRaw) && !(canonWS != "" && harnesses.WithinRoot(canonWS, canon) && harnesses.IsAllowedHarnessWorktreePath(canonWS) && (!hitRaw || harnesses.WithinRoot(canonWS, winfs.ExpandShortPath(rawAbs)))) {
+			return true
 		}
 	}
 	return false

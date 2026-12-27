@@ -171,6 +171,31 @@ func TestEvaluateInteractionRiskProtectsRelocatedSensitiveJunction(t *testing.T)
 	}
 }
 
+func TestEvaluateInteractionRiskBatchRefreshesProtectedRoots(t *testing.T) {
+	home, node, ws := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	target := filepath.Join(ws, "ordinary")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The last argument is an ordinary workspace path until a credential
+	// directory is relocated there. Neither the name nor the command changes.
+	req := InteractionRequest{Kind: InteractionApproval, Command: makeOversizedGofmtCommand() + " ordinary/last.go"}
+	if risk := EvaluateInteractionRisk(node, ws, harnesses.AccessWorkspaceWrite, req); risk.HardRedline || risk.OutsideWorkspace {
+		t.Fatalf("ordinary in-workspace batch flagged: %+v", risk)
+	}
+	before := resolveRedlineRoots(node)
+	createWorkerTestJunction(t, target, filepath.Join(home, ".ssh"))
+	if before.unchanged(node) {
+		t.Fatal("missed change in protected directory target during batch")
+	}
+	risk := EvaluateInteractionRisk(node, ws, harnesses.AccessWorkspaceWrite, req)
+	if !risk.HardRedline || risk.RiskLevel != "critical" || !risk.OutsideWorkspace {
+		t.Fatalf("last command argument must trigger credential protection: %+v", risk)
+	}
+}
+
 func TestLegacyJunctionWorkspaceWorkerCompatAcrossListAndSend(t *testing.T) {
 	realWS := filepath.Join(t.TempDir(), "real-ws")
 	linkWS := filepath.Join(t.TempDir(), "link-ws")

@@ -4,16 +4,19 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/platform/sandbox"
 	wsexec "github.com/jackgan90/Asterhand/internal/workspace/exec"
+	"golang.org/x/sys/windows"
 )
 
 func TestExecEscalationReauditFinalVerifyLockAndPostVerifyRulePublish(t *testing.T) {
@@ -86,23 +89,41 @@ func testAuditScriptLockedDuringSpawn(t *testing.T, s *Service, baseBackend sand
 		return nil
 	}, nil)
 
+	immediate := 0
 	for _, tc := range []struct {
-		cid string
-		cmd string
+		cid, cmd string
+		yieldMs  *int
 	}{
-		{"c-re-lock-file", `powershell -File "` + extScript + `"`},
-		{"c-re-lock-cmd", `powershell -Command "& '` + strings.ReplaceAll(extScript, `'`, `''`) + `'"`},
+		{"c-re-lock-file", `powershell -File "` + extScript + `"`, nil},
+		{"c-re-lock-cmd", `powershell -Command "& '` + strings.ReplaceAll(extScript, `'`, `''`) + `'"`, nil},
+		{"c-re-lock-detached", `powershell -File "` + extScript + `"`, &immediate},
 	} {
 		startWriteErr = nil
 		persistWriteErr = nil
 		res := runApprovedFlow(t, s, scope, tc.cid, "allow_always", ExecStartRequest{
-			CallID: tc.cid, Command: tc.cmd,
+			CallID: tc.cid, Command: tc.cmd, YieldMs: tc.yieldMs,
 			Escalated: true, EscalationReason: "Run locked script", ExternalPaths: []string{extDir},
 		})
-		if res.Status != "completed" || !strings.Contains(res.Output, "verified-original") {
+		if tc.yieldMs != nil && res.Status != "running" {
+			t.Fatalf("%s expected immediate detach, got %+v", tc.cid, res)
+		}
+		if res.Status == "running" {
+			waitUnpolledExecCompleted(t, s, res.SessionID, 5*time.Second)
+			id := tc.cid + "-result"
+			testBeginTurnCall(t, s, scope, id, "b-"+id, 0, "process_control", nil, "log", 0)
+			final, err := s.ControlExec(ExecControlRequest{CallID: id, Action: "log", SessionID: res.SessionID, Offset: 0})
+			if err != nil || final.SessionID != res.SessionID {
+				t.Fatalf("%s read original session %s: %+v err=%v", tc.cid, res.SessionID, final, err)
+			}
+			if _, err := s.End(id, "completed", ""); err != nil {
+				t.Fatal(err)
+			}
+			res = final
+		}
+		if res.Status != "completed" || res.ExitCode != 0 || !res.Escalated || !res.UserApproved || !strings.Contains(res.Output, "verified-original") {
 			t.Fatalf("%s unexpected locked run result: %+v", tc.cid, res)
 		}
-		if startWriteErr == nil || persistWriteErr == nil {
+		if !errors.Is(startWriteErr, windows.ERROR_SHARING_VIOLATION) || !errors.Is(persistWriteErr, windows.ERROR_SHARING_VIOLATION) {
 			t.Fatalf("%s expected sharing-violation write errors while locked: startErr=%v persistErr=%v", tc.cid, startWriteErr, persistWriteErr)
 		}
 		if err := os.WriteFile(extScript, []byte("Write-Output 'verified-original'\r\n"), 0o600); err != nil {

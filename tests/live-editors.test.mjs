@@ -21,18 +21,29 @@ test('window identity, target and revision guard unsaved ordinary edits without 
 test('quick input reads unfinished text before chat is connected and commits without a handoff control',async t=>{
   const dom=domFixture(),previous={document:globalThis.document,window:globalThis.window};
   globalThis.document=dom.document;globalThis.window=new EventTarget();
-  let listener,response,text='unfinished chat',sends=0;
+  let listener,deliver,text='unfinished chat',sends=0;
   const bridge={subscribe(fn){listener=fn;return()=>{};}};
-  const editor={liveState:()=>({text,revision:1}),replaceLive:v=>{text=v;},post:(_,m)=>{response=m.editor_reply;}};
+  const editor={liveState:()=>({text,revision:1}),replaceLive:v=>{text=v;},post:(kind,m)=>deliver({kind,reply:m.editor_reply})};
   const target={conversation_id:'local-chat',ready:false,imageRevision:0,imagesBusy:false};
   connectLiveInput(bridge,editor,{liveTarget:()=>target,submitLive:async()=>{sends++;return 'queued';}});
   t.after(()=>{window.dispatchEvent(new Event('pagehide'));Object.assign(globalThis,previous);});
   listener({kind:'init'});
   async function ask(action,extra={},error){
-    const request={id:crypto.randomUUID(),action,...extra};response=null;
-    listener({kind:'editor_request',node_id:'local-node',request});
-    for(let i=0;!response&&i<100;i++)await new Promise(resolve=>setImmediate(resolve));
-    assert.ok(response);assert.equal(response.error,error);return response.data;
+    const request={id:crypto.randomUUID(),action,...extra};
+    // Revision digests finish asynchronously, independently of event-loop turns.
+    const response=Promise.withResolvers();
+    deliver=response.resolve;
+    const timeout=setTimeout(()=>response.reject(new Error(`No editor reply for ${action} (${request.id})`)),5000);
+    try {
+      listener({kind:'editor_request',node_id:'local-node',request});
+      const {kind,reply}=await response.promise;
+      assert.equal(kind,'editor_reply');
+      assert.equal(reply.id,request.id);
+      assert.equal(reply.error,error);
+      return reply.data;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   const [row]=await ask('list'), before=await ask('get',{editor:row.draft_id});
   assert.equal(before.content.text,'unfinished chat');

@@ -100,7 +100,9 @@ passed / failed / skipped / blocked 为执行状态；计划未执行的用例�
 
 原始执行数据保存在忽略目录，发布所需证据随对应版本发布物归档。功能文档不得包含本机路径、临时流水或仅本机可见的证据链接。
 
-自动化 CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）已按三层 Job 分层执行：`windows-default` 覆盖 `go vet ./...`、`go test -count=1 ./...`（含架构依赖边界守卫）、动态全量 `tests/*.test.mjs`、`scripts/check-i18n.ps1 -Go go`、`scripts/verify-frontend-assets.mjs` 以及编译 `asterhand.exe` 验证真实 CLI/MCP stdio 管道等价；`linux-cross-build` 覆盖 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`；`windows-native-build` 覆盖 `scripts/build-input-host.ps1` 原生录屏与快捷输入宿主构建（详见[Wave 1 架构塑形计划](../development/features/architecture-refactoring-wave1/plan.md)）。CI 用于拦截日常回归，不能替代真实双机、真实模型与桌面人工验收；Markdown 链接、feature 关联与代码规模报告仍由本地检查与代码审查确认，行数超限继续走理由与拆分确认流程，不机械拒绝构建。
+[日常 CI](../../.github/workflows/ci.yml) 的 Windows 作业共同覆盖 `go test -count=1 ./...`。`windows-default` 先单独运行 `internal/launch`，避免 PowerShell 编译安装辅助代码时与其他包争用资源。随后用 `go list ./...` 发现其余包，除单独执行的启动器与应用包外全部运行，包含架构依赖边界守卫。前端全量检查、Go vet、真实 CLI/MCP stdio、Linux 交叉编译和 Windows 原生构建见[开发治理设计](../development/design.md)。
+
+`windows-app` 的两组作业独立检出相同提交。[测试脚本](../../scripts/test-ci-go.ps1) 用 Go 列出应用包的顶层测试、示例和模糊测试种子入口，按清单顺序交替分配。每组使用完整名称匹配，保留全部子测试和每次 Go 测试默认的十分钟上限。按运行事件核对实际执行的顶层名称，缺失、重复、多跑或空组均失败，日志保留逐项耗时。双机、真实模型、桌面验收和文档审查独立进行。
 
 当前多节点集成测试在一个测试进程内运行独立 App/SQLite/HTTP/TLS 实例，A 退出测试关闭完整 App；Windows 进程树测试另外启动真实父子进程。尚未有协议故障代理、可控时钟或整机崩溃测试，不将这些计划项计为通过。
 

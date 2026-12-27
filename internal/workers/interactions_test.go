@@ -68,10 +68,8 @@ func setupInteractiveTestService(t *testing.T, harnessID string, adapter Adapter
 
 func boolPtr(v bool) *bool { return &v }
 
-func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
-	var seenDecisions []string
-	var mu sync.Mutex
-	adapter := &interactiveFakeAdapter{
+func approvalFlowAdapter(decisions chan<- []string) *interactiveFakeAdapter {
+	return &interactiveFakeAdapter{
 		harnessID: harnesses.HarnessCodex,
 		run: func(ctx context.Context, spec TurnStartSpec, onEvent func(AdapterEvent)) TurnOutcome {
 			// 1) First approval: human denies once -> turn must CONTINUE, not die.
@@ -90,23 +88,44 @@ func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
 			d4, _ := spec.OnInteraction(ctx, InteractionRequest{
 				Kind: InteractionApproval, ToolName: "Bash", Command: "shutdown /s /t 0",
 			})
-			mu.Lock()
-			seenDecisions = []string{d1.Decision, d2.Decision, d3.Decision, d4.Decision}
-			mu.Unlock()
+			decisions <- []string{d1.Decision, d2.Decision, d3.Decision, d4.Decision}
 			return TurnOutcome{
 				State: TurnCompleted,
 				Items: []NativeItem{{ItemID: "i1", Type: "agentMessage", Phase: "final_answer", Text: "all handled"}},
 			}
 		},
 	}
+}
 
-	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, adapter)
-	// Tight stall & wall-clock budgets to prove waiting_approval PAUSES both timers!
-	svc.SetBudgets(Budgets{
+func waitForHumanApproval(t *testing.T, svc *Service, turnID string) (*runningTurn, InteractionView) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		list := svc.ListHumanInteractions()
+		// A request can be visible before the adapter returns from StartTurn.
+		svc.mu.Lock()
+		rt := svc.activeTurns[turnID]
+		started := rt != nil && !rt.execStarted.IsZero()
+		svc.mu.Unlock()
+		if started && len(list) == 1 && list[0].TurnID == turnID && list[0].Kind == InteractionApproval {
+			return rt, list[0]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for pending human approval")
+	return nil, InteractionView{}
+}
+
+func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
+	decisions := make(chan []string, 1)
+	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, approvalFlowAdapter(decisions))
+	elapsed := useInteractionTestClock(svc)
+	budgets := Budgets{
 		StallTimeout:       250 * time.Millisecond,
 		WallClockTimeout:   450 * time.Millisecond,
 		InteractionTimeout: 5 * time.Second,
-	})
+	}
+	svc.SetBudgets(budgets)
 
 	w, err := svc.Create(context.Background(), CreateInput{
 		OperationID: "op_c1", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws,
@@ -122,23 +141,15 @@ func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitForHumanReq := func() InteractionView {
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			list := svc.ListHumanInteractions()
-			if len(list) > 0 {
-				return list[0]
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatal("timed out waiting for pending human interaction")
-		return InteractionView{}
+	rt, r1 := waitForHumanApproval(t, svc, turn.ID)
+	elapsed.Add(int64(500 * time.Millisecond))
+	if code := svc.turnTimeout(rt, budgets.WallClockTimeout); code != "" {
+		t.Fatalf("timeout while approval pending: %s", code)
 	}
-
-	// Approval 1: sleep 500ms (> both StallTimeout 250ms and WallClockTimeout 450ms) to verify pause!
-	r1 := waitForHumanReq()
-	time.Sleep(500 * time.Millisecond)
-	curTurn, _ := svc.GetTurn(turn.ID, "")
+	curTurn, err := svc.GetTurn(turn.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if curTurn.State != TurnWaitingApproval {
 		t.Fatalf("expected turn to remain waiting_approval during pause, got %s (%s)", curTurn.State, curTurn.ErrorCode)
 	}
@@ -155,7 +166,7 @@ func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
 	}
 
 	// Approval 2: allow_session.
-	r2 := waitForHumanReq()
+	_, r2 := waitForHumanApproval(t, svc, turn.ID)
 	if !r2.AllowSessionOK {
 		t.Fatalf("expected AllowSessionOK=true for safe command")
 	}
@@ -164,7 +175,7 @@ func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
 	}
 
 	// Approval 3 is auto-approved silently, so next human prompt MUST be Approval 4 (hard redline)!
-	r4 := waitForHumanReq()
+	_, r4 := waitForHumanApproval(t, svc, turn.ID)
 	if !r4.HardRedline || r4.AllowSessionOK || !strings.Contains(r4.Command, "shutdown") {
 		t.Fatalf("expected hard-redline prompt for shutdown, got %+v", r4)
 	}
@@ -178,11 +189,15 @@ func TestInteractionBridgeApprovalFlowsAndTimerPause(t *testing.T) {
 
 	doneTurn, ans, _, err := svc.Wait(context.Background(), turn.ID, "", 3*time.Second)
 	if err != nil || doneTurn.State != TurnCompleted || ans != "all handled" {
-		t.Fatalf("unexpected final turn: state=%s ans=%q err=%v", doneTurn.State, ans, err)
+		t.Fatalf("unexpected final turn: state=%s code=%s ans=%q err=%v", doneTurn.State, doneTurn.ErrorCode, ans, err)
 	}
-	mu.Lock()
-	got := append([]string(nil), seenDecisions...)
-	mu.Unlock()
+	checkResumedTurnTimeouts(t, svc, rt, budgets, elapsed)
+	var got []string
+	select {
+	case got = <-decisions:
+	default:
+		t.Fatal("completed turn did not publish its approval decisions")
+	}
 	want := []string{DecisionDeny, DecisionAllowSession, DecisionAllowOnce, DecisionDeny}
 	for i := range want {
 		if got[i] != want[i] {

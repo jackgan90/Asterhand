@@ -168,12 +168,19 @@ func waitForConcurrentQuestions(t *testing.T, svc *Service, turnID string) (*run
 	}
 }
 
-// Both timeouts stay paused until the last pending question is answered.
-func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.T) {
-	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, concurrentQuestionsAdapter())
+// Advance the execution clock independently of real I/O and scheduling.
+// Waiting for the adapter and for test completion still has real deadlines.
+func useInteractionTestClock(svc *Service) *atomic.Int64 {
 	start := time.Now().UTC()
 	var elapsed atomic.Int64
 	svc.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	return &elapsed
+}
+
+// Both timeouts stay paused until the last pending question is answered.
+func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.T) {
+	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, concurrentQuestionsAdapter())
+	elapsed := useInteractionTestClock(svc)
 	budgets := Budgets{
 		WallClockTimeout:   300 * time.Millisecond,
 		StallTimeout:       200 * time.Millisecond,
@@ -241,6 +248,11 @@ func TestConcurrentTwoQuestionsStayWaitingAndPausedUntilBothResolved(t *testing.
 	if err != nil || doneTurn.State != TurnCompleted || preview != "A1+A2" {
 		t.Fatalf("expected completed turn with A1+A2, got state=%s code=%s preview=%q err=%v", doneTurn.State, doneTurn.ErrorCode, preview, err)
 	}
+	checkResumedTurnTimeouts(t, svc, rt, budgets, elapsed)
+}
+
+func checkResumedTurnTimeouts(t *testing.T, svc *Service, rt *runningTurn, budgets Budgets, elapsed *atomic.Int64) {
+	t.Helper()
 	// Use the completed turn's timing state so the live ticker cannot race
 	// these exact boundary probes or interrupt a valid answer.
 	for _, tc := range []struct {

@@ -6,14 +6,14 @@
 
 ## 设计
 
-- [工作流依赖](../../design.md)使用原生 Node 24 的官方 Actions，保持只读权限、触发事件、工具链、检查命令和超时不变。
+- [工作流依赖](../../design.md)使用原生 Node 24 的官方 Actions，保持只读权限、触发事件、工具链和超时不变。按[测试设计](../../../testing/design.md)单独运行启动器测试，在两台独立运行器上分组执行应用包并核对实际用例，其余包动态发现。
 
 - 同一目录的 8.3 名和长名应得到一致的安装识别、目录归属和策略判定。仅展开已有目录的名字，保留联接路径检查、工作区内部别名拒绝及逐级句柄验证。
 - 新建私有镜像时明确指定当前用户为所有者。打开旧目录仍按实际所有者和重解析点检查，拒绝异主目录。
 - 发现测试控制候选设备来源，写锁测试固定假适配器对应的可执行文件。保留真实监听、HTTP、数据库、跨重启互斥、快捷方式互操作和中文路径读写测试。
 - 工作区故障注入前检查每个准备步骤，在失败或断言中止时也要解除锁和恢复注入状态。
 - 大批量审批遵守 [EXEC-HARNESS-06、EXEC-HARNESS-09](../../../executors/requirements.md)，按[执行器设计](../../../executors/design.md)复用同一次评估的受保护目录解析结果，逐个解析目标。覆盖末尾敏感路径、联接变化、三条并发审批及单条完整命令和多条压缩响应。
-- 并发问答用可推进的时钟检验等待期间暂停和恢复后的两种超时边界。真实 PowerShell 用例分别等待进程退出与后台记录完成，前台转后台时核对原会话的输出和锁释放。沿用产品的执行时限和 CI 作业时限。
+- 并发问答和多轮审批用可推进的时钟检验等待期间暂停和恢复后的两种超时边界。保留单次拒绝、会话授权、自动批准及高风险命令必须人工决定的断言。真实 PowerShell 用例分别等待进程退出与后台记录完成，前台转后台时核对原会话的输出和锁释放。沿用产品的执行时限和 CI 作业时限。
 - [后台执行测试](../../../../internal/workspace/exec_background_windows_test.go)直接在沙箱宿主执行脚本。另用[沙箱进程树测试](../../../../internal/platform/sandbox/sandbox_windows_test.go)确认真实子进程的创建、终止和输出管道收尾。
 - 按 [AST-PEER-04、AST-CHAT-10](../../../assistant/requirements.md) 验证委派撤销。控制准备和派发的先后顺序，检查撤销返回时的消息状态、失败记录重试和运行时提交次数。直连与同机转交按[同一授权来源](../../../assistant/conversations.md)撤销。
 - [提权脚本测试](../../../../internal/workspace/exec_escalation_verify_windows_test.go)在沙箱宿主直接执行脚本，覆盖前台和立即转后台。分别验证 PowerShell 的 `-File` 和 `-Command` 参数指向的脚本被正确识别和锁定。
@@ -22,6 +22,8 @@
 - [WEB-UX-08](../../../web/requirements.md) 要求操作控件的文字不可拖选。按[控件选择测试](../control-text-selection/plan.md)同时验证录屏的设备下拉框和播放速度控件。
 
 ## 验收
+
+在仓库根目录用 PowerShell 7 分别运行 `./scripts/test-ci-go.ps1 -Group Default`、`./scripts/test-ci-go.ps1 -Group App1` 和 `./scripts/test-ci-go.ps1 -Group App2`。核对两组应用测试名称互斥且合计与 Go 发现的清单一致，启动器两种宿主和五种路径均执行。运行 `go test -count=5 -run 'Test(InteractionBridgeApprovalFlowsAndTimerPause|ConcurrentTwoQuestionsStayWaiting)' ./internal/workers` 检查暂停与恢复。
 
 运行 `go test -count=5 -run 'Test(LocalDelegationPropagatesPeerAuthAndRevokes|PeerRevoke|ExecEscalationReauditFinalVerify|PowerShellScriptLock)' ./internal/app ./internal/conversation ./internal/workspace ./internal/workspace/exec`。撤销后立即按原操作查询，确认未派发消息被拒绝且不会提交。脚本须在最终校验、启动和规则写入时防止替换，正常退出后可再次写入。
 

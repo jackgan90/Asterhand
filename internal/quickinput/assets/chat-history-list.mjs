@@ -21,7 +21,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
   /** @type {Array<[string, HTMLInputElement | null]>} */
   const membershipOptions = ['', 'current', 'former'].map(value => [value, /** @type {HTMLInputElement | null} */ (query('chat-membership-' + (value || 'all')))]);
   let membership = '', participantNames = new Map();
-  const status = query('chat-list-status'), retry = query('chat-list-retry');
+  const footer = query('chat-list-footer');
+  const status = query('chat-list-status');
+  const retry = /** @type {HTMLButtonElement | null} */ (query('chat-list-retry'));
   // A folded sidebar keeps its pages and pending reads. Leaving the workspace
   // ends that list's lifetime without changing the user's wide-window choice.
   let generation = 0, mounted = false, collapsed = false, sources = [], relation = '', role = '';
@@ -57,8 +59,10 @@ export function createHistoryList({list, button, client, people, getView, onSele
     mounted = false;
     syncVisibility();
     generation++;
+    for (const s of sources) { s.loading = ''; s.refreshAfter = false; }
     list.hidden = true;
     if (filters) filters.hidden = true;
+    if (footer) footer.hidden = true;
     if (reveal) onReveal?.();
   }
 
@@ -83,7 +87,9 @@ export function createHistoryList({list, button, client, people, getView, onSele
     }
     add(relation, participantNames.get(relation));
     participantNames = names;
-    return Array.from(names, ([id, node]) => option(id, t('quickinput.people.with', {node})));
+    return Array.from(names, ([id, node]) => option(id, t(
+      people.nodeOffline?.(id) ? 'quickinput.people.with_offline' : 'quickinput.people.with', {node}
+    )));
   }
 
   function choices() {
@@ -124,32 +130,88 @@ export function createHistoryList({list, button, client, people, getView, onSele
       .sort((a, b) => time(b) - time(a));
   }
 
+  function footerState(entries, pageLoading, localFailed, offlineSources, offlineNodes, focusedNode, filteredOffline) {
+    if (localFailed.length) {
+      const names = [...new Set(localFailed.map(s => people.nodeName(s.address.node_id)))].join(', ');
+      const text = t('quickinput.people.failed', {nodes:names});
+      return {tone:'error', hint:text, tooltip:text, showRetry:true};
+    }
+    if (pageLoading.length && !unreadOnly) {
+      const names = [...new Set(pageLoading.map(s => people.nodeName(s.address.node_id)))].join(', ');
+      const text = t('quickinput.people.loading', {nodes:names});
+      return {tone:'syncing', hint:text, tooltip:text, showRetry:offlineSources.length > 0};
+    }
+    if (!offlineNodes.length) return {tone:'', hint:'', tooltip:'', showRetry:false};
+    if (filteredOffline && entries.length) {
+      const hasCachedRemote = offlineSources.some(s => s.address.node_id === focusedNode && s.entries.length > 0);
+      const text = t(hasCachedRemote ? 'quickinput.people.offline_cached' : 'quickinput.people.offline_local_only', {
+        node:people.nodeName(focusedNode),
+      });
+      return {tone:'offline', hint:text, tooltip:text, showRetry:true};
+    }
+    const offlineNames = offlineNodes.map(id => people.nodeName(id));
+    if (offlineNodes.length === 1) {
+      const text = t('quickinput.people.offline_one', {node:offlineNames[0]});
+      return {tone:'offline', hint:text, tooltip:text, showRetry:true};
+    }
+    return {
+      tone:'offline',
+      hint:t('quickinput.people.offline_many', {count:offlineNodes.length}),
+      tooltip:t('quickinput.people.offline_one', {node:offlineNames.join(', ')}),
+      showRetry:true,
+    };
+  }
+
   function render() {
     if (!shown()) return;
     const entries = rows();
     if (search) search.placeholder = t('quickinput.nav.find');
     unread?.setAttribute('aria-pressed', String(unreadOnly));
-    // A background refresh must not insert a temporary status line above
-    // the list, collapse the empty state or remove the pagination button.
-    const loading = sources.filter(s => s.loading === 'page'), failed = sources.filter(s => s.failed);
-    unread?.setAttribute('aria-busy', String(unreadOnly && loading.length > 0));
-    const hasMore = !loading.length && sources.some(s => s.more && !s.failed);
-    const incomplete = Boolean(loading.length || failed.length);
+    // A background refresh or manual retry must not insert temporary text
+    // above the list, collapse the empty state or remove the pagination button.
+    const pageLoading = sources.filter(s => s.loading === 'page');
+    const retrying = sources.filter(s => s.loading === 'retry');
+    const localFailed = sources.filter(s => s.address.node_id === client.local && s.failed);
+    const offlineSources = sources.filter(s => s.address.node_id !== client.local && s.failed === 'offline');
+    const forbiddenSources = sources.filter(s => s.address.node_id !== client.local && s.failed === 'forbidden');
+    const offlineNodes = [...new Set(offlineSources.map(s => s.address.node_id))];
+    const focusedNode = role ? sources.find(s => targetKey(s.address) === role)?.address.node_id : relation;
+    const filteredOffline = Boolean(focusedNode && focusedNode !== client.local && offlineNodes.includes(focusedNode));
+    const filteredForbidden = Boolean(focusedNode && focusedNode !== client.local &&
+      !offlineNodes.includes(focusedNode) && forbiddenSources.some(s => s.address.node_id === focusedNode));
+    unread?.setAttribute('aria-busy', String(unreadOnly && pageLoading.length > 0));
+    const hasMore = !pageLoading.length && sources.some(s => s.more && !s.failed);
     const focused = /** @type {HTMLElement | null} */ (document.activeElement?.closest?.('.chat-conv-item') ?? null);
-    const empty = incomplete ? '' : membership === 'former' ? t('quickinput.membership.empty') :
-      t(searchText || unreadOnly ? 'quickinput.nav.no_match' : 'quickinput.ui.no_conversations');
+    const empty = pageLoading.length || localFailed.length ? ''
+      : filteredOffline && !searchText && !unreadOnly ? t('quickinput.people.offline_empty', {node:people.nodeName(focusedNode)})
+      : filteredForbidden && !searchText && !unreadOnly ? t('quickinput.people.forbidden_empty')
+      : membership === 'former' ? t('quickinput.membership.empty')
+      : t(searchText || unreadOnly ? 'quickinput.nav.no_match' : 'quickinput.ui.no_conversations');
     renderList({entries, hasMore, busy:sources.some(s => s.more && s.loading), empty}, getView());
     if (focused && focused.parentElement === list && document.activeElement !== focused) focused.focus({preventScroll:true});
+    const {tone, hint, tooltip, showRetry} = footerState(entries, pageLoading, localFailed, offlineSources, offlineNodes, focusedNode, filteredOffline);
+    const spinning = retrying.length > 0;
     if (status) {
-      const names = rows => [...new Set(rows.map(s => people.nodeName(s.address.node_id)))].join(', ');
-      const hint = [
-        loading.length && !unreadOnly ? t('quickinput.people.loading', {nodes:names(loading)}) : '',
-        failed.length ? t('quickinput.people.failed', {nodes:names(failed)}) : '',
-      ].filter(Boolean).join(' · ');
-      if (status.textContent !== hint) status.title = status.textContent = hint;
-      if (retry) retry.hidden = !failed.length;
+      if (status.textContent !== hint) status.textContent = hint;
+      if (status.title !== tooltip) status.title = tooltip;
     }
-    list.hidden = !entries.length && loading.length > 0;
+    if (retry) {
+      const retryLabel = t('quickinput.people.retry');
+      retry.hidden = !showRetry;
+      retry.disabled = spinning;
+      retry.setAttribute('aria-busy', String(spinning));
+      retry.dataset.spinning = String(spinning);
+      if (retry.title !== retryLabel) {
+        retry.title = retryLabel;
+        retry.setAttribute('aria-label', retryLabel);
+      }
+    }
+    if (footer) {
+      footer.hidden = !hint && !showRetry;
+      if (tone) footer.dataset.tone = tone;
+      else delete footer.dataset.tone;
+    }
+    list.hidden = !entries.length && pageLoading.length > 0;
   }
 
   function markRead({address, id, seq}) {
@@ -201,52 +263,134 @@ export function createHistoryList({list, button, client, people, getView, onSele
       source.offset = refresh ? rows.length : source.offset + rows.length;
       source.more = rows.length === pageSize;
     }
-    source.failed = false;
+    source.failed = '';
     remember(source);
   }
 
-  function read(batch, refresh = false) {
+  /**
+   * @param {any[]} batch
+   * @param {boolean | {refresh?: boolean, force?: boolean}} [options={}]
+   */
+  function read(batch, options = {}) {
+    const refresh = typeof options === 'boolean' ? options : Boolean(options.refresh);
+    const force = typeof options === 'object' && Boolean(options?.force);
+    const mode = force ? 'retry' : refresh ? 'background' : 'page';
     const version = generation;
     if (refresh) for (const source of batch) if (source.loading) source.refreshAfter = true;
     const pending = batch.filter(s => !s.loading);
+    const toFetch = [];
+    let skippedChanged = false;
     for (const s of pending) {
-      s.loading = refresh ? 'background' : 'page';
-      if (!refresh) s.failed = false;
+      const nodeID = s.address.node_id;
+      if (!force && nodeID !== client.local) {
+        if (people.nodeForbidden?.(nodeID) && people.shouldSkipAutoRead?.(nodeID)) {
+          if (s.failed !== 'forbidden' || s.entries.length) skippedChanged = true;
+          s.failed = 'forbidden';
+          s.refreshAfter = false;
+          s.entries = [];
+          s.readThrough.clear();
+          continue;
+        }
+        if (people.shouldSkipAutoRead?.(nodeID)) {
+          if (s.failed !== 'offline') skippedChanged = true;
+          s.failed = 'offline';
+          continue;
+        }
+      }
+      if (force && nodeID !== client.local) people.resetNodeRetry?.(nodeID);
+      s.loading = mode;
+      if (mode === 'page') s.failed = '';
+      toFetch.push(s);
     }
-    if (!refresh || pending.some(s => s.more)) render();
+    if (mode !== 'background' || skippedChanged || toFetch.some(s => s.more)) render();
+    if (!toFetch.length) return;
+    // Known-online and local nodes can fetch sibling roles across workers;
+    // unknown or offline remote nodes probe one role first and short-circuit
+    // sibling roles if the node itself is unreachable or chat-denied.
+    const queue = [];
+    const deferredByNode = new Map();
+    const sorted = [...toFetch].sort((a, b) => Number(b.address.node_id === client.local) - Number(a.address.node_id === client.local));
+    for (const s of sorted) {
+      const nodeID = s.address.node_id;
+      const probeFirst = nodeID !== client.local && people.nodeState?.(nodeID) !== 'online';
+      if (probeFirst) {
+        if (!deferredByNode.has(nodeID)) {
+          deferredByNode.set(nodeID, []);
+          queue.push(s);
+        } else {
+          deferredByNode.get(nodeID).push(s);
+        }
+      } else {
+        queue.push(s);
+      }
+    }
+    function settleDeferred(nodeID, failure) {
+      const rest = deferredByNode.get(nodeID);
+      if (!rest?.length) return;
+      deferredByNode.delete(nodeID);
+      if (!failure) {
+        queue.push(...rest);
+        return;
+      }
+      for (const s of rest) {
+        s.failed = failure;
+        s.loading = '';
+        if (failure === 'forbidden') {
+          s.refreshAfter = false;
+          s.entries = [];
+          s.readThrough.clear();
+        }
+      }
+    }
     async function worker() {
-      while (active(version) && pending.length) {
-        const source = pending.shift();
+      while (active(version) && queue.length) {
+        const source = queue.shift();
         const {address} = source;
+        let failure = '';
         try {
-          const response = await client.listFor(address, refresh ? 0 : source.offset, scope(address), membershipFor(address));
+          const response = await client.listFor(address, refresh || force ? 0 : source.offset, scope(address), membershipFor(address));
           if (!active(version)) return;
           if (response.refreshAfter) source.refreshAfter = true;
-          applyPage(source, response, refresh);
+          if (address.node_id !== client.local) people.markNodeOnline?.(address.node_id);
+          applyPage(source, response, refresh || (force && source.offset > 0));
+          settleDeferred(address.node_id, '');
         } catch (error) {
           if (!active(version)) return;
-          if (error.code === 'switched') source.refreshAfter = true;
-          else {
-            source.failed = true;
-            if (error.code === 'forbidden' || error.code === 'not_found') {
-              source.refreshAfter = false;
-              source.entries = [];
-              source.readThrough.clear();
+          if (error.code === 'switched') {
+            source.refreshAfter = true;
+            settleDeferred(address.node_id, '');
+          } else if (address.node_id === client.local) {
+            source.failed = 'error';
+          } else if (error.code === 'forbidden' || error.code === 'not_found') {
+            source.failed = 'forbidden';
+            source.refreshAfter = false;
+            source.entries = [];
+            source.readThrough.clear();
+            if (error.code === 'forbidden' && error.messageKey === 'err.peer.chat_denied') {
+              people.markNodeForbidden?.(address.node_id);
+              failure = 'forbidden';
             }
+            settleDeferred(address.node_id, failure);
+          } else {
+            source.failed = 'offline';
+            people.markNodeOffline?.(address.node_id);
+            failure = 'offline';
+            settleDeferred(address.node_id, failure);
           }
         }
         source.loading = '';
         choices();
         if (source.refreshAfter) {
           source.refreshAfter = false;
-          read([source], true);
+          read([source], {refresh: true});
         }
         // Publish this page even if a newer refresh is already queued.
         render();
       }
     }
     // Leave room in the host for foreground commands and reply polling.
-    for (let n = 0; n < Math.min(2, batch.length); n++) void safely(worker);
+    const workers = Math.min(2, sorted.length);
+    for (let n = 0; n < workers; n++) void safely(worker);
   }
 
   function mount() {
@@ -341,8 +485,11 @@ export function createHistoryList({list, button, client, people, getView, onSele
   if (filters) {
     if (byNode) listen(byNode, 'change', () => {relation = byNode.value; role = ''; show();});
     if (byRole) listen(byRole, 'change', () => {role = byRole.value; show();});
-    if (retry) listen(retry, 'click', () => read(sources.filter(s => s.failed)));
   }
+  if (retry) listen(retry, 'click', () => {
+    const targets = sources.filter(s => s.failed === 'offline' || s.failed === 'error');
+    if (targets.length) read(targets, {force: true});
+  });
   return {close, toggle, updateTitle, markRead,
     forget(address, id) {
       for (const source of sources) {
@@ -360,6 +507,7 @@ export function createHistoryList({list, button, client, people, getView, onSele
       // thread. Otherwise a visibility change can mark it read.
       suspended = true;
       generation++;
+      for (const s of sources) { s.loading = ''; s.refreshAfter = false; }
     },
     workspace(value) {
       workspace = value;
@@ -367,9 +515,10 @@ export function createHistoryList({list, button, client, people, getView, onSele
       if (resume || !value) suspended = false;
       if (!value) close(true);
       else if (resume && mounted) {
-        const top = list.scrollTop;
-        show(sources);
-        list.scrollTop = top;
+        // Refresh existing sources quietly on window restore so offline peers
+        // never trigger a full reload flash or push the conversation list.
+        if (sources.length) read(sources, {refresh: true});
+        else show();
       }
       else if (wide?.matches && !collapsed && !mounted) mount();
     },
@@ -412,8 +561,29 @@ export function createHistoryList({list, button, client, people, getView, onSele
       const all = people.historyTargets ? people.historyTargets() : people.targets();
       const recipients = all.filter(a => (!role || targetKey(a) === role) && related(a));
       if (!recipients.length || recipients.length !== sources.length ||
-          recipients.some(a => !sources.some(s => targetKey(s.address) === targetKey(a)))) show();
-      else {choices(); render();}
+          recipients.some(a => !sources.some(s => targetKey(s.address) === targetKey(a)))) return show();
+      const recovered = sources.filter(s => s.failed === 'offline' && !s.loading && !people.shouldSkipAutoRead?.(s.address.node_id));
+      if (recovered.length) read(recovered, {refresh: true});
+      choices();
+      render();
+    },
+    syncReachability() {
+      if (!mounted) return;
+      let changed = false;
+      for (const s of sources) {
+        const nodeID = s.address.node_id;
+        if (nodeID === client.local || s.loading) continue;
+        if (people.nodeForbidden?.(nodeID) && s.failed !== 'forbidden') {
+          s.failed = 'forbidden';
+          s.entries = [];
+          s.readThrough.clear();
+          changed = true;
+        } else if (people.nodeOffline?.(nodeID) && !s.failed) {
+          s.failed = 'offline';
+          changed = true;
+        }
+      }
+      if (changed) { choices(); render(); }
     },
     relocalize() {syncVisibility(); choices(); render();},
   };

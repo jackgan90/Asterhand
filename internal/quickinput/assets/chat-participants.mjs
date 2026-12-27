@@ -18,6 +18,8 @@ function cleanDisplay(value) {
 // does not tell us who wrote any particular message in that conversation.
 export function participants(client) {
   let nodes = [], historyNodes = [];
+  /** @type {Map<string, {state: '' | 'online' | 'offline' | 'forbidden', hintOffline: boolean, attempts: number, retryAfter: number}>} */
+  const reachability = new Map();
   const current = () => ({node_id:client.node, role_id:client.role});
   const same = address => targetKey(address) === targetKey(current());
   const hasSharedAudience = meta => Boolean(meta?.shared || client.remote);
@@ -80,8 +82,83 @@ export function participants(client) {
   function assistant({node_id, role_id = 'default'}, fallback, fallbackRole) {
     return t('quickinput.people.assistant', {role: roleName({node_id, role_id}, fallbackRole), node: nodeName(node_id, fallback)});
   }
+  function syncReachability(choices) {
+    const valid = new Set(choices.map(n => n.node_id));
+    for (const id of reachability.keys()) if (!valid.has(id)) reachability.delete(id);
+    const now = Date.now();
+    for (const n of choices) {
+      if (!n.node_id || n.node_id === client.local) continue;
+      const prev = reachability.get(n.node_id) ?? {state:'', hintOffline:false, attempts:0, retryAfter:0};
+      if (n.reachable === 'offline') {
+        reachability.set(n.node_id, {...prev, hintOffline:true, state: prev.state === 'forbidden' ? 'forbidden' : 'offline'});
+      } else if (n.reachable === 'unreachable') {
+        if (prev.state !== 'forbidden' && prev.state !== 'online') {
+          const attempts = Math.max(1, prev.attempts);
+          reachability.set(n.node_id, {
+            state:'offline', hintOffline:false, attempts,
+            retryAfter: Math.max(prev.retryAfter, now + 3000 * 2 ** attempts),
+          });
+        }
+      } else if (n.reachable === 'online') {
+        if (prev.state !== 'forbidden') {
+          reachability.set(n.node_id, {state:'online', hintOffline:false, attempts:0, retryAfter:0});
+        }
+      } else if (prev.hintOffline) {
+        reachability.set(n.node_id, {
+          state: prev.state === 'forbidden' ? 'forbidden' : '',
+          hintOffline:false, attempts:0, retryAfter:0,
+        });
+      }
+    }
+  }
+  function nodeState(node_id) {
+    if (!node_id || node_id === client.local) return '';
+    return reachability.get(node_id)?.state ?? '';
+  }
+  const nodeOffline = node_id => nodeState(node_id) === 'offline';
+  const nodeForbidden = node_id => nodeState(node_id) === 'forbidden';
+  const nodeHintOffline = node_id => Boolean(node_id && node_id !== client.local && reachability.get(node_id)?.hintOffline);
+  const nodeRetryAfter = node_id => (node_id && node_id !== client.local ? (reachability.get(node_id)?.retryAfter ?? 0) : 0);
+  function shouldSkipAutoRead(node_id, now = Date.now()) {
+    if (!node_id || node_id === client.local) return false;
+    const entry = reachability.get(node_id);
+    if (!entry) return false;
+    if (entry.state === 'forbidden') return entry.retryAfter > now;
+    return entry.state === 'offline' && Boolean(entry.hintOffline || entry.retryAfter > now);
+  }
+  function markNodeOnline(node_id) {
+    if (!node_id || node_id === client.local) return false;
+    const prev = reachability.get(node_id);
+    const recovered = Boolean(prev && (prev.state === 'offline' || prev.state === 'forbidden' || prev.hintOffline));
+    reachability.set(node_id, {state:'online', hintOffline:false, attempts:0, retryAfter:0});
+    return recovered;
+  }
+  function markNodeOffline(node_id, now = Date.now()) {
+    if (!node_id || node_id === client.local) return;
+    const prev = reachability.get(node_id);
+    const attempts = Math.min(4, (prev?.attempts || 0) + 1);
+    reachability.set(node_id, {
+      state:'offline', hintOffline:Boolean(prev?.hintOffline), attempts,
+      retryAfter: now + 3000 * 2 ** attempts,
+    });
+  }
+  function markNodeForbidden(node_id, now = Date.now()) {
+    if (!node_id || node_id === client.local) return;
+    reachability.set(node_id, {state:'forbidden', hintOffline:false, attempts:0, retryAfter: now + 48_000});
+  }
+  function resetNodeRetry(node_id) {
+    if (!node_id || node_id === client.local) return;
+    const prev = reachability.get(node_id);
+    if (prev) reachability.set(node_id, {...prev, hintOffline:false, attempts:0, retryAfter:0});
+  }
+  function forgetNodeReachability(node_id) {
+    if (node_id) reachability.delete(node_id);
+  }
   function populate(choices, archivedChoices) {
-    if (choices?.length) nodes = choices;
+    if (choices?.length) {
+      nodes = choices;
+      if (!client.local || choices.some(n => n.node_id === client.local)) syncReachability(choices);
+    }
     if (Array.isArray(archivedChoices)) historyNodes = archivedChoices;
   }
   function user(id, fallback) {
@@ -139,7 +216,12 @@ export function participants(client) {
     return Boolean(address.node_id === client.local && activeNode?.roles?.length);
   }
   const historyScope = address => nodes.find(node=>node.node_id===address.node_id)?.history_scope || '';
-  return {current, same, targets, historyTargets, targetArchived, historyScope, nodeName, roleName, roleDescription, assistant, populate, user, route, summary, audience, author, incoming, hasSharedAudience};
+  return {
+    current, same, targets, historyTargets, targetArchived, historyScope,
+    nodeName, roleName, roleDescription, assistant, populate, user, route, summary, audience, author, incoming, hasSharedAudience,
+    nodeState, nodeOffline, nodeForbidden, nodeHintOffline, nodeRetryAfter,
+    shouldSkipAutoRead, markNodeOnline, markNodeOffline, markNodeForbidden, resetNodeRetry, forgetNodeReachability,
+  };
 }
 
 export function conversationAccess(people, client, query, onDirectoryDrift, onRemoteProbe) {

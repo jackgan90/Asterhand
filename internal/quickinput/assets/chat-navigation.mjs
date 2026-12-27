@@ -168,10 +168,12 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
       ask.type = 'button';
       const label = people.assistant(address);
       const desc = people.roleDescription?.(address) || '';
+      const offline = address.node_id !== client.local && Boolean(people.nodeOffline?.(address.node_id));
+      if (offline) row.dataset.offline = 'true';
       ask.title = desc ? `${label} — ${desc}` : label;
       ask.textContent = label;
       const action = document.createElement('small');
-      action.textContent = t(mode === 'new' ? 'quickinput.new_chat' : 'quickinput.nav.ask');
+      action.textContent = offline ? t('quickinput.people.offline_tag') : t(mode === 'new' ? 'quickinput.new_chat' : 'quickinput.nav.ask');
       ask.append(action);
       if (desc) {
         const sub = document.createElement('span');
@@ -190,7 +192,7 @@ export function chatNavigation({query, listen, editor, client, people, historyLi
     mark();
   }
   async function loadRecent(version) {
-    const targets = people.targets().filter(a => !recent.has(targetKey(a)));
+    const targets = people.targets().filter(a => !recent.has(targetKey(a)) && !people.shouldSkipAutoRead?.(a.node_id));
     async function read() {
       while (version === generation && targets.length) {
         const address = targets.shift();

@@ -134,7 +134,11 @@ export function chatPanel(bridge, editor) {
     cache.forget(address, id);
     historyList.forget(address, id);
     navigation.forget(address, id);
-    if (error && !id && !address.role_id) unread.forget(address.node_id);
+    if (error && !id && !address.role_id) {
+      if (error.code === 'forbidden' && error.message_key === 'err.peer.chat_denied') people.markNodeForbidden?.(address.node_id);
+      unread.forget(address.node_id);
+      historyList.syncReachability?.();
+    }
     if (address.node_id !== client.node || address.role_id && !people.same(address) ||
         !state.selection.selected || id && id !== state.selection.selected || state.connection.denied) return;
     state.resetForAccessDenied();
@@ -210,7 +214,7 @@ export function chatPanel(bridge, editor) {
     pending: () => outbox.pending(state.selection.selected), title: () => titles.meta?.title || titles.localTitles.get(state.selection.selected),
     report: sayKey});
   cleanup.push(capture.dispose);
-  const unread = chatUnread({client, people, button: query('chat-unread'), listen, historyList, changed: id => reconcile.changed(id), openAddress,
+  const unread = chatUnread({client, people, button: query('chat-unread'), listen, historyList, refreshDirectory, changed: id => reconcile.changed(id), openAddress,
     current: () => ({id: state.selection.selected, selection: state.selection.epoch, visible: state.draft.visible, reading: state.draft.visible && state.draft.expanded && !historyList.covering && viewport.followsLatest()})});
   cleanup.push(unread.pause);
   const attention = chatAttention({client, bridge, jump, changed: id => reconcile.changed(id), onItems: historyList.approvals, approve: (...args) => reconcile.approveTool(...args), nodeName: people.nodeName, assistant: people.assistant,
@@ -381,6 +385,7 @@ export function chatPanel(bridge, editor) {
       if (!state.selection.matchesDestination(version)) return;
       state.draft.markReady();
       if (state.connection.markConnected()) images?.retryFailedThumbnails();
+      if (client.remote && people.markNodeOnline?.(client.node)) historyList.refresh({node_id: client.node, role_id: ''});
       retryRead.reset();
       syncSubscriptions();
       navigation.ready();
@@ -403,6 +408,10 @@ export function chatPanel(bridge, editor) {
       }
       if (!state.draft.ready) connection.unavailable();
       state.connection.offline = retryRead.schedule(error);
+      if (client.remote && ['unavailable', 'unknown'].includes(error.code)) {
+        people.markNodeOffline?.(client.node);
+        historyList.syncReachability?.();
+      }
       if (state.draft.visible && client.local) {
         syncSubscriptions();
         if (!state.draft.started && client.node) {

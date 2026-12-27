@@ -33,18 +33,69 @@ import (
 )
 
 type Manager struct {
-	chat        chatTransport
-	groupMu     sync.Mutex
-	joins       joinState
-	OnAccess    func(model.Peer, Access)
-	OnChange    func()
-	Ready       func() bool
-	Candidates  func(context.Context, string) ([]network.Device, error)
-	refresh     refreshGroup
-	Config      *config.Manager
-	Store       *store.Store
-	Certificate string
-	TLS         tls.Certificate
+	chat         chatTransport
+	health       peerHealthCache
+	groupMu      sync.Mutex
+	joins        joinState
+	OnAccess     func(model.Peer, Access)
+	OnChange     func()
+	Ready        func() bool
+	Candidates   func(context.Context, string) ([]network.Device, error)
+	Reachability func(context.Context, string, string) (bool, bool)
+	refresh      refreshGroup
+	Config       *config.Manager
+	Store        *store.Store
+	Certificate  string
+	TLS          tls.Certificate
+}
+
+const (
+	ReachabilityUnknown     = ""
+	ReachabilityOnline      = "online"
+	ReachabilityOffline     = "offline"
+	ReachabilityUnreachable = "unreachable"
+
+	peerHealthTTL = 60 * time.Second
+)
+
+type peerHealth struct {
+	key    [2]string
+	online bool
+	at     time.Time
+}
+
+type peerHealthCache struct {
+	mu      sync.Mutex
+	entries map[string]peerHealth
+}
+
+func (c *peerHealthCache) record(p model.Peer, online bool, now time.Time) {
+	if p.ID == "" || p.PairID == "" || p.Endpoint == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]peerHealth)
+	}
+	if len(c.entries) >= 256 {
+		for id, entry := range c.entries {
+			if now.Sub(entry.at) > peerHealthTTL {
+				delete(c.entries, id)
+			}
+		}
+	}
+	c.entries[p.ID] = peerHealth{key: [2]string{p.PairID, p.Endpoint}, online: online, at: now}
+}
+
+func (c *peerHealthCache) lookup(p model.Peer, now time.Time) (bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[p.ID]
+	if !ok || entry.key != [2]string{p.PairID, p.Endpoint} || now.Sub(entry.at) > peerHealthTTL {
+		return false, false
+	}
+	return entry.online, true
 }
 
 func Open(c *config.Manager, s *store.Store) (*Manager, error) {
@@ -67,6 +118,7 @@ func Open(c *config.Manager, s *store.Store) (*Manager, error) {
 	}
 	m := &Manager{Config: c, Store: s, Certificate: certificateText(cert), TLS: pair}
 	m.Candidates = network.Candidates
+	m.Reachability = network.EndpointReachability
 	return m, nil
 }
 func createCertificate(id, certPath, keyPath string) error {
@@ -313,6 +365,34 @@ func (m *Manager) CallReplies(ctx context.Context, p model.Peer, input, output a
 	return m.pairedJSON(ctx, p, http.MethodPost, "/v2/chat/replies", input, output)
 }
 
+// ReachableHint returns an advisory reachability hint for p without dialing
+// the remote peer: "offline" when the network layer explicitly reports the
+// device offline, "unreachable" when a recent transport call failed, "online"
+// when a recent call reached the peer, or "" when unknown.
+func (m *Manager) ReachableHint(ctx context.Context, p model.Peer) string {
+	if p.Revoked || p.PairID == "" || p.Endpoint == "" {
+		return ReachabilityUnknown
+	}
+	listener := m.Config.Get().PeerListen
+	if listener == "" {
+		return ReachabilityUnknown
+	}
+	probe := m.Reachability
+	if probe == nil {
+		probe = network.EndpointReachability
+	}
+	if online, known := probe(ctx, listener, p.Endpoint); known && !online {
+		return ReachabilityOffline
+	}
+	if online, ok := m.health.lookup(p, time.Now()); ok {
+		if online {
+			return ReachabilityOnline
+		}
+		return ReachabilityUnreachable
+	}
+	return ReachabilityUnknown
+}
+
 func (m *Manager) pairedJSON(ctx context.Context, p model.Peer, method, path string, input, output any) error {
 	if !network.AllowsCandidate(ctx, m.Config.Get().PeerListen, p.Endpoint) {
 		return i18n.Err("err.peer.invalid_node_identity")
@@ -329,10 +409,19 @@ func (m *Manager) pairedJSON(ctx context.Context, p model.Peer, method, path str
 	}
 	reqCtx, release, err := c.enterHeaderGate(callCtx)
 	if err != nil {
+		if ctx.Err() == nil {
+			m.health.record(p, false, time.Now())
+		}
 		return i18n.Wrap("err.peer.connect_failed", map[string]string{"endpoint": p.Endpoint}, err)
 	}
 	defer release()
-	return callJSON(reqCtx, c.regular, p, method, path, input, output)
+	err = callJSON(reqCtx, c.regular, p, method, path, input, output)
+	if err == nil || ReceivedResponse(err) {
+		m.health.record(p, true, time.Now())
+	} else if ctx.Err() == nil {
+		m.health.record(p, false, time.Now())
+	}
+	return err
 }
 
 func callJSON(ctx context.Context, c *http.Client, p model.Peer, method, path string, input, output any) error {

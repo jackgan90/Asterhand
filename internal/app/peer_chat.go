@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/conversation/wire"
@@ -160,11 +161,14 @@ func (router chatRouter) Call(ctx context.Context, r conversation.Request) (conv
 			}
 			if c.PeerListen != "" {
 				if peers, err := a.Peers.List(); err == nil {
+					hintCtx, cancelHint := context.WithTimeout(ctx, 500*time.Millisecond)
+					defer cancelHint()
 					for _, p := range peers {
 						if !p.Revoked && p.PairID != "" {
 							result.Nodes = append(result.Nodes, wire.NodeChoice{
 								Node: p.ID, Name: p.Name, Roles: compactNodeRoles(a.cachedPeerRoles(p), 120),
 								HistoryScope: model.Digest([]byte(p.PairID))[:16],
+								Reachable:    a.Peers.ReachableHint(hintCtx, p),
 							})
 							if hr := a.cachedPeerHistoryRoles(p); len(hr) > 0 {
 								result.HistoryTargets = append(result.HistoryTargets, wire.NodeChoice{Node: p.ID, Name: p.Name, Roles: hr})

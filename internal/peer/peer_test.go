@@ -287,3 +287,51 @@ func TestManagerVerifyActive(t *testing.T) {
 		t.Fatalf("VerifyActive(closed db) = (ok=%v, err=%v), want (false, non-nil)", ok, err)
 	}
 }
+
+func TestManagerReachableHint(t *testing.T) {
+	m := manager(t)
+	p := model.Peer{ID: "peer-1", PairID: "pair-1", Endpoint: "https://100.64.0.9:17433"}
+
+	// Network layer explicitly reporting offline short-circuits immediately.
+	m.Reachability = func(context.Context, string, string) (bool, bool) { return false, true }
+	if got := m.ReachableHint(t.Context(), p); got != ReachabilityOffline {
+		t.Fatalf("ReachableHint(network offline) = %q, want %q", got, ReachabilityOffline)
+	}
+
+	// When network layer reports online (or unknown), fall back to recent transport health.
+	m.Reachability = func(context.Context, string, string) (bool, bool) { return true, true }
+	if got := m.ReachableHint(t.Context(), p); got != ReachabilityUnknown {
+		t.Fatalf("ReachableHint(no health yet) = %q, want empty", got)
+	}
+
+	now := time.Now()
+	m.health.record(p, false, now)
+	if got := m.ReachableHint(t.Context(), p); got != ReachabilityUnreachable {
+		t.Fatalf("ReachableHint(recent failure) = %q, want %q", got, ReachabilityUnreachable)
+	}
+
+	m.health.record(p, true, now)
+	if got := m.ReachableHint(t.Context(), p); got != ReachabilityOnline {
+		t.Fatalf("ReachableHint(recent success) = %q, want %q", got, ReachabilityOnline)
+	}
+
+	// Replacing PairID invalidates stale health.
+	replaced := p
+	replaced.PairID = "pair-2"
+	if got := m.ReachableHint(t.Context(), replaced); got != ReachabilityUnknown {
+		t.Fatalf("ReachableHint(replaced pair) = %q, want empty", got)
+	}
+
+	// Expired health entry returns unknown.
+	m.health.record(p, false, now.Add(-peerHealthTTL-time.Second))
+	if got := m.ReachableHint(t.Context(), p); got != ReachabilityUnknown {
+		t.Fatalf("ReachableHint(expired) = %q, want empty", got)
+	}
+
+	// Revoked peer returns unknown.
+	revoked := p
+	revoked.Revoked = true
+	if got := m.ReachableHint(t.Context(), revoked); got != ReachabilityUnknown {
+		t.Fatalf("ReachableHint(revoked) = %q, want empty", got)
+	}
+}

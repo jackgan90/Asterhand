@@ -57,6 +57,27 @@ func AllowsCandidate(ctx context.Context, listener, address string) bool {
 	return sharedStatus.read(ctx).allowed[address]
 }
 
+// EndpointReachability reports whether the local network layer already knows
+// whether address is online or offline without dialing the remote peer.
+// Loopback and development modes return (false, false) so callers dial normally.
+func EndpointReachability(ctx context.Context, listener, address string) (online bool, known bool) {
+	if ctx.Err() != nil || listener == "" || address == "" {
+		return false, false
+	}
+	if _, dev := devnodes.Current(); dev {
+		return false, false
+	}
+	if LoopbackListener(listener) {
+		return false, false
+	}
+	snap := sharedStatus.read(ctx)
+	if snap.online == nil {
+		return false, false
+	}
+	online, known = snap.online[address]
+	return online, known
+}
+
 type tailStatus struct {
 	Version      string
 	BackendState string
@@ -69,12 +90,13 @@ type tailStatus struct {
 	}
 }
 
-func (raw *tailStatus) devices() ([]Device, map[string]bool) {
+func (raw *tailStatus) devices() ([]Device, map[string]bool, map[string]bool) {
 	if raw.BackendState != "Running" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows := []Device{}
 	allowed := make(map[string]bool, len(raw.Peer))
+	online := make(map[string]bool, len(raw.Peer))
 	for _, p := range raw.Peer {
 		for _, ip := range p.TailscaleIPs {
 			addr, err := netip.ParseAddr(ip)
@@ -82,6 +104,11 @@ func (raw *tailStatus) devices() ([]Device, map[string]bool) {
 				continue
 			}
 			endpoint := "https://" + net.JoinHostPort(ip, "17433")
+			if p.Online {
+				online[endpoint] = true
+			} else if _, seen := online[endpoint]; !seen {
+				online[endpoint] = false
+			}
 			if allowed[endpoint] {
 				continue
 			}
@@ -110,5 +137,5 @@ func (raw *tailStatus) devices() ([]Device, map[string]bool) {
 		}
 		return rows[i].Name < rows[j].Name
 	})
-	return rows, allowed
+	return rows, allowed, online
 }

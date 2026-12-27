@@ -65,6 +65,7 @@ type snapshot struct {
 	status  Status
 	devices []Device
 	allowed map[string]bool
+	online  map[string]bool
 }
 
 type statusCache struct {
@@ -162,6 +163,6 @@ func loadStatus() snapshot {
 	if s.IPv4 == "" {
 		return snapshot{status: statusWithKey(s, "status.tailscale.no_address")}
 	}
-	devices, allowed := raw.devices()
-	return snapshot{status: statusWithKey(s, "status.tailscale.connected"), devices: devices, allowed: allowed}
+	devices, allowed, online := raw.devices()
+	return snapshot{status: statusWithKey(s, "status.tailscale.connected"), devices: devices, allowed: allowed, online: online}
 }

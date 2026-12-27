@@ -207,6 +207,9 @@ type NodeChoice struct {
 	Name  string       `json:"name"`
 	// Local directory only. Rejoining the same node starts a new history scope.
 	HistoryScope string `json:"history_scope,omitempty"`
+	// Local directory only. Advisory reachability hint ("online", "offline", or
+	// "unreachable"); omitted when unknown or for the local node.
+	Reachable string `json:"reachable,omitempty"`
 }
 
 // PendingApproval is a navigation hint. Only the desktop's explicit detail

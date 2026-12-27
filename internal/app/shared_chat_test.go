@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/conversation"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/operations"
+	"github.com/jackgan90/Asterhand/internal/peer"
 )
 
 func TestSharedChatRequiresExplicitJoinAndRetainsAuthors(t *testing.T) {
@@ -196,5 +198,57 @@ func TestSharedChatRelationshipAndAutomation(t *testing.T) {
 	view, err := b.Chat.Call(t.Context(), conversation.Request{Action: "select", Target: target, Conversation: id})
 	if err != nil || view.Turn == nil || view.Turn.AuthorKind != "automation" || view.Turn.AuthorNode != target.Node {
 		t.Fatal(view.Turn, err)
+	}
+}
+
+func TestLocalHelloReachabilityHint(t *testing.T) {
+	left, b, _ := pairedChatFixture(t)
+	a := left.app
+	remoteID := b.Chat.Target().Node
+	router := chatRouter{a}
+
+	remoteChoice := func() string {
+		t.Helper()
+		hello, err := router.Call(t.Context(), conversation.Request{Action: "hello"})
+		if err != nil {
+			t.Fatalf("local hello failed: %v", err)
+		}
+		for _, node := range hello.Nodes {
+			if node.Node == a.Chat.Target().Node && node.Reachable != "" {
+				t.Fatalf("local node must omit reachable hint, got %q", node.Reachable)
+			}
+			if node.Node == remoteID {
+				return node.Reachable
+			}
+		}
+		t.Fatalf("remote node %s missing from hello.Nodes", remoteID)
+		return ""
+	}
+
+	// 1. Network layer reports offline -> hello immediately hints "offline" without dialing.
+	a.Peers.Reachability = func(context.Context, string, string) (bool, bool) { return false, true }
+	if got := remoteChoice(); got != peer.ReachabilityOffline {
+		t.Fatalf("reachable with offline network hint = %q, want %q", got, peer.ReachabilityOffline)
+	}
+
+	// 2. Network layer reports online -> unknown until a transport call succeeds, then "online".
+	a.Peers.Reachability = func(context.Context, string, string) (bool, bool) { return true, true }
+	if got := remoteChoice(); got != peer.ReachabilityUnknown {
+		t.Fatalf("reachable before first call = %q, want empty", got)
+	}
+	if _, err := router.Call(t.Context(), conversation.Request{Action: "list", Target: b.Chat.Target()}); err != nil {
+		t.Fatalf("peer list failed: %v", err)
+	}
+	if got := remoteChoice(); got != peer.ReachabilityOnline {
+		t.Fatalf("reachable after successful call = %q, want %q", got, peer.ReachabilityOnline)
+	}
+
+	// 3. Stop peer listener -> transport failure records "unreachable" while network layer is online.
+	b.Close()
+	if _, err := router.Call(t.Context(), conversation.Request{Action: "list", Target: b.Chat.Target()}); err == nil {
+		t.Fatal("expected peer list to fail after remote close")
+	}
+	if got := remoteChoice(); got != peer.ReachabilityUnreachable {
+		t.Fatalf("reachable after transport failure = %q, want %q", got, peer.ReachabilityUnreachable)
 	}
 }

@@ -283,9 +283,17 @@ try {
     $txLockPath = Assert-LocalCacheSubpath $program '.local-install.lock' 'File'
     try { $installTxGuard = New-Object IO.FileStream($txLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
     catch { throw 'Another local installation is activating or verifying this directory. Wait for it to finish, then retry.' }
-    if ($useExternalStart) {
-        Measure-LocalStage 'Verify and activate' { & (Join-Path $repo 'install.ps1') @parameters }
+    # Finish detached startup and source verification before the installer
+    # considers any old version eligible for removal.
+    # The callback runs in install.ps1's script scope. Pass the local session's
+    # resolved tool explicitly, including when ASTERHAND_DEV_TOOL is unset.
+    $launchDevToolPath = $script:AsterhandDevToolSessionPath
+    $parameters.VerifyLocalInstall = {
         if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
+        if (-not $useExternalStart) {
+            $report.firewall_status = 'skipped'
+            return
+        }
         if ($firewallPlan.action -eq 'apply') {
             $fwResult = Measure-LocalStage 'Configure Tailscale firewall' {
                 Invoke-LocalTailscaleFirewallSync -InstallDir $program -Plan $firewallPlan
@@ -297,13 +305,11 @@ try {
             $report.firewall_status = 'skipped'
         }
         Measure-LocalStage 'Start and verify installed node' {
-            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode -NoBrowser:$NoBrowser
+            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode -NoBrowser:$NoBrowser -DevToolPath $launchDevToolPath
         }
-    } else {
-        $report.firewall_status = 'skipped'
-        Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
+        if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
     }
-    if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
+    Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
     $report.status = 'passed'
     Write-Host ("Local installation complete, current source verified. Total: {0:n1}s. Log: {1}" -f $total.Elapsed.TotalSeconds,(Join-Path $run 'install.log'))
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }

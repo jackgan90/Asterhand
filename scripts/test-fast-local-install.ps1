@@ -15,7 +15,7 @@ function Write-Text([string]$Path,[string]$Text='fixture') {
     [IO.File]::WriteAllText($Path,$Text)
 }
 $ast = Read-ScriptAst (Join-Path $repo 'install.ps1')
-. (Get-ScriptFunctionsBlock $ast @('Initialize-InstallNative','Assert-ChildPath','Publish-InstallDirectory','Assert-LocalInstallFile','Assert-LocalInstallFiles','Assert-LocalApplicationInventory','Read-LocalInstallCandidate','Assert-LocalVersion'))
+. (Get-ScriptFunctionsBlock $ast @('Initialize-InstallNative','Assert-ChildPath','Publish-InstallDirectory','Assert-LocalInstallFile','Assert-LocalInstallFiles','Assert-LocalApplicationInventory','Get-LocalInstallId','Read-LocalInstallCandidate','Assert-LocalVersion'))
 try {
     if ([string]::IsNullOrWhiteSpace($env:ASTERHAND_DEV_TOOL) -or -not (Test-Path -LiteralPath $env:ASTERHAND_DEV_TOOL -PathType Leaf)) {
         $devToolCache = Join-Path $OutputDirectory 'devtool-cache'

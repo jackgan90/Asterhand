@@ -66,7 +66,8 @@ function Start-LocalInstalledNode {
         [Parameter(Mandatory)][string]$InstallDir,
         [Parameter(Mandatory)][string]$ExpectedSourceDigest,
         [ValidateSet('direct','detached')][string]$LaunchMode = 'detached',
-        [switch]$NoBrowser
+        [switch]$NoBrowser,
+        [string]$DevToolPath
     )
     if ($LaunchMode -eq 'detached') {
         Write-Host 'Starting the installed node detached via Windows Explorer desktop shell and waiting for verification.'
@@ -82,7 +83,12 @@ function Start-LocalInstalledNode {
         '--caller-pid', ([string]$PID)
     ))
     if ($NoBrowser) { $argsList.Add('--no-browser') }
-    $res = Invoke-AsterhandDevTool -Arguments $argsList.ToArray()
+    if ($PSBoundParameters.ContainsKey('DevToolPath')) {
+        if (-not (Test-ValidNativeDevToolBinary $DevToolPath)) { throw 'The selected local launch tool is unavailable or invalid.' }
+        $res = Invoke-AsterhandDevToolBinary -Executable $DevToolPath -Arguments $argsList.ToArray()
+    } else {
+        $res = Invoke-AsterhandDevTool -Arguments $argsList.ToArray()
+    }
     if ($res.PSObject.Properties['warning'] -and $res.warning) {
         Write-Warning ([string]$res.warning)
     }

@@ -13,6 +13,7 @@ param(
     [string]$LocalRuntimePath,
     [switch]$InitializeLocalCache,
     [scriptblock]$BeforeLocalActivation,
+    [scriptblock]$VerifyLocalInstall,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedSourceDigest,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Asterhand'),
     [string]$DataDir = (Join-Path $env:APPDATA 'Asterhand'),
@@ -37,7 +38,7 @@ if ($LocalBuildPath -or $InitializeLocalCache) {
     }
 } elseif ($LocalRuntimePath -or $BeforeLocalActivation) { throw 'Local runtime and source guard require a local directory candidate.' }
 if ($LocalBuildPath -and (-not $LocalRuntimePath -or $InitializeLocalCache)) { throw 'Choose local initialization or a candidate with its runtime.' }
-if ($InitializeLocalCache -and ($StopRunning -or $StartAfterInstall -or $BeforeLocalActivation -or $LocalRuntimePath)) { throw 'Local cache initialization cannot activate a node.' }
+if ($InitializeLocalCache -and ($StopRunning -or $StartAfterInstall -or $BeforeLocalActivation -or $LocalRuntimePath -or $VerifyLocalInstall)) { throw 'Local cache initialization cannot activate a node.' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
     throw 'This release supports Windows x64. Windows ARM64 is not yet validated.'
@@ -297,6 +298,7 @@ function Initialize-InstallNative {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -352,6 +354,65 @@ namespace Asterhand {
             if (LCMapStringEx("", lowercase, source, -1, result, result.Capacity, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == 0)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             return result.ToString();
+        }
+        // Hold the directory without delete sharing while traversing its children.
+        // Never open the target of a reparse point during removal.
+        public static SafeFileHandle PinDirectory(string path) {
+            const uint listDirectory = 1, shareReadWrite = 3, backupAndOpenReparsePoint = 0x02200000;
+            var h = CreateFile(path, listDirectory, shareReadWrite, IntPtr.Zero, 3, backupAndOpenReparsePoint, IntPtr.Zero);
+            if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                var attrs = File.GetAttributes(path);
+                if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new IOException("Expected a plain directory: " + path);
+                return h;
+            } catch { h.Dispose(); throw; }
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileStandardInfo {
+            public long allocationSize, endOfFile;
+            public uint numberOfLinks;
+            public byte deletePending, directory;
+        }
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass, out FileStandardInfo info, uint length);
+        static void CheckRetiredFile(string path) {
+            // Exclusive read, without following a replacement link. Never
+            // clear the read-only attribute of a shared hard-linked file.
+            using (var h = CreateFile(path, 0x80000000, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+                if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                FileStandardInfo info;
+                if (!GetFileInformationByHandleEx(h, 1, out info, (uint)Marshal.SizeOf(typeof(FileStandardInfo))))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (info.numberOfLinks != 1) throw new IOException("Shared file: " + path);
+            }
+        }
+        // Check the entire tree before changing any files. During the second
+        // pass the shared runtime link has already been unlinked by itself.
+        public static void VisitVersion(string path, bool skipRuntimeLink, bool remove) {
+            // Match Expand-SafePackage. Native CreateFile still enforces MAX_PATH
+            // on otherwise valid, deeply nested Node dependencies.
+            if (!path.StartsWith(@"\\?\", StringComparison.Ordinal)) {
+                path = path.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
+            }
+            using (PinDirectory(path)) {
+                foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos()) {
+                    if (skipRuntimeLink && entry.Name == "runtime") continue;
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Unexpected link in version: " + entry.FullName);
+                    if (entry is DirectoryInfo) {
+                        VisitVersion(entry.FullName, false, remove);
+                        if (remove) Directory.Delete(entry.FullName, false);
+                    } else if (!remove) {
+                        CheckRetiredFile(entry.FullName);
+                    } else {
+                        if ((entry.Attributes & FileAttributes.ReadOnly) != 0)
+                            entry.Attributes &= ~FileAttributes.ReadOnly;
+                        entry.Delete();
+                    }
+                }
+            }
         }
         public static bool LaunchStillRunning(int pid, long created, string executable) {
             using (var handle = OpenProcess(0x1000, false, pid)) {
@@ -741,6 +802,12 @@ function Assert-LocalApplicationInventory([string]$Root, $Files) {
     if ($count -ne $expected.Count) { throw 'Application file inventory mismatch.' }
 }
 
+function Get-LocalInstallId([string]$AppHash, [string]$Generation, [string]$RuntimeHash) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($AppHash+':'+$Generation+':'+$RuntimeHash)))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
 function Read-LocalInstallCandidate([string]$Application, [string]$Runtime, [string]$Program) {
     $manifestFile = Assert-LocalInstallFile $Application 'local-build.json'
     $app = Get-Content -LiteralPath $manifestFile.FullName -Raw | ConvertFrom-Json
@@ -792,9 +859,7 @@ function Read-LocalInstallCandidate([string]$Application, [string]$Runtime, [str
     }
     $appHash = (Get-FileHash -LiteralPath $manifestFile.FullName).Hash.ToLowerInvariant()
     $runtimeHash = (Get-FileHash -LiteralPath $receiptFile.FullName).Hash.ToLowerInvariant()
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $id = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($appHash+':'+$generation+':'+$runtimeHash)))).Replace('-','').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    $id = Get-LocalInstallId $appHash $generation $runtimeHash
     return @{app=$app;id=$id;runtime=$Runtime;generation=$generation;runtime_sha256=$runtimeHash;application_sha256=$appHash}
 }
 
@@ -897,6 +962,147 @@ function Publish-InstallActivation([string]$InstallDir, [string]$DataDir, [strin
     } finally { Exit-InstallStartupLock $startupLock }
 }
 
+function Get-ReferencedInstallVersions([string]$Versions) {
+    # Win32_Process may still list an exiting helper without its image path.
+    # Refresh the whole snapshot once. Persistent uncertainty prevents removal.
+    foreach ($attempt in 1..2) {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Property Name,ExecutablePath,CommandLine -OperationTimeoutSec 10 -ErrorAction Stop)
+        if (-not $processes.Count) { throw 'Process inventory is unavailable.' }
+        $unknown = $processes | Where-Object { -not $_.ExecutablePath -and $_.Name -match '^(Asterhand.*|node)\.exe$' } | Select-Object -First 1
+        if (-not $unknown) { break }
+        if ($attempt -eq 2) { throw "Cannot check a running $($unknown.Name)." }
+        Start-Sleep -Milliseconds 150
+    }
+    $used = @{}
+    # Include command lines: an interpreter may live outside the version that supplied its script.
+    # Identical builds in independent installations can have the same leaf name.
+    $pattern = '(?i)' + [regex]::Escape($Versions + '\') + '([a-z0-9.-]+)(?=[\\"\s]|$)'
+    foreach ($process in $processes) {
+        $exe = [string]$process.ExecutablePath
+        if ($exe.Contains('~')) { $exe = [Asterhand.InstallNative]::CanonicalDirectory($exe) }
+        foreach ($text in @($exe, [string]$process.CommandLine)) {
+            foreach ($match in [regex]::Matches($text.Replace('/','\'), $pattern)) { $used[$match.Groups[1].Value] = $true }
+        }
+    }
+    return $used
+}
+
+function Assert-InstalledVersionDirectory([string]$Versions, [IO.DirectoryInfo]$Directory) {
+    if ($Directory.Parent.FullName -ne $Versions -or
+        $Directory.Name -cnotmatch '^(local-[a-f0-9]{64}|[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?-[a-f0-9]{12})$') {
+        throw 'Unrecognized version directory.'
+    }
+    $path = Assert-ChildPath $Directory.FullName $Versions
+    foreach ($file in @('asterhand.exe','packaging/dependencies.json','packaging/runtime-lock.json','packaging/start.ps1')) {
+        $null = Assert-LocalInstallFile $path $file
+    }
+    $runtime = Get-Item -LiteralPath (Join-Path $path 'runtime') -Force -ErrorAction Stop
+    if (-not $runtime.PSIsContainer) { throw 'Missing runtime directory.' }
+    if ($Directory.Name.StartsWith('local-')) {
+        $app = Assert-LocalInstallFile $path 'local-build.json'
+        $shared = Join-Path (Split-Path -Parent $Versions) 'local-runtimes'
+        if ($runtime.LinkType -ne 'Junction') { throw 'Expected a shared runtime junction.' }
+        $target = [Asterhand.InstallNative]::CanonicalDirectory($runtime.FullName)
+        if ([IO.Path]::GetDirectoryName($target) -ne $shared -or
+            [IO.Path]::GetFileName($target) -cnotmatch '^[a-f0-9]{64}-[a-f0-9]{32}$') {
+            throw 'Unexpected runtime junction target.'
+        }
+        $generation = [IO.Path]::GetFileName($target)
+        $receipt = Assert-LocalInstallFile $shared ($generation+'/runtime-receipt.json')
+        $appHash = (Get-FileHash -LiteralPath $app.FullName -ErrorAction Stop).Hash.ToLowerInvariant()
+        $runtimeHash = (Get-FileHash -LiteralPath $receipt.FullName -ErrorAction Stop).Hash.ToLowerInvariant()
+        if ($Directory.Name -cne ('local-' + (Get-LocalInstallId $appHash $generation $runtimeHash))) {
+            throw 'Directory name does not match installation receipts.'
+        }
+    } else {
+        $null = Assert-LocalInstallFile $path 'runtime/node/node.exe'
+    }
+}
+
+function Remove-RetiredInstallVersion([string]$Versions, [IO.DirectoryInfo]$Directory, [hashtable]$Inventory) {
+    Assert-InstalledVersionDirectory $Versions $Directory
+    $path = $Directory.FullName
+    $shared = $Directory.Name.StartsWith('local-')
+    [Asterhand.InstallNative]::VisitVersion($path, $shared, $false)
+    # A full ZIP can contain tens of thousands of files. Refresh after a
+    # long preflight or a previous slow removal, before detaching this entry.
+    if ($Inventory.age.ElapsedMilliseconds -ge 1000) {
+        $Inventory.used = Get-ReferencedInstallVersions $Versions
+        $Inventory.age.Restart()
+        if ($Inventory.used.ContainsKey($Directory.Name)) { return $false }
+    }
+    # A sharing violation must leave the original name and runtime intact.
+    $retired = Assert-ChildPath (Join-Path $Versions ('.retired-' + [guid]::NewGuid().ToString('N'))) $Versions
+    [IO.Directory]::Move($path, $retired)
+    try {
+        if ($shared) {
+            $pin = [Asterhand.InstallNative]::PinDirectory($retired)
+            try { [IO.Directory]::Delete((Join-Path $retired 'runtime'), $false) }
+            finally { $pin.Dispose() }
+        }
+        [Asterhand.InstallNative]::VisitVersion($retired, $false, $true)
+        [IO.Directory]::Delete($retired, $false)
+        return $true
+    } catch {
+        throw "Could not finish removing '$retired': $($_.Exception.Message)"
+    }
+}
+
+function Invoke-InstallVersionRetention([string]$Program, [string]$Activated) {
+    $guard = $programPin = $versionsPin = $null
+    try {
+        Initialize-InstallNative
+        $programPin = [Asterhand.InstallNative]::PinDirectory($Program)
+        # Activation releases its lock before starting the node. Never race a
+        # subsequent install or prune based on a stale activation record.
+        $lock = Join-Path $Program '.activation.lock'
+        if (Test-Path -LiteralPath $lock) {
+            $null = Assert-LocalInstallFile $Program '.activation.lock'
+            $guard = [IO.File]::Open($lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        } else {
+            $guard = [IO.FileStream]::new($lock, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite,
+                [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+        }
+        $versions = Join-Path $Program 'versions'
+        $versionsPin = [Asterhand.InstallNative]::PinDirectory($versions)
+        $marker = Assert-LocalInstallFile $Program '.asterhand-install'
+        $recordFile = Assert-LocalInstallFile $Program 'installation.json'
+        $record = Get-Content -LiteralPath $recordFile.FullName -Raw | ConvertFrom-Json
+        if ((Get-Content -LiteralPath $marker.FullName -Raw).Trim() -ne 'Asterhand installer schema 1' -or
+            $record.schema -ne 1 -or $record.executable -ne (Join-Path $Activated 'asterhand.exe') -or
+            -not [IO.Path]::IsPathRooted($record.data)) { throw 'Installation record changed.' }
+        Assert-SeparateDirectories $Program (Resolve-InstallCanonicalPath $record.data)
+        $active = Get-Item -LiteralPath $Activated -Force -ErrorAction Stop
+        Assert-InstalledVersionDirectory $versions $active
+        $list = @(Get-ChildItem -LiteralPath $versions -Directory -Force -ErrorAction Stop)
+        if ($list.Count -le 3) { return }
+        $known = foreach ($dir in $list) {
+            if ($dir.Name -notmatch '^(?:local-|[0-9])') { continue }
+            try {
+                Assert-InstalledVersionDirectory $versions $dir
+                $dir
+            } catch { Write-Warning "Keeping '$($dir.Name)': $($_.Exception.Message)" -WarningAction Continue }
+        }
+        $older = @($known | Sort-Object CreationTimeUtc,Name -Descending | Select-Object -Skip 3)
+        if (-not $older.Count) { return }
+        $inventory = @{used=(Get-ReferencedInstallVersions $versions); age=[Diagnostics.Stopwatch]::StartNew()}
+        $removed = 0
+        foreach ($dir in $older) {
+            if ($dir.FullName -eq $active.FullName -or $inventory.used.ContainsKey($dir.Name)) { continue }
+            try {
+                if (Remove-RetiredInstallVersion $versions $dir $inventory) { $removed++ }
+            } catch { Write-Warning "Version cleanup skipped '$($dir.Name)': $($_.Exception.Message)" -WarningAction Continue }
+        }
+        Write-Host "Removed $removed old Asterhand version(s). Kept the latest three and all active versions."
+    } catch {
+        Write-Warning "Skipping Asterhand version cleanup: $($_.Exception.Message)" -WarningAction Continue
+    } finally {
+        if ($versionsPin) { $versionsPin.Dispose() }
+        if ($guard) { $guard.Dispose() }
+        if ($programPin) { $programPin.Dispose() }
+    }
+}
+
 function Remove-InstallStaging([string]$Staging, [string]$InstallDir) {
     try {
         if (-not $Staging -or -not (Test-Path -LiteralPath $Staging)) { return }
@@ -997,3 +1203,6 @@ if ($StartAfterInstall) {
         } finally { $context.process.Dispose() }
     }
 }
+# Local installs may still need to start the node outside the installer.
+if ($VerifyLocalInstall) { & $VerifyLocalInstall }
+Invoke-InstallVersionRetention $InstallDir $versionDir

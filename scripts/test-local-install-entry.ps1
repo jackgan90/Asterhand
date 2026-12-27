@@ -82,7 +82,7 @@ Add-Content (Join-Path $root 'build-calls.txt') 'built'
 '@
 Write-Fixture 'install.ps1' @'
 param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,[switch]$SkipTailscale,[switch]$InstallTailscale,
-    [switch]$InitializeLocalCache,$LocalBuildPath,$LocalRuntimePath,[scriptblock]$BeforeLocalActivation,$ExpectedSourceDigest)
+    [switch]$InitializeLocalCache,$LocalBuildPath,$LocalRuntimePath,[scriptblock]$BeforeLocalActivation,$ExpectedSourceDigest,[scriptblock]$VerifyLocalInstall)
 if ($InitializeLocalCache) {
     if (Test-Path (Join-Path $PSScriptRoot 'missing-init-dir')) { return (Join-Path $InstallDir 'nonexistent-child') }
     [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
@@ -103,6 +103,9 @@ if ($LocalBuildPath) {
 } else { $content=(Get-Content -LiteralPath $PackagePath -Raw).Trim() }
 @{repository=$Repository;package=$PackagePath;application=$LocalBuildPath;content=$content;install=$InstallDir;data=$DataDir;data_explicit=$PSBoundParameters.ContainsKey('DataDir');desktop=$DesktopShortcut;stop=[bool]$StopRunning;start=[bool]$StartAfterInstall;skip=[bool]$SkipTailscale;install_tailscale=[bool]$InstallTailscale;tx_lock_held=$lockBusy} | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'invocation.json')
 Add-Content (Join-Path $PSScriptRoot 'install-calls.txt') 'installed'
+if (-not $VerifyLocalInstall) { throw 'Missing pre-cleanup verification' }
+& $VerifyLocalInstall
+Add-Content (Join-Path $PSScriptRoot 'retention-calls.txt') 'verified'
 '@
 Write-Fixture 'scripts\build-application.ps1' @'
 param($Go,$Node,$OutputDirectory,$SourceDigest)
@@ -125,6 +128,20 @@ try {
     $devToolBootstrapCache = Join-Path $OutputDirectory 'devtool-prebuild-cache'
     $env:ASTERHAND_DEV_TOOL = $null
     $builtDevTool = Resolve-AsterhandDevTool -RepositoryRoot $repo -CacheDir $devToolBootstrapCache
+    # Exercise the real launch helper across install.ps1's script scope with
+    # the normal cached binary. The fixture deliberately has no launch record:
+    # only the real Go command can reach this exact validation error.
+    . (Join-Path $PSScriptRoot 'test-local-dev-tool-matrix.ps1')
+    $launchRepo = Join-Path $OutputDirectory 'cached launch source'
+    $launchTarget = Join-Path $OutputDirectory 'cached launch program'
+    Copy-Item -LiteralPath $fixture -Destination $launchRepo -Recurse
+    Copy-DevToolTestSources $repo $launchRepo
+    Assert ((Get-AsterhandDevToolCachedPath $launchRepo $devToolBootstrapCache) -eq $builtDevTool) 'Expected the existing tool cache entry.'
+    Expect-Failure {
+        & (Join-Path $launchRepo 'scripts\install-local.ps1') -Go (Join-Path $launchRepo 'compiler.ps1') -CacheDir $devToolBootstrapCache -InstallDir $launchTarget -LaunchMode Direct -NoBrowser -Firewall Skip
+    } ('Installation record is missing: ' + [regex]::Escape((Join-Path $launchTarget 'installation.json')))
+    Assert (-not (Test-Path -LiteralPath (Join-Path $launchRepo 'retention-calls.txt'))) 'Failed launch reached version cleanup.'
+    $checks.Add('real-cached-launch-without-dev-tool-environment-override')
     $prebuiltDevTool = Join-Path $OutputDirectory 'asterhand-dev.exe'
     Copy-Item -LiteralPath $builtDevTool -Destination $prebuiltDevTool -Force
     $env:ASTERHAND_DEV_TOOL = $prebuiltDevTool
@@ -347,7 +364,8 @@ function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob
     return [pscustomobject]@{ mode='detached'; reason='managed_job_detected'; warning='' }
 }
 function Start-LocalInstalledNode {
-    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='detached', [switch]$NoBrowser)
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='detached', [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
+    if ($DevToolPath -ne $env:ASTERHAND_DEV_TOOL) { throw 'Detached launch lost its selected devtool.' }
     $txLock = Join-Path $InstallDir '.local-install.lock'
     $lockBusy = $false
     try { $p = [IO.File]::Open($txLock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $p.Dispose() } catch { $lockBusy = $true }
@@ -444,7 +462,8 @@ function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob
     return [pscustomobject]@{ mode='direct'; reason='not_in_managed_job'; warning='' }
 }
 function Start-LocalInstalledNode {
-    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='direct', [switch]$NoBrowser)
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='direct', [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
+    if ($DevToolPath -ne $env:ASTERHAND_DEV_TOOL) { throw 'Direct launch lost its selected devtool.' }
     Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'events.log') "start:$LaunchMode"
 }
 '@
@@ -489,13 +508,15 @@ function Invoke-LocalTailscaleFirewallSync {
     Assert ($fwTimingsAutoFail.firewall_status -eq 'failed' -and $fwTimingsAutoFail.firewall_error -match 'Synthetic UAC cancelled') 'Auto failure must record firewall_status=failed and error.'
 
     Remove-Item -LiteralPath $fwEvents -Force
+    $retentionLog = Join-Path $fwFixture 'retention-calls.txt'
+    $completed = @(Get-Content -LiteralPath $retentionLog).Count
     Expect-Failure { & (Join-Path $fwFixture 'scripts\install-local.ps1') -Go (Join-Path $fwFixture 'compiler.ps1') -InstallDir $fwTarget -CacheDir $fwCache -LaunchMode Direct -Firewall Apply } 'Synthetic UAC cancelled'
     $eventsStrictFail = @(Get-Content -LiteralPath $fwEvents)
     Assert ($eventsStrictFail.Count -eq 1 -and $eventsStrictFail[0] -eq 'firewall:True') 'Strict Apply failure must abort before starting node.'
+    Assert (@(Get-Content -LiteralPath $retentionLog).Count -eq $completed) 'Failed verification must not reach retention.'
     $checks.Add('local-firewall-plan-prestart-order-auto-fallback-and-apply-strictness')
 
     # Thin Go bootstrapper regression matrix (R1 P1-02..P1-05 & R2 P1-01..03, P2-01).
-    . (Join-Path $PSScriptRoot 'test-local-dev-tool-matrix.ps1')
     Invoke-DevToolBootstrapperMatrix -RepoRoot $repo -FixtureRoot $fixture -OutputDirectory $OutputDirectory -SharedCache $sharedCache
     $checks.Add('thin-go-bootstrapper-r1-r2-full-matrix')
 

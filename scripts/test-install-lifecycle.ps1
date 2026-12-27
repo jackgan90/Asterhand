@@ -89,6 +89,17 @@ try {
     [IO.File]::WriteAllText((Join-Path $data 'sentinel.txt'), 'preserved')
     $lifecycleTestState.suppressStart = $false
 
+    # Give the real installer three older, self-contained application directories.
+    $history = foreach ($i in 1..3) {
+        $old = Join-Path $program ('versions\0.0.1-' + $i.ToString('x12'))
+        foreach ($file in @('asterhand.exe','packaging\dependencies.json','packaging\runtime-lock.json','packaging\start.ps1','runtime\node\node.exe')) {
+            $item = Join-Path $old $file
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($item))
+            [IO.File]::WriteAllText($item, 'historical version fixture')
+        }
+        [IO.Directory]::SetCreationTimeUtc($old, [datetime]::UtcNow.Date.AddDays($i - 10))
+        $old
+    }
     $bad = Join-Path $OutputDirectory 'bad.zip'
     [IO.File]::WriteAllText($bad, 'invalid package')
     $badParameters = $parameters.Clone()
@@ -114,9 +125,13 @@ try {
     Assert (-not $node.process.HasExited) 'Identity rejection stopped the target node.'
     $checks.Add('non-loopback-and-unrelated-process-rejected')
 
+    foreach ($path in $history) { Assert (Test-Path -LiteralPath $path) 'Failed installation pruned a version.' }
     $oldProcess = $node.process
     & $fixture @parameters -StopRunning -StartAfterInstall
     $node = Wait-Node
+    Assert (-not (Test-Path -LiteralPath $history[0])) 'Successful upgrade left the oldest version behind.'
+    foreach ($path in $history[1..2]) { Assert (Test-Path -LiteralPath $path) 'Upgrade removed a recent version.' }
+    $checks.Add('prune-only-after-successful-upgrade')
     Assert ($oldProcess.HasExited -and $node.process.Id -ne $oldProcess.Id) 'Online installation did not stop and restart the node.'
     Assert ((Read-Installation).data -eq $data) 'Overwrite installation lost the custom data directory.'
     Assert ((Invoke-NodeAPI $node '/api/info').node_id -eq $identity) 'Overwrite installation lost node identity.'

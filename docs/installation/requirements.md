@@ -81,6 +81,8 @@ INST-37：`scripts/install-local.ps1` 支持 `-LaunchMode`（`Auto` 默认 / `Di
 
 INST-39：`packaging/configure-firewall.ps1` 在保持仅开放 TCP `17433`、当前版本 `asterhand.exe` 与 Tailnet 地址范围（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）及交互式默认确认的前提下，支持免提权幂等合规检查（`-Check`）与免额外 stdin 询问的提权执行（`-NoPrompt`），仅自动管理/替换安装器自有的本地放行规则 `Asterhand-Tailnet-TCP-17433`（不删除或改写任何非安装器规则）；对指向当前 `asterhand.exe` 且同时匹配协议（TCP/`Any`）、本地端口（含 `17433`）、远端端口（可覆盖临时端口）与本地/远端 Tailnet 网段重叠的启用中非安装器入站 `Block` 规则，只报告详细冲突与人工排查建议并返回退出码 `2`（放行规则已有效时跳过 UAC，不误报或触碰 UDP、其他端口、非 Tailnet 网段、旧版本或外部程序规则），在提权子进程中保留 `-ExecutionPolicy Bypass` 与退出码/落盘复核。本地源码安装入口 `scripts/install-local.ps1` 新增 `-Firewall`（`Auto` 默认 / `Apply` / `Skip`）：在默认 `Auto` 且未传 `-SkipTailscale`、本机已安装 Tailscale 时，在版本激活完成之后、启动新节点之前自动同步防火墙规则（防止新路径监听前触发 Windows 安全警报），提权取消、非交互不可提权或存在非安装器冲突 `Block` 规则时给出明确告警并继续启动；`-Firewall Apply` 要求自有放行规则同步成功且无未解除的外部冲突否则报错；`-Firewall Skip`、传入 `-SkipTailscale` 或未安装 Tailscale 时跳过。正式发布安装器 `install.ps1` 保持不自动改写防火墙的既有边界。详见[本地安装自动同步 Tailscale 防火墙规则计划](../development/features/local-install-tailscale-firewall/plan.md)。
 
+INST-40：Windows 正式安装和本地 Fast、Full 安装成功后自动清理历史应用版本。按安装目录创建时间保留最近三个版本，另保留当前安装与所有在用版本。归属或占用不确定时保留，清理不停止进程、不影响安装结果，不删除共享运行时、缓存或用户数据。
+
 必须通过 [V01 干净环境安装](../testing/acceptance.md)；在开发机直接运行不替代安装验收。
 
 提供 Windows x64 自带运行时的完整包、本地包/固定 Release 安装、摘要校验、独立数据目录、可选登录后启动、可选 Tailscale（`-InstallTailscale`）与 doctor/repair。Linux 基础入口仍为实验交叉编译产物；干净设备安装按人工验收规程独立验证。

@@ -23,7 +23,7 @@
 - 热命中不遍历全部传递依赖文件。缓存关键检查失败或显式 `-RepairDependencies` 都重新按锁准备，不再使用旧 prepared.json；可复用经过原始摘要验证的下载或 npm 内容缓存。`RepairDependencies` 与 `PreparedPath` 同时指定时拒绝，避免把损坏目录再次导入当作修复。显式 PreparedPath 首次导入仍需完整 metadata/锁检查，不将其视为 npm 字节重新验证。
 - 应用版本内只有 `runtime` junction 指向本安装内的完整 generation；三个 EXE 和插件为普通文件。拒绝外部目标、未完成收据及意外重解析点。运行中的版本与 generation 不被原地修改，仓库 out 清理不影响安装。
 - 区分应用收据身份与安装版本身份：后者绑定应用收据摘要、runtime generation 和 runtime 收据摘要。同源码修复复用应用产物，创建指向新 generation 的新版本；已有版本复用时重新核对应用清单及实际链接目标。
-- 本功能不自动递归清理旧版本和运行时。临时候选失败清理先移除自身 junction，再清理普通文件，禁止沿链接删除目标。
+- 旧应用版本按[安装版本保留策略](../../../installation/adr/016-installed-version-retention.md)清理。共享运行时不自动删除。临时候选失败清理先移除自身 junction，再清理普通文件，禁止沿链接删除目标。
 - 候选以同卷重命名发布，文件占用时有限重试并保留原始失败。共享应用组装对已核验的临时 PE 的最终替换单独处理共享冲突和锁冲突。对应 INST-24、INST-25、INST-26、INST-30，回归检查持续占用时共享 generation 和原 EXE 仍完整，以及释放句柄后可再次发布。
 
 ## 激活、正确性与进度

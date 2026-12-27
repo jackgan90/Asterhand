@@ -75,7 +75,9 @@ Windows 测试需要当前用户 DPAPI、私有目录和进程权限。受限执
 ./scripts/install-local.ps1 -PreparedPath ./out/prepared-upgrade/prepared.json -Go go
 ```
 
-`-Mode Full` 复用正式 [build.ps1](build.ps1) 的完整 ZIP 构建、清单和安装路径，适用于包与安装验收；正式构建记录仍为 out/latest-build.json，Fast 产物不登记为 Release 包。`-RepairDependencies` 绕过旧 prepared 目录，重新按锁准备，适用于运行依赖损坏；与 PreparedPath 互斥。普通关键检查不遍历所有传递依赖，任意依赖损坏应使用修复选项。旧版本和 generation 不自动删除，人工清理应先核对 installation.json 与版本 runtime 链接，勿递归删除被引用目标。
+`-Mode Full` 复用正式 [build.ps1](build.ps1) 的完整 ZIP 构建、清单和安装路径，适用于包与安装验收；正式构建记录仍为 out/latest-build.json，Fast 产物不登记为 Release 包。`-RepairDependencies` 绕过旧 prepared 目录，重新按锁准备，适用于运行依赖损坏；与 PreparedPath 互斥。普通关键检查不遍历所有传递依赖，任意依赖损坏应使用修复选项。
+
+安装与必要的启动检查通过后，[安装器](../install.ps1)保留最近安装的三个版本、当前版本和所有在用版本。旧 MCP 客户端退出后，其版本会在下一次安装时重新判断。跳过清理的原因见安装日志。共享运行时 `local-runtimes` 与构建缓存另行管理，勿沿版本目录中的 `runtime` 联接删除共享目标。详见[安装版本保留](../docs/development/features/installed-version-retention/plan.md)。
 
 另有 InstallDir、DataDir、CacheDir、PreparedPath、Go、DesktopShortcut、SkipTailscale、InstallTailscale、Firewall（`Auto` 默认 / `Apply` / `Skip`）、LaunchMode（`Auto` 默认 / `Direct` / `Detached`）和 NoBrowser 参数；保留正式系统依赖检查。当 `-Firewall` 为 `Auto` 且未传 `-SkipTailscale`、本机已检测到 Tailscale 时（或显式传入 `-Firewall Apply`），在激活新版本之后、启动新节点之前自动调用 `<InstallDir>\configure-firewall.ps1` 同步 Tailnet TCP `17433` 放行规则（已合规或仅存在外部冲突时跳过 UAC；仅更新安装器自有本地规则，对非安装器冲突入站 `Block` 规则只报告不删除；`Auto` 下提权取消或存在外部冲突时仅告警并继续启动，`Apply` 下严格报错）。当外部编程 agent 在未设置 `SILENT_BREAKAWAY_OK` 的 Windows Job Object（含单层及嵌套 Job）中调用 `install-local.ps1` 时，默认 `Auto` 会在存在交互式 Windows Explorer 桌面时自动经 Shell COM（`scripts/local-detached-launch.ps1`）脱离启动 `AsterhandLauncher.exe`，并在 `.local-install.lock` 保护下完成 `/api/info` 源码摘要核对，使脚本退出后节点保持运行。首次准备和修复可能联网。长步骤输出阶段、耗时和心跳，当次日志与耗时摘要位于共享缓存目录的 `runs/` 下。入口不提交源码、不上传 Release，也不自动重跑中断任务。完整设计与验收见[快速本地安装](../docs/development/features/fast-local-install/plan.md)、[跨 Worktree 共享本地构建缓存](../docs/development/features/shared-local-build-cache/plan.md)、[Harness Worktree 与脱离启动](../docs/development/features/harness-worktree-and-detached-local-install/plan.md)与[本地安装自动同步 Tailscale 防火墙规则](../docs/development/features/local-install-tailscale-firewall/plan.md)。
 

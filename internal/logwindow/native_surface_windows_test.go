@@ -146,7 +146,13 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			webviewtest.WaitScript(t, s, `document.querySelectorAll('.log-pane').length===1 && document.querySelector('.log-pane-output').textContent.includes('native-log')`)
-			result := webviewtest.Evaluate(t, s, `(()=>{const el=document.querySelector('.log-pane-output');const span=document.createElement('span');span.textContent='<script>window.pwned=1</script> 中文';el.append(span);return {lang:document.documentElement.lang,theme:document.documentElement.dataset.theme,text:el.textContent,safe:!window.pwned,toolbar:document.querySelectorAll('.log-pane-tools button').length}})()`)
+			result := webviewtest.Evaluate(t, s, `(()=>{
+				const el=document.querySelector('.log-pane-output'), span=document.createElement('span');
+				span.textContent='<script>window.pwned=1</script> 中文';
+				el.append(span);
+				const toolbar=['earlier','later','latest','stop'].filter(id=>document.querySelector('.log-pane button.log-pane-'+id)).length;
+				return {lang:document.documentElement.lang,theme:document.documentElement.dataset.theme,text:el.textContent,safe:!window.pwned,toolbar};
+			})()`)
 			if !strings.Contains(result, `"safe":true`) || !strings.Contains(result, `"toolbar":4`) {
 				t.Fatal(result)
 			}
@@ -154,19 +160,42 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 		}
 	}
 	checkNativeMultiRunPanes(t, s, fixture)
+	checkNativeLogReopen(t, s, role)
 	checkNativeLogCodecs(t, s)
+}
+
+func checkNativeLogReopen(t *testing.T, s *webviewhost.Surface, role *logSurface) {
+	t.Helper()
+	webviewtest.Sync(t, s, func() {
+		role.OnClose(s)
+		visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(s.HWND())
+		if visible != 0 || s.ContentVisible() {
+			t.Error("closing log did not hide the window and its WebView")
+		}
+		if err := role.showLogWindow(s, nil); err != nil {
+			t.Error(err)
+		}
+		if !s.ContentVisible() {
+			t.Error("reopening log did not restore its WebView")
+		}
+	})
+	webviewtest.WaitScript(t, s, `window.keptPane===document.querySelector('.log-pane') &&
+		document.querySelectorAll('.log-pane').length===3 && document.querySelector('.log-pane-output').textContent.includes('native-log 2')`)
 }
 
 func checkNativeMultiRunPanes(t *testing.T, s *webviewhost.Surface, f *nativeLogFixture) {
 	t.Helper()
+	// Pin the current merged log before inspecting another instance.
+	webviewtest.Evaluate(t, s, `window.keptPane=document.querySelector('.log-pane');document.querySelector('#log-view-custom').click();true`)
 	webviewtest.Evaluate(t, s, `(()=>{const p=document.querySelector('#log-run-picker');p.value=p.options[0].value;p.dispatchEvent(new Event('change'));return true})()`)
-	webviewtest.WaitScript(t, s, `document.querySelector('#log-view-all').checked===false && document.querySelectorAll('#log-node-options input').length===1`)
-	webviewtest.Evaluate(t, s, `window.keptPane=document.querySelector('.log-pane');document.querySelector('#log-view-all').click();true`)
+	webviewtest.WaitScript(t, s, `document.querySelector('#log-view-custom').getAttribute('aria-pressed')==='true' &&
+		document.querySelectorAll('#log-nodes .log-chip').length===2 && document.querySelector('#log-nodes .log-chip').getAttribute('aria-pressed')==='false'`)
+	webviewtest.Evaluate(t, s, `document.querySelector('#log-nodes .log-chip').click();true`)
 	webviewtest.WaitScript(t, s, `document.querySelectorAll('.log-pane').length===2 && [...document.querySelectorAll('.log-pane-output')].every(e=>e.textContent.includes('native-log'))`)
 	if got := webviewtest.Evaluate(t, s, `window.keptPane===document.querySelectorAll('.log-pane')[0]`); got != "true" {
 		t.Fatal("existing pane replaced", got)
 	}
-	webviewtest.Evaluate(t, s, `document.querySelector('#log-node-options input').click();true`)
+	webviewtest.Evaluate(t, s, `document.querySelectorAll('#log-nodes .log-chip')[1].click();true`)
 	webviewtest.WaitScript(t, s, `document.querySelectorAll('.log-pane').length===3`)
 	webviewtest.Evaluate(t, s, `document.querySelectorAll('.log-pane-stop')[2].click();true`)
 	select {
@@ -177,7 +206,11 @@ func checkNativeMultiRunPanes(t *testing.T, s *webviewhost.Surface, f *nativeLog
 	case <-time.After(3 * time.Second):
 		t.Fatal("node pane did not request stop")
 	}
-	webviewtest.WaitScript(t, s, `document.querySelectorAll('.log-pane-stop')[2].disabled && !document.querySelectorAll('.log-pane-stop')[0].disabled`)
+	// Both panes for the stopped instance lose their stop action. The other run stays stoppable.
+	webviewtest.WaitScript(t, s, `(()=>{
+		const buttons=document.querySelectorAll('.log-pane-stop');
+		return buttons.length===3 && !buttons[0].hidden && !buttons[0].disabled && buttons[1].hidden && buttons[2].hidden;
+	})()`)
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		if err := s.UpdateLocale(locale); err != nil {
 			t.Fatal(err)

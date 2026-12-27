@@ -37,6 +37,7 @@ const (
 	WmDisplayChange    = 0x007e
 	WmSetIcon          = 0x0080
 	WmNCCalcSize       = 0x0083
+	WmNCActivate       = 0x0086
 	WmNCLButtonDblClk  = 0x00a3
 	WmNCRButtonUp      = 0x00a5
 	WmKeyDown          = 0x0100

@@ -16,7 +16,7 @@
 
 [退组历史筛选](features/former-membership-history/plan.md)支持按设备分别查看退组前和重新入组后的会话。
 
-[快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。打开图片预览时仍可拖动窗口四边和四角调整大小。
+[快捷输入与聊天窗口交互](features/input-window-layout/plan.md)涵盖显隐、尺寸、分栏和 Web 入口。窗口呼出与隐藏时避免闪现系统粗边框，打开图片预览时仍可拖动窗口四边和四角调整大小。
 
 [按钮文字选择](features/control-text-selection/plan.md)统一桌面窗口和 Web 管理页的行为，拖动鼠标时不会选中按钮文字。
 

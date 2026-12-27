@@ -71,14 +71,19 @@ func (s *Surface) Hide(restore bool) {
 		hook.OnBeforeHide(s)
 	}
 	s.StopAttention()
-	s.ShowContent(false)
 	foreground, _, _ := User32DLL.NewProc("GetForegroundWindow").Call()
-	User32DLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 0)
+	// Keep the WebView covering the native frame until the whole window
+	// is hidden. Hiding the controller first can expose a bare sizing border.
+	User32DLL.NewProc("ShowWindow").Call(s.hwnd.Load(), 0) // SW_HIDE
 	if policy, ok := s.role.(SuspendPolicy); ok && policy.SkipSuspendOnHide(s) {
 		return
 	}
-	// Snapshot/initialization may have resumed an already hidden WebView.
-	s.Suspend(nil)
+	if s.core != nil && s.pageInitialized && s.contentVisible {
+		s.ShowContent(false)
+	} else {
+		// Snapshot/initialization may have resumed an already hidden WebView.
+		s.Suspend(nil)
+	}
 	if restore && foreground == s.hwnd.Load() && s.previous != 0 {
 		if valid, _, _ := User32DLL.NewProc("IsWindow").Call(s.previous); valid != 0 {
 			User32DLL.NewProc("SetForegroundWindow").Call(s.previous)

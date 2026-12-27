@@ -431,6 +431,13 @@ func (r *quickInputRole) windowSizeChanged(s *webviewhost.Surface, hwnd, kind ui
 
 func (r *quickInputRole) HandleWindowEvent(s *webviewhost.Surface, hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 	switch message {
+	case webviewhost.WmNCActivate:
+		// Preserve activation, but skip the default sizing-border repaint
+		// while the WebView is preparing its first frame.
+		if minimized, _, _ := webviewhost.User32DLL.NewProc("IsIconic").Call(hwnd); minimized == 0 {
+			lParam = ^uintptr(0) // WM_NCACTIVATE: -1 suppresses nonclient repaint.
+		}
+		return webviewhost.DefaultWindowEvent(hwnd, message, wParam, lParam)
 	case webviewhost.WmNCCalcSize: // Keep the full client area on a resizable popup.
 		return 0
 	case webviewhost.WmGetMinMaxInfo:

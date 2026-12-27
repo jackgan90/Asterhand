@@ -50,6 +50,10 @@ Gateway 按首次历史访问或发送需求启动，节点生命周期内复用
 
 按节点在数据目录的 quick-input-layout.json 保存共享宽度、小窗基础高度、聊天高度（均为 DIP）与分栏比例。缺省宽度 680，聊天高度 760，小窗取内容高度和基础高度的较大值。仅拖动结束或复位时保存，屏幕工作区裁切不改写偏好。快捷键仅显隐和激活；托盘指定打开快捷输入时才请求切换小窗。
 
+快捷输入和聊天保留 `WS_THICKFRAME` 以支持四边和四角缩放，WebView2 铺满客户区。非最小化时，[窗口消息处理](../../internal/inputhost/surface_windows.go)把 [WM_NCACTIVATE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-ncactivate) 的 `lParam` 设为 `-1` 再交给系统，保留激活行为，避免 WebView2 首帧到达前绘制默认缩放边框。最小化时原样交给系统。主题细边和圆角仍由原来的窗口样式控制。
+
+[显式隐藏](../../internal/webviewhost/surface_window_windows.go)先记录前台窗口并用 `SW_HIDE` 隐藏整个宿主，再通知页面不可见并按策略挂起 WebView2。单独关闭 [WebView2 可见性](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller#get_isvisible)会使内容透明，若此时宿主仍在桌面上，系统可能单独显示一帧窗口外框。已隐藏的页面因草稿快照等操作恢复运行后，仍可再次挂起。最小化保留任务栏入口，继续单独处理页面可见性。
+
 Windows 快捷输入使用同版本的独立 GUI 宿主 AsterhandInputHost.exe（入口 `cmd/asterhand-input-host` 直接调用 `internal/inputhost.Run`，零父级业务包编译依赖，按模式分别承载 `inputhost`、`capture`、`recording`、`logwindow`、`noticehost` 并共用 `internal/webviewhost` 的 Win32 STA + WebView2 `SurfaceRole` 内核、`internal/buildinfo` 版本摘要与 `internal/quickinput/assets` 内嵌资源，独立脚本文件选择器归 `internal/filepicker`）；主进程 `internal/quickinput` 控制器持有原生草稿、本地配置事务、录制租约与恢复策略，热键注册归托盘 OS 线程。UI 宿主在非提权 Medium 权限下运行 STA 与 WebView2，使用有界匿名管道交换定型消息（两阶段按 `Kind` 声明式校验的 `internal/quickinput/hostipc`，通知线缆经 `internal/notifications/wire` 独立承载）；管理员节点通过受限令牌启动，标准用户使用自身非提权身份。创建进程时纳入自有 Job，父进程退出清理所属进程树。宿主保持 CGO_ENABLED=0，使用固定 Go WebView2 loader/COM bridge 与经官方 SDK 校验的窄接口，go.mod/go.sum 锁定版本与摘要，构建保留 MIT/ISC 许可证。Evergreen Runtime 检测实际版本和最低 API 能力，安装材料固定来源/版本/摘要；补齐失败保留在线节点，运行中更新不重启任务节点。取舍见[隔离 ADR](adr/007-quick-input-process-isolation.md)，依赖与分发边界见[宿主依赖说明](../../packaging/webview2.md)。
 
 快捷输入宿主的激活诊断用宿主会话和请求编号关联主进程的前台授权与 UI 线程的窗口采样。宿主通过既有 IPC 回传有界观测，主进程写入标准错误，安装节点的启动器将其追加到数据目录的 `error.log`。采样包括前台句柄、激活结果、可见性、最小化、置顶位及窗口中心命中的根窗口。诊断仅含窗口元数据和时间，不采集窗口标题、按键内容或聊天文本。缓冲不足时可丢弃诊断，窗口继续按原有路径处理。使用方法见[快捷输入故障排查](quickstart.md#快捷输入窗口出现在其他应用后面)。

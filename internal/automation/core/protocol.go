@@ -38,6 +38,9 @@ type Principal struct {
 	// policy read lock during AuthenticateCaller and is never deserialized from
 	// client wire payloads.
 	CollabCallerEpoch uint64 `json:"-"`
+	// DesktopPanelEnabled is the effective panel permission at authentication,
+	// never a claim supplied by an automation client.
+	DesktopPanelEnabled bool `json:"-"`
 }
 
 func (p Principal) AllowsToolset(toolset string) bool {

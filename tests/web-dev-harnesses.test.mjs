@@ -5,7 +5,7 @@ import {harnessesSettings} from "../web/harnesses-settings.mjs";
 import {getLocale, setLocale, t as translate} from "../web/i18n.mjs";
 import {deferred, domFixture, tick} from "./web-fixture.mjs";
 
-async function fixture(t, development = true) {
+async function fixture(t, development = true, id = "codex") {
   const dom = domFixture();
   const previous = globalThis.document;
   const locale = getLocale();
@@ -16,7 +16,8 @@ async function fixture(t, development = true) {
     setLocale(locale);
   });
   const harness = {
-    id:"codex", capabilities:{caller_managed:true, worker_managed:true, supports_worker:true},
+    id, capabilities:{caller_managed:true, worker_managed:true, supports_worker:true},
+    desktop_panel_enabled:false,
     collab_worker_enabled:false, allow_workspace_write:false, mcp_observed:"conflict",
   };
   const status = () => ({development, harnesses:[structuredClone(harness)]});
@@ -174,4 +175,42 @@ test("regular nodes retain caller configuration and MCP registration", async t =
   assert.equal(card.querySelectorAll(".harness-issue")[0].hidden, false);
   await toggle(switches.collab_caller_enabled);
   assert.deepEqual(requests, [{harness_id:"codex", collab_caller_enabled:true, reconcile_mcp:true}]);
+});
+
+test("Codex Desktop panel preference is independent of caller permission and MCP registration", async t => {
+  const {switches, card, requests, toggle, panel, harness} = await fixture(t, false);
+  const display = switches.desktop_panel_enabled;
+  const caller = switches.collab_caller_enabled;
+  const hint = card.querySelectorAll(".harness-note").find(el => el.id === display.getAttribute("aria-describedby"));
+  assert.equal(display.checked, false);
+  assert.equal(hint.hidden, true);
+  await toggle(display);
+  assert.equal(caller.checked, false);
+  assert.equal(hint.hidden, false);
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_needs_caller"));
+  await toggle(caller);
+  assert.equal(display.checked, true);
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_needs_connection"));
+  harness.mcp_observed = "registered";
+  harness.mcp_desired = true;
+  await panel.open();
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint"));
+  setLocale("en-US");
+  panel.relocalize();
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint"));
+  assert.equal(display.parentElement.children[0].textContent, translate("web.harnesses.switch_desktop_panel"));
+  await toggle(display);
+  assert.equal(caller.checked, true);
+  assert.equal(hint.hidden, true);
+  assert.deepEqual(requests, [
+    {harness_id:"codex", desktop_panel_enabled:true},
+    {harness_id:"codex", collab_caller_enabled:true, reconcile_mcp:true},
+    {harness_id:"codex", desktop_panel_enabled:false},
+  ]);
+});
+
+test("other desktop harnesses do not get a placeholder switch", async t => {
+  const {switches} = await fixture(t, false, "antigravity");
+  assert.equal(switches.desktop_panel_enabled, undefined);
+  assert.ok(switches.collab_caller_enabled);
 });

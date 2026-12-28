@@ -8,5 +8,7 @@
 - [外部客户端直接操作，保持原有用户体验](004-external-clients-without-ui-workflow.md)
 - [Coding Harness 统一 MCP 托管与三开关动态工具集](005-harness-mcp-lifecycle-and-dynamic-toolsets.md)
 - [长程阻塞等待 CLI、MCP 瞬断容错与可选自动操作身份](006-long-wait-cli-and-mcp-usability.md)
+- [桌面协作面板与主控共用 Worker 服务](007-desktop-harness-panels.md)
+- [Codex Desktop 原生表单收集单次人工审批](008-codex-desktop-approval.md)
 
 新增记录使用 [ADR 模板](../../development/templates/adr.md)。

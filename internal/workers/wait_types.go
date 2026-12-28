@@ -3,10 +3,12 @@ package workers
 import "time"
 
 type CommentaryEntry struct {
-	Seq       int64     `json:"seq"`
-	Timestamp time.Time `json:"timestamp"`
-	Text      string    `json:"text"`
-	Truncated bool      `json:"truncated,omitempty" description:"True when this commentary entry text was shortened to fit batch response budget"`
+	itemID          string
+	sourceTruncated bool
+	Seq             int64     `json:"seq"`
+	Timestamp       time.Time `json:"timestamp"`
+	Text            string    `json:"text"`
+	Truncated       bool      `json:"truncated,omitempty" description:"True when this commentary entry text was shortened to fit batch response budget"`
 }
 
 type WaitOptions struct {

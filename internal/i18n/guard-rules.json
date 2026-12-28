@@ -6,6 +6,7 @@
     "cmd/asterhand-input-host",
     "cmd/asterhand-media-decoder",
     "internal/app",
+    "internal/automation",
     "internal/buildinfo",
     "internal/capture",
     "internal/config",
@@ -51,6 +52,7 @@
   ],
   "html_checked_files": [
     "web/index.html",
+    "web/codex-panel.html",
     "internal/quickinput/assets/index.html",
     "internal/quickinput/assets/capture.html",
     "internal/quickinput/assets/command-log.html",

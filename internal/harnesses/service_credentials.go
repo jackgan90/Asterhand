@@ -64,14 +64,15 @@ func (s *Service) AuthenticateCaller(token string) (core.Principal, bool, error)
 			roles = []string{"read", "edit", "execute"}
 		}
 		return core.Principal{
-			ID:                "harness:" + id,
-			Name:              "Managed harness " + id,
-			CallerID:          id,
-			PolicyRevision:    s.state.Revision,
-			Roles:             roles,
-			Scopes:            scopes,
-			Toolsets:          ts,
-			CollabCallerEpoch: readEpochLocked(s.collabCallerEpochs, id),
+			ID:                  "harness:" + id,
+			Name:                "Managed harness " + id,
+			CallerID:            id,
+			PolicyRevision:      s.state.Revision,
+			Roles:               roles,
+			Scopes:              scopes,
+			Toolsets:            ts,
+			CollabCallerEpoch:   readEpochLocked(s.collabCallerEpochs, id),
+			DesktopPanelEnabled: id == HarnessCodex && p.CollabCallerEnabled && p.DesktopPanelEnabled,
 		}, true, nil
 	}
 	return core.Principal{}, false, nil

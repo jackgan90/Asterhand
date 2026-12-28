@@ -21,6 +21,7 @@ func scopeWorkers(p automation.Principal, target string) error {
 }
 
 func (a *App) registerAutomationWorkers(r *automation.Registry) {
+	a.registerDesktopPanel(r)
 	a.registerWorkerCreate(r)
 	a.registerWorkerList(r)
 	a.registerWorkerGet(r)

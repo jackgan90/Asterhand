@@ -74,16 +74,21 @@ function proseTokens(text, parseMath) {
 
 export function markupTokens(text, {parseMath = true} = {}) {
   const tokens = [];
-  const fences = /^ {0,3}```([\w+-]*)[ \t]*\r?$/gm;
+  const fences = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/gm;
+  const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/gm;
   let start = 0, match;
   while ((match = fences.exec(text))) {
+    // A backtick in a backtick fence's info string indicates inline code.
+    if (match[1][0] === '`' && match[2].includes('`')) continue;
+    const language = match[2].trim().split(/\s+/, 1)[0];
     tokens.push(...proseTokens(text.slice(start, match.index), parseMath));
     const bodyStart = fences.lastIndex + (text[fences.lastIndex] === '\n' ? 1 : 0);
-    const closing = /^ {0,3}```[ \t]*\r?$/gm;
     closing.lastIndex = bodyStart;
-    const end = closing.exec(text);
+    // A shorter fence or the other marker is literal code.
+    let end = closing.exec(text);
+    while (end && !end[1].startsWith(match[1])) end = closing.exec(text);
     const code = text.slice(bodyStart, end ? end.index : text.length).replace(/\r?\n$/, '');
-    tokens.push({kind: 'code-block', text: code, language: match[1]});
+    tokens.push({kind: 'code-block', text: code, language});
     start = end ? closing.lastIndex : text.length;
     fences.lastIndex = start;
   }

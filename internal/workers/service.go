@@ -94,6 +94,7 @@ type runningTurn struct {
 	streamBytes            int64
 	commentarySeq          int64
 	commentaries           []CommentaryEntry
+	preview                *panelPreview
 	doneCh                 chan struct{}
 }
 

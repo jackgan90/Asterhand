@@ -6,6 +6,22 @@
 
 聊天中工具与文字的顺序、空消息过滤、历史翻页及混合文本全文读取，见[聊天历史顺序与分页计划](../docs/development/features/chat-history-timeline/plan.md#验证入口与边界)。包含固定 OpenClaw 的 32 次工具调用跨页回归，以及公共读取与前端状态更新测试。
 
+## Codex Desktop 协作面板
+
+`TestCodexPanelStdio` 分别建立未声明 UI 能力的目录连接和支持 UI 的对话连接。验证目录可发现只读的 `panel_open`，却无法取回数据或使用面板回调。对话连接重开后只读回本线程的原有轮次。两条连接均覆盖开关变化。实机检查需在关闭最后一个标签后从右侧 New tab → Open → … 手动打开 Asterhand，核对任务数、历史和快捷方式固定功能。
+
+`TestCodexPanelFirstDispatch` 核对 `workers_send` 成功结果上的面板地址、拒绝后重试、回执重放、跨连接与跨对话派发、非 UI 客户端及手动先打开。`TestPanelFirstOpenConcurrentAndReopen` 和 `TestPanelThreadsUpgradeAndRetention` 检查并发、重启、升级与清理轮次。实机在一个新对话中先后派发给两个协作者，检查首次显示、未读、切走和关闭后不打断当前工作。再在另一新对话中手动先开面板，确认首轮派发只在原面板刷新。
+
+在 Windows 上运行以下命令。默认使用临时节点、真实 MCP 子进程和可控的 AGY 适配器。测试派发与续聊、按线程隔离、授权开关、操作回执、被动读问题、回答、插话与停止。默认不注册到日常 Codex 实例。`TestCodexPanelApproval` 从客户端协议探测到原生表单，再到 Worker 回调，验证单次允许和拒绝、暂不处理后重开、取消、无效选择、Web 抢先处理、权限变化及其他线程隔离。`TestPanelPopupFollowsOnlyVisibleRequests` 用虚拟时钟验证面板持续展示时浮窗去重、6 秒回退及秘密输入、CLI 的即时提醒。
+
+```powershell
+go test -count=1 -run '^TestCodexPanel|^TestPanel' -v ./internal/app ./internal/workers ./web
+```
+
+- 为验证[完整内嵌页面](workers-codex-panel-browser.mjs)，将 `ASTERHAND_PLAYWRIGHT_MODULE` 设为本机 Playwright 模块入口的绝对路径，将 `ASTERHAND_BROWSER_EXECUTABLE` 设为 Edge 或 Chromium 可执行文件的绝对路径，执行 `go test -count=1 -v ./web`。未配置时浏览器测试跳过。浏览器使用受限 iframe 和测试宿主，覆盖原生表单调用、空答提示、围栏代码续读、侧栏隐藏后停止定时读取和待办回报、重新显示后补读等页面行为。
+- 可选的真实 AGY 联调需要已安装并登录官方 `agy.exe`，会占用模型额度。设置 `$env:ASTERHAND_LIVE_AGY_PANEL='1'` 后执行 `go test -v -count=1 -run '^TestCodexPanelAntigravityLive$' ./internal/app`。临时工作区只提供随机样本，检查读取工具事件、面板、主控与 Worker 服务的回答。要核验编译后的产品入口，另设置 `ASTERHAND_AUTOMATION_BINARY` 为本次构建的 `asterhand.exe` 绝对路径。结束后移除本次测试设置的环境变量。
+- 在真实 Codex Desktop 的本地对话中，按[首期验收表](../docs/development/features/codex-desktop-antigravity/plan.md#日常场景)验证随包分发、自动打开、手动重开和持续协作，按[原型验证](../docs/development/features/codex-desktop-antigravity/preflight.md)区分宿主实验、协议与产品验收。
+
 ## 自动化CLI/MCP
 
 常规 `go test ./...` 和前端全量测试包含公共注册、UI 覆盖登记、持久收据、历史/日志、批处理及未保存草稿接手。源码对应关系和真实产品验收边界见[自动化验证](../docs/development/features/agent-automation/validation.md)。构建脚本强制执行注册/schema 与 UI 入口覆盖守卫。

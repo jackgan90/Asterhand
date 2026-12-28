@@ -41,7 +41,7 @@ func OpenCallerClient(home, callerID string) (*Client, error) {
 	return openCallerClient(abs, callerID)
 }
 
-func (c *Client) CallerID() string { return c.callerID }
+func (c *Client) CallerID() string                   { return c.callerID }
 func (c *Client) LocalPrincipal() (Principal, error) { return localPrincipal(), nil }
 
 func newTokenClient(profile Profile, secret string) (*Client, error) {
@@ -211,6 +211,7 @@ func (c *Client) remoteCall(ctx context.Context, operation, id string, arguments
 	if result.Version != APIVersion || result.Node != c.Profile.Node || result.ID != id || result.Instance == "" {
 		return Response{}, Fail("invalid_response", "The node response did not match the request")
 	}
+	result.openPanel = response.Header.Get(openPanelHeader) == "1"
 	return result, nil
 }
 

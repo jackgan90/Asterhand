@@ -16,12 +16,20 @@ func (s *Service) SetInteractionsObserver(fn func([]InteractionView)) {
 }
 
 func (s *Service) notifyInteractionsChanged() {
+	// A concurrent timer must not publish an older queue after the user
+	// already resolved the request. The observer runs outside Service.mu.
+	s.interactions.publishMu.Lock()
+	defer s.interactions.publishMu.Unlock()
 	s.mu.Lock()
 	fn := s.interactions.observerLocked()
-	s.mu.Unlock()
-	if fn != nil {
-		fn(s.ListHumanInteractions())
+	if fn == nil {
+		s.mu.Unlock()
+		return
 	}
+	views := s.popupInteractionsLocked()
+	s.mu.Unlock()
+	sortInteractions(views)
+	fn(views)
 }
 
 // ListHumanInteractions returns all currently pending interactions visible to
@@ -128,9 +136,13 @@ func (s *Service) persistHumanDecisionSideEffectsLocked(snap InteractionView, de
 }
 
 // DecideInteractionHuman handles a human approval or question response from
-// either the desktop bottom-right interactive popup or the Web panel.
+// the desktop popup or Web panel.
 // Idempotent by request_id: only the first caller wins.
 func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecision) (InteractionView, error) {
+	return s.decideInteractionHuman(requestID, dec, nil)
+}
+
+func (s *Service) decideInteractionHuman(requestID string, dec InteractionDecision, check func(InteractionView) error) (InteractionView, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		return InteractionView{}, core.Fail("invalid_parameters", "request_id is required")
@@ -149,6 +161,12 @@ func (s *Service) DecideInteractionHuman(requestID string, dec InteractionDecisi
 	if pi.isResolved() || (pi.ctx != nil && pi.ctx.Err() != nil) || (pi.rt != nil && (pi.rt.cancelled || pi.rt.revoked)) {
 		s.mu.Unlock()
 		return InteractionView{}, core.Fail("conflict", "Interaction was already resolved or cancelled")
+	}
+	if check != nil {
+		if err := check(snap); err != nil {
+			s.mu.Unlock()
+			return InteractionView{}, err
+		}
 	}
 	now := s.now().UTC()
 	if err := s.persistHumanDecisionSideEffectsLocked(snap, dec, now); err != nil {

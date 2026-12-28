@@ -24,6 +24,12 @@
 | 防递归隔离 | 受管子进程注入 `ASTERHAND_MANAGED_WORKER=1` 与 `ASTERHAND_MANAGED_HARNESS=antigravity`：新版稳定 `asterhand-mcp` 与直连 `mcp` 入口返回空 `tools/list` 并拒绝 `tools/call`，`asterhand-cli` 返回 `forbidden`（退出码 3）；同时在 ACP `session/request_permission` 中对 `mcp_asterhand_*` 与 `call_mcp_tool(ServerName="asterhand")` 实施硬拒绝兜底。宿主其他第三方 MCP 与独立 Caller 不受影响。 |
 | 中断、重启与未知结果 | `workers_cancel` 发送 `session/cancel`，超时、撤权及停机经 Windows `OrdinaryToken` + 具名 `JobObject` 进程树收尾与核验。未登录（`-32000` / auth 错误）统一映射为 `login_required`。原生 `session/load` 缺少与本地派发唯一对应的轮次键，断线且未确认接纳时保持 `reconciliation_required`，恢复时不自动重发。 |
 
+### 原生多选题验收
+
+`EXEC-HARNESS-09` 的提问桥接由 [Antigravity 表单适配器](../../../../internal/workers/agy_elicitation.go) 实现。多选题读取数组元素的 `anyOf` 选项，保留原有 `oneOf` 和 `enum` 支持。面板、Web、浮窗和自动化调用方共用题目模型与回传逻辑。单选、必填校验、审批与提问转人工规则保持不变。
+
+运行 `go test -count=1 -run '^TestAgyElicitation' ./internal/workers`，核对三项的显示顺序、选择两项后的编号数组以及自定义回答的独立字段。桌面验收时让只读 AGY 用 `ask_question` 提供三项可多选的选项，选中第一和第三项，确认 AGY 回显两项。再将选项和自定义文本一起提交，核对两类答案。
+
 ### 诚实边界与已知取舍
 
 | 项目 | 当前行为与风险说明 |

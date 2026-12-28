@@ -121,6 +121,16 @@ OpenClaw adapter 按实际授权生成工具白名单，涵盖文件、记忆、
 - [存储入口](../../internal/workers/store.go)持有连接和锁。[Worker](../../internal/workers/store_workers.go)、[轮次](../../internal/workers/store_turns.go)、[结果正文](../../internal/workers/store_results.go)和[日志](../../internal/workers/store_logs.go)读写均使用同一个 `Store`。同时修改轮次与 Worker 的 `SaveTurnAndWorker` 保留单一事务，成功提交后再更新列表修订。
 - [适配器契约](../../internal/workers/adapter.go)描述原生轮次和事件，[声明式适配器描述符](../../internal/workers/adapter_descriptor.go)（`AdapterDescriptor` / `DescribedAdapter`）集中声明各 Harness 的历史检查、插话、隐藏模型、记忆控制豁免、工作区写 ACL 校验、启动超时、线缆帧预估与启动错误分类，消除服务层散落的 Harness ID 条件分支。[最终回答选择](../../internal/workers/final_answer.go)由正常完成和对账流程共用，保持最终正文与中断前部分输出的区分。[操作身份](../../internal/workers/operation_identity.go)集中维护去重、旧记录匹配和收据摘要。
 
+### 桌面线程的轮次查询
+
+对应 [EXEC-HARNESS-15、16](requirements.md#codex-desktop-中的-antigravity-协作)。受管 Codex 向 Antigravity 派发时，应用层由已授权主体和发起线程产生关联摘要。服务在保存新轮次的同一事务写入独立的线程关联表，删除轮次时同步清理。旧数据库打开时创建空表，不回填来源，不更改既有轮次正文、收据和原生会话。列表、分页和单轮查询先按关联过滤，再投影现有时间线。统计限于该线程保留的轮次。线程关联不授予权限。
+
+另以同一摘要为唯一键记录对话已经请求过展示，只存摘要，不存任务内容、线程原文或权限。首次派发在新轮次事务内尝试插入，只有插入成功且事务提交的请求可以触发展示。已存在的线程关联视为展示过。手动入口读取成功也登记，包括空对话。标记独立于轮次保留期，随节点 Worker 数据保留。面板隐藏、关闭、重连和开关切换均不重置标记。
+
+AGY 的 ACP 读取者从可见消息中提取增量，沿用正文的分段规则。活动轮次仅为已关联任务暂存当前段的有界文字、条目标识和修订号。遇工具调用即将上一段转为阶段说明，保留日志与缓存共用的条目标识。完成后由结果查询提供正式正文。缓存过期或服务重启后沿用日志摘要。日志可附工具状态和已知退出码，旧条目缺失时只显示原文。查询使用已有状态和缓存，不调用会调整转人工时限的等待操作。
+
+[单次人工审批](../automation/adr/008-codex-desktop-approval.md)在已核验线程内按 `turn_id` 和 `request_id` 查找原始 AGY 审批。命令的工作目录与工作区根分别展示，工作目录取自 AGY 的原始请求，仅保留在内存中的待办供表单使用。任何表单等待都在 Worker 锁之外。提交时再次检查原请求，由原人工处理逻辑与取消、Web、浮窗互斥裁决，沿用人类决策记录和适配器传递。不更改策略预判、会话免审或普通提问的权限。只有浮窗通知按请求暂缓。对已关联面板的审批和非秘密问题，在进入人工队列和每次面板确认展示后等待 6 秒，届时仍未处理且未继续展示才提醒。待办解决时释放定时器。
+
 ### 原生进程与交互协议
 
 [进程接口](../../internal/workers/process.go)由 Worker 适配器和模型探测共用。普通启动和带准入回调的启动分别调用现有 [Windows](../../internal/workers/process_windows.go) 或[其他平台](../../internal/workers/process_other.go)实现；Windows Job Object 终止与活跃进程清零排空统一复用 `internal/platform/userprocess`（`TerminateAndWaitJob` / `WaitJobDrained` / `JobProcessCount`），工作区共享 ACL 核查在 [acl_windows.go](../../internal/workers/acl_windows.go) 中复用 `internal/platform/winacl`（基于官方 `windows.GetAce`）。标准错误只保留缓冲区允许的尾部字节。进程的关闭、等待和重新启动仍由持有进程的会话或探测任务控制。
@@ -140,6 +150,8 @@ Codex（[会话实现](../../internal/workers/codex_session.go)）、ACP 会话�
 [事件处理](../../internal/workers/claude_events.go)核对进程身份并分派消息。明确属于其他会话的正文和结果不更新当前轮次。仅在会话 ID 匹配且收到有效接纳证据时发送一次 `turn_accepted`。中间文本、最终回答与中断前的部分输出保持各自的用途。
 
 ### DeepSeek 与 Antigravity 的 ACP 会话
+
+[Antigravity 表单适配器](../../internal/workers/agy_elicitation.go) 解析 `elicitation/create` 时，从多选题的 `items.anyOf` 按序读取 `title` 作为显示标签、`const` 作为原生值。对这种题型按显示标签匹配答案，区分大小写，避免混淆命令参数，也避免内部编号与数字选项或自定义文本冲突。`oneOf` 和 `enum` 保留原有匹配方式。回答时将已选标签还原成原字段的值数组，例如 `q1: ["1", "3"]`。表单另有 `q1_other` 时，仅将自定义文本写入该字段。各入口共用这次请求的映射。
 
 通用 ACP v1 会话、传输、轮次、流式更新与结果内核经 [acpDialect 方言接口](../../internal/workers/acp_dialect.go) 与具体 Harness 解耦（`internal/workers/acp_*.go` 保持零 `agy` / 特定厂商分支，由 DeepSeek 与 Antigravity 各自实现启动、握手、配置、更新准入、服务端请求与插话语义）。[会话](../../internal/workers/acp_session.go)负责进程初始化、新建与恢复会话、重启和关闭。[通信](../../internal/workers/acp_transport.go)基于共享 `ndjsonRPCTransport` 按进程和请求 ID 分派回包，进程更换后旧进程的消息不得消耗新请求。[轮次](../../internal/workers/acp_turn.go)串行处理启动，在同一个活动轮次上协调提示词写入、中断与回包等待。只有 [Antigravity 插话入口](../../internal/workers/agy_steer.go)能追加同轮提示，原请求与插话请求仍由同一个等待循环处理。
 

@@ -3,7 +3,10 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 type acpSessionUpdate struct {
@@ -61,14 +64,19 @@ func (s *acpSession) handleSessionUpdate(proc workerProcess, raw json.RawMessage
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
 		claimAcceptLocked()
-		chunkBytes := active.appendMessageLocked(u)
+		start := active.answerBuf.Len()
+		ev := AdapterEvent{Kind: "delta", Bytes: active.appendMessageLocked(u)}
+		if ev.Bytes > 0 && s.dialect().harnessID() == harnesses.HarnessAntigravity {
+			ev.VisibleDelta = active.answerBuf.String()[start:]
+			ev.ItemID = active.nextCommentaryID()
+		}
 		onEvent := active.onEvent
 		s.mu.Unlock()
 		if onEvent != nil {
 			if acceptEv != nil {
 				onEvent(*acceptEv)
 			}
-			onEvent(AdapterEvent{Kind: "delta", Bytes: chunkBytes})
+			onEvent(ev)
 		}
 		return
 	case "agent_thought_chunk":
@@ -138,16 +146,20 @@ func extractACPChunkText(raw json.RawMessage) string {
 	return ""
 }
 
+func (active *acpActiveTurn) nextCommentaryID() string {
+	return fmt.Sprintf("%s_c%d", active.turnID, active.commentarySeq+1)
+}
+
 func (active *acpActiveTurn) recordToolCallLocked(u acpSessionUpdate) (*NativeItem, string, string) {
 	var flushed *NativeItem
 	if pre := strings.TrimSpace(active.answerBuf.String()); pre != "" {
-		active.commentarySeq++
 		it := NativeItem{
-			ItemID: fmt.Sprintf("%s_c%d", active.turnID, active.commentarySeq),
+			ItemID: active.nextCommentaryID(),
 			Type:   "agentMessage",
 			Phase:  "commentary",
 			Text:   pre,
 		}
+		active.commentarySeq++
 		active.commentaryItems = append(active.commentaryItems, it)
 		flushed = &it
 	}
@@ -200,26 +212,30 @@ func (u acpSessionUpdate) emitToolCall(onEvent func(AdapterEvent), acceptEv *Ada
 				Item:    flushed,
 			})
 		}
-		onEvent(AdapterEvent{Kind: kind, ItemID: u.ToolCallID, Summary: truncateSummary(label, 160)})
+		onEvent(AdapterEvent{Kind: kind, ItemID: u.ToolCallID, Summary: truncateSummary(label, 160), ToolStatus: "running"})
 	}
 }
 
 func (u acpSessionUpdate) emitToolUpdate(onEvent func(AdapterEvent), kind, label string) {
 	if onEvent != nil && (u.Status == "completed" || u.Status == "failed") {
 		summary := label + " (" + u.Status + ")"
+		var code *int
+		if kind == "command" {
+			code = extractACPExitCode(u.Content)
+		}
 		if u.Status == "failed" {
 			if reason := extractACPToolFailure(u.Content, u.RawOutput); reason != "" {
 				summary = label + " (failed: " + reason + ")"
 			}
-		} else if kind == "command" {
-			if code := extractACPNonZeroExitCode(u.Content); code != "" {
-				summary = label + " (exit " + code + ")"
-			}
+		} else if code != nil && *code != 0 {
+			summary = label + " (exit " + strconv.Itoa(*code) + ")"
 		}
 		onEvent(AdapterEvent{
-			Kind:    kind,
-			ItemID:  u.ToolCallID,
-			Summary: truncateSummary(summary, 200),
+			Kind:       kind,
+			ItemID:     u.ToolCallID,
+			Summary:    truncateSummary(summary, 200),
+			ToolStatus: u.Status,
+			ExitCode:   code,
 		})
 	}
 }

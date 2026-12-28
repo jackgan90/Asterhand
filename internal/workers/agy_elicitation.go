@@ -11,11 +11,19 @@ import (
 // --- Native ACP elicitation/create (ask_question) ---
 
 type agyElicitationField struct {
-	key        string
-	otherKey   string
-	multi      bool
-	optionByID map[string]string // label/const -> const value
-	question   InteractionQuestion
+	key         string
+	otherKey    string
+	multi       bool
+	exactLabels bool
+	optionByID  map[string]string // displayed label (or legacy alias) -> native value
+	question    InteractionQuestion
+}
+
+func (f *agyElicitationField) optionKey(value string) string {
+	if f.exactLabels {
+		return value
+	}
+	return strings.ToLower(value)
 }
 
 type agyElicitationSchema struct {
@@ -29,22 +37,22 @@ type agyElicitationSchema struct {
 	} `json:"requestedSchema"`
 }
 
+type agySchemaOption struct {
+	Const string `json:"const"`
+	Title string `json:"title"`
+}
+
 type agySchemaProperty struct {
-	Type        string   `json:"type"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Enum        []string `json:"enum"`
-	OneOf       []struct {
-		Const string `json:"const"`
-		Title string `json:"title"`
-	} `json:"oneOf"`
-	Items *struct {
-		Type  string   `json:"type"`
-		Enum  []string `json:"enum"`
-		OneOf []struct {
-			Const string `json:"const"`
-			Title string `json:"title"`
-		} `json:"oneOf"`
+	Type        string            `json:"type"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Enum        []string          `json:"enum"`
+	OneOf       []agySchemaOption `json:"oneOf"`
+	Items       *struct {
+		Type  string            `json:"type"`
+		Enum  []string          `json:"enum"`
+		OneOf []agySchemaOption `json:"oneOf"`
+		AnyOf []agySchemaOption `json:"anyOf"`
 	} `json:"items"`
 }
 
@@ -192,6 +200,8 @@ func parseAgyElicitationFields(ep agyElicitationSchema) ([]agyElicitationField, 
 			IsOther:  f.otherKey != "" || (len(prop.OneOf) == 0 && len(prop.Enum) == 0 && prop.Items == nil),
 			Required: reqSet[k],
 		}
+		// anyOf labels may differ only by case or match another choice's hidden ID.
+		f.exactLabels = f.multi && prop.Items != nil && len(prop.Items.AnyOf) > 0
 		addOpt := func(c, title string) {
 			label := firstNonEmpty(title, c)
 			if label == "" {
@@ -199,8 +209,10 @@ func parseAgyElicitationFields(ep agyElicitationSchema) ([]agyElicitationField, 
 			}
 			val := firstNonEmpty(c, label)
 			q.Options = append(q.Options, InteractionOption{Label: label})
-			f.optionByID[strings.ToLower(label)] = val
-			f.optionByID[strings.ToLower(val)] = val
+			f.optionByID[f.optionKey(label)] = val
+			if !f.exactLabels {
+				f.optionByID[strings.ToLower(val)] = val
+			}
 		}
 		for _, o := range prop.OneOf {
 			addOpt(o.Const, o.Title)
@@ -209,6 +221,9 @@ func parseAgyElicitationFields(ep agyElicitationSchema) ([]agyElicitationField, 
 			addOpt(e, e)
 		}
 		if prop.Items != nil {
+			for _, o := range prop.Items.AnyOf {
+				addOpt(o.Const, o.Title)
+			}
 			for _, o := range prop.Items.OneOf {
 				addOpt(o.Const, o.Title)
 			}
@@ -266,7 +281,7 @@ func buildAgyElicitationContent(fields []agyElicitationField, dec InteractionDec
 				if v == "" {
 					continue
 				}
-				if mapped, ok := f.optionByID[strings.ToLower(v)]; ok {
+				if mapped, ok := f.optionByID[f.optionKey(v)]; ok {
 					chosen = append(chosen, mapped)
 				} else if f.otherKey != "" {
 					custom = append(custom, v)
@@ -276,6 +291,10 @@ func buildAgyElicitationContent(fields []agyElicitationField, dec InteractionDec
 			}
 			if len(chosen) > 0 {
 				content[f.key] = chosen
+			}
+			// Web and desktop send a single question's free text separately from checked options.
+			if len(fields) == 1 && f.otherKey != "" && !usedFallback && fallbackText != "" {
+				custom = append(custom, fallbackText)
 			}
 			if len(custom) > 0 && f.otherKey != "" {
 				content[f.otherKey] = strings.Join(custom, ", ")
@@ -292,7 +311,7 @@ func buildAgyElicitationContent(fields []agyElicitationField, dec InteractionDec
 		if v == "" {
 			continue
 		}
-		if mapped, ok := f.optionByID[strings.ToLower(v)]; ok {
+		if mapped, ok := f.optionByID[f.optionKey(v)]; ok {
 			content[f.key] = mapped
 		} else if f.otherKey != "" {
 			content[f.otherKey] = v

@@ -163,6 +163,9 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 		StartedAt:           now,
 		UpdatedAt:           now,
 	}
+	if in.PanelThread != "" && in.CallerID == harnesses.HarnessCodex && w.HarnessID == harnesses.HarnessAntigravity {
+		t.panel = &panelAdmission{thread: in.PanelThread}
+	}
 	if w.AccessMode == harnesses.AccessWorkspaceWrite {
 		if err := s.reserveWriteLockLocked(&w, &t); err != nil {
 			s.mu.Unlock()
@@ -256,6 +259,9 @@ func (s *Service) registerRunningTurnLocked(w Worker, t Turn, in SendInput, poli
 		wallClock:          time.Duration(in.WallClockSeconds) * time.Second,
 		lastEventAt:        t.StartedAt,
 		doneCh:             make(chan struct{}),
+	}
+	if t.panel != nil {
+		rt.preview = &panelPreview{}
 	}
 	s.activeTurns[t.ID] = rt
 	s.workerTurn[w.ID] = t.ID

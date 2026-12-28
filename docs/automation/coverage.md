@@ -161,7 +161,19 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 `read_pdf`、`read_image` 归属已授权的助手轮次，沿用 `turn_activities_list`、`turn_activities_get`、`workspace_operations_get` 与 `messages_list` 读取调用状态和有界目标摘要。公共 CLI/MCP 复用既有只读操作和权限，媒体功能无新写端点，也无独立的公共媒体执行入口。见[媒体工具与结果投影](../assistant/runtime-capabilities.md#工作区媒体工具契约)。
 
+## 桌面 Harness 协作面板
+
+[总体设计](../development/features/desktop-harness-collaboration/plan.md)首期为 [Codex Desktop 调用 AGY](../development/features/codex-desktop-antigravity/plan.md)。`panel_open`、`panel_read`、`panel_action` 仅供受管连接中的界面使用，复用现有业务操作，不增加公开命令或批处理项。
+
+| 人类入口 | CLI 和 MCP 等价操作 | 边界 |
+|---|---|---|
+| 桌面面板中查看任务、可见输出、工具、历史和结果 | `workers_list/get/turns/logs/result`，主控通过 `workers_wait` 取阶段说明 | 展示等价。面板刷新不得调用会认领提问的等待操作。生成中预览只展示既有可见消息，不形成另一个可执行任务。若引入新的公共数据读取，须同步两种入口、schema、机器覆盖与行为测试 |
+| 派发、继续、插话、普通提问与精确停止 | `workers_create/send/steer/reply/cancel`，结果未知用 `operations_get` | 同主体、权限、操作身份、状态检查和结果。主控与用户的显式操作共用同一服务。首次展示由 MCP 结果触发，手动重开只读原历史，不新增业务操作。管理和归档沿用下表的原入口 |
+| 安装或撤销桌面集成、接管外部注册，人工审批、免审管理与秘密输入 | 保留人工入口 | AUTO-19、20。Codex 的显示开关复用已有注册，不能代替发起权限。限定到人类的决定不能通过新增 MCP 工具代办。Codex 面板可唤起[宿主原生表单](adr/008-codex-desktop-approval.md)收集单次决定，仍属人工操作，不新增公共命令 |
+
 ## 多 Coding Harness 发现、托管接入与协作
+
+AGY 多选题在 Web、桌面浮窗和 Codex 协作面板共用同一组选项。CLI 和 MCP 通过 `workers_reply` 的 `answers` 按题目 ID 提交字符串数组，每个选中的标签和自定义答案各占一项。由 AGY 适配器转换原生选项编号，调用方无需拼接文本。
 
 对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)与[验证说明](../development/features/multi-harness-broker/validation.md)：全仓公共自动化操作名已统一采用 `[a-zA-Z0-9_-]` 下划线规范名（取消点号与边界映射）；Milestone 1—2 的全部 `harnesses_list/get`、`workers_*` 公共操作以及 `/api/harnesses*`、`/api/workers/*` 端点分类已落地并同步登记至 [contracts/automation-coverage.json](../../contracts/automation-coverage.json)；`batches_get` 与 `batches_submit` 成对归属 `general` 工具集；Milestone 4 的人工审批入口随对应里程碑交付：
 

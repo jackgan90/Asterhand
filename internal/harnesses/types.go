@@ -24,13 +24,13 @@ const (
 )
 
 type Capabilities struct {
-	SupportsCaller       bool     `json:"supports_caller"`
-	SupportsWorker       bool     `json:"supports_worker"`
-	CallerManaged        bool     `json:"caller_managed"`
-	WorkerManaged        bool     `json:"worker_managed"`
-	ReadOnlyLevel        string   `json:"read_only_level"`
-	WorkspaceWriteLevel  string   `json:"workspace_write_level"`
-	HasNativeFileTools   bool     `json:"has_native_file_tools,omitempty"`
+	SupportsCaller         bool     `json:"supports_caller"`
+	SupportsWorker         bool     `json:"supports_worker"`
+	CallerManaged          bool     `json:"caller_managed"`
+	WorkerManaged          bool     `json:"worker_managed"`
+	ReadOnlyLevel          string   `json:"read_only_level"`
+	WorkspaceWriteLevel    string   `json:"workspace_write_level"`
+	HasNativeFileTools     bool     `json:"has_native_file_tools,omitempty"`
 	SupportsAutoApproval   bool     `json:"supports_auto_approval"`
 	SupportsSteer          bool     `json:"supports_steer"`
 	SupportsMemoryControl  bool     `json:"supports_memory_control" description:"Whether this harness has native cross-session memory that can be disabled per worker via memory_mode"`
@@ -141,6 +141,7 @@ type HarnessPolicy struct {
 	ManualPath          string            `json:"manual_path,omitempty"`
 	GeneralToolsEnabled bool              `json:"general_tools_enabled"`
 	CollabCallerEnabled bool              `json:"collab_caller_enabled"`
+	DesktopPanelEnabled bool              `json:"desktop_panel_enabled,omitempty"`
 	CollabWorkerEnabled bool              `json:"collab_worker_enabled"`
 	AllowWorkspaceWrite bool              `json:"allow_workspace_write"`
 	CredentialHash      string            `json:"credential_hash,omitempty"`
@@ -158,21 +159,22 @@ type State struct {
 }
 
 type HarnessView struct {
-	ID                  string       `json:"id"`
-	Capabilities        Capabilities `json:"capabilities"`
-	Detected            bool         `json:"detected"`
-	Version             string       `json:"version,omitempty"`
-	ExecutablePath      string       `json:"executable_path,omitempty"`
-	ManualPath          string       `json:"manual_path,omitempty"`
-	GeneralToolsEnabled bool         `json:"general_tools_enabled"`
-	CollabCallerEnabled bool         `json:"collab_caller_enabled"`
-	CollabWorkerEnabled bool         `json:"collab_worker_enabled"`
+	ID                     string       `json:"id"`
+	Capabilities           Capabilities `json:"capabilities"`
+	Detected               bool         `json:"detected"`
+	Version                string       `json:"version,omitempty"`
+	ExecutablePath         string       `json:"executable_path,omitempty"`
+	ManualPath             string       `json:"manual_path,omitempty"`
+	GeneralToolsEnabled    bool         `json:"general_tools_enabled"`
+	CollabCallerEnabled    bool         `json:"collab_caller_enabled"`
+	DesktopPanelEnabled    bool         `json:"-"` // Display preference, exposed only in Web settings.
+	CollabWorkerEnabled    bool         `json:"collab_worker_enabled"`
 	AllowWorkspaceWrite    bool         `json:"allow_workspace_write"`
 	CallerCredentialActive bool         `json:"caller_credential_active" description:"Whether Asterhand has issued a local MCP caller token for this harness to call Asterhand (true only when general_tools_enabled or collab_caller_enabled is enabled; unrelated to the harness's own LLM credentials)"`
 	MCPDesired             bool         `json:"mcp_desired"`
-	MCPObserved         string       `json:"mcp_observed"`
-	MCPConfigPath       string       `json:"mcp_config_path,omitempty"`
-	LastReconcileError  string       `json:"last_reconcile_error,omitempty"`
+	MCPObserved            string       `json:"mcp_observed"`
+	MCPConfigPath          string       `json:"mcp_config_path,omitempty"`
+	LastReconcileError     string       `json:"last_reconcile_error,omitempty"`
 }
 
 type StatusView struct {

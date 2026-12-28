@@ -31,6 +31,7 @@ type SendInput struct {
 	ActorID             string
 	CallerID            string
 	CollabCallerEpoch   uint64
+	PanelThread         string // Optional caller-scoped digest supplied by the authorized desktop adapter.
 	WorkerID            string
 	ExpectedWorkspaceID string
 	Prompt              string

@@ -197,7 +197,11 @@ func (a *App) automationCapabilities(r *automation.Registry, call automation.Cal
 		"worker_stall_seconds":          int(wb.StallTimeout / time.Second),
 		"worker_max_active_turns":       wb.MaxActiveTurns,
 	}
-	return automation.Outcome{Data: map[string]any{"api_version": automation.APIVersion, "node_id": r.Node, "instance_id": r.Instance, "caller_id": call.Principal.CallerID, "policy_revision": call.Principal.PolicyRevision, "cli_path": a.automationCLIPath(), "roles": call.Principal.Roles, "toolsets": toolsets, "server_time_ms": r.Now().UnixMilli(), "operations": names, "limits": limits}}, nil
+	data := map[string]any{"api_version": automation.APIVersion, "node_id": r.Node, "instance_id": r.Instance, "caller_id": call.Principal.CallerID, "policy_revision": call.Principal.PolicyRevision, "cli_path": a.automationCLIPath(), "roles": call.Principal.Roles, "toolsets": toolsets, "server_time_ms": r.Now().UnixMilli(), "operations": names, "limits": limits}
+	if call.Principal.DesktopPanelEnabled {
+		data["desktop_panel_enabled"] = true
+	}
+	return automation.Outcome{Data: data}, nil
 }
 
 func (a *App) automationOperationsGet(ctx context.Context, r *automation.Registry, call automation.Call, id string) (automation.Outcome, error) {

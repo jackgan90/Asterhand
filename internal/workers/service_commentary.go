@@ -5,18 +5,25 @@ import (
 	"time"
 )
 
-func (s *Service) recordCommentary(rt *runningTurn, text string, now time.Time) int64 {
-	txt := truncateSummary(strings.TrimSpace(text), maxCommentaryBytes)
-	if txt == "" {
+func (s *Service) recordCommentary(rt *runningTurn, itemID, text string, now time.Time) int64 {
+	text = strings.TrimSpace(text)
+	if text == "" {
 		return 0
 	}
+	txt := truncateSummary(text, maxCommentaryBytes)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rt.preview != nil {
+		// Replace the live segment and append its commentary in one snapshot.
+		*rt.preview = panelPreview{}
+	}
 	rt.commentarySeq++
 	entry := CommentaryEntry{
-		Seq:       rt.commentarySeq,
-		Timestamp: now,
-		Text:      txt,
+		itemID:          itemID,
+		sourceTruncated: len(text) > maxCommentaryBytes,
+		Seq:             rt.commentarySeq,
+		Timestamp:       now,
+		Text:            txt,
 	}
 	rt.commentaries = append(rt.commentaries, entry)
 	if len(rt.commentaries) > maxBufferedComments {
@@ -40,11 +47,15 @@ func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rt.preview != nil {
+		*rt.preview = panelPreview{}
+	}
 	if len(rt.commentaries) == 0 {
 		return
 	}
 	cp := append([]CommentaryEntry(nil), rt.commentaries...)
-	if normFinal := truncateSummary(strings.TrimSpace(finalAnswer), maxCommentaryBytes); normFinal != "" && len(cp) > 0 && cp[len(cp)-1].Text == normFinal {
+	// ACP tool boundaries separate panel commentaries from the final segment, even if their text matches.
+	if rt.preview == nil && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {
 		cp = cp[:len(cp)-1]
 	}
 	if len(cp) == 0 {

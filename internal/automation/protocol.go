@@ -66,13 +66,15 @@ type Request struct {
 }
 
 type Response struct {
-	Version  string              `json:"api_version"`
-	Node     string              `json:"node_id"`
-	Instance string              `json:"instance_id"`
-	ID       string              `json:"operation_id,omitempty"`
-	Data     any                 `json:"data,omitempty"`
-	Receipt  *operations.Receipt `json:"receipt,omitempty"`
-	Error    *Error              `json:"error,omitempty"`
+	// Local transport hint. Never included in the public envelope or a receipt.
+	openPanel bool
+	Version   string              `json:"api_version"`
+	Node      string              `json:"node_id"`
+	Instance  string              `json:"instance_id"`
+	ID        string              `json:"operation_id,omitempty"`
+	Data      any                 `json:"data,omitempty"`
+	Receipt   *operations.Receipt `json:"receipt,omitempty"`
+	Error     *Error              `json:"error,omitempty"`
 }
 
 func Fail(code, message string) *Error { return core.Fail(code, message) }
@@ -118,6 +120,8 @@ type Call struct {
 
 type Outcome struct {
 	Data any
+	// Only a newly admitted desktop dispatch may request presentation.
+	OpenPanel bool
 	// Summary is a compact reference, never a graph, prompt or message body.
 	Summary  any
 	Accepted bool

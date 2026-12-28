@@ -140,9 +140,17 @@ export function harnessesSettings({api, post, listen, session, notice}) {
 
     const switchesEl = node("div", null, "harness-switches");
     const switches = new Map();
+    let panelHint = null;
     if (!state.development && h.capabilities?.caller_managed) {
       switches.set("general_tools_enabled", createSwitchEntry(h.id, "general_tools_enabled", "web.harnesses.switch_general", true));
       switches.set("collab_caller_enabled", createSwitchEntry(h.id, "collab_caller_enabled", "web.harnesses.switch_caller", true));
+      if (h.id === "codex" && typeof h.desktop_panel_enabled === "boolean") {
+        const panel = createSwitchEntry(h.id, "desktop_panel_enabled", "web.harnesses.switch_desktop_panel", false);
+        panelHint = node("small", "", "harness-note");
+        panelHint.id = "codex-desktop-panel-hint";
+        panel.input.setAttribute("aria-describedby", panelHint.id);
+        switches.set("desktop_panel_enabled", panel);
+      }
     }
     if (h.capabilities?.worker_managed) {
       const workerLabel = state.development ? "web.harnesses.dev_worker" : "web.harnesses.switch_worker";
@@ -151,6 +159,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     }
     for (const sw of switches.values()) switchesEl.append(sw.row);
     if (switches.size > 0) card.append(switchesEl);
+    if (panelHint) card.append(panelHint);
 
     const noteKey = noteKeyForHarness(h);
     let noteEl = null;
@@ -178,6 +187,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       pathSaveBtn,
       pathClearBtn,
       switches,
+      panelHint,
       noteEl,
       noteKey,
       issueEl,
@@ -251,7 +261,15 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       (h.mcp_desired && h.mcp_observed !== "registered")
       || (!h.mcp_desired && h.mcp_observed === "registered")
     );
-    if (!hasConflict && !hasError && !hasDrift) {
+    const needsRepair = hasConflict || hasError || hasDrift;
+    if (entry.panelHint) {
+      entry.panelHint.hidden = !h.desktop_panel_enabled;
+      const hint = !h.collab_caller_enabled
+        ? "web.harnesses.desktop_panel_needs_caller"
+        : (needsRepair ? "web.harnesses.desktop_panel_needs_connection" : "web.harnesses.desktop_panel_hint");
+      setTextIfChanged(entry.panelHint, t(hint));
+    }
+    if (!needsRepair) {
       entry.issueEl.hidden = true;
       return;
     }

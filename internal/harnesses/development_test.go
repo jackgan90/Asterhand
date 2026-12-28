@@ -41,7 +41,7 @@ func TestDevelopmentWorkerPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write("B/home/harnesses.json", `{"schema":1,"harnesses":{"codex":{"general_tools_enabled":true,"collab_caller_enabled":true,"credential_hash":"unused"}}}`)
+	write("B/home/harnesses.json", `{"schema":1,"harnesses":{"codex":{"general_tools_enabled":true,"collab_caller_enabled":true,"desktop_panel_enabled":true,"credential_hash":"unused"}}}`)
 	open := func() *Service {
 		t.Helper()
 		s, err := Open(self.Home, os.Args[0])
@@ -105,13 +105,13 @@ func checkDevelopmentIsolation(t *testing.T, s *Service, normalHome string) {
 	for _, st := range []StatusView{s.Status(), s.WorkerViews()} {
 		for _, h := range st.Harnesses {
 			if h.Capabilities.CallerManaged || h.Capabilities.SupportsCaller || h.MCPConfigPath != "" ||
-				h.MCPDesired || h.CallerCredentialActive || h.GeneralToolsEnabled || h.CollabCallerEnabled {
+				h.MCPDesired || h.CallerCredentialActive || h.GeneralToolsEnabled || h.CollabCallerEnabled || h.DesktopPanelEnabled {
 				t.Fatalf("caller settings exposed for %s", h.ID)
 			}
 		}
 	}
 	for _, in := range []UpdatePolicyInput{
-		{GeneralToolsEnabled: new(true)}, {CollabCallerEnabled: new(true)},
+		{GeneralToolsEnabled: new(true)}, {CollabCallerEnabled: new(true)}, {DesktopPanelEnabled: new(true)},
 		{ReconcileMCP: true}, {TakeOverConflict: true},
 	} {
 		in.HarnessID = HarnessCodex

@@ -35,6 +35,9 @@ type AdapterEvent struct {
 	ItemID          string
 	Phase           string
 	Summary         string
+	VisibleDelta    string // Only user-facing answer text, never thoughts or raw frames.
+	ToolStatus      string
+	ExitCode        *int
 	Bytes           int
 	Item            *NativeItem
 	NativeSessionID string

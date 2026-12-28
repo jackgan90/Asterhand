@@ -13,6 +13,7 @@ import (
 type pendingInteraction struct {
 	mu              sync.Mutex
 	view            InteractionView
+	workdir         string
 	resolved        bool
 	ctx             context.Context
 	rt              *runningTurn
@@ -20,6 +21,9 @@ type pendingInteraction struct {
 	escalateStop    chan struct{}
 	escalateResetCh chan time.Duration
 	escalateOnce    sync.Once
+	// Guarded by Service.mu. Affects only the desktop notification observer.
+	popupTimer *time.Timer
+	popupAfter time.Time
 }
 
 func (pi *pendingInteraction) resetEscalationTimer(d time.Duration) {
@@ -113,6 +117,11 @@ func hasSecretQuestion(questions []InteractionQuestion) bool {
 
 func defaultInteractionProgress(view InteractionView) string {
 	if view.Kind == InteractionInput {
+		// This message also goes to the shared log. Keep secret questions in
+		// the human interaction view, including when the summary is the prompt.
+		if hasSecretQuestion(view.Questions) {
+			return "Waiting for secret input"
+		}
 		return "Waiting for input: " + truncateSummary(view.Summary, 120)
 	}
 	return "Waiting for human approval: " + truncateSummary(view.Summary, 120)
@@ -279,6 +288,7 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 
 	pi := &pendingInteraction{
 		view:            view,
+		workdir:         req.Workdir,
 		ctx:             ctx,
 		rt:              rt,
 		decisionCh:      make(chan InteractionDecision, 1),

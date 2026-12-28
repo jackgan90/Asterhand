@@ -91,9 +91,21 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) {
+	// Keep a Web-only setting out of the shared harnesses_get/list contract.
+	type settingsView struct {
+		harnesses.HarnessView
+		DesktopPanelEnabled *bool `json:"desktop_panel_enabled,omitempty"`
+	}
+	items := make([]settingsView, len(st.Harnesses))
+	for i, h := range st.Harnesses {
+		items[i].HarnessView = h
+		if h.ID == harnesses.HarnessCodex && h.Capabilities.CallerManaged {
+			items[i].DesktopPanelEnabled = &h.DesktopPanelEnabled
+		}
+	}
 	payload := map[string]any{
 		"revision":     st.Revision,
-		"harnesses":    st.Harnesses,
+		"harnesses":    items,
 		"active_turns": a.Workers.ActiveTurnsSnapshot(),
 	}
 	if _, dev := devnodes.Current(); dev {

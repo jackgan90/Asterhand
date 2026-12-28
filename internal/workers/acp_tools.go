@@ -99,10 +99,10 @@ func firstLine(s string, maxChars int) string {
 	return truncateSummary(s, maxChars)
 }
 
-func extractACPNonZeroExitCode(contentRaw json.RawMessage) string {
+func extractACPExitCode(contentRaw json.RawMessage) *int {
 	txt := strings.TrimSpace(extractACPContentText(contentRaw))
 	if txt == "" {
-		return ""
+		return nil
 	}
 	last := txt
 	if idx := strings.LastIndexAny(txt, "\r\n"); idx >= 0 {
@@ -111,14 +111,14 @@ func extractACPNonZeroExitCode(contentRaw json.RawMessage) string {
 	const prefix = "[exit code:"
 	lower := strings.ToLower(last)
 	if !strings.HasPrefix(lower, prefix) || !strings.HasSuffix(last, "]") {
-		return ""
+		return nil
 	}
 	numStr := strings.TrimSpace(last[len(prefix) : len(last)-1])
 	n, err := strconv.Atoi(numStr)
-	if err != nil || n == 0 {
-		return ""
+	if err != nil {
+		return nil
 	}
-	return strconv.Itoa(n)
+	return &n
 }
 
 func classifyACPToolKind(title string) string {

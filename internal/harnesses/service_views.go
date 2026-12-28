@@ -47,6 +47,7 @@ func (s *Service) buildHarnessView(id string, p HarnessPolicy) HarnessView {
 		ManualPath:             p.ManualPath,
 		GeneralToolsEnabled:    p.GeneralToolsEnabled,
 		CollabCallerEnabled:    p.CollabCallerEnabled,
+		DesktopPanelEnabled:    p.DesktopPanelEnabled,
 		CollabWorkerEnabled:    p.CollabWorkerEnabled,
 		AllowWorkspaceWrite:    p.AllowWorkspaceWrite,
 		CallerCredentialActive: p.CredentialHash != "",

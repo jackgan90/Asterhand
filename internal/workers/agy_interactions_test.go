@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,78 @@ func TestAgyPermissionPoliciesAndCancelTurn(t *testing.T) {
 	s.mu.Unlock()
 	if !cancelled {
 		t.Fatalf("expected blockedCode=%s, got %q", TurnBlockedApproval, active.blockedCode)
+	}
+}
+
+func TestAgyElicitationMultiSelect(t *testing.T) {
+	// AGY uses items.anyOf for multi-select and a sibling field for free text.
+	const request = `{"requestedSchema":{"type":"object","properties":{
+		"q1":{"type":"array","title":"Select two fruits","items":{"anyOf":[
+			{"const":"1","title":"Apple"},
+			{"const":"2","title":"Pear"},
+			{"const":"3","title":"Plum"}
+		]}},
+		"q1_other":{"type":"string","title":"Other"}
+	}}}`
+	var ep agyElicitationSchema
+	if err := json.Unmarshal([]byte(request), &ep); err != nil {
+		t.Fatal(err)
+	}
+	fields, questions := parseAgyElicitationFields(ep)
+	want := []InteractionQuestion{{
+		ID: "q1", Question: "Select two fruits", Multi: true, IsOther: true,
+		Options: []InteractionOption{{Label: "Apple"}, {Label: "Pear"}, {Label: "Plum"}},
+	}}
+	if !reflect.DeepEqual(questions, want) {
+		t.Errorf("parsed questions = %+v, want %+v", questions, want)
+	}
+	for _, tc := range []struct {
+		name    string
+		answers []string
+		text    string
+		want    map[string]any
+	}{
+		{"choices", []string{"Apple", "Plum"}, "", map[string]any{"q1": []string{"1", "3"}}},
+		{"mixed", []string{"Plum", "Apple", "Kiwi"}, "", map[string]any{"q1": []string{"3", "1"}, "q1_other": "Kiwi"}},
+		{"separate text", []string{"Apple"}, "Kiwi", map[string]any{"q1": []string{"1"}, "q1_other": "Kiwi"}},
+		{"other", []string{"Kiwi"}, "", map[string]any{"q1_other": "Kiwi"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := InteractionDecision{Decision: DecisionAnswer, Answers: map[string][]string{"q1": tc.answers}, Text: tc.text}
+			if got := buildAgyElicitationContent(fields, reply); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("reply = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgyElicitationMultiSelectExactLabels(t *testing.T) {
+	const request = `{"requestedSchema":{"properties":{
+		"q1":{"type":"array","title":"Thread counts","items":{"anyOf":[
+			{"const":"1","title":"2"},
+			{"const":"2","title":"4"},
+			{"const":"3","title":"8"}
+		]}},
+		"q1_other":{"type":"string"},
+		"q2":{"type":"array","title":"Command flags","items":{"anyOf":[
+			{"const":"1","title":"-i"},
+			{"const":"2","title":"-I"},
+			{"const":"3","title":"-n"}
+		]}}
+	}}}`
+	var ep agyElicitationSchema
+	if err := json.Unmarshal([]byte(request), &ep); err != nil {
+		t.Fatal(err)
+	}
+	fields, _ := parseAgyElicitationFields(ep)
+	// "2" is a visible label. "3" is free text even though it matches a hidden ID.
+	reply := InteractionDecision{Decision: DecisionAnswer, Answers: map[string][]string{
+		"q1": {"2", "8", "3"},
+		"q2": {"-i", "-n"},
+	}}
+	want := map[string]any{"q1": []string{"1", "3"}, "q1_other": "3", "q2": []string{"1", "3"}}
+	if got := buildAgyElicitationContent(fields, reply); !reflect.DeepEqual(got, want) {
+		t.Fatalf("reply = %#v, want %#v", got, want)
 	}
 }
 

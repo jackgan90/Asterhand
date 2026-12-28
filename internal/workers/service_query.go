@@ -89,11 +89,15 @@ func (s *Service) GetTurn(turnID, expectedWorkspaceID string) (Turn, error) {
 			return Turn{}, core.Fail("workspace_mismatch", "Turn does not belong to the expected workspace")
 		}
 	}
-	s.populateTurnActivity(&t)
+	s.populateTurnDetails(&t)
+	return t, nil
+}
+
+func (s *Service) populateTurnDetails(t *Turn) {
+	s.populateTurnActivity(t)
 	if t.State == TurnWaitingApproval || t.State == TurnWaitingInput {
 		t.PendingInteraction = s.pendingForTurn(t.ID)
 	}
-	return t, nil
 }
 
 func (s *Service) populateTurnActivity(t *Turn) {

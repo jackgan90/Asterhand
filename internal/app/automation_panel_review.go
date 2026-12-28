@@ -1,0 +1,69 @@
+package app
+
+import (
+	"context"
+	"strings"
+
+	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/workers"
+)
+
+// The prompt and the submission both arrive through the managed panel
+// transport after authorization and the thread's PanelTurn lookup.
+func (a *App) panelReview(ctx context.Context, call automation.Call, turn workers.Turn, in automation.PanelRequest) (any, error) {
+	if !call.Principal.Role("execute") || !i18n.ValidLocale(in.ReviewLocale) || in.RequestID == "" {
+		return nil, automation.Fail("forbidden", "Approval unavailable")
+	}
+	if in.ReviewDecision == "" {
+		v, err := a.Workers.PanelApproval(turn, in.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{
+			"message":  panelApprovalMessage(in.ReviewLocale, v),
+			"revision": call.Principal.PolicyRevision,
+		}, nil
+	}
+	if in.ReviewRevision == "" || in.ReviewRevision != call.Principal.PolicyRevision {
+		return nil, automation.Fail("conflict", "The policy changed while the approval form was open")
+	}
+	err := a.Workers.DecidePanelApproval(turn, in.RequestID, in.ReviewDecision, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return call.Check()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"status": in.ReviewDecision}, nil
+}
+
+func panelApprovalMessage(locale string, v workers.PanelApprovalDetails) string {
+	scope := i18n.T(locale, "common.worker_action.risk_workspace")
+	if v.OutsideWorkspace {
+		scope = i18n.T(locale, "common.worker_action.risk_outside")
+	}
+	worker := v.WorkerAlias
+	if worker == "" {
+		worker = v.WorkerID
+	}
+	title := i18n.T(locale, "web.codex_panel.review_title", map[string]string{
+		"worker": worker, "workspace": v.WorkspaceRoot, "scope": scope, "risk": v.RiskLevel,
+	})
+	lines := []string{title}
+	for _, field := range []struct{ key, value string }{
+		{"web.codex_panel.review_tool", v.ToolName},
+		{"web.codex_panel.review_workdir", v.Workdir},
+		{"web.codex_panel.review_command", v.Command},
+		{"web.codex_panel.review_paths", strings.Join(v.Paths, "\n")},
+		{"web.codex_panel.review_summary", v.Summary},
+		{"web.codex_panel.review_reason", v.Reason},
+	} {
+		if field.value != "" {
+			lines = append(lines, i18n.T(locale, field.key, map[string]string{"value": field.value}))
+		}
+	}
+	return strings.Join(lines, "\n")
+}

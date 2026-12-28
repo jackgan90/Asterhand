@@ -153,6 +153,23 @@ test("supports alignments, escaped pipes, CRLF fenced code blocks, and keeps she
   assert.deepEqual(copied, ["| not | a | table |\r\n|---|---|---|\r\n| 1 | 2 | 3 |"]);
 });
 
+test("tilde fences preserve the copy source and close only with enough matching markers", t => {
+  rendererDocument(t);
+  const copied = [];
+  const source = "A   B\n~~~\n```\n| a | b |\n|---|---|";
+  const box = renderWorkerMarkdownBlock("~~~~ c# example.cs\n" + source + "\n~~~~~\nAfter", "result", {
+    copy: value => copied.push(value),
+  });
+  assert.equal(byTag(box, "pre").length, 1);
+  assert.equal(byTag(box, "pre")[0].textContent, source);
+  assert.equal(byTag(box, "table").length, 0);
+  assert.equal(byTag(box, "p").at(-1).textContent, "After");
+  const bar = withClass(box, "md-code-bar")[0];
+  assert.equal(byTag(bar, "span")[0].textContent, "c#");
+  byTag(bar, "button")[0].listeners.get("click")();
+  assert.deepEqual(copied, [source]);
+});
+
 test("whitelists bare <br> inside table cells while neutralizing HTML/XSS and enforcing break budget", t => {
   rendererDocument(t);
   const manyBreaks = Array.from({length: MAX_CELL_BREAKS + 4}, (_, i) => `R${i}`).join("<br/>");

@@ -37,7 +37,7 @@ func fragmentResultSchema() map[string]any {
 }
 
 func capabilitiesResultSchema() map[string]any {
-	return resultObject("api_version node_id instance_id caller_id policy_revision cli_path", "", "server_time_ms", map[string]any{
+	return resultObject("api_version node_id instance_id caller_id policy_revision cli_path", "desktop_panel_enabled", "server_time_ms", map[string]any{
 		"roles":      arrayOf(schemaString()),
 		"toolsets":   schemaObject(),
 		"operations": arrayOf(resultObject("name role toolset", "write batch", "", nil)),

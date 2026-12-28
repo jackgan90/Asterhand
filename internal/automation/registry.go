@@ -20,6 +20,7 @@ type Registry struct {
 	Now            func() time.Time
 	Reconcile      func(operations.Receipt) (operations.Receipt, error)
 	definitions    map[string]Definition
+	panel          *Definition
 	mu             sync.Mutex
 	active         map[string]map[string]int
 	global         map[string]int
@@ -40,6 +41,24 @@ func Register[T any](r *Registry, d Definition, target func(T) string, access fu
 	if _, found := r.definitions[d.Name]; found {
 		panic("duplicate automation operation: " + d.Name)
 	}
+	r.definitions[d.Name] = bindDefinition(d, target, access, handler)
+}
+
+// RegisterPanel uses the same dispatch, validation and authorization as ordinary
+// calls but keeps the view adapter out of public catalogs and batch operations.
+// The adapter invokes existing writes through Call.Run with their original ID.
+func RegisterPanel(r *Registry, handler func(context.Context, Call, PanelRequest) (Outcome, error)) {
+	d := bindDefinition(Definition{Name: panelOperation, Role: "read", Toolset: ToolsetCollab},
+		nil, func(p Principal, _ PanelRequest) error {
+			if p.CallerID != "codex" || !p.DesktopPanelEnabled || p.CollabCallerEpoch == 0 {
+				return Fail("forbidden", "Desktop panel is disabled")
+			}
+			return p.Require("workers", "*")
+		}, handler)
+	r.panel = &d
+}
+
+func bindDefinition[T any](d Definition, target func(T) string, access func(Principal, T) error, handler func(context.Context, Call, T) (Outcome, error)) Definition {
 	d.Schema = Schema[T]()
 	d.OutputSchema = Schema[Response]()
 	if d.DataSchema != nil {
@@ -59,7 +78,7 @@ func Register[T any](r *Registry, d Definition, target func(T) string, access fu
 		return access(p, value.(T))
 	}
 	d.invoke = func(ctx context.Context, call Call, value any) (Outcome, error) { return handler(ctx, call, value.(T)) }
-	r.definitions[d.Name] = d
+	return d
 }
 
 func (r *Registry) Definition(name string) (Definition, bool) {
@@ -159,6 +178,9 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		return response
 	}
 	d, found := r.definitions[request.Operation]
+	if request.Operation == panelOperation && r.panel != nil {
+		d, found = *r.panel, true
+	}
 	if !found || !p.Role(d.Role) {
 		response.Error = Fail("forbidden", "Operation is not available to this subject")
 		return response
@@ -295,6 +317,7 @@ func responseForReceipt(response Response, receipt operations.Receipt) Response 
 
 func (r *Registry) finish(response Response, receipt operations.Receipt, outcome Outcome, err error, write bool) Response {
 	response.Data = outcome.Data
+	response.openPanel = outcome.OpenPanel && outcome.Accepted
 	if err != nil {
 		response.Error = PublicError(err)
 	}

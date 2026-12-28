@@ -2,6 +2,7 @@ package workers
 
 import (
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
@@ -12,6 +13,7 @@ import (
 // All *Locked methods require the caller to hold Service.mu so interaction
 // state transitions commit atomically with turns, workers, and store writes.
 type interactionCoordinator struct {
+	publishMu     sync.Mutex // serialize popup snapshots from decisions and fallback timers
 	pending       map[string]*pendingInteraction
 	replyReceipts map[replyReceiptKey]replyReceipt
 	onChanged     func([]InteractionView)
@@ -38,6 +40,9 @@ func (c *interactionCoordinator) getPendingLocked(reqID string) (*pendingInterac
 }
 
 func (c *interactionCoordinator) deletePendingLocked(reqID string) {
+	if pi := c.pending[reqID]; pi != nil && pi.popupTimer != nil {
+		pi.popupTimer.Stop()
+	}
 	delete(c.pending, reqID)
 }
 

@@ -17,19 +17,26 @@ func (s *Service) handleTurnAdapterEvent(rt *runningTurn, w *Worker, t *Turn, ev
 	if sz > 0 {
 		rt.streamBytes += int64(sz)
 	}
+	if rt.preview != nil {
+		rt.preview.observe(ev)
+	}
 	if ev.Kind == "delta" || (ev.Kind == "progress" && (ev.Summary == "" || !rt.waitingSince.IsZero() || rt.lastProgress == ev.Summary)) {
 		s.mu.Unlock()
 		return
 	}
 	s.mu.Unlock()
 	if ev.Kind != "delta" && ev.Kind != "progress" {
-		_, _ = s.store.AppendLog(t.ID, LogEntry{
+		entry := LogEntry{
 			Timestamp: now,
 			Kind:      ev.Kind,
 			ItemID:    ev.ItemID,
 			Phase:     ev.Phase,
 			Summary:   ev.Summary,
-		})
+		}
+		if rt.preview != nil {
+			entry.ToolStatus, entry.ExitCode = ev.ToolStatus, ev.ExitCode
+		}
+		_, _ = s.store.AppendLog(t.ID, entry)
 	}
 	switch ev.Kind {
 	case "approval_mode":
@@ -51,7 +58,7 @@ func (s *Service) handleTurnAdapterEvent(rt *runningTurn, w *Worker, t *Turn, ev
 		if fullText == "" {
 			fullText = strings.TrimSpace(ev.Summary)
 		}
-		seq := s.recordCommentary(rt, fullText, now)
+		seq := s.recordCommentary(rt, ev.ItemID, fullText, now)
 		prog := firstNonEmpty(ev.Summary, truncateSummary(fullText, 160))
 		if seq > 0 || prog != "" {
 			s.persistTurnCommentary(rt, t.ID, seq, prog, now)

@@ -112,6 +112,8 @@ type VCSSnapshot struct {
 }
 
 type Turn struct {
+	// Only the original admission carries panel metadata, never stored turn bodies or replays.
+	panel               *panelAdmission
 	ID                  string           `json:"turn_id"`
 	WorkerID            string           `json:"worker_id"`
 	WorkspaceID         string           `json:"workspace_id"`
@@ -164,11 +166,13 @@ type Turn struct {
 }
 
 type LogEntry struct {
-	Seq       int64     `json:"seq"`
-	Timestamp time.Time `json:"timestamp"`
-	Kind      string    `json:"kind"`
-	ItemID    string    `json:"item_id,omitempty"`
-	Phase     string    `json:"phase,omitempty"`
-	Summary   string    `json:"summary"`
-	Truncated bool      `json:"truncated,omitempty" description:"True when this log entry summary was shortened to fit the single-response budget"`
+	Seq        int64     `json:"seq"`
+	Timestamp  time.Time `json:"timestamp"`
+	Kind       string    `json:"kind"`
+	ItemID     string    `json:"item_id,omitempty"`
+	Phase      string    `json:"phase,omitempty"`
+	Summary    string    `json:"summary"`
+	ToolStatus string    `json:"tool_status,omitempty"`
+	ExitCode   *int      `json:"exit_code,omitempty"`
+	Truncated  bool      `json:"truncated,omitempty" description:"True when this log entry summary was shortened to fit the single-response budget"`
 }

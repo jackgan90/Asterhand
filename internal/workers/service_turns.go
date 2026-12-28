@@ -255,12 +255,15 @@ func (s *Service) ListTurns(workerID, expectedWorkspaceID, after string, limit i
 	if err := s.fillDerivedTurnSeqs(w.ID, turns); err != nil {
 		return nil, false, "", err
 	}
-	now := s.now().UTC()
+	return turnListItems(turns, s.now().UTC()), hasMore, next, nil
+}
+
+func turnListItems(turns []Turn, now time.Time) []TurnListItem {
 	items := make([]TurnListItem, len(turns))
 	for i, t := range turns {
 		items[i] = NewTurnListItem(t, now)
 	}
-	return items, hasMore, next, nil
+	return items
 }
 
 // TurnListItemAfter returns the keyset position just after item, using the
@@ -284,10 +287,25 @@ func (s *Service) TurnSummary(w Worker) (TurnSummary, error) {
 	if err != nil {
 		return TurnSummary{}, err
 	}
+	sum, maxSeq := summarizeTurnStates(rows)
+	end := now
+	if w.ClosedAt != nil {
+		end = *w.ClosedAt
+	}
+	if !w.CreatedAt.IsZero() {
+		if sec := int(end.Sub(w.CreatedAt).Seconds()); sec > 0 {
+			sum.WallSeconds = sec
+		}
+	}
+	sum.Partial = pruned > 0 || max(w.LastTurnSeq, maxSeq) > sum.TurnCount
+	return sum, nil
+}
+
+func summarizeTurnStates(rows []turnStateAggregate) (TurnSummary, int) {
 	sum := TurnSummary{StateCounts: map[string]int{}}
 	var (
 		minStarted, maxFinished, totalMillis int64
-		maxSeq                               = w.LastTurnSeq
+		maxSeq                               int
 	)
 	for _, r := range rows {
 		sum.TurnCount += r.Count
@@ -315,20 +333,10 @@ func (s *Service) TurnSummary(w Worker) (TurnSummary, error) {
 		sum.LastFinishedAt = &ts
 	}
 	sum.TurnsSeconds = int(totalMillis / 1000)
-	end := now
-	if w.ClosedAt != nil {
-		end = *w.ClosedAt
-	}
-	if !w.CreatedAt.IsZero() {
-		if sec := int(end.Sub(w.CreatedAt).Seconds()); sec > 0 {
-			sum.WallSeconds = sec
-		}
-	}
-	sum.Partial = pruned > 0 || maxSeq > sum.TurnCount
 	if len(sum.StateCounts) == 0 {
 		sum.StateCounts = nil
 	}
-	return sum, nil
+	return sum, maxSeq
 }
 
 // ReadPrompt pages through the caller's original prompt for a turn using the

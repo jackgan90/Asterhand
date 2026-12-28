@@ -200,6 +200,7 @@ type UpdatePolicyInput struct {
 	HarnessID           string   `json:"harness_id"`
 	GeneralToolsEnabled *bool    `json:"general_tools_enabled,omitempty"`
 	CollabCallerEnabled *bool    `json:"collab_caller_enabled,omitempty"`
+	DesktopPanelEnabled *bool    `json:"desktop_panel_enabled,omitempty"`
 	CollabWorkerEnabled *bool    `json:"collab_worker_enabled,omitempty"`
 	AllowWorkspaceWrite *bool    `json:"allow_workspace_write,omitempty"`
 	ManualPath          *string  `json:"manual_path,omitempty"`
@@ -221,6 +222,12 @@ func applyPolicyPatch(p *HarnessPolicy, caps Capabilities, in UpdatePolicyInput)
 	if in.CollabCallerEnabled != nil {
 		p.CollabCallerEnabled = *in.CollabCallerEnabled
 	}
+	if in.DesktopPanelEnabled != nil {
+		if in.HarnessID != HarnessCodex {
+			return core.Fail("invalid_parameters", "desktop_panel_enabled is only supported for Codex")
+		}
+		p.DesktopPanelEnabled = *in.DesktopPanelEnabled
+	}
 	if in.CollabWorkerEnabled != nil {
 		if *in.CollabWorkerEnabled && !caps.SupportsWorker {
 			return core.Fail("unsupported_worker", "This harness cannot act as a managed worker")
@@ -240,7 +247,7 @@ func applyPolicyPatch(p *HarnessPolicy, caps Capabilities, in UpdatePolicyInput)
 }
 
 func (s *Service) updatePolicy(in UpdatePolicyInput) (StatusView, error) {
-	if s.isolated && (in.GeneralToolsEnabled != nil || in.CollabCallerEnabled != nil || in.ReconcileMCP || in.TakeOverConflict) {
+	if s.isolated && (in.GeneralToolsEnabled != nil || in.CollabCallerEnabled != nil || in.DesktopPanelEnabled != nil || in.ReconcileMCP || in.TakeOverConflict) {
 		return StatusView{}, i18n.Err("err.devnodes.user_settings")
 	}
 	caps, ok := StaticCapabilities(in.HarnessID)

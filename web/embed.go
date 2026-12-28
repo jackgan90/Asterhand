@@ -26,4 +26,5 @@ import "embed"
 //go:embed settings-feedback.mjs settings-async.mjs
 //go:embed desktop-toggle.mjs
 //go:embed i18n-runtime.mjs worker-interaction-model.mjs
+//go:embed codex-panel.html codex-panel.css codex-panel*.mjs
 var Files embed.FS

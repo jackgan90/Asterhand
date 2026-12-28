@@ -519,6 +519,10 @@ const turnTimelineOrder = " ORDER BY started_at DESC, turn_seq DESC, turn_id DES
 // ListTurnsPage returns a worker's turns in timeline order strictly after the
 // given keyset position.
 func (s *Store) ListTurnsPage(workerID, after string, limit int, attentionOnly bool) ([]Turn, bool, error) {
+	return s.listTurnsPage(workerID, after, limit, attentionOnly, "")
+}
+
+func (s *Store) listTurnsPage(workerID, after string, limit int, attentionOnly bool, panelThread string) ([]Turn, bool, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
@@ -528,6 +532,10 @@ func (s *Store) ListTurnsPage(workerID, after string, limit int, attentionOnly b
 	}
 	query := "SELECT turn_seq, body FROM turns WHERE worker_id=?"
 	args := []any{workerID}
+	if panelThread != "" {
+		query += " AND " + panelThreadPredicate
+		args = append(args, panelThread)
+	}
 	if attentionOnly {
 		query += " AND state IN (" + strings.TrimSuffix(strings.Repeat("?,", len(attentionTurnStates)), ",") + ")"
 		for _, st := range attentionTurnStates {
@@ -648,18 +656,27 @@ type turnStateAggregate struct {
 // finished turns use finish-start, active turns run to nowMS, and unfinished
 // non-active turns (for example awaiting reconciliation) use their last update.
 func (s *Store) AggregateTurns(workerID string, nowMS int64) ([]turnStateAggregate, error) {
+	return s.aggregateTurns(workerID, nowMS, "")
+}
+
+func (s *Store) aggregateTurns(workerID string, nowMS int64, panelThread string) ([]turnStateAggregate, error) {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(activeTurnStates)), ",")
 	query := `SELECT state, COUNT(*), COALESCE(MIN(started_at),0), COALESCE(MAX(finished_at),0), COALESCE(MAX(turn_seq),0),
 		COALESCE(SUM(CASE
 			WHEN finished_at > 0 THEN MAX(finished_at - started_at, 0)
 			WHEN state IN (` + placeholders + `) THEN MAX(? - started_at, 0)
 			ELSE MAX(updated_at - started_at, 0) END), 0)
-		FROM turns WHERE worker_id=? AND started_at > 0 GROUP BY state`
+		FROM turns WHERE worker_id=? AND started_at > 0`
 	args := []any{}
 	for _, st := range activeTurnStates {
 		args = append(args, st)
 	}
 	args = append(args, nowMS, workerID)
+	if panelThread != "" {
+		query += " AND " + panelThreadPredicate
+		args = append(args, panelThread)
+	}
+	query += " GROUP BY state"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {

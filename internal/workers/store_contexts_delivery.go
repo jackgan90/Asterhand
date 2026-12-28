@@ -52,6 +52,15 @@ func (s *Store) SaveNewTurnWithSnapshotCheck(t Turn, w *Worker, prompt string, n
 	if err := upsertTurnExec(tx, t, tb); err != nil {
 		return false, nil, err
 	}
+	var firstPanel bool
+	if t.panel != nil {
+		if _, err := tx.Exec("INSERT INTO turn_panel_threads(turn_id, thread_key) VALUES(?,?)", t.ID, t.panel.thread); err != nil {
+			return false, nil, err
+		}
+		if firstPanel, err = recordPanelOpen(tx, t.panel.thread); err != nil {
+			return false, nil, err
+		}
+	}
 	if w != nil {
 		if err := upsertWorkerExec(tx, *w, wb); err != nil {
 			return false, nil, err
@@ -63,6 +72,9 @@ func (s *Store) SaveNewTurnWithSnapshotCheck(t Turn, w *Worker, prompt string, n
 	}
 	if err := tx.Commit(); err != nil {
 		return false, nil, err
+	}
+	if t.panel != nil {
+		t.panel.first = firstPanel
 	}
 	s.detailBytes = newTotal
 	s.detailBytesLoaded = true

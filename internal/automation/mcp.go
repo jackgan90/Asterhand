@@ -25,6 +25,10 @@ import (
 )
 
 func RunMCP(ctx context.Context, args []string, stderr io.Writer, definitions []Definition) error {
+	return RunMCPWithPanel(ctx, args, stderr, definitions, nil)
+}
+
+func RunMCPWithPanel(ctx context.Context, args []string, stderr io.Writer, definitions []Definition, panelHTML func() string) error {
 	if handled, err := ServeManagedWorkerMCP(ctx); handled {
 		return err
 	}
@@ -88,6 +92,7 @@ func RunMCP(ctx context.Context, args []string, stderr io.Writer, definitions []
 	}
 
 	host := NewMCPHostWithCLIPath(client, principal, definitions, cliPath)
+	host.enablePanelNegotiation(panelHTML)
 	host.mu.Lock()
 	if defsSynced {
 		host.lastInstanceID = initialInstance
@@ -128,6 +133,7 @@ type MCPHost struct {
 	lastPermKey    string
 	lastInstanceID string
 	cliPath        string
+	panel          desktopPanel
 }
 
 func NewMCPServer(client Caller, principal Principal, definitions []Definition) *mcp.Server {
@@ -288,6 +294,8 @@ func (h *MCPHost) SyncFromDaemon(ctx context.Context, callerID string) {
 }
 
 func (h *MCPHost) syncLocked(principal Principal) {
+	h.panel.allowed = principal.DesktopPanelEnabled && principal.CallerID == "codex" && principal.AllowsToolset(ToolsetCollab)
+	h.syncPanelLocked()
 	desired := map[string]string{}
 	for name, d := range h.definitions {
 		if principal.Role(d.Role) && principal.AllowsToolset(d.EffectiveToolset()) {
@@ -316,6 +324,9 @@ func (h *MCPHost) syncLocked(principal Principal) {
 
 func principalPermissionKey(p Principal) string {
 	var b strings.Builder
+	if p.DesktopPanelEnabled {
+		b.WriteString("desktop|")
+	}
 	roles := append([]string(nil), p.Roles...)
 	slices.Sort(roles)
 	b.WriteString("r:")
@@ -389,13 +400,14 @@ func (h *MCPHost) addDefinition(d Definition) {
 
 	normalize := d.normalize
 	projector := d.TextProjector
-	h.Server.AddTool(&mcp.Tool{
+	tool := &mcp.Tool{
 		Name:         d.Name,
 		Description:  d.Description,
 		InputSchema:  schema,
 		OutputSchema: d.OutputSchema,
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: !d.Write},
-	}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	}
+	h.Server.AddTool(tool, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		input := request.Params.Arguments
 		if len(input) == 0 {
 			input = json.RawMessage("{}")
@@ -428,7 +440,8 @@ func (h *MCPHost) addDefinition(d Definition) {
 			}
 		}
 		callCtx := ctx
-		if d.Name == "workers_create" && h.callerID != "" {
+		panelSend := d.Name == "workers_send" && h.panelActive()
+		if (d.Name == "workers_create" || panelSend) && h.callerID != "" {
 			if hint := mcpSourceHint(h.callerID, request, os.Getenv); hint != nil {
 				callCtx = WithSourceHint(callCtx, hint)
 			}
@@ -439,7 +452,12 @@ func (h *MCPHost) addDefinition(d Definition) {
 		} else if id != "" && response.ID == "" {
 			response.ID = id
 		}
-		return mcpResultWithProjector(d.Name, response, projector), nil
+		result := mcpResultWithProjector(d.Name, response, projector)
+		// A descriptor-level resource would open a new tab on every invocation.
+		if panelSend && response.openPanel && response.Error == nil && h.panelActive() {
+			result.Meta = mcp.Meta{"ui": mcp.Meta{"resourceUri": panelResourceURI}}
+		}
+		return result, nil
 	})
 }
 
@@ -523,11 +541,12 @@ func fetchLivePrincipal(ctx context.Context, client Caller, callerID string) (Pr
 	}
 	b, _ := json.Marshal(resp.Data)
 	var capData struct {
-		InstanceID     string          `json:"instance_id"`
-		PolicyRevision string          `json:"policy_revision"`
-		CLIPath        string          `json:"cli_path"`
-		Toolsets       map[string]bool `json:"toolsets"`
-		Roles          []string        `json:"roles"`
+		InstanceID          string          `json:"instance_id"`
+		PolicyRevision      string          `json:"policy_revision"`
+		CLIPath             string          `json:"cli_path"`
+		Toolsets            map[string]bool `json:"toolsets"`
+		DesktopPanelEnabled bool            `json:"desktop_panel_enabled"`
+		Roles               []string        `json:"roles"`
 	}
 	_ = json.Unmarshal(b, &capData)
 	if callerID == "" {
@@ -542,11 +561,12 @@ func fetchLivePrincipal(ctx context.Context, client Caller, callerID string) (Pr
 		toolsets = map[string]bool{}
 	}
 	return Principal{
-		ID:             "harness:" + callerID,
-		CallerID:       callerID,
-		PolicyRevision: capData.PolicyRevision,
-		Roles:          roles,
-		Toolsets:       toolsets,
+		ID:                  "harness:" + callerID,
+		CallerID:            callerID,
+		PolicyRevision:      capData.PolicyRevision,
+		DesktopPanelEnabled: capData.DesktopPanelEnabled,
+		Roles:               roles,
+		Toolsets:            toolsets,
 	}, capData.InstanceID, capData.CLIPath, principalOnline
 }
 

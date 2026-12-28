@@ -20,6 +20,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
+	"github.com/jackgan90/Asterhand/web"
 )
 
 func main() {
@@ -50,7 +51,7 @@ func run() error {
 		return automation.RunCLI(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, app.AutomationDefinitions())
 	}
 	if command == "mcp" {
-		return automation.RunMCP(context.Background(), args, os.Stderr, app.AutomationDefinitions())
+		return automation.RunMCPWithPanel(context.Background(), args, os.Stderr, app.AutomationDefinitions(), web.CodexPanelHTML)
 	}
 	if command == "wait" {
 		return automation.RunWaitCLI(context.Background(), args, os.Stdout, os.Stderr)

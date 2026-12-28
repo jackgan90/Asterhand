@@ -1,5 +1,7 @@
 # 文档导航
 
+[桌面 Harness 原生协作总计划](development/features/desktop-harness-collaboration/plan.md)限定四家桌面发起方和受管 CLI 协作者。首期见 [Codex Desktop 调用 Antigravity CLI](development/features/codex-desktop-antigravity/plan.md)、[原型验证方案](development/features/codex-desktop-antigravity/preflight.md)和[协作视图决策](automation/adr/007-desktop-harness-panels.md)。
+
 [Windows 本地录屏](development/features/screen-recording/plan.md)提供选区录制、音频混合、回看与另存。见[使用说明](web/screen-capture.md#本地录屏)和[进程、文件与回收](installation/screen-recording.md)。
 
 [屏幕截图、标注与桌面贴图](development/features/screen-capture/plan.md)已进入本地验收阶段。可分别查看[交互与编辑](web/screen-capture.md)、[Windows 宿主](installation/screen-capture.md)、[草稿和转发](assistant/conversations.md#截图入稿与转发)与[验收矩阵](development/features/screen-capture/validation.md)。

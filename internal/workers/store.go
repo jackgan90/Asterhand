@@ -135,6 +135,20 @@ func openStoreWithHook(home string, beforeV3 func(*sql.Tx) error) (*Store, error
 	CREATE INDEX IF NOT EXISTS idx_turns_worker ON turns(worker_id, updated_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_turns_op ON turns(operation_id);
 
+	CREATE TABLE IF NOT EXISTS turn_panel_threads(
+		turn_id TEXT PRIMARY KEY,
+		thread_key TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_panel_threads ON turn_panel_threads(thread_key, turn_id);
+	CREATE TABLE IF NOT EXISTS panel_opened_threads(thread_key TEXT PRIMARY KEY) WITHOUT ROWID;
+	INSERT OR IGNORE INTO panel_opened_threads(thread_key)
+		SELECT DISTINCT thread_key FROM turn_panel_threads
+		WHERE NOT EXISTS (SELECT 1 FROM panel_opened_threads);
+	CREATE TRIGGER IF NOT EXISTS trg_delete_panel_thread AFTER DELETE ON turns
+	BEGIN
+		DELETE FROM turn_panel_threads WHERE turn_id=OLD.turn_id;
+	END;
+
 	CREATE TABLE IF NOT EXISTS turn_results(
 		turn_id TEXT PRIMARY KEY,
 		body BLOB NOT NULL,

@@ -127,6 +127,7 @@ func (a *App) registerWorkerSend(r *automation.Registry) {
 			}
 			t, err := a.Workers.Send(ctx, workers.SendInput{
 				OperationID:         call.Identity.ID,
+				PanelThread:         panelThread(call),
 				OperationKey:        call.Identity.NativeID(),
 				ActorID:             call.Principal.ID,
 				CallerID:            call.Principal.CallerID,
@@ -150,9 +151,10 @@ func (a *App) registerWorkerSend(r *automation.Registry) {
 				summary["context_notice"] = t.ContextNotice
 			}
 			return automation.Outcome{
-				Accepted: true,
-				Data:     fitTurnViewBudget(t, workerViewMaxPayloadJSONBytes),
-				Summary:  summary,
+				Accepted:  true,
+				OpenPanel: t.OpenPanel(),
+				Data:      fitTurnViewBudget(t, workerViewMaxPayloadJSONBytes),
+				Summary:   summary,
 			}, nil
 		})
 }

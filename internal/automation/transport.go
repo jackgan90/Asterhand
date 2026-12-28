@@ -124,6 +124,8 @@ func (s *Server) Close(ctx context.Context) error {
 	return s.server.Shutdown(ctx)
 }
 
+const openPanelHeader = "X-Asterhand-Open-Panel"
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -167,7 +169,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if deadline := s.Registry.WriteTimeout(request.Operation, request.Arguments); deadline > defaultWriteTimeout {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deadline))
 	}
-	_ = json.NewEncoder(w).Encode(s.Registry.Dispatch(req.Context(), token, request))
+	result := s.Registry.Dispatch(req.Context(), token, request)
+	if result.openPanel && result.Error == nil && request.Operation == "workers_send" {
+		w.Header().Set(openPanelHeader, "1")
+	}
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func pinnedTLS(profile Profile) (*tls.Config, error) {

@@ -66,6 +66,7 @@ function Start-LocalInstalledNode {
         [Parameter(Mandatory)][string]$InstallDir,
         [Parameter(Mandatory)][string]$ExpectedSourceDigest,
         [ValidateSet('direct','detached')][string]$LaunchMode = 'detached',
+        [switch]$AutoSelected,
         [switch]$NoBrowser,
         [string]$DevToolPath
     )
@@ -82,6 +83,7 @@ function Start-LocalInstalledNode {
         '--mode', $LaunchMode,
         '--caller-pid', ([string]$PID)
     ))
+    if ($AutoSelected) { $argsList.Add('--auto-selected') }
     if ($NoBrowser) { $argsList.Add('--no-browser') }
     if ($PSBoundParameters.ContainsKey('DevToolPath')) {
         if (-not (Test-ValidNativeDevToolBinary $DevToolPath)) { throw 'The selected local launch tool is unavailable or invalid.' }
@@ -91,6 +93,9 @@ function Start-LocalInstalledNode {
     }
     if ($res.PSObject.Properties['warning'] -and $res.warning) {
         Write-Warning ([string]$res.warning)
+    }
+    if ($res.PSObject.Properties['job_check'] -and $res.job_check -eq 'desktop_job') {
+        Write-Host 'Verified desktop launch in a shared Windows Job Object.'
     }
     Write-Host "Verified running source ($LaunchMode): $ExpectedSourceDigest"
 }

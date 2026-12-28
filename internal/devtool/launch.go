@@ -73,6 +73,7 @@ type StartOptions struct {
 	InstallDir           string
 	ExpectedSourceDigest string
 	LaunchMode           string
+	AutoSelected         bool
 	NoBrowser            bool
 	CallerPID            int
 	CallerInJob          bool
@@ -86,6 +87,7 @@ type StartOptions struct {
 	DirectLaunchFn   func(installDir string, noBrowser bool) error
 	ProbeRunningFn   func(dataDir, installDir, expectedExe string) (*RunningNodeContext, error)
 	JobCheckFn       func(pid int) string
+	DesktopEntryFn   func(callerPID int) bool
 	SelfInJobFn      func() bool
 	CallerInJobFn    func(pid int) bool
 	LaunchAliveFn    func(dataDir string) bool
@@ -577,7 +579,14 @@ func verifyStartedContext(ctx *RunningNodeContext, opts StartOptions, mode strin
 			jobCheck = jobCheckFn(ctx.PID)
 		}
 		if jobCheck == "in_current_job" {
-			return StartResult{}, errors.New("Detached node process is still attached to the caller Job Object.")
+			desktopEntry := opts.DesktopEntryFn
+			if desktopEntry == nil {
+				desktopEntry = isDesktopInstallEntry
+			}
+			if !opts.AutoSelected || !desktopEntry(opts.CallerPID) {
+				return StartResult{}, errors.New("Detached node process is still attached to the caller Job Object.")
+			}
+			jobCheck = "desktop_job"
 		}
 		if jobCheck == "query_unavailable" {
 			warning = "Caller Job PID list query is unavailable; verified Explorer COM launch and /api/info source digest (Job detachment could not be verified directly)."

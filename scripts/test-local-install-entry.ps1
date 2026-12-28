@@ -361,16 +361,17 @@ function Test-LocalProcessInKillOnCloseJob { return $true }
 function Test-LocalDesktopShellAvailable { return $true }
 function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob, [bool]$DesktopShellAvailable, [bool]$InAnyJob = $false) {
     if ($RequestedMode -eq 'Direct') { return [pscustomobject]@{ mode='direct'; reason='explicit_direct'; warning='' } }
+    if ($RequestedMode -eq 'Detached') { return [pscustomobject]@{ mode='detached'; reason='explicit_detached'; warning='' } }
     return [pscustomobject]@{ mode='detached'; reason='managed_job_detected'; warning='' }
 }
 function Start-LocalInstalledNode {
-    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='detached', [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='detached', [switch]$AutoSelected, [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
     if ($DevToolPath -ne $env:ASTERHAND_DEV_TOOL) { throw 'Detached launch lost its selected devtool.' }
     $txLock = Join-Path $InstallDir '.local-install.lock'
     $lockBusy = $false
     try { $p = [IO.File]::Open($txLock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $p.Dispose() } catch { $lockBusy = $true }
     if (-not $lockBusy) { throw 'Expected .local-install.lock to remain held during Start-LocalInstalledNode.' }
-    @{ install=$InstallDir; digest=$ExpectedSourceDigest; launch_mode=$LaunchMode; no_browser=[bool]$NoBrowser; tx_lock_held=$lockBusy } | ConvertTo-Json | Set-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'detached-start.json')
+    @{ install=$InstallDir; digest=$ExpectedSourceDigest; launch_mode=$LaunchMode; auto_selected=[bool]$AutoSelected; no_browser=[bool]$NoBrowser; tx_lock_held=$lockBusy } | ConvertTo-Json | Set-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'detached-start.json')
 }
 '@
     & (Join-Path $detachedFixture 'scripts\install-local.ps1') -Go (Join-Path $detachedFixture 'compiler.ps1') -InstallDir $detachedTarget -CacheDir $detachedCache -Firewall Skip -NoBrowser
@@ -382,6 +383,10 @@ function Start-LocalInstalledNode {
     Assert ($detRuns.Count -eq 1) 'Expected single detached run record.'
     $detTimings = Get-Content -LiteralPath (Join-Path $detRuns[0].FullName 'timings.json') -Raw | ConvertFrom-Json
     Assert ($detTimings.launch_mode -eq 'detached' -and $detTimings.launch_reason -eq 'managed_job_detected') 'timings.json did not record detached launch metadata.'
+    Assert ($detStart.auto_selected) 'Auto must pass automatic selection to detached verification.'
+    & (Join-Path $detachedFixture 'scripts\install-local.ps1') -Go (Join-Path $detachedFixture 'compiler.ps1') -InstallDir $detachedTarget -CacheDir $detachedCache -Firewall Skip -LaunchMode Detached
+    $explicitStart = Get-Content (Join-Path $detachedFixture 'detached-start.json') -Raw | ConvertFrom-Json
+    Assert ($explicitStart.launch_mode -eq 'detached' -and -not $explicitStart.auto_selected) 'Explicit Detached must keep strict Job verification.'
     $checks.Add('detached-launch-mode-matrix-target-guard-and-lock-contract')
 
     # Local Tailscale firewall plan matrix and pre-start sync ordering contract.
@@ -462,7 +467,8 @@ function Resolve-LocalLaunchMode([string]$RequestedMode, [bool]$InKillOnCloseJob
     return [pscustomobject]@{ mode='direct'; reason='not_in_managed_job'; warning='' }
 }
 function Start-LocalInstalledNode {
-    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='direct', [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
+    param([Parameter(Mandatory)][string]$InstallDir, [Parameter(Mandatory)][string]$ExpectedSourceDigest, [ValidateSet('direct','detached')][string]$LaunchMode='direct', [switch]$AutoSelected, [switch]$NoBrowser, [Parameter(Mandatory)][string]$DevToolPath)
+    if ($AutoSelected) { throw 'Direct launch must not opt into desktop Job verification.' }
     if ($DevToolPath -ne $env:ASTERHAND_DEV_TOOL) { throw 'Direct launch lost its selected devtool.' }
     Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'events.log') "start:$LaunchMode"
 }

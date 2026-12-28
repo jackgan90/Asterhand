@@ -208,6 +208,7 @@ try {
     }
     $report.launch_mode = $launchPlan.mode
     $report.launch_reason = $launchPlan.reason
+    $autoDetached = $LaunchMode -eq 'Auto' -and $launchPlan.mode -eq 'detached'
     if ($launchPlan.warning) { Write-Warning $launchPlan.warning }
     $firewallPlan = Resolve-LocalFirewallPlan -RequestedMode $Firewall -SkipTailscale:([bool]$SkipTailscale) -TailscaleInstalled:(Test-LocalTailscaleInstalled) -InstallTailscale:([bool]$InstallTailscale)
     $report.firewall_reason = $firewallPlan.reason
@@ -305,7 +306,8 @@ try {
             $report.firewall_status = 'skipped'
         }
         Measure-LocalStage 'Start and verify installed node' {
-            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode -NoBrowser:$NoBrowser -DevToolPath $launchDevToolPath
+            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode `
+                -AutoSelected:$autoDetached -NoBrowser:$NoBrowser -DevToolPath $launchDevToolPath
         }
         if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
     }

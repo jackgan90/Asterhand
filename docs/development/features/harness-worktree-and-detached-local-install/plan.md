@@ -36,7 +36,7 @@
 - **受限目标校验与启动后闭环验证**：
   - 启用外部启动（`detached` 或 `-NoBrowser`）时，`install-local.ps1` 向 `install.ps1` 传入 `StartAfterInstall=$false` 完成校验、旧节点正常停机与激活；在继续独占持有 `<InstallDir>\.local-install.lock` 期间调用 `Start-LocalInstalledNode`。
   - `Assert-LocalDetachedLauncherTarget` 强制限制目标必须是规范化 `$InstallDir` 直属非重解析点文件 `AsterhandLauncher.exe`，且参数仅允许 `--quiet` 或 `--quiet --no-browser`。
-  - 经 `IShellDispatch2.ShellExecute(..., "open", SW_HIDE)` 委托 `explorer.exe` 启动后，轮询等待目标进程就绪并执行完整核验：检查 `installation.json`、进程路径与创建时间、通过 `JobObjectBasicProcessIdList` 确认目标 PID 不在调用方当前 Job 内、loopback `/health` 节点身份、`/api/login` 认证与 `/api/info` 的 `source_sha256`；`launcher.log` 增量出现早期失败且 `launch-state.json` 进程未存活时立即中止并透传诊断摘要。
+  - 经 `IShellDispatch2.ShellExecute(..., "open", SW_HIDE)` 委托 `explorer.exe` 启动后，轮询等待目标进程就绪并执行完整核验，检查 `installation.json`、进程路径与创建时间、`JobObjectBasicProcessIdList` 成员关系、loopback `/health` 节点身份、`/api/login` 认证与 `/api/info` 的 `source_sha256`。同 Job 默认拒绝，仅 Auto 识别到[桌面共享作业](../local-install-desktop-job/plan.md)时继续验证。`launcher.log` 增量出现早期失败且 `launch-state.json` 进程未存活时立即中止并透传诊断摘要。
 
 ---
 

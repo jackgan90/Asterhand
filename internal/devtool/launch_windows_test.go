@@ -107,6 +107,82 @@ func TestWindowsJobProbeProcessInspectionAndJunctionTarget(t *testing.T) {
 	}
 }
 
+func TestDesktopEntryProof(t *testing.T) {
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	winDir, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const shellPID, cmdPID, callerPID = 100, 101, 102
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"shared desktop", true}, {"kill on close", false}, {"unknown limits", false},
+		{"other caller job", false}, {"other cmd job", false}, {"no shell", false},
+		{"nested agent", false}, {"reused shell PID", false}, {"reused cmd PID", false},
+		{"other cmd image", false}, {"other shell image", false}, {"other caller", false},
+		{"unreadable parent", false}, {"exited parent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := JobProbeResult{InJob: true, QueryOK: true, LimitFlags: 0x1800, PIDInCurrentJob: "in_current_job"}
+			parents := map[int]int{callerPID: cmdPID, cmdPID: shellPID}
+			caller := ProcessInfo{Running: true, Created: 3, Executable: `C:\PS\pwsh.exe`}
+			cmd := ProcessInfo{Running: true, Created: 2, Executable: filepath.Join(systemDir, "cmd.exe")}
+			shell := ProcessInfo{Running: true, Created: 1, Executable: filepath.Join(winDir, "explorer.exe")}
+			desktop := shellPID
+			switch tc.name {
+			case "kill on close":
+				job.KillOnClose = true
+				job.LimitFlags |= windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+			case "unknown limits":
+				job.QueryOK = false
+			case "other caller job":
+				job.PIDInCurrentJob = "not_in_innermost_job"
+			case "no shell":
+				desktop = 0
+			case "nested agent":
+				parents[cmdPID] = 900
+				job.LimitFlags = 0
+			case "reused shell PID":
+				shell.Created = 4
+			case "reused cmd PID":
+				cmd.Created = 4
+			case "other cmd image":
+				cmd.Executable = `D:\Other\cmd.exe`
+			case "other shell image":
+				shell.Executable = `D:\Other\explorer.exe`
+			case "other caller":
+				caller.Executable = `D:\Other\agent.exe`
+			case "exited parent":
+				cmd.Running = false
+			}
+			procs := map[int]ProcessInfo{callerPID: caller, cmdPID: cmd, shellPID: shell}
+			inspect := func(pid int, parent *int) (ProcessInfo, error) {
+				if tc.name == "unreadable parent" && pid == cmdPID {
+					return ProcessInfo{}, windows.ERROR_ACCESS_DENIED
+				}
+				if parent != nil {
+					*parent = parents[pid]
+				}
+				return procs[pid], nil
+			}
+			check := func(pid int) string {
+				if pid == cmdPID && tc.name != "other cmd job" {
+					return "in_current_job"
+				}
+				return "not_in_innermost_job"
+			}
+			if got := matchesDesktopEntry(callerPID, desktop, job, inspect, check); got != tc.want {
+				t.Fatalf("matchesDesktopEntry = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWindowsJobProbeTargetPIDWithSilentBreakawayJob(t *testing.T) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {

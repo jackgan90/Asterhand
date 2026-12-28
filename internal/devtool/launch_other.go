@@ -21,6 +21,8 @@ func CheckProcessInCurrentJob(int) string {
 	return "not_in_job"
 }
 
+func isDesktopInstallEntry(int) bool { return false }
+
 // ProbeDesktopShell reports false on non-Windows hosts.
 func ProbeDesktopShell() bool {
 	return false

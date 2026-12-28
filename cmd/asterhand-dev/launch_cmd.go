@@ -94,6 +94,7 @@ func runLaunchStart(args []string, stdout, stderr io.Writer) error {
 	installDir := fs.String("install-dir", "", "installation directory")
 	expectedSource := fs.String("expected-source", "", "expected running node source_sha256 digest")
 	mode := fs.String("mode", "detached", "launch mode: direct or detached")
+	autoSelected := fs.Bool("auto-selected", false, "detached mode was selected automatically by install-local")
 	noBrowser := fs.Bool("no-browser", false, "pass --no-browser / -NoBrowser")
 	callerPID := fs.Int("caller-pid", 0, "optional caller process ID for Job detachment verification")
 	callerInJob := fs.Bool("caller-in-job", false, "optional explicit indicator that the caller runs in a Job Object")
@@ -112,6 +113,7 @@ func runLaunchStart(args []string, stdout, stderr io.Writer) error {
 		InstallDir:           *installDir,
 		ExpectedSourceDigest: *expectedSource,
 		LaunchMode:           *mode,
+		AutoSelected:         *autoSelected,
 		NoBrowser:            *noBrowser,
 		CallerPID:            *callerPID,
 		CallerInJob:          *callerInJob,

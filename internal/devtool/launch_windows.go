@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -254,19 +256,58 @@ func isUserInteractive() bool {
 	return flags.flags&wsfVisible != 0
 }
 
-func hasDesktopShellWindow() bool {
+func desktopShellPID() int {
 	hwnd, _, _ := procGetShellWindow.Call()
 	if hwnd == 0 {
-		return false
+		return 0
 	}
 	var shellPID uint32
 	tid, _, _ := procGetWindowThreadProcID.Call(hwnd, uintptr(unsafe.Pointer(&shellPID)))
-	return tid != 0 && shellPID != 0
+	if tid == 0 {
+		return 0
+	}
+	return int(shellPID)
+}
+
+// Some desktops put separately launched programs in a common job without
+// including Explorer itself. A permissive inner job alone is never proof:
+// an agent may run inside an outer kill-on-close job.
+func isDesktopInstallEntry(callerPID int) bool {
+	if callerPID <= 0 || callerPID != os.Getppid() {
+		return false
+	}
+	return matchesDesktopEntry(callerPID, desktopShellPID(), ProbeCurrentJob(callerPID), inspectProcess, CheckProcessInCurrentJob)
+}
+
+func matchesDesktopEntry(callerPID, shellPID int, job JobProbeResult,
+	inspect func(int, *int) (ProcessInfo, error), checkJob func(int) string) bool {
+	if shellPID <= 0 || !job.QueryOK || job.KillOnClose || job.PIDInCurrentJob != "in_current_job" {
+		return false
+	}
+	var cmdPID, parentPID int
+	caller, err := inspect(callerPID, &cmdPID)
+	if err != nil || !caller.Running || !strings.EqualFold(filepath.Base(caller.Executable), "pwsh.exe") || cmdPID <= 0 {
+		return false
+	}
+	cmd, err := inspect(cmdPID, &parentPID)
+	if err != nil || !cmd.Running || parentPID != shellPID || cmd.Created > caller.Created || checkJob(cmdPID) != "in_current_job" {
+		return false
+	}
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil || !PathEqual(cmd.Executable, filepath.Join(systemDir, "cmd.exe")) {
+		return false
+	}
+	shell, err := inspect(shellPID, nil)
+	if err != nil || !shell.Running || shell.Created > cmd.Created {
+		return false
+	}
+	winDir, err := windows.GetSystemWindowsDirectory()
+	return err == nil && PathEqual(shell.Executable, filepath.Join(winDir, "explorer.exe"))
 }
 
 // ProbeDesktopShell checks interactive session, shell window ownership, and Explorer COM IShellDispatch2.
 func ProbeDesktopShell() bool {
-	if !isUserInteractive() || !hasDesktopShellWindow() {
+	if !isUserInteractive() || desktopShellPID() == 0 {
 		return false
 	}
 	err := runOnSTA(func() error {
@@ -533,6 +574,10 @@ func invokeShellExecute(sd2 *comObj, filePath, arguments, workingDir string) err
 
 // InspectProcess opens pid with PROCESS_QUERY_LIMITED_INFORMATION and returns its creation time and image path.
 func InspectProcess(pid int) (ProcessInfo, error) {
+	return inspectProcess(pid, nil)
+}
+
+func inspectProcess(pid int, parentPID *int) (ProcessInfo, error) {
 	if pid <= 0 {
 		return ProcessInfo{}, nil
 	}
@@ -545,6 +590,13 @@ func InspectProcess(pid int) (ProcessInfo, error) {
 	}
 	defer windows.CloseHandle(h)
 
+	if parentPID != nil {
+		var basic windows.PROCESS_BASIC_INFORMATION
+		if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), nil); err != nil {
+			return ProcessInfo{}, err
+		}
+		*parentPID = int(basic.InheritedFromUniqueProcessId)
+	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(h, &code); err != nil {
 		return ProcessInfo{}, err

@@ -226,6 +226,62 @@ func TestStartInstalledNodeHTTPVerification(t *testing.T) {
 	}
 }
 
+func TestDetachedDesktopJobVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		auto, desktop, mismatch, wantPass bool
+	}{
+		{name: "auto desktop", auto: true, desktop: true, wantPass: true},
+		{name: "auto managed host", auto: true},
+		{name: "explicit detached stays strict", desktop: true},
+		{name: "auto desktop wrong source", auto: true, desktop: true, mismatch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newTestNodeFixture(t)
+			if tc.mismatch {
+				*fx.servedDigest = strings.Repeat("b", 64)
+			}
+			detached, checked := false, false
+			res, err := StartInstalledNode(StartOptions{
+				InstallDir: fx.installDir, ExpectedSourceDigest: fx.expectedDigest,
+				LaunchMode: "detached", AutoSelected: tc.auto, CallerPID: 123,
+				CallerInJobKnown: true, CallerInJob: true, SelfInJobFn: func() bool { return true },
+				DetachedLaunchFn: func(_, args, _ string) error {
+					detached = args == "--quiet"
+					return nil
+				},
+				ProbeRunningFn: fx.probeOK,
+				JobCheckFn: func(pid int) string {
+					if pid != 4242 {
+						t.Fatalf("unexpected node PID %d", pid)
+					}
+					return "in_current_job"
+				},
+				DesktopEntryFn: func(pid int) bool {
+					checked = true
+					return pid == 123 && tc.desktop
+				},
+			})
+			if !detached || checked != tc.auto {
+				t.Fatalf("detached=%v desktop check=%v, auto=%v", detached, checked, tc.auto)
+			}
+			if tc.wantPass {
+				if err != nil || !res.Started || res.JobCheck != "desktop_job" || res.SourceSHA256 != fx.expectedDigest || res.Warning != "" {
+					t.Fatalf("shared desktop Job verification: %+v err=%v", res, err)
+				}
+				return
+			}
+			want := "still attached to the caller Job Object"
+			if tc.mismatch {
+				want = "does not match the intended build"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || res.Started {
+				t.Fatalf("want %q, got %+v err=%v", want, res, err)
+			}
+		})
+	}
+}
+
 func TestStartInstalledNodeJobMismatchAndLogErrors(t *testing.T) {
 	fx := newTestNodeFixture(t)
 

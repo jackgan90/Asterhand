@@ -53,7 +53,7 @@ function panelElements() {
     draft: /** @type {HTMLTextAreaElement} */ (byID("draft")),
     attention: /** @type {HTMLInputElement} */ (byID("attention")),
     send: button("send"), retry: button("retry"), stop: button("stop"), earlier: button("earlier"),
-    others: button("others"), refresh: button("refresh"), dismiss: button("dismiss"),
+    others: button("others"), refresh: button("refresh"), dismiss: button("dismiss"), latest: button("latest"),
   };
 }
 
@@ -125,9 +125,33 @@ function panelDirectory(dom, bridge, refresh) {
     active: () => [...workers.values()].some(e => !TERMINAL_STATES.has(e.latest.state))};
 }
 
+function panelScroll({scroll, turns, latest}) {
+  const nearEnd = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 28;
+  function jump() {
+    scroll.scrollTop = scroll.scrollHeight;
+    latest.hidden = true;
+  }
+
+  // Manual disclosures and changes to the input area can resize the timeline
+  // without a scroll event. Only update the button, never force a jump here.
+  function updateButton() {
+    latest.hidden = !turns.childElementCount || nearEnd();
+  }
+  const size = new ResizeObserver(updateButton);
+  size.observe(scroll);
+  size.observe(turns);
+  scroll.onscroll = updateButton;
+  latest.onclick = jump;
+  return {nearEnd, jump, dispose() {
+    size.disconnect();
+    scroll.onscroll = latest.onclick = null;
+  }};
+}
+
 // Invalidating the selection also invalidates pending history and log reads.
 // Render replies in their original row only while that selection remains live.
 function panelTimeline(dom, bridge, input, error, copyOptions) {
+  const scrolling = panelScroll(dom);
   let generation = 0, selected = "", earliest = "", detail, entry, lastList = "";
   const turns = new Map();
   // Acknowledge only actionable requests already rendered by this selection.
@@ -146,6 +170,7 @@ function panelTimeline(dom, bridge, input, error, copyOptions) {
     lastList = earliest = "";
     turns.clear();
     dom.turns.replaceChildren();
+    dom.latest.hidden = true;
     dom.earlier.hidden = true;
     dom.empty.hidden = false;
     dom.empty.dataset.i18n = id ? "web.workers.loading" : "web.codex_panel.empty";
@@ -169,11 +194,12 @@ function panelTimeline(dom, bridge, input, error, copyOptions) {
       before_turn_id: older ? earliest : "", attention_only: dom.attention.checked});
     if (disposed()) return;
     const items = page.turns || [];
+    const follow = !older && (!lastList || scrolling.nearEnd());
     const newRows = document.createDocumentFragment();
     for (const item of [...items].reverse()) {
       let record = turns.get(item.turn_id);
       if (!record) {
-        record = createPanelTurn(item, {read, scroll: dom.scroll, disposed, copyOptions,
+        record = createPanelTurn(item, {read, scrolling, disposed, copyOptions,
           error: reason => { if (!disposed()) error(reason); }, onDetail: applyDetail});
         turns.set(item.turn_id, record);
         newRows.append(record.root);
@@ -198,7 +224,7 @@ function panelTimeline(dom, bridge, input, error, copyOptions) {
     if (!older && items.length) {
       const recent = turns.get(items[0].turn_id);
       if (recent && !recent.detail) recent.root.open = true;
-      if (!lastList && recent) dom.scroll.scrollTop = dom.scroll.scrollHeight;
+      if (follow) scrolling.jump();
     }
   }
 
@@ -209,11 +235,14 @@ function panelTimeline(dom, bridge, input, error, copyOptions) {
     const mark = [latest.turn_id, latest.state].join("/");
     if (id !== selected || dom.attention.checked && lastList && lastList !== mark) reset(id);
     const current = generation;
+    const follow = mark !== lastList && scrolling.nearEnd();
     entry = next;
     if (detail?.turn?.turn_id !== latest.turn_id || detail?.turn?.state !== latest.state) detail = null;
     renderWorker(dom, entry, detail?.turn);
     input.update(latest, detail, worker);
     if (mark !== lastList) {
+      // Switching from a question or a finished turn can resize the composer.
+      if (follow) scrolling.jump();
       await listTurns();
       if (current !== generation) return;
       lastList = mark;
@@ -231,7 +260,7 @@ function panelTimeline(dom, bridge, input, error, copyOptions) {
     dom.earlier.disabled = true;
     try { await listTurns(true); } catch (reason) { error(reason); } finally { dom.earlier.disabled = false; }
   };
-  return {reset, sync, relocalize() {
+  return {reset, sync, dispose: scrolling.dispose, relocalize() {
     if (entry) renderWorker(dom, entry, detail?.turn);
     for (const row of turns.values()) row.update(row.item);
   }};
@@ -291,6 +320,7 @@ function startPanel() {
     closed = true;
     clearTimeout(timer);
     visibility.disconnect();
+    timeline.dispose();
     bridge.dispose();
     document.removeEventListener("visibilitychange", refresh);
     timeline.reset("");

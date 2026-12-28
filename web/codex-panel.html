@@ -25,11 +25,17 @@
     <label><input type="checkbox" id="attention"><span data-i18n="web.workers.filter_attention"></span></label>
   </div>
 </header>
-<main id="scroll">
-  <p id="empty" data-i18n="web.workers.loading"></p>
-  <button id="earlier" data-i18n="web.workers.load_older" hidden></button>
-  <section id="turns"></section>
-</main>
+<div id="timeline">
+  <main id="scroll">
+    <p id="empty" data-i18n="web.workers.loading"></p>
+    <button id="earlier" data-i18n="web.workers.load_older" hidden></button>
+    <section id="turns"></section>
+  </main>
+  <button type="button" id="latest" hidden>
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v11m-5-5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span data-i18n="common.command.latest"></span>
+  </button>
+</div>
 <footer>
   <section id="questions" hidden></section>
   <div id="fault" role="alert" hidden></div>

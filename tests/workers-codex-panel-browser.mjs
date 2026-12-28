@@ -138,9 +138,10 @@ async function host(page, {call = tool, firstResult} = {}) {
           return;
         }
         const result = await window.testCall(params);
-        if (window.holdDetail && params.arguments.action === "detail") {
-          window.holdDetail = false;
-          window.releaseDetail = () => reply(result);
+        const read = params.arguments.action === "result" ? params.arguments.part : params.arguments.action;
+        if (window.holdRead && read === window.holdRead) {
+          window.holdRead = null;
+          window.releaseRead = () => { window.releaseRead = null; reply(result); };
         } else reply(result);
       }
     });
@@ -268,6 +269,76 @@ async function checkRunning(page, view) {
   assert.equal(await draft.inputValue(), "");
 }
 
+async function checkNextTurnScroll(page) {
+  // The first answer fills the viewport. Opening the next summary alone can
+  // push the old bottom outside the follow threshold, before detail arrives.
+  state = "completed";
+  const turns = [fixture("a").latest];
+  const view = await host(page, {
+    call({name, arguments: args}) {
+      assert.equal(name, "panel_read");
+      if (args.action === "workers") return {data: {workers: [{...fixture("a"), latest: turns[0]}]}};
+      if (args.action === "turns") return {data: {turns}};
+      if (args.action === "result" && args.part === "answer") {
+        return {data: {text: "检查结果  \n".repeat(30) + "完成 " + args.turn_id, complete: true}};
+      }
+      const data = read(args);
+      if (args.action === "detail") Object.assign(data.turn, turns.find(t => t.turn_id === args.turn_id));
+      return {data};
+    },
+  });
+  const scroll = view.locator("#scroll");
+  const atEnd = () => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1);
+  const notify = () => page.evaluate(() => window.notify());
+  await view.getByText(/完成 a2/).waitFor();
+  assert.equal(await scroll.evaluate(el => el.scrollTop > 0), true);
+  assert.equal(await atEnd(), true);
+
+  state = "running";
+  preview = "下一轮开始";
+  turns.unshift({...fixture("a").latest, turn_id: "a3", turn_seq: 3});
+  await notify();
+  await view.getByText(preview).waitFor();
+  assert.equal(await atEnd(), true, "a newly appended turn should follow the previous turn");
+  state = turns[0].state = "completed";
+  await notify();
+  await view.getByText(/完成 a3/).waitFor();
+  assert.equal(await atEnd(), true, "follow the final answer");
+
+  await scroll.evaluate(el => { el.scrollTop = 0; });
+  const latest = view.getByRole("button", {name: "回到最新"});
+  await latest.waitFor();
+  state = "running";
+  preview = "上滚时的新任务";
+  turns.unshift({...fixture("a").latest, turn_id: "a4", turn_seq: 4});
+  await notify();
+  await view.getByText(preview).waitFor();
+  assert.equal(await scroll.evaluate(el => el.scrollTop), 0);
+  // The user resumes following after the refresh started but before the
+  // outstanding log read allows this preview to be rendered.
+  preview = "继续输出\n".repeat(30) + "点击后跟随";
+  await page.evaluate(() => { window.holdRead = "logs"; window.notify(); });
+  await page.waitForFunction(() => Boolean(window.releaseRead));
+  await latest.click();
+  assert.equal(await atEnd(), true);
+  await latest.waitFor({state: "hidden"});
+  await page.evaluate(() => window.releaseRead());
+  await view.getByText(/点击后跟随/).waitFor();
+  assert.equal(await atEnd(), true, "resume during a log read");
+
+  // A follow-up can start before the panel sees the previous turn finish.
+  turns[0].state = "completed";
+  preview = "显示新一轮";
+  turns.unshift({...fixture("a").latest, turn_id: "a5", turn_seq: 5});
+  await page.evaluate(() => { window.holdRead = "answer"; window.notify(); });
+  await page.waitForFunction(() => Boolean(window.releaseRead));
+  await view.getByText(preview).waitFor();
+  await page.evaluate(() => window.releaseRead());
+  await view.getByText(/完成 a4/).waitFor();
+  assert.equal(await atEnd(), true, "a late previous answer should keep the latest turn visible");
+  preview = "正在检查输入";
+}
+
 async function checkScroll(page, view) {
   const scroll = view.locator("#scroll");
   await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -365,7 +436,7 @@ async function checkPanelVisibility(page, box) {
       // Let the stale response arrive after restoration. Advance enough
       // for a queued read, but keep the ordinary polling interval frozen.
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
-      await page.evaluate(() => window.releaseDetail());
+      await page.evaluate(() => window.releaseRead());
       await idle.waitFor({state: "attached"});
       await page.clock.runFor(50);
     }
@@ -376,8 +447,8 @@ async function checkPanelVisibility(page, box) {
       const reads = await page.evaluate(() => window.listReads);
       await page.clock.runFor(5000);
       assert.equal(await page.evaluate(() => window.listReads), reads);
-      await page.evaluate(() => { window.holdDetail = true; window.notify(); });
-      await page.waitForFunction(() => Boolean(window.releaseDetail));
+      await page.evaluate(() => { window.holdRead = "detail"; window.notify(); });
+      await page.waitForFunction(() => Boolean(window.releaseRead));
     } else await page.clock.resume();
   }
 }
@@ -567,7 +638,7 @@ async function checkInteractions(page) {
 }
 
 try {
-  for (const check of [checkDispatch, checkStaleDispatch, checkInteractions]) {
+  for (const check of [checkDispatch, checkStaleDispatch, checkNextTurnScroll, checkInteractions]) {
     const page = await browser.newPage({viewport: {width: 390, height: 680}});
     try {
       await check(page);

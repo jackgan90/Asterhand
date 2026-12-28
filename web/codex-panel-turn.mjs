@@ -56,12 +56,13 @@ function panelText(turnID, part, hooks) {
   section.append(body, warning, more);
   section.hidden = true;
   let text = "", next = "", loading = false, loaded = false;
-  async function load() {
+  async function load(follow = false) {
     if (loading || (loaded && !next)) return;
     loading = more.disabled = true;
     try {
       const page = await hooks.read({action: "result", part, turn_id: turnID, cursor: next});
       if (hooks.disposed()) return;
+      const pinned = follow && hooks.scrolling.nearEnd();
       const hadText = Boolean(text);
       loaded = true;
       text += page.text || (!hadText ? page.partial_output : "") || "";
@@ -77,6 +78,7 @@ function panelText(turnID, part, hooks) {
       warning.hidden = !reason;
       if (reason) warning.textContent = t(reason);
       section.hidden = !text && !reason && !next;
+      if (pinned) hooks.scrolling.jump();
     } finally {
       loading = more.disabled = false;
     }
@@ -129,7 +131,7 @@ function panelEvents(turnID, hooks) {
       summaries.delete(item.item_id);
     }
   }
-  async function load(earlier = false) {
+  async function load(earlier = false, follow = false) {
     const tail = !initialized || earlier;
     const page = await hooks.read({action: "logs", turn_id: turnID,
       ...(tail ? {tail: true, before_seq: before} : {after_seq: last})});
@@ -146,6 +148,7 @@ function panelEvents(turnID, hooks) {
       if (entry.kind === "commentary" && !commentary && entry.item_id) summaries.set(entry.item_id, {row, entry});
       content.append(row);
     }
+    const pinned = follow && (tail || content.childElementCount) && hooks.scrolling.nearEnd();
     if (earlier) list.prepend(content);
     else list.append(content);
     if (tail) {
@@ -153,6 +156,7 @@ function panelEvents(turnID, hooks) {
       more.hidden = !before;
     }
     initialized = true;
+    if (pinned) hooks.scrolling.jump();
     return !tail && page.has_more;
   }
   more.onclick = async () => {
@@ -161,12 +165,14 @@ function panelEvents(turnID, hooks) {
   };
   // Commentary and logs have independent page budgets. Finish retained text
   // for a completed turn before stopping its refreshes.
-  async function finish(latest) {
+  async function finish(latest, follow) {
     while (commentSeq < latest && !hooks.disposed()) {
       const seq = commentSeq;
       const page = await hooks.read({action: "detail", turn_id: turnID, after_commentary_seq: seq});
       if (hooks.disposed()) return;
+      const pinned = follow && hooks.scrolling.nearEnd();
       merge(page.activity);
+      if (pinned) hooks.scrolling.jump();
       if (seq === commentSeq) break;
     }
     if (summaries.size) gap.hidden = false;
@@ -208,15 +214,15 @@ export function createPanelTurn(item, hooks) {
     if (text) live.append(node("div", text));
     if (text && activity?.preview_truncated) live.append(node("small", t("web.codex_panel.truncated")));
   }
-  async function refresh() {
+  async function refresh(follow = true) {
     if (!root.open || reading || done || hooks.disposed()) return;
     reading = true;
-    const scroll = hooks.scroll;
     try {
       const next = await hooks.read({action: "detail", turn_id: id, after_commentary_seq: logs.seq});
       if (hooks.disposed()) return;
-      const bottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 28;
-      const top = scroll.scrollTop;
+      // Each response can arrive after the reader scrolled or clicked Latest.
+      // Sample just before each synchronous change, never across a network wait.
+      const pinned = follow && hooks.scrolling.nearEnd();
       const turn = next.turn;
       detail = next;
       const terminal = TERMINAL_STATES.has(turn.state);
@@ -234,18 +240,19 @@ export function createPanelTurn(item, hooks) {
         showWorktree(snapshots, turn);
         vcs.hidden = snapshots.hidden;
       }
-      const [more] = await Promise.all([logs.load(), prompt.load(), terminal && answer.load()]);
+      if (pinned) hooks.scrolling.jump();
+      const [more] = await Promise.all([logs.load(false, follow), prompt.load(follow), terminal && answer.load(follow)]);
       if (hooks.disposed()) return;
-      const pinned = bottom && scroll.scrollTop >= top || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 28;
+      const atEnd = follow && root.open && hooks.scrolling.nearEnd();
       renderActivity(turn, next.activity);
-      if (terminal) await logs.finish(turn.latest_commentary_seq);
+      if (atEnd) hooks.scrolling.jump();
+      if (terminal) await logs.finish(turn.latest_commentary_seq, follow);
       done = terminal && !more;
-      if (!hooks.disposed() && pinned && root.open && !root.nextElementSibling) {
-        scroll.scrollTop = scroll.scrollHeight;
-      }
     } finally { reading = false; }
   }
   update(item);
-  root.ontoggle = () => { if (root.open) void refresh().catch(hooks.error); };
+  // Auto-completing the previous turn may push new output down. Manually
+  // expanding history, on the other hand, should leave it in view.
+  root.ontoggle = () => { if (root.open) void refresh(!root.nextElementSibling).catch(hooks.error); };
   return {root, refresh, update, get item() { return item; }, get detail() { return detail; }};
 }

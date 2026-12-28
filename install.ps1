@@ -298,6 +298,7 @@ function Initialize-InstallNative {
     Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -376,10 +377,44 @@ namespace Asterhand {
         }
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass, out FileStandardInfo info, uint length);
+        public sealed class VisitProgress {
+            readonly Stopwatch watch;
+            readonly Func<double> clock;
+            readonly Action<string, long, double> report;
+            readonly double interval;
+            double next;
+            public long Files;
+            public string Phase;
+            public VisitProgress(double firstDelay, double interval, Action<string, long, double> report, Func<double> clock) {
+                this.watch = clock == null ? Stopwatch.StartNew() : null;
+                this.clock = clock;
+                this.next = firstDelay;
+                this.interval = interval > 0 ? interval : 10.0;
+                this.report = report;
+            }
+            public void ResetPhase(string phase) {
+                Phase = phase;
+                Files = 0;
+            }
+            public void Step(bool countFile) {
+                if (countFile) Files++;
+                if (report == null) return;
+                double now = clock != null ? clock() : watch.Elapsed.TotalSeconds;
+                if (now < next) return;
+                do { next += interval; } while (next <= now);
+                report(Phase, Files, now);
+            }
+        }
+        public static VisitProgress CreateProgress(double firstDelay, double interval, Action<string, long, double> report, Func<double> clock) {
+            return new VisitProgress(firstDelay, interval, report, clock);
+        }
         static void CheckRetiredFile(string path) {
-            // Exclusive read, without following a replacement link. Never
-            // clear the read-only attribute of a shared hard-linked file.
-            using (var h = CreateFile(path, 0x80000000, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+            // Request DELETE | FILE_READ_ATTRIBUTES with exclusive sharing and
+            // no reparse traversal. Avoiding GENERIC_READ prevents real-time AV
+            // content scans while still enforcing NTFS share conflicts, delete
+            // permissions, and link-count checks without clearing ReadOnly.
+            const uint deleteAndReadAttributes = 0x00010080;
+            using (var h = CreateFile(path, deleteAndReadAttributes, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
                 if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
                 FileStandardInfo info;
                 if (!GetFileInformationByHandleEx(h, 1, out info, (uint)Marshal.SizeOf(typeof(FileStandardInfo))))
@@ -390,6 +425,9 @@ namespace Asterhand {
         // Check the entire tree before changing any files. During the second
         // pass the shared runtime link has already been unlinked by itself.
         public static void VisitVersion(string path, bool skipRuntimeLink, bool remove) {
+            VisitVersion(path, skipRuntimeLink, remove, null);
+        }
+        public static void VisitVersion(string path, bool skipRuntimeLink, bool remove, VisitProgress progress) {
             // Match Expand-SafePackage. Native CreateFile still enforces MAX_PATH
             // on otherwise valid, deeply nested Node dependencies.
             if (!path.StartsWith(@"\\?\", StringComparison.Ordinal)) {
@@ -402,14 +440,17 @@ namespace Asterhand {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                         throw new IOException("Unexpected link in version: " + entry.FullName);
                     if (entry is DirectoryInfo) {
-                        VisitVersion(entry.FullName, false, remove);
+                        VisitVersion(entry.FullName, false, remove, progress);
                         if (remove) Directory.Delete(entry.FullName, false);
+                        if (progress != null) progress.Step(false);
                     } else if (!remove) {
                         CheckRetiredFile(entry.FullName);
+                        if (progress != null) progress.Step(true);
                     } else {
                         if ((entry.Attributes & FileAttributes.ReadOnly) != 0)
                             entry.Attributes &= ~FileAttributes.ReadOnly;
                         entry.Delete();
+                        if (progress != null) progress.Step(true);
                     }
                 }
             }
@@ -1019,11 +1060,13 @@ function Assert-InstalledVersionDirectory([string]$Versions, [IO.DirectoryInfo]$
     }
 }
 
-function Remove-RetiredInstallVersion([string]$Versions, [IO.DirectoryInfo]$Directory, [hashtable]$Inventory) {
+function Remove-RetiredInstallVersion([string]$Versions, [IO.DirectoryInfo]$Directory, [hashtable]$Inventory,
+    $Progress = $null, [string]$ProgressPrefix = '') {
     Assert-InstalledVersionDirectory $Versions $Directory
     $path = $Directory.FullName
     $shared = $Directory.Name.StartsWith('local-')
-    [Asterhand.InstallNative]::VisitVersion($path, $shared, $false)
+    if ($null -ne $Progress) { $Progress.ResetPhase($ProgressPrefix + ': checking') }
+    [Asterhand.InstallNative]::VisitVersion($path, $shared, $false, $Progress)
     # A full ZIP can contain tens of thousands of files. Refresh after a
     # long preflight or a previous slow removal, before detaching this entry.
     if ($Inventory.age.ElapsedMilliseconds -ge 1000) {
@@ -1040,7 +1083,8 @@ function Remove-RetiredInstallVersion([string]$Versions, [IO.DirectoryInfo]$Dire
             try { [IO.Directory]::Delete((Join-Path $retired 'runtime'), $false) }
             finally { $pin.Dispose() }
         }
-        [Asterhand.InstallNative]::VisitVersion($retired, $false, $true)
+        if ($null -ne $Progress) { $Progress.ResetPhase($ProgressPrefix + ': removing') }
+        [Asterhand.InstallNative]::VisitVersion($retired, $false, $true, $Progress)
         [IO.Directory]::Delete($retired, $false)
         return $true
     } catch {
@@ -1048,7 +1092,7 @@ function Remove-RetiredInstallVersion([string]$Versions, [IO.DirectoryInfo]$Dire
     }
 }
 
-function Invoke-InstallVersionRetention([string]$Program, [string]$Activated) {
+function Invoke-InstallVersionRetention([string]$Program, [string]$Activated, [hashtable]$ProgressOptions = $null) {
     $guard = $programPin = $versionsPin = $null
     try {
         Initialize-InstallNative
@@ -1086,11 +1130,25 @@ function Invoke-InstallVersionRetention([string]$Program, [string]$Activated) {
         $older = @($known | Sort-Object CreationTimeUtc,Name -Descending | Select-Object -Skip 3)
         if (-not $older.Count) { return }
         $inventory = @{used=(Get-ReferencedInstallVersions $versions); age=[Diagnostics.Stopwatch]::StartNew()}
+        $candidates = @($older | Where-Object { $_.FullName -ne $active.FullName -and -not $inventory.used.ContainsKey($_.Name) })
+        $progress = $null
+        if ($candidates.Count) {
+            $firstDelay = if ($ProgressOptions -and $ProgressOptions.ContainsKey('FirstDelaySeconds')) { [double]$ProgressOptions.FirstDelaySeconds } else { 5.0 }
+            $interval = if ($ProgressOptions -and $ProgressOptions.ContainsKey('IntervalSeconds')) { [double]$ProgressOptions.IntervalSeconds } else { 10.0 }
+            $clock = if ($ProgressOptions -and $ProgressOptions.ContainsKey('Clock')) { [Func[double]]$ProgressOptions.Clock } else { $null }
+            $report = if ($ProgressOptions -and $ProgressOptions.ContainsKey('Report')) { [Action[string,long,double]]$ProgressOptions.Report } else {
+                [Action[string,long,double]]{ param($phase, $files, $elapsed) Write-Host ("{0} ({1} files, {2:n1}s elapsed)" -f $phase, $files, $elapsed) }
+            }
+            $progress = [Asterhand.InstallNative]::CreateProgress($firstDelay, $interval, $report, $clock)
+        }
         $removed = 0
-        foreach ($dir in $older) {
-            if ($dir.FullName -eq $active.FullName -or $inventory.used.ContainsKey($dir.Name)) { continue }
+        $index = 0
+        foreach ($dir in $candidates) {
+            $index++
+            if ($inventory.used.ContainsKey($dir.Name)) { continue }
             try {
-                if (Remove-RetiredInstallVersion $versions $dir $inventory) { $removed++ }
+                $prefix = "Cleaning old version $index/$($candidates.Count) ($($dir.Name))"
+                if (Remove-RetiredInstallVersion $versions $dir $inventory $progress $prefix) { $removed++ }
             } catch { Write-Warning "Version cleanup skipped '$($dir.Name)': $($_.Exception.Message)" -WarningAction Continue }
         }
         Write-Host "Removed $removed old Asterhand version(s). Kept the latest three and all active versions."

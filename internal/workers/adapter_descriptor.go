@@ -18,6 +18,9 @@ type AdapterDescriptor struct {
 	SupportsTurnHistoryInspect bool
 	SupportsSteering           bool
 	SupportsHiddenModels       bool
+	SupportsPanelView          bool
+	SupportsPanelApproval      bool
+	CommentarySeparatedByTools bool
 
 	AllowMemoryDisabledWithoutControl bool
 	RequiresWorkspaceWriteDACCheck    bool
@@ -84,6 +87,7 @@ func deepseekAdapterDescriptor() AdapterDescriptor {
 		HarnessID:                         harnesses.HarnessDeepSeek,
 		SupportsTurnHistoryInspect:        false,
 		SupportsSteering:                  false,
+		CommentarySeparatedByTools:        true,
 		AllowMemoryDisabledWithoutControl: true,
 		RequiresWorkspaceWriteDACCheck:    true,
 		PrependRoleHintToFirstPrompt:      true,
@@ -98,6 +102,9 @@ func antigravityAdapterDescriptor() AdapterDescriptor {
 		HarnessID:                  harnesses.HarnessAntigravity,
 		SupportsTurnHistoryInspect: false,
 		SupportsSteering:           true,
+		SupportsPanelView:          true,
+		SupportsPanelApproval:      true,
+		CommentarySeparatedByTools: true,
 		DeferTurnSettingsToSession: true,
 		StartTurnTimeout:           90 * time.Second,
 		BuildWireEstimateFrame:     buildACPWireEstimateFrame(false),

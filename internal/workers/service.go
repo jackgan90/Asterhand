@@ -92,10 +92,19 @@ type runningTurn struct {
 	lastProgress           string
 	streamEvents           int64
 	streamBytes            int64
-	commentarySeq          int64
-	commentaries           []CommentaryEntry
-	preview                *panelPreview
-	doneCh                 chan struct{}
+	commentarySeq              int64
+	commentaries               []CommentaryEntry
+	panelLinked                bool
+	commentarySeparatedByTools bool
+	preview                    *panelPreview
+	doneCh                     chan struct{}
+}
+
+func (s *Service) clockNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 func (rt *runningTurn) signalCancel() {

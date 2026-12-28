@@ -51,7 +51,7 @@ func run() error {
 		return automation.RunCLI(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, app.AutomationDefinitions())
 	}
 	if command == "mcp" {
-		return automation.RunMCPWithPanel(context.Background(), args, os.Stderr, app.AutomationDefinitions(), web.CodexPanelHTML)
+		return automation.RunMCPWithPanel(context.Background(), args, os.Stderr, app.AutomationDefinitions(), web.DesktopPanelHTML)
 	}
 	if command == "wait" {
 		return automation.RunWaitCLI(context.Background(), args, os.Stdout, os.Stderr)

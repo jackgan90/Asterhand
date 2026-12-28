@@ -17,7 +17,7 @@ async function fixture(t, development = true, id = "codex") {
   });
   const harness = {
     id, capabilities:{caller_managed:true, worker_managed:true, supports_worker:true},
-    desktop_panel_enabled:false,
+    ...(id === "codex" ? {desktop_panel_enabled:false} : {}),
     collab_worker_enabled:false, allow_workspace_write:false, mcp_observed:"conflict",
   };
   const status = () => ({development, harnesses:[structuredClone(harness)]});
@@ -182,6 +182,10 @@ test("Codex Desktop panel preference is independent of caller permission and MCP
   const display = switches.desktop_panel_enabled;
   const caller = switches.collab_caller_enabled;
   const hint = card.querySelectorAll(".harness-note").find(el => el.id === display.getAttribute("aria-describedby"));
+  const host = "Codex Desktop";
+  assert.equal(hint.id, "codex-desktop-panel-hint");
+  assert.equal(display.parentElement.children[0].textContent, translate("web.harnesses.switch_desktop_panel", {host}));
+  assert.doesNotMatch(display.parentElement.children[0].textContent, /\{host\}/);
   assert.equal(display.checked, false);
   assert.equal(hint.hidden, true);
   await toggle(display);
@@ -194,11 +198,14 @@ test("Codex Desktop panel preference is independent of caller permission and MCP
   harness.mcp_observed = "registered";
   harness.mcp_desired = true;
   await panel.open();
-  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint"));
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint", {host}));
+  assert.doesNotMatch(hint.textContent, /\{host\}/);
   setLocale("en-US");
   panel.relocalize();
-  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint"));
-  assert.equal(display.parentElement.children[0].textContent, translate("web.harnesses.switch_desktop_panel"));
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint", {host}));
+  assert.equal(display.parentElement.children[0].textContent, translate("web.harnesses.switch_desktop_panel", {host}));
+  assert.doesNotMatch(hint.textContent, /\{host\}/);
+  assert.doesNotMatch(display.parentElement.children[0].textContent, /\{host\}/);
   await toggle(display);
   assert.equal(caller.checked, true);
   assert.equal(hint.hidden, true);

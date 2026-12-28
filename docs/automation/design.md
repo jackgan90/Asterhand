@@ -162,13 +162,17 @@ Web 批量删除是公共 `commands.delete` 的有界组合：同源适配 `POST
 
 ## 桌面 Harness 的协作视图边界
 
-AUTO-HARNESS-10 复用受管 Codex MCP 注册。宿主可通过独立连接查询侧栏菜单，此时尚未声明 UI 能力。节点在 `capabilities` 传达有效开关。开关和发起权限均生效时，目录查询即可取得仅 App 可见的只读 `panel_open` 描述，按 [Thread Entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#thread-entrypoint) 声明当前对话的手动入口。关闭开关或撤销发起权限时撤下入口。
+AUTO-HARNESS-10 复用受管桌面 Harness MCP 注册，并在[面板宿主协议层](../../internal/automation/mcp_panel.go)通过按调用方查表的 `panelHostProfile` 封装宿主差异（名称、视图资源 URI、显示模式、线程入口元数据及是否需有状态表单协商；首期为 Codex，资源地址为 `ui://asterhand/codex/panel-v1.html`，HTML 由 `RunMCPWithPanel` 注入的按宿主工厂 `web.DesktopPanelHTML(callerID)` 提供）。宿主可通过独立连接查询侧栏菜单，此时尚未声明 UI 能力。节点在 `capabilities` 传达有效开关；MCP 层将面板状态显式拆为 `allowed`（主体开关与 `collab` 权限）、`listed`（具备宿主画像与资源时向目录连接暴露仅 App 可见的只读 `panel_open`，按 [Thread Entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#thread-entrypoint) 声明当前对话的手动入口）与 `active`（客户端声明 UI 能力后挂载静态资源与回调工具，且支持表单时额外挂载 `panel_review`），并在首次连接和动态策略/握手变化时按目标集合做声明式工具与资源增删同步。关闭开关或撤销发起权限时撤下入口。
 
-只有声明 `io.modelcontextprotocol/ui` 的连接可调用入口、加载静态资源、使用面板回调和取得派发结果中的面板资源地址。手动打开以空参数请求当前对话的协作者列表，无关联轮次时返回空列表。工具请求带来当前线程线索，启用期间在 `workers_send` 接纳时按调用主体和线程关联 AGY 轮次，无需共享对话快照。线索不进入业务参数或操作摘要。
+只有声明 `io.modelcontextprotocol/ui` 的连接可调用入口、加载静态资源、使用面板回调和取得派发结果中的面板资源地址。手动打开以空参数请求当前对话的协作者列表，无关联轮次时返回空列表。工具请求带来当前线程线索，启用期间在 `workers_send` 接纳时按调用主体、目标能力和线程关联轮次，无需共享对话快照。线索不进入业务参数或操作摘要。
 
 `workers_send` 的工具定义不声明视图。由节点在首次接纳时确定是否请求展示，经内部本机响应头传递一次性标记，MCP 仅在成功结果的 `_meta.ui.resourceUri` 中返回资源地址。操作回执、模型文本、公共 JSON 和 CLI 均不携带该标记。手动入口成功时记录已使用面板，普通列表刷新不写标记。后续派发仍携带线程线索，面板在可见时自行读取。
 
-[桌面面板](adr/007-desktop-harness-panels.md)通过局部视图刷新日志和进度。读取不调用会认领问题的 `workers_wait` 和 `workers_wait_any`，不延长人工倒计时，不发送模型请求。视图入口只取得受限主体允许的内容，调用已有命令时重新核对当前权限、任务归属和操作身份。面板停用即拒绝后续面板访问，普通 MCP 仍按既有的工具集策略运行。开启面板即信任官方 Codex Desktop 收集[单次审批](adr/008-codex-desktop-approval.md)。仅 App 可见的 `panel_review` 只发起表单，服务端取原始待办，在等待前释放节点请求，提交时再次核对权限和归属。模型、CLI 和批处理均不增加审批命令。支持表单的 Codex 桌面连接使用有状态握手。对同时声明 UI 和表单能力的 `server/discover` 探测，服务返回方法不可用，由宿主协商 `initialize`。这样可以在同一次工具调用内请求并接收原生表单。具体宿主行为见[首期验证方案](../development/features/codex-desktop-antigravity/preflight.md)。
+[桌面面板](adr/007-desktop-harness-panels.md)通过局部视图刷新日志和进度。读取不调用会认领问题的 `workers_wait` 和 `workers_wait_any`，不延长人工倒计时，不发送模型请求。MCP 工具参数按读写分离为独立的 `panelReadArgs`（`panel_read`）、`panelActionArgs`（`panel_action`）与 `panelReviewArgs`（`panel_review`），均启用严格 Schema 拒绝错位字段；宿主名称与表单审批能力由 MCP 在 `panel_open` 与 `panel_read(action="workers")` 响应上以结构化 `host` 字段（`PanelHostInfo{id, name, review_available}`）无损附加，不原地篡改 `detail` 响应。节点侧投影（[automation_panel_view.go](../../internal/app/automation_panel_view.go)）采用显式白名单 DTO（`panelWorkerView` 携带 `harness_id`/`supports_steer`、`panelTurnView`、`panelInteractionView` 携带 `can_review`）杜绝内部字段默认外泄，且 `panelDetail` 仅把完整非截断的提问与 `can_review == true` 的审批转发至 `PanelShowing`，避免宿主支持表单但目标不支持面板审批时误抑制浮窗。
+
+在[注册表槽位调度](../../internal/automation/registry.go)中，私有通道 `_desktop_worker_view` 统一按主体权限（`DesktopPanelEnabled` 与有效 `CollabCallerEpoch`）校验、不写死特定厂商 ID，并按子动作隔离外层并发槽位：直接域读取（`open`/`workers`/`turns`/`detail`）外层占 1 个 `read` 槽；单次审批准备（`review`）外层占 1 个 `control` 槽并在等待宿主表单前结束节点请求释放该槽；经 `call.Run` 委派至公共操作的动作（`logs`/`result` → `read`、`send` → `write`、`receipt`/`steer`/`reply`/`cancel` → `control`）外层跳过占位，由公共操作定义精确记账一次真实桶槽位，既消除双扣又确保读槽满载时不阻塞插话、回答、停止、回执核对与审批。
+
+面板停用即拒绝后续面板访问，普通 MCP 仍按既有的工具集策略运行。开启面板即信任官方 Codex Desktop 收集[单次审批](adr/008-codex-desktop-approval.md)。仅 App 可见的 `panel_review` 只发起表单，服务端取原始待办并在等待前释放节点请求，提交时再次核对权限和归属。模型、CLI 和批处理均不增加审批命令。支持表单的 Codex 桌面连接使用有状态握手：对同时声明 UI 和表单能力的 `server/discover` 探测，服务返回方法不可用，由宿主协商 `initialize`，从而在同一次工具调用内请求并接收原生表单。具体宿主行为见[首期验证方案](../development/features/codex-desktop-antigravity/preflight.md)与[架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)。
 
 ## 多 Harness 工具集裁剪与稳定 MCP 入口（Milestone 1—2 已实现并通过本机用户验收）
 

@@ -141,7 +141,33 @@ export interface WorkerLogEntry {
   item_id?: string;
   phase?: string;
   summary?: string;
+  tool_status?: string;
+  exit_code?: number;
   truncated?: boolean;
+}
+
+export interface WorkerResultPageResponse {
+  text?: string;
+  complete?: boolean;
+  expired?: boolean;
+  next_cursor?: string;
+  partial?: boolean;
+  partial_output?: string;
+  result_truncated?: boolean;
+  total_bytes?: number;
+}
+
+export interface WorkerTextPageState {
+  text: string;
+  complete: boolean;
+  reachedEnd: boolean;
+  nextCursor: string;
+  expired: boolean;
+  isFallbackPreview: boolean;
+  partial: boolean;
+  partialOutput: string;
+  resultTruncated: boolean;
+  loading: boolean;
 }
 
 export interface WorkerOption {
@@ -234,4 +260,99 @@ export interface WorkersPanelHandle {
   stop(): void;
   refreshIfOpen(): Promise<void>;
   relocalize(): void;
+}
+
+export interface PanelHostInfo {
+  id: string;
+  name: string;
+  review_available: boolean;
+}
+
+export interface PanelWorkerView {
+  worker_id: string;
+  workspace_root: string;
+  alias?: string;
+  harness_id: string;
+  access_mode: WorkerAccessMode;
+  approval_mode?: WorkerApprovalMode;
+  effective_approval_mode?: WorkerApprovalMode;
+  session_auto_approve?: boolean;
+  role_hint?: string;
+  model?: string;
+  reasoning_effort?: string;
+  state: WorkerState;
+  last_turn_seq?: number;
+  active_turn_id?: string;
+  supports_steer?: boolean;
+  context_snapshot?: WorkerContextSnapshot | null;
+  details_omitted?: string[];
+}
+
+export interface PanelWorkerEntry {
+  worker: PanelWorkerView;
+  summary?: WorkerSummary;
+  latest: WorkerTurnListItem;
+  unread?: boolean;
+}
+
+export interface PanelCommentary {
+  seq: number;
+  item_id?: string;
+  text: string;
+  truncated?: boolean;
+}
+
+export interface PanelActivity {
+  preview?: string;
+  preview_id?: string;
+  preview_truncated?: boolean;
+  preview_revision?: number;
+  commentaries?: PanelCommentary[];
+}
+
+export interface PanelTurnView {
+  turn_id: string;
+  worker_id: string;
+  harness_id?: string;
+  turn_seq?: number;
+  state: string;
+  model?: string;
+  reasoning_effort?: string;
+  elapsed_seconds?: number;
+  started_at?: string;
+  finished_at?: string | null;
+  latest_commentary_seq?: number;
+  error_code?: string;
+  error_message?: string;
+  progress?: string;
+  baseline_vcs?: WorkerVCSSnapshot | null;
+  after_vcs?: WorkerVCSSnapshot | null;
+}
+
+export interface PanelInteractionView extends WorkerInteraction {
+  turn_id?: string;
+  can_review?: boolean;
+  details_truncated?: boolean;
+  claimed_by_caller?: boolean;
+  visible_to_human?: boolean;
+  escalate_at?: string;
+  paths?: string[];
+  reason?: string;
+  tool_name?: string;
+}
+
+export interface PanelDetailView {
+  turn: PanelTurnView;
+  activity: PanelActivity;
+  interactions?: PanelInteractionView[];
+  has_secret_input?: boolean;
+  interactions_truncated?: boolean;
+}
+
+export interface PanelTransport {
+  connect(): Promise<void>;
+  dispose(): void;
+  read(args: Record<string, any>): Promise<any>;
+  write(args: Record<string, any>): Promise<any>;
+  review(args: {turn_id: string; request_id: string}): Promise<{status?: string; unavailable?: boolean}>;
 }

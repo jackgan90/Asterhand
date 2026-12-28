@@ -1,17 +1,28 @@
 import {getLocale, t} from "./i18n.mjs";
 
-export function panelOperationID() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return String(Date.now()) + "_" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-}
+/**
+ * @typedef {import("../types/workers.d.ts").PanelTransport} PanelTransport
+ */
 
-// One instance per iframe. Only the embedding window can satisfy a pending RPC.
-// No credentials, local network connections or model messages are needed.
-export function createPanelBridge({onContext, onUpdate, onClose}, host = window) {
+/**
+ * MCP Apps JSON-RPC postMessage transport for embedding desktop panels inside
+ * MCP App hosts (e.g. Codex Desktop, Antigravity aux_pane).
+ * One instance per iframe; only the embedding window can satisfy a pending RPC.
+ * @param {{
+ *   onContext: (context: Record<string, any>) => void,
+ *   onUpdate: (data: any) => void,
+ *   onClose: () => void,
+ *   lostMessage?: () => string,
+ * }} callbacks
+ * @param {Window} [host]
+ * @returns {PanelTransport}
+ */
+export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage}, host = window) {
   let seq = 0, closed = false;
+  /** @type {Map<number, (msg: any) => void>} */
   const pending = new Map();
   const send = msg => host.parent.postMessage({jsonrpc: "2.0", ...msg}, "*");
-  const disconnected = () => new Error(t("web.codex_panel.lost"));
+  const disconnected = () => new Error(lostMessage ? lostMessage() : t("web.desktop_panel.lost"));
 
   function dispose() {
     if (closed) return;
@@ -26,13 +37,17 @@ export function createPanelBridge({onContext, onUpdate, onClose}, host = window)
     if (closed || event.source !== host.parent || msg?.jsonrpc !== "2.0") return;
     if (!msg.method) return pending.get(msg.id)?.(msg);
     switch (msg.method) {
-      case "ui/notifications/host-context-changed": onContext(msg.params || {}); break;
+      case "ui/notifications/host-context-changed":
+        onContext(msg.params || {});
+        break;
       case "ui/notifications/tool-result": {
         const payload = msg.params?.structuredContent;
         onUpdate(msg.params?.isError || payload?.error ? undefined : payload?.data);
         break;
       }
-      case "ping": send({id: msg.id, result: {}}); break;
+      case "ping":
+        send({id: msg.id, result: {}});
+        break;
       case "ui/resource-teardown":
         dispose();
         onClose();
@@ -92,7 +107,8 @@ export function createPanelBridge({onContext, onUpdate, onClose}, host = window)
   }
 
   return {
-    connect, dispose,
+    connect,
+    dispose,
     read: args => call("panel_read", args, 15000),
     write: args => call("panel_action", args, 35000),
     // The host waits up to 50 seconds for the human. Only it collects a decision.

@@ -43,7 +43,7 @@ CA-07 只接受提交表单时明确选择的结果。宿主可能自行返回�
 
 按[原型方案](preflight.md)确认真实 Codex Desktop 支持本地 UI、当前线程关联、无需模型参与的刷新和交互。先用模拟工具排除宿主限制，再接真实 AGY。工具注册成功、后端能读资源、视图在桌面显示、按钮实际生效要分别取证。
 
-**接入路径**　在现有受管 `asterhand-mcp.exe --caller codex` 上提供[视图资源和回调](../../../../internal/automation/mcp_panel.go)，保留普通工具的文本及结构化结果。HTML、样式和脚本由[节点内嵌资源](../../../../web/codex_panel.go)直接提供，沿用原来的安装和更新流程。无独立的插件、市场或另一套 Worker 服务。
+**接入路径**　在现有受管 `asterhand-mcp.exe --caller codex` 上提供[视图资源和回调](../../../../internal/automation/mcp_panel.go)，保留普通工具的文本及结构化结果。HTML、样式和脚本由[节点内嵌模块打包器](../../../../web/panel_bundle.go)直接提供，沿用原来的安装和更新流程。无独立的插件、市场或另一套 Worker 服务。
 
 保留用户级受管注册中的 `panel_open` 手动入口。即使菜单查询没有声明 UI 能力，也应能发现已启用的入口。实际读取仍要求支持 UI 的连接和当前线程线索。自动展示只在本线程第一次接纳 AGY 派发的 `workers_send` 结果上声明 `ui.resourceUri`，工具定义不绑定资源。后续派发由原面板自行刷新，不抢占标签或输入焦点。用户关闭后从侧栏手动重开。
 
@@ -112,9 +112,9 @@ CA-07 只接受提交表单时明确选择的结果。宿主可能自行返回�
 
 ### 规模与结构
 
-滚动位置判断、浮动按钮和尺寸监听集中在 `panelScroll`，不持有任务数据。`panelTimeline` 超过 100 行，保留共用当前协作者、读取代次和分页状态的列表刷新与重置逻辑，避免切换时旧请求操作新列表。由[面板浏览器测试](../../../../tests/workers-codex-panel-browser.mjs)分别控制日志和上一轮结果的返回顺序，验证用户在等待期间改变阅读位置后的行为。
+面板前后端已完成[架构收口与解耦重构](../desktop-panel-architecture-refactor/plan.md)：滚动位置判断、浮动按钮、尺寸监听与时间线协调拆分在[宿主无关面板应用](../../../../web/desktop-panel-app.mjs)与[纯状态模块](../../../../web/desktop-panel-state.mjs)，单轮展示与输入表单分别位于[轮次视图](../../../../web/desktop-panel-turn.mjs)和[输入表单视图](../../../../web/desktop-panel-input.mjs)，传输协议独立于[MCP 宿主桥](../../../../web/desktop-panel-bridge-mcp.mjs)。由[面板浏览器测试](../../../../tests/workers-desktop-panel-browser.mjs)按独立夹具分别控制日志和上一轮结果的返回顺序，验证用户在等待期间改变阅读位置后的行为。
 
-[MCPHost](../../../../internal/automation/mcp.go)保留编目与调用职责。[面板协议](../../../../internal/automation/mcp_panel.go)、[节点侧投影](../../../../internal/app/automation_panel_view.go)、[轮次查询](../../../../internal/workers/service_panel.go)、[活动预览](../../../../internal/workers/service_panel_activity.go)及[视图](../../../../web/codex-panel.mjs)分别测试。沿用现有 Markdown、上下文与题目校验模块。
+[MCPHost](../../../../internal/automation/mcp.go)保留编目与调用职责。[面板协议](../../../../internal/automation/mcp_panel.go)、[节点侧投影](../../../../internal/app/automation_panel_view.go)、[轮次查询](../../../../internal/workers/service_panel.go)、[活动预览](../../../../internal/workers/service_panel_activity.go)及[前端状态与视图](../../../../web/desktop-panel-state.mjs)分别测试。沿用现有 Markdown、上下文、文本分页与题目校验模块。
 
 按[代码规模约定](../../code-style.md)，本次涉及的手写文件均在 800 行以内。现有超百行函数保留各自的结构。`run` 只为 MCP 分支提供资源，`dispatchAuthorized` 仅在查找定义时接入私有视图，仍在同一条授权和回执路径中。`openStoreWithHook` 增加建表、索引和清理触发器，与其他表在一次初始化 SQL 中执行。`harnessesSettings` 延续现有闭包管理设置控件和监听器，开关只加入原有创建及刷新分支。此次不拆分上述入口。`web/i18n-catalog.mjs` 由脚本生成，按生成代码处理。
 

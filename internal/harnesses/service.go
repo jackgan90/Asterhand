@@ -223,8 +223,8 @@ func applyPolicyPatch(p *HarnessPolicy, caps Capabilities, in UpdatePolicyInput)
 		p.CollabCallerEnabled = *in.CollabCallerEnabled
 	}
 	if in.DesktopPanelEnabled != nil {
-		if in.HarnessID != HarnessCodex {
-			return core.Fail("invalid_parameters", "desktop_panel_enabled is only supported for Codex")
+		if !caps.SupportsDesktopPanel {
+			return core.Fail("invalid_parameters", "desktop_panel_enabled is not supported for this harness")
 		}
 		p.DesktopPanelEnabled = *in.DesktopPanelEnabled
 	}

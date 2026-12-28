@@ -54,8 +54,9 @@ func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string) {
 		return
 	}
 	cp := append([]CommentaryEntry(nil), rt.commentaries...)
-	// ACP tool boundaries separate panel commentaries from the final segment, even if their text matches.
-	if rt.preview == nil && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {
+	// Protocol adapters with tool-bounded commentary (ACP) separate commentaries
+	// from the final segment even when their text matches.
+	if !rt.commentarySeparatedByTools && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {
 		cp = cp[:len(cp)-1]
 	}
 	if len(cp) == 0 {

@@ -1,42 +1,9 @@
 import {TERMINAL_STATES} from "./workers-timeline-format.mjs";
 import {appendLogs, readTurnLogs} from "./workers-turn-logs.mjs";
+import {applyTextContinuation, createTextPageState, markTextPageExpired, sameTextPageContent} from "./workers-text-page.mjs";
 
 const RESULT_PAGE_BYTES = 32 << 10;
 const enc = encodeURIComponent;
-
-function pageState(page) {
-  if (!page) return null;
-  const expired = Boolean(page.expired);
-  const complete = page.complete !== false;
-  return {
-    text: page.text || "",
-    complete: expired || complete,
-    reachedEnd: !expired && complete,
-    nextCursor: expired ? "" : (page.next_cursor || ""),
-    expired,
-    isFallbackPreview: false,
-    partial: Boolean(page.partial),
-    partialOutput: page.partial_output || "",
-    loading: false,
-  };
-}
-
-function markPageExpired(page) {
-  page.expired = true;
-  page.complete = true;
-  page.nextCursor = "";
-}
-
-function samePageContent(a, b) {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.text === b.text
-    && a.complete === b.complete
-    && a.nextCursor === b.nextCursor
-    && a.expired === b.expired
-    && a.partial === b.partial
-    && a.partialOutput === b.partialOutput;
-}
 
 function sameVCS(a, b) {
   if (a === b) return true;
@@ -67,15 +34,15 @@ function fetchIncrementalLogs(api, id, d) {
       }
       appendLogs(d, res.entries, res.has_more);
       if (res.result) {
-        const nextRes = pageState(res.result);
+        const nextRes = createTextPageState(res.result);
         if (nextRes) {
           if (!d.result) {
             d.result = nextRes;
             d.bodyRev++;
           } else if (nextRes.expired && !d.result.expired) {
-            markPageExpired(d.result);
+            markTextPageExpired(d.result);
             d.bodyRev++;
-          } else if (!d.result.loading && !d.result.expired && d.result.text.length < nextRes.text.length && !samePageContent(d.result, nextRes)) {
+          } else if (!d.result.loading && !d.result.expired && d.result.text.length < nextRes.text.length && !sameTextPageContent(d.result, nextRes)) {
             d.result = nextRes;
             d.bodyRev++;
           }
@@ -106,8 +73,8 @@ function loadInitialDetail(api, item, d) {
       d.logs = Array.isArray(res.entries) ? res.entries : [];
       d.lastSeq = d.logs.length ? (d.logs[d.logs.length - 1].seq || 0) : 0;
       d.logsHasMore = Boolean(res.has_more);
-      d.result = pageState(res.result);
-      if (prompt) d.prompt = pageState(prompt);
+      d.result = createTextPageState(res.result);
+      if (prompt) d.prompt = createTextPageState(prompt);
       d.loaded = true;
       d.bodyRev++;
     } finally {
@@ -175,14 +142,7 @@ export function createTurnDetails({api, guarded, render}) {
       try {
         const q = part === "prompt" ? "&part=prompt" : "";
         const res = await api(`/api/workers/result?turn_id=${enc(id)}${q}&cursor=${enc(cursor)}&max_bytes=${RESULT_PAGE_BYTES}`);
-        if (res.text) page.text += res.text;
-        if (!res.expired && res.complete !== false) page.reachedEnd = true;
-        if (res.expired || page.expired) {
-          markPageExpired(page);
-        } else {
-          page.complete = res.complete !== false;
-          page.nextCursor = res.next_cursor || "";
-        }
+        applyTextContinuation(page, res);
       } finally {
         page.loading = false;
         d.bodyRev++;

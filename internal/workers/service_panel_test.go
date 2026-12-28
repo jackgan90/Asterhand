@@ -380,3 +380,67 @@ func TestPanelAGYVisibleDeltaToCommentaryAndFinal(t *testing.T) {
 		t.Fatalf("commentary and tool logs: %+v", events)
 	}
 }
+
+func TestNonPanelACPTurnPreservesToolStatusAndCommentarySeparation(t *testing.T) {
+	s, turn, onEvent, finish := startPanelTestTurn(t, harnesses.HarnessCodex, harnesses.HarnessAntigravity, "")
+	active := &acpActiveTurn{
+		turnID: "native-nonpanel", onEvent: onEvent, acceptedSent: true,
+		toolKinds: map[string]string{}, toolTitles: map[string]string{}, toolRawInputs: map[string]json.RawMessage{},
+	}
+	active.dispatched.Store(true)
+	session := &acpSession{adapter: &acpWorkerAdapter{dialect: &antigravityACPDialect{}}, active: active, sessionID: "sid"}
+	emit := func(update string) {
+		session.handleSessionUpdate(nil, json.RawMessage(`{"sessionId":"sid","update":`+update+`}`))
+	}
+	// Emit commentary text matching final answer "A\n\nB" before a tool boundary.
+	emit(`{"sessionUpdate":"agent_message_chunk","content":{"text":"A\n\nB"}}`)
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"go test","toolCallId":"tool1"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"tool1","content":[{"content":{"text":"ok\n[exit code: 0]"}}]}`)
+	finish()
+	terminal, _, _, err := s.Wait(context.Background(), turn.ID, "", 5*time.Second)
+	if err != nil || terminal.State != TurnCompleted {
+		t.Fatalf("terminal state=%s err=%v", terminal.State, err)
+	}
+	logs, _, err := s.store.ReadLogs(turn.ID, 0, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolDone *LogEntry
+	for i := range logs {
+		if logs[i].ItemID == "tool1" && logs[i].ToolStatus == "completed" {
+			toolDone = &logs[i]
+		}
+	}
+	if toolDone == nil || toolDone.ExitCode == nil || *toolDone.ExitCode != 0 {
+		t.Fatalf("non-panel ACP turn missing structured tool status/exit code: %+v", logs)
+	}
+	archived, _ := s.selectCommentaries(turn.ID, 0, true, 10)
+	if len(archived) != 1 || archived[0].Text != "A\n\nB" {
+		t.Fatalf("non-panel ACP turn lost tool-separated commentary matching final answer: %+v", archived)
+	}
+}
+
+func TestArchiveTurnCommentariesRespectsProtocolFlagEvenWhenPanelLinked(t *testing.T) {
+	s := &Service{turnCommentaries: map[string][]CommentaryEntry{}}
+	nonACP := &runningTurn{
+		turnID:                     "codex-panel",
+		panelLinked:                true,
+		preview:                    &panelPreview{},
+		commentarySeparatedByTools: false,
+		commentaries:               []CommentaryEntry{{Seq: 1, Text: "same final text"}},
+	}
+	s.archiveTurnCommentaries(nonACP, "same final text")
+	if got, _ := s.selectCommentaries("codex-panel", 0, true, 10); len(got) != 0 {
+		t.Fatalf("non-ACP panel turn failed to deduplicate final-matching commentary: %+v", got)
+	}
+	acpRT := &runningTurn{
+		turnID:                     "acp-nonpanel",
+		panelLinked:                false,
+		commentarySeparatedByTools: true,
+		commentaries:               []CommentaryEntry{{Seq: 1, Text: "same final text"}},
+	}
+	s.archiveTurnCommentaries(acpRT, "same final text")
+	if got, _ := s.selectCommentaries("acp-nonpanel", 0, true, 10); len(got) != 1 {
+		t.Fatalf("ACP turn dropped tool-separated commentary: %+v", got)
+	}
+}

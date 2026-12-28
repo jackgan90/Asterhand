@@ -9,6 +9,17 @@ const workerNames = {
   "deepseek-harness": "DeepSeek Harness",
 };
 
+const desktopHostNames = {
+  "codex": "Codex Desktop",
+  "antigravity": "Antigravity",
+  "claude-code": "Claude Desktop",
+  "deepseek-harness": "DeepSeek Harness Desktop",
+};
+
+function desktopHostName(id) {
+  return desktopHostNames[id] || workerNames[id] || id;
+}
+
 function workerConfirmation(listen) {
   const modal = /** @type {HTMLDialogElement} */ ($("#harness-confirm"));
   const cancelButton = /** @type {HTMLButtonElement} */ ($("#harness-confirm-cancel"));
@@ -83,10 +94,18 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     refreshBtn.title = t(refreshing ? "web.harnesses.loading" : "web.harnesses.refresh");
   }
 
-  function createSwitchEntry(harnessID, field, labelKey, reconcileMCP, extraClass = "") {
+  /**
+   * @param {string} harnessID
+   * @param {string} field
+   * @param {string} labelKey
+   * @param {boolean} reconcileMCP
+   * @param {string} [extraClass]
+   * @param {Record<string, string>} [labelArgs]
+   */
+  function createSwitchEntry(harnessID, field, labelKey, reconcileMCP, extraClass = "", labelArgs = undefined) {
     const cls = extraClass ? `harness-switch-row ${extraClass}` : "harness-switch-row";
     const row = node("label", null, cls);
-    const span = node("span", t(labelKey));
+    const span = node("span", t(labelKey, labelArgs));
     const input = document.createElement("input");
     input.type = "checkbox";
     input.name = field;
@@ -95,7 +114,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       void toggleSwitch(harnessID, field, input.checked, reconcileMCP, input);
     });
     row.append(span, input);
-    return {row, span, input, labelKey};
+    return {row, span, input, labelKey, labelArgs};
   }
 
   function noteKeyForHarness(h) {
@@ -144,10 +163,10 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     if (!state.development && h.capabilities?.caller_managed) {
       switches.set("general_tools_enabled", createSwitchEntry(h.id, "general_tools_enabled", "web.harnesses.switch_general", true));
       switches.set("collab_caller_enabled", createSwitchEntry(h.id, "collab_caller_enabled", "web.harnesses.switch_caller", true));
-      if (h.id === "codex" && typeof h.desktop_panel_enabled === "boolean") {
-        const panel = createSwitchEntry(h.id, "desktop_panel_enabled", "web.harnesses.switch_desktop_panel", false);
+      if (typeof h.desktop_panel_enabled === "boolean") {
+        const panel = createSwitchEntry(h.id, "desktop_panel_enabled", "web.harnesses.switch_desktop_panel", false, "", {host: desktopHostName(h.id)});
         panelHint = node("small", "", "harness-note");
-        panelHint.id = "codex-desktop-panel-hint";
+        panelHint.id = `${h.id}-desktop-panel-hint`;
         panel.input.setAttribute("aria-describedby", panelHint.id);
         switches.set("desktop_panel_enabled", panel);
       }
@@ -237,7 +256,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     entry.pathEl.hidden = !path;
 
     for (const [field, sw] of entry.switches.entries()) {
-      setTextIfChanged(sw.span, t(sw.labelKey));
+      setTextIfChanged(sw.span, t(sw.labelKey, sw.labelArgs));
       const key = `${h.id}:${field}`;
       if (!pendingSwitches.has(key)) {
         const nextChecked = Boolean(h[field]);
@@ -267,7 +286,10 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       const hint = !h.collab_caller_enabled
         ? "web.harnesses.desktop_panel_needs_caller"
         : (needsRepair ? "web.harnesses.desktop_panel_needs_connection" : "web.harnesses.desktop_panel_hint");
-      setTextIfChanged(entry.panelHint, t(hint));
+      const text = hint === "web.harnesses.desktop_panel_hint"
+        ? t(hint, {host: desktopHostName(h.id)})
+        : t(hint);
+      setTextIfChanged(entry.panelHint, text);
     }
     if (!needsRepair) {
       entry.issueEl.hidden = true;

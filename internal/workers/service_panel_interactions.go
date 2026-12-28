@@ -5,15 +5,28 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
-// Only an approval for the exact turn already scoped by PanelTurn can be
-// displayed in the host form. A question, even a public one, never qualifies.
-func panelApprovalMatches(v InteractionView, turn Turn) bool {
+// CanReviewPanelApproval reports whether v is a complete, non-secret approval
+// for turn whose target adapter supports native host approval forms.
+func (s *Service) CanReviewPanelApproval(turn Turn, v InteractionView) bool {
 	return v.Kind == InteractionApproval && v.VisibleToHuman && !v.DetailsTruncated &&
-		v.HarnessID == harnesses.HarnessAntigravity && v.WorkerID == turn.WorkerID &&
-		v.TurnID == turn.ID && v.WorkspaceID == turn.WorkspaceID && !hasSecretQuestion(v.Questions)
+		s.descriptorFor(v.HarnessID).SupportsPanelApproval &&
+		v.WorkerID == turn.WorkerID && v.TurnID == turn.ID && v.WorkspaceID == turn.WorkspaceID &&
+		!hasSecretQuestion(v.Questions)
+}
+
+// ListTurnPendingInteractions returns all unresolved pending interactions for a
+// single turn in canonical priority order.
+func (s *Service) ListTurnPendingInteractions(turnID string) []InteractionView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.interactions.pendingListForTurnLocked(turnID)
+	out := make([]InteractionView, 0, len(list))
+	for _, pi := range list {
+		out = append(out, pi.snapshot())
+	}
+	return out
 }
 
 // PanelApprovalDetails keeps the original command's working directory local
@@ -27,7 +40,7 @@ func (s *Service) PanelApproval(turn Turn, requestID string) (PanelApprovalDetai
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if pi, ok := s.interactions.getPendingLocked(requestID); ok && !pi.isResolved() {
-		if v := pi.snapshot(); panelApprovalMatches(v, turn) {
+		if v := pi.snapshot(); s.CanReviewPanelApproval(turn, v) {
 			return PanelApprovalDetails{InteractionView: v, Workdir: pi.workdir}, nil
 		}
 	}
@@ -41,7 +54,7 @@ func (s *Service) DecidePanelApproval(turn Turn, requestID, decision string, che
 		return core.Fail("invalid_parameters", "Expected a one-time decision")
 	}
 	_, err := s.decideInteractionHuman(requestID, InteractionDecision{Decision: decision}, func(v InteractionView) error {
-		if !panelApprovalMatches(v, turn) {
+		if !s.CanReviewPanelApproval(turn, v) {
 			return core.Fail("not_found", "Pending approval not found")
 		}
 		return check()
@@ -55,10 +68,11 @@ const panelPopupDelay = 6 * time.Second
 
 func (s *Service) popupInteractionsLocked() []InteractionView {
 	views := s.interactions.listHumanLocked()
-	now := time.Now()
+	now := s.clockNow()
 	return slices.DeleteFunc(views, func(v InteractionView) bool {
 		pi := s.interactions.pending[v.RequestID]
-		if pi.rt == nil || pi.rt.preview == nil || hasSecretQuestion(v.Questions) {
+		if pi.rt == nil || !pi.rt.panelLinked || hasSecretQuestion(v.Questions) ||
+			(v.Kind == InteractionApproval && !s.descriptorFor(v.HarnessID).SupportsPanelApproval) {
 			return false
 		}
 		if pi.popupTimer == nil {
@@ -74,7 +88,7 @@ func (s *Service) popupInteractionsLocked() []InteractionView {
 func (s *Service) PanelShowing(turnID string, requestIDs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	now := s.clockNow()
 	for _, id := range requestIDs {
 		pi, ok := s.interactions.getPendingLocked(id)
 		if ok && pi.popupTimer != nil && now.Before(pi.popupAfter) && pi.snapshot().TurnID == turnID {

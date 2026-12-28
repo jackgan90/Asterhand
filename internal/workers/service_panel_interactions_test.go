@@ -13,17 +13,20 @@ import (
 func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Service{interactions: newInteractionCoordinator()}
-		linked := &runningTurn{preview: &panelPreview{}}
-		add := func(id, kind string, turn *runningTurn, questions ...InteractionQuestion) {
+		// panelLinked drives popup deferral independently of live preview buffering.
+		linked := &runningTurn{panelLinked: true}
+		previewOnly := &runningTurn{preview: &panelPreview{}}
+		add := func(id, kind, harnessID string, turn *runningTurn, questions ...InteractionQuestion) {
 			s.interactions.addPendingLocked(id, &pendingInteraction{rt: turn, view: InteractionView{
-				RequestID: id, TurnID: id + "-turn", Kind: kind, Questions: questions, VisibleToHuman: true,
+				RequestID: id, TurnID: id + "-turn", HarnessID: harnessID, Kind: kind, Questions: questions, VisibleToHuman: true,
 			}})
 		}
-		add("approval", InteractionApproval, linked)
-		add("question", InteractionInput, linked)
-		add("other", InteractionApproval, linked)
-		add("cli", InteractionApproval, &runningTurn{})
-		add("secret", InteractionInput, linked, InteractionQuestion{IsSecret: true})
+		add("approval", InteractionApproval, harnesses.HarnessAntigravity, linked)
+		add("question", InteractionInput, harnesses.HarnessAntigravity, linked)
+		add("other", InteractionApproval, harnesses.HarnessAntigravity, linked)
+		add("unsupported", InteractionApproval, harnesses.HarnessDeepSeek, linked)
+		add("cli", InteractionApproval, harnesses.HarnessAntigravity, previewOnly)
+		add("secret", InteractionInput, harnesses.HarnessAntigravity, linked, InteractionQuestion{IsSecret: true})
 
 		var popup []string
 		s.SetInteractionsObserver(func(views []InteractionView) {
@@ -41,8 +44,8 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			}
 		}
 		s.notifyInteractionsChanged()
-		check("cli", "secret")
-		if len(s.ListHumanInteractions()) != 5 {
+		check("cli", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 6 {
 			t.Fatal("popup filtering changed the Web queue")
 		}
 		// Virtual time. Continued panel reads suppress only the matching
@@ -52,21 +55,22 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			synctest.Wait()
 			s.PanelShowing("approval-turn", []string{"approval", "other"})
 			s.PanelShowing("question-turn", []string{"question"})
+			s.PanelShowing("unsupported-turn", []string{"unsupported"})
 		}
-		check("cli", "other", "secret")
+		check("cli", "other", "secret", "unsupported")
 		s.mu.Lock()
 		s.interactions.deletePendingLocked("question")
 		s.mu.Unlock()
 		s.notifyInteractionsChanged()
 		time.Sleep(6*time.Second - time.Millisecond)
-		check("cli", "other", "secret")
+		check("cli", "other", "secret", "unsupported")
 		time.Sleep(time.Millisecond)
-		check("approval", "cli", "other", "secret")
+		check("approval", "cli", "other", "secret", "unsupported")
 		// Reopening a panel must not withdraw a popup already in use.
 		s.PanelShowing("approval-turn", []string{"approval"})
 		s.notifyInteractionsChanged()
-		check("approval", "cli", "other", "secret")
-		if len(s.ListHumanInteractions()) != 4 {
+		check("approval", "cli", "other", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 5 {
 			t.Fatal("popup fallback consumed a pending request")
 		}
 	})
@@ -105,5 +109,34 @@ func TestPanelApprovalRequiresOriginalPendingItem(t *testing.T) {
 	pi.view.Questions = []InteractionQuestion{{IsSecret: true}}
 	if _, err := s.PanelApproval(turn, v.RequestID); err == nil {
 		t.Fatal("secret question exposed to approval form")
+	}
+	nonPanelTarget := Turn{ID: "t2", WorkerID: "w2", WorkspaceID: "project", HarnessID: harnesses.HarnessDeepSeek}
+	nonPanelApproval := InteractionView{
+		TurnID: nonPanelTarget.ID, WorkerID: nonPanelTarget.WorkerID, WorkspaceID: nonPanelTarget.WorkspaceID,
+		HarnessID: nonPanelTarget.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "ds-perm",
+	}
+	if s.CanReviewPanelApproval(nonPanelTarget, nonPanelApproval) {
+		t.Fatal("target without SupportsPanelApproval should not be reviewable in panel")
+	}
+}
+
+func TestListTurnPendingInteractionsPreservesPriorityOrder(t *testing.T) {
+	s := &Service{interactions: newInteractionCoordinator()}
+	t0 := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	s.interactions.addPendingLocked("other-turn", &pendingInteraction{view: InteractionView{
+		RequestID: "other-turn", TurnID: "t-other", Kind: InteractionApproval, CreatedAt: t0,
+	}})
+	s.interactions.addPendingLocked("resolved", &pendingInteraction{resolved: true, view: InteractionView{
+		RequestID: "resolved", TurnID: "t1", Kind: InteractionApproval, CreatedAt: t0,
+	}})
+	s.interactions.addPendingLocked("input-first", &pendingInteraction{view: InteractionView{
+		RequestID: "input-first", TurnID: "t1", Kind: InteractionInput, CreatedAt: t0,
+	}})
+	s.interactions.addPendingLocked("approval-later", &pendingInteraction{view: InteractionView{
+		RequestID: "approval-later", TurnID: "t1", Kind: InteractionApproval, CreatedAt: t0.Add(time.Second),
+	}})
+	got := s.ListTurnPendingInteractions("t1")
+	if len(got) != 2 || got[0].RequestID != "approval-later" || got[1].RequestID != "input-first" {
+		t.Fatalf("unexpected turn pending interactions order: %+v", got)
 	}
 }

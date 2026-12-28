@@ -163,7 +163,9 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 		StartedAt:           now,
 		UpdatedAt:           now,
 	}
-	if in.PanelThread != "" && in.CallerID == harnesses.HarnessCodex && w.HarnessID == harnesses.HarnessAntigravity {
+	callerCaps, callerOK := harnesses.StaticCapabilities(in.CallerID)
+	desc := s.descriptorFor(w.HarnessID)
+	if in.PanelThread != "" && callerOK && callerCaps.SupportsDesktopPanel && desc.SupportsPanelView {
 		t.panel = &panelAdmission{thread: in.PanelThread}
 	}
 	if w.AccessMode == harnesses.AccessWorkspaceWrite {
@@ -238,27 +240,29 @@ func (s *Service) registerRunningTurnLocked(w Worker, t Turn, in SendInput, poli
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	forceKillCtx, forceKillCancel := context.WithCancel(context.Background())
 	rt := &runningTurn{
-		turnID:             t.ID,
-		workerID:           w.ID,
-		workspaceID:        w.WorkspaceID,
-		workspaceRoot:      w.WorkspaceRoot,
-		worktreeKey:        w.WorktreeKey,
-		harnessID:          w.HarnessID,
-		accessMode:         w.AccessMode,
-		callerID:           in.CallerID,
-		callerEpoch:        in.CollabCallerEpoch,
-		targetWorkerEpoch:  policy.workerEpoch,
-		targetDisableEpoch: policy.disableEpoch,
-		targetWriteEpoch:   policy.writeEpoch,
-		turnCtx:            turnCtx,
-		turnCancel:         turnCancel,
-		cancelCh:           make(chan struct{}),
-		forceKillCtx:       forceKillCtx,
-		forceKillCancel:    forceKillCancel,
-		forceKillCh:        make(chan struct{}),
-		wallClock:          time.Duration(in.WallClockSeconds) * time.Second,
-		lastEventAt:        t.StartedAt,
-		doneCh:             make(chan struct{}),
+		turnID:                     t.ID,
+		workerID:                   w.ID,
+		workspaceID:                w.WorkspaceID,
+		workspaceRoot:              w.WorkspaceRoot,
+		worktreeKey:                w.WorktreeKey,
+		harnessID:                  w.HarnessID,
+		accessMode:                 w.AccessMode,
+		callerID:                   in.CallerID,
+		callerEpoch:                in.CollabCallerEpoch,
+		targetWorkerEpoch:          policy.workerEpoch,
+		targetDisableEpoch:         policy.disableEpoch,
+		targetWriteEpoch:           policy.writeEpoch,
+		turnCtx:                    turnCtx,
+		turnCancel:                 turnCancel,
+		cancelCh:                   make(chan struct{}),
+		forceKillCtx:               forceKillCtx,
+		forceKillCancel:            forceKillCancel,
+		forceKillCh:                make(chan struct{}),
+		wallClock:                  time.Duration(in.WallClockSeconds) * time.Second,
+		lastEventAt:                t.StartedAt,
+		panelLinked:                t.panel != nil,
+		commentarySeparatedByTools: s.descriptorFor(w.HarnessID).CommentarySeparatedByTools,
+		doneCh:                     make(chan struct{}),
 	}
 	if t.panel != nil {
 		rt.preview = &panelPreview{}

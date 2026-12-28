@@ -1,0 +1,540 @@
+import {node} from "./ui.mjs";
+import {applyI18n, localizeError, matchLocale, setLocale, t} from "./i18n.mjs";
+import {formatDuration, stateTone, TERMINAL_STATES, turnStateLabel} from "./workers-timeline-format.mjs";
+import {contextBadgeNode, contextMetaNode} from "./workers-context.mjs";
+import {workspaceFolderName} from "./worker-interaction-model.mjs";
+import {
+  createDirectoryState,
+  harnessDisplayName,
+  mergeTurnsHeadPage,
+  mergeTurnsOlderPage,
+} from "./desktop-panel-state.mjs";
+import {createPanelInput} from "./desktop-panel-input.mjs";
+import {createPanelTurn} from "./desktop-panel-turn.mjs";
+
+/**
+ * @typedef {import("../types/workers.d.ts").PanelDetailView} PanelDetailView
+ * @typedef {import("../types/workers.d.ts").PanelHostInfo} PanelHostInfo
+ * @typedef {import("../types/workers.d.ts").PanelTransport} PanelTransport
+ * @typedef {import("../types/workers.d.ts").PanelTurnView} PanelTurnView
+ * @typedef {import("../types/workers.d.ts").PanelWorkerEntry} PanelWorkerEntry
+ * @typedef {import("../types/workers.d.ts").WorkerTurnListItem} WorkerTurnListItem
+ */
+
+/**
+ * @param {Record<string, any>} dom
+ * @param {PanelWorkerEntry} entry
+ * @param {PanelTurnView | null | undefined} actual
+ */
+function renderWorker(dom, entry, actual) {
+  const {worker: w, summary: s = {}, latest} = entry;
+  dom.worker.hidden = dom.filter.hidden = false;
+  dom.project.textContent = workspaceFolderName(w.workspace_root);
+  dom.project.title = w.workspace_root;
+  const model = actual?.model ? actual : w;
+  dom.model.textContent = [model.model, model.reasoning_effort].filter(Boolean).join(" · ");
+  const modes = {
+    auto: "web.workers.approval_auto",
+    ask_human: "web.workers.approval_ask_human",
+    strict_deny: "web.workers.approval_strict_deny",
+    deny_escalation: "web.desktop_panel.deny_escalation",
+  };
+  const mode = w.effective_approval_mode || w.approval_mode || "";
+  const labels = [
+    t(w.access_mode === "workspace_write" ? "web.workers.access_workspace_write" : "web.workers.access_read_only"),
+    modes[mode] && t(modes[mode]),
+    w.session_auto_approve && t("web.workers.session_auto_badge"),
+    w.state === "closed" && t("web.workers.state_closed"),
+  ].filter(Boolean);
+  const signature = JSON.stringify([w.workspace_root, labels, w.role_hint, w.context_snapshot]);
+  if (dom.meta.dataset.signature !== signature) {
+    dom.meta.dataset.signature = signature;
+    dom.meta.replaceChildren(node("div", w.workspace_root), node("div", labels.join(" · ")));
+    if (w.role_hint) dom.meta.append(node("pre", w.role_hint));
+    for (const element of [contextBadgeNode(w.context_snapshot), contextMetaNode(w.context_snapshot)]) {
+      if (element) dom.meta.append(element);
+    }
+  }
+  const stats = [
+    t("web.workers.summary_turns", {count: String(s.turn_count || 0)}),
+    t("web.workers.summary_turns_seconds", {duration: formatDuration(s.turns_seconds)}),
+    t("web.workers.summary_wall_seconds", {duration: formatDuration(s.wall_seconds)}),
+    t("web.workers.summary_attention", {count: String(s.attention_count || 0)}),
+  ];
+  dom.stats.textContent = stats.join(" · ");
+  dom.state.textContent = turnStateLabel(latest.state || "");
+  dom.state.dataset.tone = stateTone(latest.state || "");
+  dom.elapsed.textContent = formatDuration(latest.elapsed_seconds);
+}
+
+/** @param {Document} [doc] */
+export function desktopPanelElements(doc = document) {
+  const byID = id => /** @type {HTMLElement} */ (doc.getElementById(id));
+  const button = id => /** @type {HTMLButtonElement} */ (byID(id));
+  return {
+    brandName: byID("brand-name"),
+    project: byID("project"), model: byID("model"), worker: byID("worker"), meta: byID("meta"),
+    stats: byID("stats"), state: byID("state"), elapsed: byID("elapsed"), pending: byID("pending"),
+    questions: byID("questions"), questionsSecret: byID("questions-secret"), questionsMore: byID("questions-more"),
+    questionItems: byID("question-items"), reviewOutcome: byID("review-outcome"),
+    notice: byID("notice"), message: byID("message"), composer: byID("composer"), noSteer: byID("no-steer"),
+    scroll: byID("scroll"), empty: byID("empty"), filter: byID("filter"), turns: byID("turns"), fault: byID("fault"),
+    workers: /** @type {HTMLSelectElement} */ (byID("workers")),
+    draft: /** @type {HTMLTextAreaElement} */ (byID("draft")),
+    attention: /** @type {HTMLInputElement} */ (byID("attention")),
+    send: button("send"), retry: button("retry"), stop: button("stop"), earlier: button("earlier"),
+    others: button("others"), refresh: button("refresh"), dismiss: button("dismiss"), latest: button("latest"),
+  };
+}
+
+/**
+ * @param {Record<string, any>} dom
+ * @param {PanelTransport} transport
+ * @param {() => void} refresh
+ * @param {(host: PanelHostInfo) => void} onHostInfo
+ */
+function panelDirectory(dom, transport, refresh, onHostInfo) {
+  const state = createDirectoryState();
+
+  function showSelection(idBefore = state.selected() || dom.workers.value) {
+    const reading = state.select(idBefore);
+    for (const option of [...dom.workers.options]) {
+      if (!state.has(option.value)) option.remove();
+    }
+    for (const entry of state.entries()) {
+      const id = entry.worker.worker_id;
+      let option = [...dom.workers.options].find(o => o.value === id);
+      if (!option) {
+        option = /** @type {HTMLOptionElement} */ (node("option"));
+        option.value = id;
+        dom.workers.append(option);
+      }
+      const {worker, latest} = entry;
+      const label = [
+        worker.alias || workspaceFolderName(worker.workspace_root) || id,
+        turnStateLabel(latest.state || ""),
+        entry.unread && t("web.desktop_panel.unread"),
+      ].filter(Boolean).join(" · ");
+      if (option.textContent !== label) option.textContent = label;
+    }
+    dom.workers.value = reading;
+    dom.workers.hidden = !reading;
+    dom.others.hidden = !state.nextCursor();
+  }
+
+  async function load(disposed) {
+    let cursor = "", loaded = 0;
+    /** @type {PanelWorkerEntry[]} */
+    const rows = [];
+    const seen = new Set();
+    do {
+      const page = await transport.read({action: "workers", cursor});
+      if (disposed()) return;
+      if (page?.host) onHostInfo(page.host);
+      for (const row of page.workers || []) {
+        rows.push(row);
+        seen.add(row.worker.worker_id);
+      }
+      cursor = page.next_cursor || "";
+      loaded++;
+      const target = state.targetWorkerID();
+      if (loaded >= state.pages() && (!target || seen.has(target))) break;
+    } while (cursor);
+    const reading = state.applyRows(rows, {nextCursor: cursor, loadedPages: loaded});
+    showSelection(reading);
+  }
+
+  dom.others.onclick = () => { state.requestMorePages(); refresh(); };
+  return {
+    current: () => state.current(),
+    select: id => state.select(id),
+    load,
+    showSelection,
+    onUpdate(data) { state.recordUpdate(data); refresh(); },
+    clear: () => state.clear(),
+    active: () => state.hasActive(),
+  };
+}
+
+/** @param {Record<string, any>} dom */
+function panelScroll({scroll, turns, latest}) {
+  const nearEnd = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 28;
+  function jump() {
+    scroll.scrollTop = scroll.scrollHeight;
+    latest.hidden = true;
+  }
+  function updateButton() {
+    latest.hidden = !turns.childElementCount || nearEnd();
+  }
+  const size = typeof ResizeObserver === "function" ? new ResizeObserver(updateButton) : null;
+  size?.observe(scroll);
+  size?.observe(turns);
+  scroll.onscroll = updateButton;
+  latest.onclick = jump;
+  return {
+    nearEnd,
+    jump,
+    dispose() {
+      size?.disconnect();
+      scroll.onscroll = latest.onclick = null;
+    },
+  };
+}
+
+/**
+ * Coordinates the selected worker's timeline, incremental detail polling,
+ * overlap-safe head page merges, and scroll following.
+ */
+function panelTimeline(dom, transport, input, error, copyOptions, {getHost, renderEmpty}) {
+  const scrolling = panelScroll(dom);
+  let generation = 0, selected = "", earliest = "", hasMore = false, lastList = "";
+  /** @type {PanelDetailView | null} */
+  let detail = null;
+  /** @type {PanelWorkerEntry | null} */
+  let entry = null;
+  /** @type {WorkerTurnListItem[]} */
+  let orderedItems = [];
+  /** @type {Map<string, ReturnType<typeof createPanelTurn>>} */
+  const turns = new Map();
+
+  function read(args) {
+    if (args.action === "detail") {
+      const visible = input.visibleRequests(args.turn_id);
+      if (visible.length) return transport.read({...args, visible_requests: visible});
+    }
+    return transport.read(args);
+  }
+
+  function reset(id) {
+    generation++;
+    selected = id;
+    detail = entry = null;
+    orderedItems = [];
+    lastList = earliest = "";
+    hasMore = false;
+    turns.clear();
+    dom.turns.replaceChildren();
+    dom.latest.hidden = true;
+    dom.earlier.hidden = true;
+    dom.empty.hidden = false;
+    renderEmpty(id ? "loading" : "empty");
+    dom.worker.hidden = dom.filter.hidden = true;
+    input.update(null, null, null);
+  }
+
+  function applyDetail(id, data) {
+    if (!entry || entry.latest.turn_id !== id) return;
+    detail = data;
+    entry.latest = {...entry.latest, state: data.turn.state, elapsed_seconds: data.turn.elapsed_seconds};
+    renderWorker(dom, entry, data.turn);
+    input.update(entry.latest, data, entry.worker);
+  }
+
+  function mountRows(itemsToMount, older, disposed) {
+    const frag = document.createDocumentFragment();
+    for (const item of [...itemsToMount].reverse()) {
+      let record = turns.get(item.turn_id);
+      if (!record) {
+        record = createPanelTurn(item, {
+          read,
+          scrolling,
+          disposed,
+          copyOptions,
+          harnessID: () => entry?.worker.harness_id || "",
+          error: reason => { if (!disposed()) error(reason); },
+          onDetail: applyDetail,
+        });
+        turns.set(item.turn_id, record);
+        frag.append(record.root);
+      } else {
+        const ended = !TERMINAL_STATES.has(record.item.state || "") && TERMINAL_STATES.has(item.state || "");
+        record.update(item);
+        if (ended && item.turn_id !== entry?.latest.turn_id) void record.refresh().catch(error);
+      }
+    }
+    if (older) dom.turns.prepend(frag);
+    else dom.turns.append(frag);
+  }
+
+  async function listTurns(older = false) {
+    const revision = generation;
+    const disposed = () => revision !== generation;
+    const page = await transport.read({
+      action: "turns",
+      worker_id: selected,
+      before_turn_id: older ? earliest : "",
+      attention_only: dom.attention.checked,
+    });
+    if (disposed()) return;
+    const incoming = page.turns || [];
+    const follow = !older && (!lastList || scrolling.nearEnd());
+
+    if (older) {
+      const merged = mergeTurnsOlderPage({
+        existing: orderedItems,
+        incoming,
+        incomingHasMore: Boolean(page.has_more),
+      });
+      orderedItems = merged.items;
+      earliest = merged.earliest;
+      hasMore = merged.hasMore;
+      mountRows(merged.appended, true, disposed);
+    } else {
+      const merged = mergeTurnsHeadPage({
+        existing: orderedItems,
+        incoming,
+        incomingHasMore: Boolean(page.has_more),
+        existingHasMore: hasMore,
+        earliest,
+      });
+      if (merged.reset) {
+        turns.clear();
+        dom.turns.replaceChildren();
+      }
+      orderedItems = merged.items;
+      earliest = merged.earliest;
+      hasMore = merged.hasMore;
+      mountRows(incoming, false, disposed);
+    }
+
+    dom.earlier.hidden = !hasMore || !earliest;
+    dom.empty.hidden = turns.size > 0;
+    if (!turns.size) {
+      renderEmpty(dom.attention.checked ? "turns_empty_attention" : "turns_empty");
+    }
+    if (!older && incoming.length) {
+      const recent = turns.get(incoming[0].turn_id);
+      if (recent && !recent.detail) recent.root.open = true;
+      if (follow) scrolling.jump();
+    }
+  }
+
+  async function sync(next) {
+    const id = next?.worker.worker_id;
+    if (!id) { reset(""); return; }
+    const {worker, latest} = next;
+    const mark = [latest.turn_id, latest.state].join("/");
+    if (id !== selected || (dom.attention.checked && lastList && lastList !== mark)) reset(id);
+    const current = generation;
+    const follow = mark !== lastList && scrolling.nearEnd();
+    entry = next;
+    if (detail?.turn?.turn_id !== latest.turn_id || detail?.turn?.state !== latest.state) detail = null;
+    renderWorker(dom, next, detail?.turn);
+    input.update(latest, detail, worker);
+    if (mark !== lastList) {
+      if (follow) scrolling.jump();
+      await listTurns();
+      if (current !== generation) return;
+      lastList = mark;
+    }
+    const active = turns.get(latest.turn_id);
+    if (active) active.update(latest);
+    if (active?.root.open) await active.refresh();
+    else if (!detail || !TERMINAL_STATES.has(latest.state || "")) {
+      const summary = await read({action: "detail", turn_id: latest.turn_id});
+      if (current === generation) applyDetail(latest.turn_id, summary);
+    }
+    if (current !== generation) return;
+    // Continue draining any expanded older turns whose terminal forward logs
+    // hit the per-pass page cap or a transient read error.
+    for (const [turnID, row] of turns) {
+      if (turnID === latest.turn_id || !row.root.open || row.done) continue;
+      await row.refresh();
+      if (current !== generation) return;
+    }
+  }
+
+  dom.earlier.onclick = async () => {
+    dom.earlier.disabled = true;
+    try { await listTurns(true); } catch (reason) { error(reason); } finally { dom.earlier.disabled = false; }
+  };
+
+  return {
+    reset,
+    sync,
+    dispose: scrolling.dispose,
+    relocalize() {
+      if (entry) renderWorker(dom, entry, detail?.turn);
+      for (const row of turns.values()) row.relocalize();
+      void getHost;
+    },
+  };
+}
+
+/**
+ * Mounts the host-agnostic desktop collaboration panel using an injected
+ * PanelTransport. Has no module-level side effects.
+ * @param {{
+ *   dom?: ReturnType<typeof desktopPanelElements>,
+ *   createTransport: (callbacks: {onContext: (ctx: any) => void, onUpdate: (data: any) => void, onClose: () => void, lostMessage: () => string}) => PanelTransport,
+ *   doc?: Document,
+ *   win?: Window,
+ * }} options
+ */
+export function mountDesktopPanel({dom = desktopPanelElements(document), createTransport, doc = document, win = window}) {
+  let running = false, queued = false, closed = false, connected = false, inView = false;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {"loading" | "empty" | "turns_empty" | "turns_empty_attention"} */
+  let emptyMode = "loading";
+  /** @type {PanelHostInfo} */
+  let hostInfo = {id: "", name: "", review_available: false};
+
+  const visible = () => inView && !doc.hidden;
+  const lostMessage = () => (hostInfo.name
+    ? t("web.desktop_panel.lost_host", {host: hostInfo.name})
+    : t("web.desktop_panel.lost"));
+
+  function updateHostInfo(next) {
+    if (!next || typeof next !== "object") return;
+    hostInfo = {
+      id: typeof next.id === "string" ? next.id : hostInfo.id,
+      name: typeof next.name === "string" ? next.name : hostInfo.name,
+      review_available: Boolean(next.review_available),
+    };
+  }
+
+  function renderEmpty(mode = emptyMode) {
+    emptyMode = mode;
+    if (mode === "loading") dom.empty.textContent = t("web.workers.loading");
+    else if (mode === "turns_empty") dom.empty.textContent = t("web.workers.turns_empty");
+    else if (mode === "turns_empty_attention") dom.empty.textContent = t("web.workers.turns_empty_attention");
+    else dom.empty.textContent = hostInfo.name
+      ? t("web.desktop_panel.empty_host", {host: hostInfo.name})
+      : t("web.desktop_panel.empty");
+  }
+
+  function renderBrand(entry) {
+    const harness = harnessDisplayName(entry?.worker?.harness_id);
+    dom.brandName.textContent = harness || t("web.desktop_panel.brand");
+    doc.title = harness ? t("web.desktop_panel.title_target", {harness}) : t("web.desktop_panel.title");
+  }
+
+  const visibility = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver(entries => {
+      for (const {intersectionRect: rect} of entries) {
+        const shown = rect.width > 0 && rect.height > 0;
+        if (shown === inView) continue;
+        inView = shown;
+        if (!shown) clearTimeout(timer);
+        else if (connected || !running) void refresh();
+      }
+    })
+    : null;
+
+  const transport = createTransport({
+    onContext,
+    onUpdate: data => directory.onUpdate(data),
+    onClose: close,
+    lostMessage,
+  });
+  const input = createPanelInput(dom, {
+    transport,
+    refresh,
+    visible,
+    disposed: () => closed,
+    getHost: () => hostInfo,
+  });
+  const copyOptions = {
+    isDisposed: () => closed,
+    onError: key => input.message(t(key) + " " + t("web.desktop_panel.copy")),
+  };
+  const directory = panelDirectory(dom, transport, refresh, updateHostInfo);
+  const timeline = panelTimeline(dom, transport, input, error, copyOptions, {
+    getHost: () => hostInfo,
+    renderEmpty,
+  });
+
+  function onContext(context) {
+    if (context.theme === "light" || context.theme === "dark") {
+      doc.documentElement.style.colorScheme = context.theme;
+    }
+    const locale = context.locale || win.navigator?.language;
+    if (!context.locale && connected) return;
+    if (setLocale(matchLocale(locale))) {
+      relocalize();
+    }
+  }
+
+  function relocalize() {
+    applyI18n();
+    delete dom.meta.dataset.signature;
+    directory.showSelection();
+    renderBrand(directory.current());
+    if (!dom.empty.hidden) renderEmpty(emptyMode);
+    timeline.relocalize();
+    for (const button of doc.querySelectorAll(".md-code-bar button, .md-table-bar button")) {
+      const key = button.closest(".md-code-bar") ? "web.workers.copy_code" : "web.workers.copy_table";
+      button.textContent = t(key);
+    }
+    input.render();
+  }
+
+  function error(reason) {
+    if (closed) return;
+    dom.fault.hidden = false;
+    dom.fault.textContent = reason?.code || reason?.message_key
+      ? localizeError(reason, "web.desktop_panel.lost")
+      : (reason?.message || lostMessage());
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    visibility?.disconnect();
+    timeline.dispose();
+    transport.dispose();
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
+    timeline.reset("");
+    directory.clear();
+    input.clear();
+    doc.body.replaceChildren(node("p", t("web.desktop_panel.off"), "issue"));
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    if (closed || (connected && doc.hidden)) return;
+    if (running) { queued = true; return; }
+    running = true;
+    dom.refresh.disabled = true;
+    try {
+      if (!connected) {
+        await transport.connect();
+        connected = true;
+        if (!visible()) return;
+      }
+      await directory.load(() => closed);
+      const selectedEntry = directory.current();
+      if (!closed) {
+        renderBrand(selectedEntry);
+        await timeline.sync(selectedEntry);
+      }
+      if (!closed) dom.fault.hidden = true;
+    } catch (reason) {
+      error(reason);
+    } finally {
+      running = dom.refresh.disabled = false;
+      const active = directory.active();
+      if (!closed && visible()) timer = setTimeout(refresh, queued ? 0 : active ? 1000 : 4500);
+      queued = false;
+    }
+  }
+
+  const onVisibilityChange = () => { void refresh(); };
+  dom.workers.onchange = dom.attention.onchange = () => {
+    directory.select(dom.workers.value);
+    timeline.reset(dom.workers.value);
+    renderBrand(directory.current());
+    void refresh();
+  };
+  dom.refresh.onclick = () => { void refresh(); };
+  onContext({});
+  if (visibility) visibility.observe(doc.body);
+  else inView = true;
+  doc.addEventListener("visibilitychange", onVisibilityChange);
+  win.addEventListener("pagehide", event => { if (!event.persisted) close(); }, {once: true});
+  void refresh();
+
+  return {refresh, close, relocalize};
+}

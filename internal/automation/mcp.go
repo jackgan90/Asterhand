@@ -28,7 +28,7 @@ func RunMCP(ctx context.Context, args []string, stderr io.Writer, definitions []
 	return RunMCPWithPanel(ctx, args, stderr, definitions, nil)
 }
 
-func RunMCPWithPanel(ctx context.Context, args []string, stderr io.Writer, definitions []Definition, panelHTML func() string) error {
+func RunMCPWithPanel(ctx context.Context, args []string, stderr io.Writer, definitions []Definition, panelHTML func(callerID string) string) error {
 	if handled, err := ServeManagedWorkerMCP(ctx); handled {
 		return err
 	}
@@ -294,7 +294,7 @@ func (h *MCPHost) SyncFromDaemon(ctx context.Context, callerID string) {
 }
 
 func (h *MCPHost) syncLocked(principal Principal) {
-	h.panel.allowed = principal.DesktopPanelEnabled && principal.CallerID == "codex" && principal.AllowsToolset(ToolsetCollab)
+	h.panel.allowed = principal.DesktopPanelEnabled && principal.AllowsToolset(ToolsetCollab)
 	h.syncPanelLocked()
 	desired := map[string]string{}
 	for name, d := range h.definitions {
@@ -440,7 +440,8 @@ func (h *MCPHost) addDefinition(d Definition) {
 			}
 		}
 		callCtx := ctx
-		panelSend := d.Name == "workers_send" && h.panelActive()
+		panelActive, _ := h.panelActive()
+		panelSend := d.Name == "workers_send" && panelActive
 		if (d.Name == "workers_create" || panelSend) && h.callerID != "" {
 			if hint := mcpSourceHint(h.callerID, request, os.Getenv); hint != nil {
 				callCtx = WithSourceHint(callCtx, hint)
@@ -454,8 +455,10 @@ func (h *MCPHost) addDefinition(d Definition) {
 		}
 		result := mcpResultWithProjector(d.Name, response, projector)
 		// A descriptor-level resource would open a new tab on every invocation.
-		if panelSend && response.openPanel && response.Error == nil && h.panelActive() {
-			result.Meta = mcp.Meta{"ui": mcp.Meta{"resourceUri": panelResourceURI}}
+		if panelSend && response.openPanel && response.Error == nil {
+			if stillActive, currentURI := h.panelActive(); stillActive && currentURI != "" {
+				result.Meta = mcp.Meta{"ui": mcp.Meta{"resourceUri": currentURI}}
+			}
 		}
 		return result, nil
 	})

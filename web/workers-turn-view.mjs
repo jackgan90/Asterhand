@@ -3,6 +3,7 @@ import {t} from "./i18n.mjs";
 import {renderWorkerMarkdownBlock} from "./workers-markdown.mjs";
 import {formatDuration, formatTurnTime, stateTone, turnStateLabel} from "./workers-timeline-format.mjs";
 import {buildTurnLogs, isPinnedToBottom, syncLogsInPlace} from "./workers-turn-logs.mjs";
+import {resolveTextPageNoticeKey} from "./workers-text-page.mjs";
 
 function renderVCSSnapshot(turn) {
   const snap = turn.after_vcs || turn.baseline_vcs;
@@ -76,13 +77,8 @@ function textSection(heading, page, id, part, actions) {
   /** @type {HTMLElement[]} */
   const frag = [node("h4", heading)];
   if (!page) return frag;
-  if (page.expired) {
-    const missingRest = Boolean(page.text) && !page.isFallbackPreview && !page.reachedEnd;
-    const expKey = missingRest
-      ? "web.workers.continuation_expired"
-      : ((page.isFallbackPreview || !page.text) && part === "prompt"
-        ? "web.workers.prompt_expired"
-        : ((page.isFallbackPreview || !page.text) && page.partial ? "web.workers.partial_expired" : "web.workers.result_expired"));
+  const expKey = resolveTextPageNoticeKey(page, /** @type {"prompt" | "answer"} */ (part));
+  if (expKey) {
     frag.push(node("p", t(expKey), "harness-note"));
   }
   if (page.text) frag.push(renderTextBlock(page.text, part === "prompt" ? "worker-prompt-block" : "worker-answer-block", actions));

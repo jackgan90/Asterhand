@@ -89,6 +89,7 @@ input { accent-color: var(--accent); }
 .result h4 { font-size: 13px; color: var(--accent); }
 #composer { margin-top: 4px; border: 1px solid var(--line); border-radius: 12px; padding: 7px; }
 #composer:focus-within { border-color: var(--accent); }
+#no-steer { margin: 2px 4px 6px; }
 #send { margin-left: auto; }
 textarea { width: 100%; padding: 7px; resize: vertical; max-height: 24dvh; }
 #draft { border: 0; outline: 0; background: transparent; }

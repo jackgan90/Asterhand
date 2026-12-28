@@ -149,6 +149,20 @@ func (s *Service) SteerTurn(ctx context.Context, in SteerInput) (Turn, error) {
 	return s.recordSteerDelivery(t, turnID, text), nil
 }
 
+// SupportsSteering reports whether the registered adapter and descriptor for
+// harnessID support mid-turn steering, matching the runtime check in Steer.
+func (s *Service) SupportsSteering(harnessID string) bool {
+	desc := s.descriptorFor(harnessID)
+	if !desc.SupportsSteering {
+		return false
+	}
+	if adapter := s.adapters[harnessID]; adapter != nil {
+		_, ok := adapter.(SteerAdapter)
+		return ok
+	}
+	return true
+}
+
 func (s *Service) recordSteerDelivery(t Turn, turnID, text string) Turn {
 	now := s.now().UTC()
 	s.mu.Lock()

@@ -46,15 +46,30 @@ func Register[T any](r *Registry, d Definition, target func(T) string, access fu
 
 // RegisterPanel uses the same dispatch, validation and authorization as ordinary
 // calls but keeps the view adapter out of public catalogs and batch operations.
-// The adapter invokes existing writes through Call.Run with their original ID.
+// The adapter invokes existing operations through Call.Run with their original ID.
 func RegisterPanel(r *Registry, handler func(context.Context, Call, PanelRequest) (Outcome, error)) {
 	d := bindDefinition(Definition{Name: panelOperation, Role: "read", Toolset: ToolsetCollab},
 		nil, func(p Principal, _ PanelRequest) error {
-			if p.CallerID != "codex" || !p.DesktopPanelEnabled || p.CollabCallerEpoch == 0 {
+			if p.CallerID == "" || !p.DesktopPanelEnabled || p.CollabCallerEpoch == 0 {
 				return Fail("forbidden", "Desktop panel is disabled")
 			}
 			return p.Require("workers", "*")
 		}, handler)
+	// Delegated actions (logs, result, receipt, send, steer, reply, cancel) run
+	// through Call.Run and reserve once under their public definition's bucket.
+	// Direct reads reserve "read"; approval review reserves "control" so log
+	// polling cannot starve human decisions.
+	d.reservePolicy = func(value any) (string, bool) {
+		req, _ := value.(PanelRequest)
+		switch req.Action {
+		case "review":
+			return "control", false
+		case "logs", "result", "receipt", "send", "steer", "reply", "cancel":
+			return "", true
+		default:
+			return "read", false
+		}
+	}
 	r.panel = &d
 }
 
@@ -254,9 +269,19 @@ func (r *Registry) dispatchAuthorized(ctx context.Context, authorize func() (Pri
 		response.Error = Fail("invalid_parameters", "Read operations do not accept an operation identity")
 		return response
 	}
-	release, err := r.reserve(p.ID, d)
-	if err != nil {
-		return r.finish(response, receipt, Outcome{}, err, d.Write)
+	release := func() {}
+	if d.reservePolicy != nil {
+		if category, skip := d.reservePolicy(value); !skip {
+			release, err = r.reserveCategory(p.ID, category)
+			if err != nil {
+				return r.finish(response, receipt, Outcome{}, err, d.Write)
+			}
+		}
+	} else {
+		release, err = r.reserve(p.ID, d)
+		if err != nil {
+			return r.finish(response, receipt, Outcome{}, err, d.Write)
+		}
 	}
 	defer release()
 	if err = ctx.Err(); err != nil {
@@ -360,15 +385,30 @@ func (r *Registry) finish(response Response, receipt operations.Receipt, outcome
 }
 
 func (r *Registry) reserve(actor string, d Definition) (func(), error) {
-	category, perActor, globalLimit := "read", 8, 32
+	category := "read"
 	if d.Write {
-		category, perActor, globalLimit = "write", 4, 16
+		category = "write"
 	}
 	if d.Wait {
-		category, perActor, globalLimit = "wait", 4, 16
+		category = "wait"
 	}
 	if d.Control {
-		category, perActor, globalLimit = "control", 4, 8
+		category = "control"
+	}
+	return r.reserveCategory(actor, category)
+}
+
+func (r *Registry) reserveCategory(actor, category string) (func(), error) {
+	perActor, globalLimit := 8, 32
+	switch category {
+	case "write":
+		perActor, globalLimit = 4, 16
+	case "wait":
+		perActor, globalLimit = 4, 16
+	case "control":
+		perActor, globalLimit = 4, 8
+	default:
+		category = "read"
 	}
 	globalKey := category
 	if strings.HasPrefix(actor, "human:") {

@@ -39,6 +39,7 @@ type acpDialect interface {
 	isFatalResumeError(err error) bool
 	mapRPCError(code int, message string) error
 	mapTurnErrorCode(err error) string
+	emitsVisibleDelta() bool
 	shouldAcceptSessionUpdateLocked(s *acpSession, active *acpActiveTurn, sessionVerified bool) bool
 	handleServerRequest(s *acpSession, proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage)
 	classifyUnknownStopReason(stopReason string) (state, code, msg string)

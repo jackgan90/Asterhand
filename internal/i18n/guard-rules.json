@@ -52,7 +52,7 @@
   ],
   "html_checked_files": [
     "web/index.html",
-    "web/codex-panel.html",
+    "web/desktop-panel.html",
     "internal/quickinput/assets/index.html",
     "internal/quickinput/assets/capture.html",
     "internal/quickinput/assets/command-log.html",

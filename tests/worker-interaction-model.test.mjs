@@ -162,6 +162,19 @@ test('worker-interaction-model pure helpers enforce shared thresholds, risk fact
   });
   assert.deepEqual(collected, {perQuestion: true, text: '', answers: {tok: ['real-secret']}, hasAnswer: true});
   assert.deepEqual(validateAnswers(secretItem, collected), {valid: true, reason: '', missingQuestionID: ''});
+
+  // Single-question multi_select with is_other merges custom free text into answers[qID] uniformly.
+  const singleMultiOther = {
+    request_id: 'req-multi-other',
+    kind: 'input',
+    questions: [{id: 'q1', question: 'Checks', multi_select: true, is_other: true, options: [{label: 'output'}]}],
+  };
+  const multiCollected = collectAnswers({
+    item: singleMultiOther,
+    draft: {text: '  memory  ', selected: {q1: new Set(['output'])}, answers: {q1: '  memory  '}},
+  });
+  assert.deepEqual(multiCollected, {perQuestion: false, text: '', answers: {q1: ['output', 'memory']}, hasAnswer: true});
+  assert.deepEqual(validateAnswers(singleMultiOther, multiCollected), {valid: true, reason: '', missingQuestionID: ''});
 });
 
 test('Web and Desktop worker Q&A enforce identical required validation, focus targets, answer payloads, and secret isolation', () => {

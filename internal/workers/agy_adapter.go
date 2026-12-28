@@ -111,6 +111,8 @@ func (*antigravityACPDialect) mapTurnErrorCode(err error) string {
 	return "antigravity_turn_failed"
 }
 
+func (*antigravityACPDialect) emitsVisibleDelta() bool { return true }
+
 func (*antigravityACPDialect) shouldAcceptSessionUpdateLocked(_ *acpSession, active *acpActiveTurn, sessionVerified bool) bool {
 	return sessionVerified && active.dispatched.Load() && !active.interrupted
 }

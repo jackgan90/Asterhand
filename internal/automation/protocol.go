@@ -148,6 +148,7 @@ type Definition struct {
 	normalize     func(json.RawMessage) (any, error)
 	target        func(any) string
 	access        func(Principal, any) error
+	reservePolicy func(any) (category string, skip bool)
 	invoke        func(context.Context, Call, any) (Outcome, error)
 }
 

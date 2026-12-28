@@ -189,9 +189,20 @@ func checkPanelApprovalGuards(s *testPanelSession, a *App, args map[string]any, 
 	t.Helper()
 	plain := connectTestPanel(t, a, true)
 	checkPanelReviewTool(plain, false)
+	workersReq := map[string]any{"action": "workers"}
+	plainHost, _ := plain.data(approvalThread, "panel_read", workersReq)["host"].(map[string]any)
+	formHost, _ := s.data(approvalThread, "panel_read", workersReq)["host"].(map[string]any)
+	if plainHost["review_available"] == true || formHost["review_available"] != true || formHost["name"] != "Codex" {
+		t.Fatalf("review availability does not match host capabilities: plain=%+v form=%+v", plainHost, formHost)
+	}
 	detail := map[string]any{"action": "detail", "turn_id": args["turn_id"]}
-	if plain.data(approvalThread, "panel_read", detail)["review_available"] == true || s.data(approvalThread, "panel_read", detail)["review_available"] != true {
-		t.Fatal("review availability does not match host capabilities")
+	detailData := s.data(approvalThread, "panel_read", detail)
+	if _, leaked := detailData["review_available"]; leaked {
+		t.Fatal("detail payload must not carry mutated review_available field")
+	}
+	items, _ := detailData["interactions"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["can_review"] != true {
+		t.Fatalf("expected AGY approval to project can_review=true: %+v", items)
 	}
 	if s.tool("other-thread", "panel_review", args).Error == nil {
 		t.Fatal("another thread accessed the approval")

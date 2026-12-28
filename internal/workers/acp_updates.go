@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 type acpSessionUpdate struct {
@@ -66,7 +64,7 @@ func (s *acpSession) handleSessionUpdate(proc workerProcess, raw json.RawMessage
 		claimAcceptLocked()
 		start := active.answerBuf.Len()
 		ev := AdapterEvent{Kind: "delta", Bytes: active.appendMessageLocked(u)}
-		if ev.Bytes > 0 && s.dialect().harnessID() == harnesses.HarnessAntigravity {
+		if ev.Bytes > 0 && s.dialect().emitsVisibleDelta() {
 			ev.VisibleDelta = active.answerBuf.String()[start:]
 			ev.ItemID = active.nextCommentaryID()
 		}

@@ -71,6 +71,8 @@ func (deepseekACPDialect) mapRPCError(code int, message string) error {
 
 func (deepseekACPDialect) mapTurnErrorCode(error) string { return "deepseek_turn_failed" }
 
+func (deepseekACPDialect) emitsVisibleDelta() bool { return false }
+
 func (deepseekACPDialect) shouldAcceptSessionUpdateLocked(*acpSession, *acpActiveTurn, bool) bool {
 	return true
 }

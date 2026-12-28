@@ -139,16 +139,20 @@ export function collectAnswers({
   }
 
   const text = typeof draft?.text === 'string' ? draft.text.trim() : '';
+  const single = qs.length === 1 ? qs[0] : null;
+  const mergeOther = Boolean(single?.multi_select && single?.is_other && text);
   for (const q of qs) {
     const qID = q.id || 'q1';
     const selected = readSelectedValues(draftSelected, qID);
-    if (selected.length > 0) {
-      answers[qID] = selected;
+    const parts = mergeOther ? [...selected, text] : selected;
+    if (parts.length > 0) {
+      answers[qID] = parts;
       hasAnswer = true;
     }
   }
-  if (text) hasAnswer = true;
-  return {perQuestion: false, text, answers, hasAnswer};
+  const topText = mergeOther ? '' : text;
+  if (topText) hasAnswer = true;
+  return {perQuestion: false, text: topText, answers, hasAnswer};
 }
 
 export function validateAnswers(item, collected) {

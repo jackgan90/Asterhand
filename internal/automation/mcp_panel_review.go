@@ -23,8 +23,10 @@ func (h *MCPHost) reviewApproval(ctx context.Context, req *mcp.CallToolRequest) 
 		return Response{Version: APIVersion, Error: Fail("invalid_parameters", "A pending approval and supported locale are required")}
 	}
 	input := PanelRequest{
-		panelArguments: panelArguments{Action: "review", TurnID: args.TurnID, RequestID: args.RequestID},
-		ReviewLocale:   args.Locale,
+		Action:       "review",
+		TurnID:       args.TurnID,
+		RequestID:    args.RequestID,
+		ReviewLocale: args.Locale,
 	}
 	prompt := h.callPanelReview(ctx, input)
 	if prompt.Error != nil {
@@ -68,16 +70,16 @@ func (h *MCPHost) callPanelReview(ctx context.Context, input PanelRequest) Respo
 
 func approvalForm(locale, message string) *mcp.ElicitParams {
 	// A required choice without a default keeps a host's generic decline
-	// separate from the user's explicit decision to deny the AGY request.
+	// separate from the user's explicit decision to deny the request.
 	return &mcp.ElicitParams{
 		Mode: "form", Message: message,
 		RequestedSchema: map[string]any{
 			"type": "object", "required": []string{"decision"},
 			"properties": map[string]any{
 				"decision": map[string]any{
-					"type": "string", "title": i18n.T(locale, "web.codex_panel.review_choice"),
+					"type": "string", "title": i18n.T(locale, "web.desktop_panel.review_choice"),
 					"enum": []string{
-						i18n.T(locale, "web.codex_panel.review_later"),
+						i18n.T(locale, "web.desktop_panel.review_later"),
 						i18n.T(locale, "common.worker_action.deny"),
 						i18n.T(locale, "common.worker_action.allow_once"),
 					},
@@ -92,7 +94,7 @@ func approvalChoice(locale string, reply *mcp.ElicitResult) (decision string, di
 		return "", reply != nil && reply.Action == "cancel"
 	}
 	switch reply.Content["decision"] {
-	case i18n.T(locale, "web.codex_panel.review_later"):
+	case i18n.T(locale, "web.desktop_panel.review_later"):
 		// Some hosts have no cancel button. Dismiss without deciding.
 		return "", true
 	case i18n.T(locale, "common.worker_action.deny"):

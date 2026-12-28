@@ -99,7 +99,7 @@ func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) 
 	items := make([]settingsView, len(st.Harnesses))
 	for i, h := range st.Harnesses {
 		items[i].HarnessView = h
-		if h.ID == harnesses.HarnessCodex && h.Capabilities.CallerManaged {
+		if h.Capabilities.SupportsDesktopPanel && h.Capabilities.CallerManaged {
 			items[i].DesktopPanelEnabled = &h.DesktopPanelEnabled
 		}
 	}

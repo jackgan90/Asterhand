@@ -63,6 +63,7 @@ func (s *Service) AuthenticateCaller(token string) (core.Principal, bool, error)
 		if len(ts) > 0 {
 			roles = []string{"read", "edit", "execute"}
 		}
+		caps, _ := StaticCapabilities(id)
 		return core.Principal{
 			ID:                  "harness:" + id,
 			Name:                "Managed harness " + id,
@@ -72,7 +73,7 @@ func (s *Service) AuthenticateCaller(token string) (core.Principal, bool, error)
 			Scopes:              scopes,
 			Toolsets:            ts,
 			CollabCallerEpoch:   readEpochLocked(s.collabCallerEpochs, id),
-			DesktopPanelEnabled: id == HarnessCodex && p.CollabCallerEnabled && p.DesktopPanelEnabled,
+			DesktopPanelEnabled: caps.SupportsDesktopPanel && p.CollabCallerEnabled && p.DesktopPanelEnabled,
 		}, true, nil
 	}
 	return core.Principal{}, false, nil

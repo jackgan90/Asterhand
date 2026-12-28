@@ -656,27 +656,18 @@ type turnStateAggregate struct {
 // finished turns use finish-start, active turns run to nowMS, and unfinished
 // non-active turns (for example awaiting reconciliation) use their last update.
 func (s *Store) AggregateTurns(workerID string, nowMS int64) ([]turnStateAggregate, error) {
-	return s.aggregateTurns(workerID, nowMS, "")
-}
-
-func (s *Store) aggregateTurns(workerID string, nowMS int64, panelThread string) ([]turnStateAggregate, error) {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(activeTurnStates)), ",")
 	query := `SELECT state, COUNT(*), COALESCE(MIN(started_at),0), COALESCE(MAX(finished_at),0), COALESCE(MAX(turn_seq),0),
 		COALESCE(SUM(CASE
 			WHEN finished_at > 0 THEN MAX(finished_at - started_at, 0)
 			WHEN state IN (` + placeholders + `) THEN MAX(? - started_at, 0)
 			ELSE MAX(updated_at - started_at, 0) END), 0)
-		FROM turns WHERE worker_id=? AND started_at > 0`
-	args := []any{}
+		FROM turns WHERE worker_id=? AND started_at > 0 GROUP BY state`
+	args := make([]any, 0, len(activeTurnStates)+2)
 	for _, st := range activeTurnStates {
 		args = append(args, st)
 	}
 	args = append(args, nowMS, workerID)
-	if panelThread != "" {
-		query += " AND " + panelThreadPredicate
-		args = append(args, panelThread)
-	}
-	query += " GROUP BY state"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -694,6 +685,43 @@ func (s *Store) aggregateTurns(workerID string, nowMS int64, panelThread string)
 			return nil, err
 		}
 		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// aggregatePanelThreadTurns aggregates all retained turns for a desktop panel
+// thread grouped by worker_id and state in a single query.
+func (s *Store) aggregatePanelThreadTurns(panelThread string, nowMS int64) (map[string][]turnStateAggregate, error) {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(activeTurnStates)), ",")
+	query := `SELECT worker_id, state, COUNT(*), COALESCE(MIN(started_at),0), COALESCE(MAX(finished_at),0), COALESCE(MAX(turn_seq),0),
+		COALESCE(SUM(CASE
+			WHEN finished_at > 0 THEN MAX(finished_at - started_at, 0)
+			WHEN state IN (` + placeholders + `) THEN MAX(? - started_at, 0)
+			ELSE MAX(updated_at - started_at, 0) END), 0)
+		FROM turns WHERE started_at > 0 AND ` + panelThreadPredicate + ` GROUP BY worker_id, state`
+	args := make([]any, 0, len(activeTurnStates)+2)
+	for _, st := range activeTurnStates {
+		args = append(args, st)
+	}
+	args = append(args, nowMS, panelThread)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, ErrStoreClosed
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]turnStateAggregate{}
+	for rows.Next() {
+		var workerID string
+		var a turnStateAggregate
+		if err := rows.Scan(&workerID, &a.State, &a.Count, &a.MinStarted, &a.MaxFinished, &a.MaxSeq, &a.TotalMillis); err != nil {
+			return nil, err
+		}
+		out[workerID] = append(out[workerID], a)
 	}
 	return out, rows.Err()
 }

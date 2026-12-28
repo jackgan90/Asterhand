@@ -2,10 +2,167 @@ package app
 
 import (
 	"slices"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
+
+// Explicit allowlist DTOs ensure newly added internal fields on workers.Worker
+// or workers.Turn never leak into a sandboxed desktop iframe by default.
+type panelWorkerView struct {
+	ID                    string                       `json:"worker_id"`
+	WorkspaceRoot         string                       `json:"workspace_root"`
+	Alias                 string                       `json:"alias,omitempty"`
+	HarnessID             string                       `json:"harness_id"`
+	AccessMode            string                       `json:"access_mode"`
+	ApprovalMode          string                       `json:"approval_mode,omitempty"`
+	EffectiveApprovalMode string                       `json:"effective_approval_mode,omitempty"`
+	SessionAutoApprove    bool                         `json:"session_auto_approve,omitempty"`
+	RoleHint              string                       `json:"role_hint,omitempty"`
+	Model                 string                       `json:"model,omitempty"`
+	ReasoningEffort       string                       `json:"reasoning_effort,omitempty"`
+	State                 string                       `json:"state"`
+	LastTurnSeq           int                          `json:"last_turn_seq,omitempty"`
+	ActiveTurnID          string                       `json:"active_turn_id,omitempty"`
+	SupportsSteer         bool                         `json:"supports_steer"`
+	ContextSnapshot       *workers.ContextSnapshotView `json:"context_snapshot,omitempty"`
+	DetailsOmitted        []string                     `json:"details_omitted,omitempty"`
+}
+
+type panelWorkerEntry struct {
+	Worker  panelWorkerView      `json:"worker"`
+	Summary workers.TurnSummary  `json:"summary"`
+	Latest  workers.TurnListItem `json:"latest"`
+}
+
+type panelTurnView struct {
+	ID                  string               `json:"turn_id"`
+	WorkerID            string               `json:"worker_id"`
+	HarnessID           string               `json:"harness_id,omitempty"`
+	TurnSeq             int                  `json:"turn_seq,omitempty"`
+	State               string               `json:"state"`
+	Model               string               `json:"model,omitempty"`
+	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
+	ElapsedSeconds      int                  `json:"elapsed_seconds,omitempty"`
+	StartedAt           time.Time            `json:"started_at"`
+	FinishedAt          *time.Time           `json:"finished_at,omitempty"`
+	LatestCommentarySeq int64                `json:"latest_commentary_seq,omitempty"`
+	ErrorCode           string               `json:"error_code,omitempty"`
+	ErrorMessage        string               `json:"error_message,omitempty"`
+	Progress            string               `json:"progress,omitempty"`
+	BaselineVCS         *workers.VCSSnapshot `json:"baseline_vcs,omitempty"`
+	AfterVCS            *workers.VCSSnapshot `json:"after_vcs,omitempty"`
+}
+
+type panelInteractionView struct {
+	workers.InteractionView
+	CanReview bool `json:"can_review,omitempty"`
+}
+
+type panelDetailView struct {
+	Turn                  panelTurnView          `json:"turn"`
+	Activity              workers.PanelActivity  `json:"activity"`
+	Interactions          []panelInteractionView `json:"interactions"`
+	HasSecretInput        bool                   `json:"has_secret_input"`
+	InteractionsTruncated bool                   `json:"interactions_truncated,omitempty"`
+}
+
+func projectPanelWorker(w workers.Worker, supportsSteer bool) panelWorkerView {
+	var snap *workers.ContextSnapshotView
+	if s := w.ContextSnapshot; s != nil {
+		snap = &workers.ContextSnapshotView{
+			Status: s.Status, SourceHarness: s.SourceHarness, SourceWindows: s.SourceWindows,
+			ByteLen: s.ByteLen, Truncated: s.Truncated, Warnings: append([]string(nil), s.Warnings...),
+		}
+	}
+	return fitPanelWorkerBudget(panelWorkerView{
+		ID:                    w.ID,
+		WorkspaceRoot:         w.WorkspaceRoot,
+		Alias:                 w.Alias,
+		HarnessID:             w.HarnessID,
+		AccessMode:            w.AccessMode,
+		ApprovalMode:          w.ApprovalMode,
+		EffectiveApprovalMode: w.EffectiveApprovalMode,
+		SessionAutoApprove:    w.SessionAutoApprove,
+		RoleHint:              w.RoleHint,
+		Model:                 w.Model,
+		ReasoningEffort:       w.ReasoningEffort,
+		State:                 w.State,
+		LastTurnSeq:           w.LastTurnSeq,
+		ActiveTurnID:          w.ActiveTurnID,
+		SupportsSteer:         supportsSteer,
+		ContextSnapshot:       snap,
+		DetailsOmitted:        append([]string(nil), w.DetailsOmitted...),
+	})
+}
+
+func fitPanelWorkerBudget(w panelWorkerView) panelWorkerView {
+	if serializedJSONBytes(w) <= workerViewMaxPayloadJSONBytes {
+		return w
+	}
+	if w.RoleHint != "" {
+		w.RoleHint = ""
+		w.DetailsOmitted = appendUniqueField(w.DetailsOmitted, "role_hint")
+	}
+	if serializedJSONBytes(w) <= workerViewMaxPayloadJSONBytes {
+		return w
+	}
+	if w.ContextSnapshot != nil && len(w.ContextSnapshot.Warnings) > 0 {
+		cp := *w.ContextSnapshot
+		cp.Warnings = nil
+		w.ContextSnapshot = &cp
+		w.DetailsOmitted = appendUniqueField(w.DetailsOmitted, "context_warnings")
+	}
+	return w
+}
+
+func projectPanelTurn(t workers.Turn, maxBytes int) panelTurnView {
+	progress := t.Progress
+	if t.HasSecretInput {
+		progress = ""
+	}
+	view := panelTurnView{
+		ID:                  t.ID,
+		WorkerID:            t.WorkerID,
+		HarnessID:           t.HarnessID,
+		TurnSeq:             t.TurnSeq,
+		State:               t.State,
+		Model:               t.Model,
+		ReasoningEffort:     t.ReasoningEffort,
+		ElapsedSeconds:      t.ElapsedSeconds,
+		StartedAt:           t.StartedAt,
+		FinishedAt:          t.FinishedAt,
+		LatestCommentarySeq: t.LatestCommentarySeq,
+		ErrorCode:           t.ErrorCode,
+		ErrorMessage:        t.ErrorMessage,
+		Progress:            progress,
+		BaselineVCS:         t.BaselineVCS,
+		AfterVCS:            t.AfterVCS,
+	}
+	if serializedJSONBytes(view) <= maxBytes {
+		return view
+	}
+	view.BaselineVCS = nil
+	view.AfterVCS = nil
+	view.ErrorMessage = truncateWaitText(view.ErrorMessage, 256)
+	view.Progress = truncateWaitText(view.Progress, 120)
+	if serializedJSONBytes(view) <= maxBytes {
+		return view
+	}
+	return panelTurnView{
+		ID:                  t.ID,
+		WorkerID:            t.WorkerID,
+		HarnessID:           t.HarnessID,
+		TurnSeq:             t.TurnSeq,
+		State:               t.State,
+		ElapsedSeconds:      t.ElapsedSeconds,
+		StartedAt:           t.StartedAt,
+		FinishedAt:          t.FinishedAt,
+		LatestCommentarySeq: t.LatestCommentarySeq,
+		ErrorCode:           t.ErrorCode,
+	}
+}
 
 // A page may contain role text and context metadata for several workers.
 // Page on the last worker actually delivered, not the last one fetched.
@@ -21,19 +178,15 @@ func (a *App) panelWorkers(thread, cursor string) (any, error) {
 		}
 		rows = rows[idx+1:]
 	}
-	page := make([]workers.PanelWorker, 0, min(len(rows), 20))
+	page := make([]panelWorkerEntry, 0, min(len(rows), 20))
 	remaining := workerViewMaxPayloadJSONBytes
 	next := ""
-	for _, entry := range rows {
-		w := &entry.Worker
-		w.NativeSessionID, w.ActorID, w.OperationID, w.WorktreeKey = "", "", "", ""
-		if s := w.ContextSnapshot; s != nil {
-			w.ContextSnapshot = &workers.ContextSnapshotView{
-				Status: s.Status, SourceHarness: s.SourceHarness, SourceWindows: s.SourceWindows,
-				ByteLen: s.ByteLen, Truncated: s.Truncated, Warnings: s.Warnings,
-			}
+	for _, raw := range rows {
+		entry := panelWorkerEntry{
+			Worker:  projectPanelWorker(raw.Worker, a.Workers.SupportsSteering(raw.Worker.HarnessID)),
+			Summary: raw.Summary,
+			Latest:  raw.Latest,
 		}
-		*w = fitWorkerViewBudget(*w)
 		size := serializedJSONBytes(entry)
 		if len(page) > 0 && (size > remaining || len(page) == 20) {
 			next = page[len(page)-1].Worker.ID
@@ -45,38 +198,21 @@ func (a *App) panelWorkers(thread, cursor string) (any, error) {
 	return map[string]any{"workers": page, "next_cursor": next}, nil
 }
 
-type panelDetailView struct {
-	Turn                  workers.Turn              `json:"turn"`
-	Activity              workers.PanelActivity     `json:"activity"`
-	Interactions          []workers.InteractionView `json:"interactions"`
-	HasSecretInput        bool                      `json:"has_secret_input"`
-	InteractionsTruncated bool                      `json:"interactions_truncated,omitempty"`
-}
-
 func (a *App) panelDetail(t workers.Turn, after int64, visible []string) (any, error) {
 	activity, err := a.Workers.PanelActivity(t.ID, after)
 	if err != nil {
 		return nil, err
 	}
-	// PendingInteraction may be a human-only request. Rebuild a filtered queue
-	// instead of sending the turn's first question or any submitted answers.
-	t.PendingInteraction = nil
-	t.PartialOutput = ""
-	t.NativeSessionID, t.NativeTurnID, t.ClientCorrelationID, t.OperationID, t.ActorID = "", "", "", "", ""
-	t.WriteLockRoot, t.WriteLockKey = "", ""
-	if t.HasSecretInput {
-		t.Progress = ""
+	view := panelDetailView{
+		Turn:         projectPanelTurn(t, 18<<10),
+		Activity:     activity,
+		Interactions: []panelInteractionView{},
 	}
-	view := panelDetailView{Turn: fitTurnViewBudget(t, 18<<10), Activity: activity, Interactions: []workers.InteractionView{}}
 	if t.State == workers.TurnWaitingApproval || t.State == workers.TurnWaitingInput {
-		view.selectInteractions(a.Workers.ListAllPendingInteractions())
-		if len(visible) > 0 {
-			var shown []string
-			for _, item := range view.Interactions {
-				if !item.DetailsTruncated && slices.Contains(visible, item.RequestID) {
-					shown = append(shown, item.RequestID)
-				}
-			}
+		view.selectInteractions(a.Workers.ListTurnPendingInteractions(t.ID), func(item workers.InteractionView) bool {
+			return a.Workers.CanReviewPanelApproval(t, item)
+		})
+		if shown := view.actionableVisibleRequests(visible); len(shown) > 0 {
 			a.Workers.PanelShowing(t.ID, shown)
 		}
 	}
@@ -84,7 +220,24 @@ func (a *App) panelDetail(t workers.Turn, after int64, visible []string) (any, e
 	return view, nil
 }
 
-func (v *panelDetailView) selectInteractions(pending []workers.InteractionView) {
+func (v *panelDetailView) actionableVisibleRequests(visible []string) []string {
+	if len(visible) == 0 {
+		return nil
+	}
+	var shown []string
+	for _, item := range v.Interactions {
+		if item.DetailsTruncated || !slices.Contains(visible, item.RequestID) {
+			continue
+		}
+		if item.Kind == workers.InteractionApproval && !item.CanReview {
+			continue
+		}
+		shown = append(shown, item.RequestID)
+	}
+	return shown
+}
+
+func (v *panelDetailView) selectInteractions(pending []workers.InteractionView, canReview func(workers.InteractionView) bool) {
 	remaining := 18 << 10
 	for _, p := range pending {
 		if p.TurnID != v.Turn.ID {
@@ -98,13 +251,17 @@ func (v *panelDetailView) selectInteractions(pending []workers.InteractionView) 
 		if serializedJSONBytes(p) > remaining {
 			compactWaitInteraction(&p, p.WorkerID, p.TurnID, true)
 		}
-		size := serializedJSONBytes(p)
+		entry := panelInteractionView{
+			InteractionView: p,
+			CanReview:       canReview != nil && canReview(p),
+		}
+		size := serializedJSONBytes(entry)
 		if size > remaining {
 			v.InteractionsTruncated = true
 			continue
 		}
 		remaining -= size
-		v.Interactions = append(v.Interactions, p)
+		v.Interactions = append(v.Interactions, entry)
 	}
 }
 

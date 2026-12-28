@@ -27,7 +27,7 @@ func TestPanelStdioChild(t *testing.T) {
 	if os.Getenv("ASTERHAND_PANEL_CHILD") != "1" {
 		return
 	}
-	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", "codex"}, os.Stderr, AutomationDefinitions(), web.CodexPanelHTML); err != nil {
+	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", "codex"}, os.Stderr, AutomationDefinitions(), web.DesktopPanelHTML); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -174,7 +174,7 @@ func (s *testPanelSession) checkTools(enabled bool) {
 	if (open != nil) != enabled {
 		s.t.Fatalf("manual entry missing or stale: enabled=%t, UI handshake=%t", enabled, s.ui)
 	}
-	const uri = "ui://asterhand/codex/agy-v1.html"
+	const uri = "ui://asterhand/codex/panel-v1.html"
 	if enabled {
 		meta, _ := open.Meta["ui"].(map[string]any)
 		if open.Title != "Asterhand" || open.Annotations == nil || !open.Annotations.ReadOnlyHint ||
@@ -205,7 +205,7 @@ func (s *testPanelSession) checkTools(enabled bool) {
 		s.t.Fatal("panel resource", err)
 	}
 	c := res.Contents[0]
-	if c.Text != web.CodexPanelHTML() || !strings.Contains(c.Text, "ui/initialize") || !strings.Contains(string(compactResult(c.Meta)), `"preferredDisplayMode":"fullscreen"`) {
+	if c.Text != web.DesktopPanelHTML("codex") || !strings.Contains(c.Text, "ui/initialize") || !strings.Contains(string(compactResult(c.Meta)), `"preferredDisplayMode":"fullscreen"`) {
 		s.t.Fatal("incorrect panel content or initial display mode")
 	}
 }
@@ -250,7 +250,7 @@ func TestCodexPanelFirstDispatch(t *testing.T) {
 			t.Fatal(out.Error)
 		}
 		ui, _ := meta["ui"].(map[string]any)
-		if wantOpen && ui["resourceUri"] != "ui://asterhand/codex/agy-v1.html" || !wantOpen && meta["ui"] != nil {
+		if wantOpen && ui["resourceUri"] != "ui://asterhand/codex/panel-v1.html" || !wantOpen && meta["ui"] != nil {
 			t.Fatalf("thread=%q worker=%s wantOpen=%v meta=%v", conversation, worker, wantOpen, meta)
 		}
 		if strings.Contains(string(compactResult(out)), "ui://") {

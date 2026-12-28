@@ -18,7 +18,7 @@ import "embed"
 //go:embed workers-selection.mjs
 //go:embed workers-context.mjs
 //go:embed workers-timeline.mjs workers-timeline-format.mjs workers-summary.mjs
-//go:embed workers-turn-detail.mjs workers-turn-logs.mjs workers-turn-view.mjs
+//go:embed workers-turn-detail.mjs workers-turn-logs.mjs workers-turn-view.mjs workers-text-page.mjs
 //go:embed workers-interactions.mjs
 //go:embed workers.css
 //go:embed credential-settings.mjs
@@ -26,5 +26,5 @@ import "embed"
 //go:embed settings-feedback.mjs settings-async.mjs
 //go:embed desktop-toggle.mjs
 //go:embed i18n-runtime.mjs worker-interaction-model.mjs
-//go:embed codex-panel.html codex-panel.css codex-panel*.mjs
+//go:embed desktop-panel.html desktop-panel.css desktop-panel*.mjs
 var Files embed.FS

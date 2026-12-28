@@ -37,6 +37,7 @@ type Capabilities struct {
 	SupportsModelCatalog   bool     `json:"supports_model_catalog" description:"Whether this harness supports read-only native model catalog discovery via harnesses_models"`
 	SupportsContextSource  bool     `json:"supports_context_source" description:"Whether this harness supports safe read-only point-in-time context extraction on the current platform"`
 	SupportsContextReceive bool     `json:"supports_context_receive" description:"Whether this harness supports receiving a frozen point-in-time context snapshot on Turn 1"`
+	SupportsDesktopPanel   bool     `json:"-"`
 	ReasoningEfforts       []string `json:"reasoning_efforts,omitempty"`
 	WorkerNoticeKey        string   `json:"worker_notice_key,omitempty"`
 }
@@ -76,6 +77,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsModelCatalog:   true,
 			SupportsContextSource:  isWin,
 			SupportsContextReceive: true,
+			SupportsDesktopPanel:   true,
 			ReasoningEfforts:       []string{"low", "medium", "high", "xhigh"},
 		}, true
 	case HarnessClaudeCode:

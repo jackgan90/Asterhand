@@ -27,14 +27,13 @@ func (s *Service) handleTurnAdapterEvent(rt *runningTurn, w *Worker, t *Turn, ev
 	s.mu.Unlock()
 	if ev.Kind != "delta" && ev.Kind != "progress" {
 		entry := LogEntry{
-			Timestamp: now,
-			Kind:      ev.Kind,
-			ItemID:    ev.ItemID,
-			Phase:     ev.Phase,
-			Summary:   ev.Summary,
-		}
-		if rt.preview != nil {
-			entry.ToolStatus, entry.ExitCode = ev.ToolStatus, ev.ExitCode
+			Timestamp:  now,
+			Kind:       ev.Kind,
+			ItemID:     ev.ItemID,
+			Phase:      ev.Phase,
+			Summary:    ev.Summary,
+			ToolStatus: ev.ToolStatus,
+			ExitCode:   ev.ExitCode,
 		}
 		_, _ = s.store.AppendLog(t.ID, entry)
 	}

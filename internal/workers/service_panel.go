@@ -62,16 +62,16 @@ func (s *Service) PanelWorkers(thread string) ([]PanelWorker, error) {
 	if err != nil || len(entries) == 0 {
 		return entries, err
 	}
+	aggByWorker, err := s.store.aggregatePanelThreadTurns(thread, now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
 	ids := make([]string, len(entries))
 	for i := range entries {
 		entry := &entries[i]
 		w := &entry.Worker
 		ids[i] = w.ID
-		rows, err := s.store.aggregateTurns(w.ID, now.UnixMilli(), thread)
-		if err != nil {
-			return nil, err
-		}
-		entry.Summary, w.LastTurnSeq = summarizeTurnStates(rows)
+		entry.Summary, w.LastTurnSeq = summarizeTurnStates(aggByWorker[w.ID])
 		end := now
 		if entry.Latest.FinishedAt != nil {
 			end = *entry.Latest.FinishedAt

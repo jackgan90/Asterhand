@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
-	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/operations"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
@@ -15,7 +14,7 @@ import (
 // conversation as a scope, never an authorization grant or part of a receipt.
 func panelThread(call automation.Call) string {
 	p, h := call.Principal, call.SourceHint
-	if !p.DesktopPanelEnabled || p.CallerID != harnesses.HarnessCodex || h == nil ||
+	if !p.DesktopPanelEnabled || p.CallerID == "" || h == nil ||
 		h.Origin != automation.SourceHintOriginMCPMeta || h.SessionID == "" {
 		return ""
 	}

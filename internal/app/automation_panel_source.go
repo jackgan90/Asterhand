@@ -55,6 +55,7 @@ func newPanelHTMLSource(home string, localFastInstall bool) func(string) (automa
 				report("desktop panel live_error: " + err.Error())
 				locale := i18n.Effective()
 				page = web.DesktopPanelDevErrorHTML(
+					callerID,
 					i18n.T(locale, "desktop.panel.dev_error_title"),
 					i18n.T(locale, "desktop.panel.dev_error_hint"),
 					err.Error(),

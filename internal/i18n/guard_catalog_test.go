@@ -242,7 +242,7 @@ func marshalJSJSON(v any, indent bool) (string, error) {
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
-func renderExpectedJSModule(m Manifest, tables map[string]map[string]string, prefixes []string) (string, error) {
+func renderExpectedJSModule(m Manifest, tables map[string]map[string]string, prefixes, exact []string) (string, error) {
 	meta := make([]jsLocaleMeta, 0, len(m.Locales))
 	for _, loc := range m.Locales {
 		meta = append(meta, jsLocaleMeta{
@@ -258,6 +258,14 @@ func renderExpectedJSModule(m Manifest, tables map[string]map[string]string, pre
 	for idx, loc := range m.Locales {
 		src := tables[loc.ID]
 		var keys []string
+		seen := make(map[string]bool)
+		for _, k := range exact {
+			if _, ok := src[k]; !ok || seen[k] || !strings.HasPrefix(k, "web.desktop_panel.") {
+				return "", fmt.Errorf("invalid bootstrap key %q for %s", k, loc.ID)
+			}
+			seen[k] = true
+			keys = append(keys, k)
+		}
 		for k := range src {
 			for _, p := range prefixes {
 				if strings.HasPrefix(k, p) {
@@ -314,15 +322,19 @@ func TestG1CatalogSymmetryAndGeneratedModules(t *testing.T) {
 		t.Fatalf("G1 catalog validation failed:\n%s", strings.Join(errs, "\n"))
 	}
 	root := repoRootDir(t)
+	if len(manifestData.DesktopPanelBootstrapKeys) == 0 {
+		t.Fatal("missing bootstrap key list")
+	}
 	targets := []struct {
-		rel      string
-		prefixes []string
+		rel             string
+		prefixes, exact []string
 	}{
-		{"web/i18n-catalog.mjs", manifestData.WebPrefixes},
-		{"internal/quickinput/assets/i18n-catalog.mjs", manifestData.QuickInputPrefixes},
+		{"web/i18n-catalog.mjs", manifestData.WebPrefixes, nil},
+		{"internal/quickinput/assets/i18n-catalog.mjs", manifestData.QuickInputPrefixes, nil},
+		{"web/desktop-panel-bootstrap-catalog.mjs", nil, manifestData.DesktopPanelBootstrapKeys},
 	}
 	for _, target := range targets {
-		expected, err := renderExpectedJSModule(manifestData, catalogData, target.prefixes)
+		expected, err := renderExpectedJSModule(manifestData, catalogData, target.prefixes, target.exact)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -63,6 +63,7 @@
     "internal/prompt/",
     "plugins/",
     "web/i18n-catalog.mjs",
+    "web/desktop-panel-bootstrap-catalog.mjs",
     "internal/quickinput/assets/i18n-catalog.mjs",
     "internal/quickinput/assets/vendor/"
   ],

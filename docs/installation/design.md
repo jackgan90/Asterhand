@@ -28,6 +28,8 @@
 
 [INST-41](requirements.md) 的面板随节点内嵌交付。[同源打包器](../../web/panel_bundle.go)也支持本地 Fast 从工作树实时读取。原有 `asterhand-mcp.exe --caller <harness>` 启动的 MCP 进程按需向当前节点请求页面（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
 
+[Codex 引导页](../development/features/codex-panel-bridge-reload/plan.md)、桥和精简词表随应用构建，首次升级若宿主仍运行无引导的旧页面，需再开一次或重载 MCP。兼容引导生效后，Fast 仅从所选目录打包业务布局、样式、模块和业务词表，关闭页签再打开一次即可加载最新内容。Full 和 Release 始终使用内嵌资源。
+
 宿主是否开放面板开关与原生审批表单由 `internal/harnesses.Capabilities.SupportsDesktopPanel` 与 `SupportsDesktopPanelReview` 内部能力声明驱动（不进入公共 `harnesses_list/get` Schema，当前由 Codex 与 Antigravity 启用面板、仅 Codex 启用表单审批）。Web「设置 → 编程智能体」仅对服务端下发布尔 `desktop_panel_enabled` 的宿主展示显示偏好开关（并按 `desktop_panel_review_supported` 区分提示文案）写入节点 `harnesses.json`。仅当宿主同时获准调用其他编程智能体，受管连接才可使用面板。修改显示偏好不签发调用权限、不触发 MCP 注册，也不改变现有任务。开发节点只保留本地 Worker 配置。
 
 节点启动时只认已校验安装记录中非空 `local_build_sha256` 且无包摘要的 Fast 安装。正式 Release、Full 与未安装进程忽略残留来源。Fast 每次读取数据目录中的 `dev-panel-source.json`（最多 4 KiB，UTF-8 可带 BOM，单个对象）。节点与来源脚本都按大小写精确匹配 `schema` 和 `web_dir`，要求前者为整数 1，后者为普通文件系统目录的绝对路径。缺失使用内嵌页，损坏或工作树已删时去重告警并回退，目录有效但打包失败时显示诊断页。

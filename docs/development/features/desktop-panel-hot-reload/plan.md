@@ -34,8 +34,8 @@
 |---|---|---|
 | 旧版（无 `FetchPanelHTML`） | 新版（含 `/v1/panel-html`） | 仍返回旧进程内嵌 HTML，首次升级后需重载一次 MCP 或重启宿主（Tier 3） |
 | 新版（含 `FetchPanelHTML`） | 旧版（无 `/v1/panel-html`，返回 `400 invalid_request`） | 校验本地调用凭据有效后兼容回退到驻留 MCP 内嵌 HTML |
-| 新版 | 新版，且宿主重开页签发 `resources/read` | 支持 Tier 1（开发热读）与 Tier 2（升级/重部署热同步） |
-| 新版 | 新版，但宿主按 URI 缓存不重发 `resources/read` | 退回 Tier 3（实测确认后再评估针对性 URI 版本化） |
+| 新版 | 新版，宿主使用本次请求结果 | 支持 Tier 1 和 Tier 2。仅看到 `resources/read` 不能判断视图已使用新内容 |
+| 新版 | 新版，宿主复用旧页面 | Codex 的[兼容引导页](../codex-panel-bridge-reload/plan.md)会再读一次同一 URI，仅执行回读的业务内容。无引导或引导不兼容时需再次重开，必要时使用 Tier 3 |
 
 ---
 
@@ -99,7 +99,7 @@
      - **`-Action Set`**：
        1. 校验 `<InstallDir>\installation.json` 存在且为本地 Fast 构建（存在非空 `local_build_sha256` 且无 `package_sha256`），否则明确报错拒绝；
        2. 校验 `<DataDir>\config.json` 已存在（拒绝向尚未首次初始化的数据目录提前写文件，保护 `internal/launch/installation.go:prepareHome` 与 `internal/config/config.go:validateHome` 的空目录白名单不被触发 `data_dir_not_empty`）；
-       3. 只接受 PowerShell `FileSystem` 提供程序的路径，校验目标 `web_dir` 存在、非重解析点且包含 `desktop-panel.html` 与 `desktop-panel-mcp-entry.mjs`；
+       3. 只接受 PowerShell `FileSystem` 提供程序的路径，校验目标 `web_dir` 存在、非重解析点且包含 `desktop-panel.html` 、`desktop-panel-mcp-entry.mjs` 与 `desktop-panel-codex-entry.mjs`；
        4. 原子写入 `<DataDir>\dev-panel-source.json`，打印生效路径与禁用提示（无需重启节点）。
      - **`-Action Disable`**：幂等删除 `<DataDir>\dev-panel-source.json`（即使旧 worktree 已删除或 `config.json` 尚未创建也成功）。
      - **`-Action Status`**：只读输出安装类型（`local-fast` / `package` / `missing`）、`data` 目录、配置文件路径、配置有效性（校验 `schema == 1`、非空绝对路径及目标目录/入口文件存在性，非法配置显式报告无效）及实际生效模式（`live` / `embedded`）。
@@ -120,7 +120,7 @@
 ### 明确非目标
 
 - **不修改 `install.ps1`**（维持 1266 行不变，不扩大 `prepareHome` / `validateHome` 首启白名单）。
-- **不做推测式 Codex URI 版本化缓存穿透**：先落地统一 `GET /v1/panel-html` 与热读路径并实测 Codex Desktop 重开页签是否重新发 `resources/read`；仅在实测证实宿主缓存后再做针对性增量。
+- **Codex 固定入口**　宿主可能在刷新资源的同时用缓存快照创建视图。引导页和桥随程序内嵌，属于 Tier 2，业务布局、样式、模块与同步后的业务词表仍支持 Tier 1。
 - **不开放任何 CLI / MCP / Web API 写入口去修改 `dev-panel-source.json`**。
 - **不引入文件监听服务、独立开发服务器、客户端 HTML 缓存/singleflight、或读取期 Node 语法检查子进程**。
 - **不为极端低概率环境设计过度防御**：不对硬件故障、操作系统异常或未知外部进程并发抢占核心文件做重型防御框架。

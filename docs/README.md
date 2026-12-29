@@ -89,7 +89,7 @@
 
 ## 其他入口
 
-- [桌面协作面板三级热更新](development/features/desktop-panel-hot-reload/plan.md)覆盖本地 Fast 工作树热读、节点升级同步、宿主兼容和[脚本切换](../scripts/README.md#本地一键安装)。
+- [桌面协作面板三级热更新](development/features/desktop-panel-hot-reload/plan.md)覆盖本地 Fast 工作树热读、节点升级同步、宿主兼容和[脚本切换](../scripts/README.md#本地一键安装)。 [Codex 侧栏重开](development/features/codex-panel-bridge-reload/plan.md)说明宿主缓存、桥接回读和单次重开的条件。
 
 - [统一自动化、CLI 与 MCP 计划](development/features/agent-automation/plan.md)、[命令与脚本图 Schema 自描述增强](development/features/command-schema-self-description/plan.md)、[日常操作覆盖清单](automation/coverage.md)、[验证方法](development/features/agent-automation/validation.md)：统一人类与 agent 的日常业务规则、可靠调用、批处理、未保存草稿接手与命令/图 Schema 自描述（自描述增强工程验证及本机用户验收通过）；操作方法见[使用指南](automation/usage.md)，认证和授权管理保留人工。
 

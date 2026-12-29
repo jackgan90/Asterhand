@@ -1,5 +1,5 @@
 import {node} from "./ui.mjs";
-import {applyI18n, localizeError, matchLocale, setLocale, t} from "./i18n.mjs";
+import {applyI18n, getLocale, localizeError, matchLocale, setLocale, t} from "./i18n.mjs";
 import {formatDuration, stateTone, TERMINAL_STATES, turnStateLabel} from "./workers-timeline-format.mjs";
 import {contextBadgeNode, contextMetaNode} from "./workers-context.mjs";
 import {workspaceFolderName} from "./worker-interaction-model.mjs";
@@ -176,7 +176,6 @@ function panelDirectory(dom, transport, refresh, onHostInfo) {
     onUpdate(data) {
       if (data?.host) onHostInfo(data.host);
       state.recordUpdate(data);
-      refresh();
     },
     clear: () => state.clear(),
     active: () => state.hasActive(),
@@ -393,7 +392,7 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
  * PanelTransport. Has no module-level side effects.
  * @param {{
  *   dom?: ReturnType<typeof desktopPanelElements>,
- *   createTransport: (callbacks: {onContext: (ctx: any) => void, onUpdate: (data: any) => void, onClose: () => void, lostMessage: () => string}) => PanelTransport,
+ *   createTransport: (callbacks: {onContext: (ctx: any) => void, onUpdate: (data: any) => void, onClose: () => void, lostMessage: () => string, getLocale: () => string}) => PanelTransport,
  *   doc?: Document,
  *   win?: Window,
  * }} options
@@ -451,9 +450,14 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
 
   const transport = createTransport({
     onContext,
-    onUpdate: data => directory.onUpdate(data),
+    onUpdate(data) {
+      directory.onUpdate(data);
+      // Initial replay is consumed by the first load after connect().
+      if (connected) void refresh();
+    },
     onClose: close,
     lostMessage,
+    getLocale,
   });
   const input = createPanelInput(dom, {
     transport,
@@ -546,6 +550,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     timeline.dispose();
     transport.dispose();
     doc.removeEventListener("visibilitychange", onVisibilityChange);
+    win.removeEventListener("pagehide", onPageHide);
     timeline.reset("");
     directory.clear();
     input.clear();
@@ -585,6 +590,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
   }
 
   const onVisibilityChange = () => { void refresh(); };
+  const onPageHide = event => { if (!event.persisted) close(); };
   dom.workers.onchange = dom.attention.onchange = () => {
     directory.select(dom.workers.value);
     timeline.reset(dom.workers.value);
@@ -596,7 +602,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
   if (visibility) visibility.observe(doc.body);
   else inView = true;
   doc.addEventListener("visibilitychange", onVisibilityChange);
-  win.addEventListener("pagehide", event => { if (!event.persisted) close(); }, {once: true});
+  win.addEventListener("pagehide", onPageHide);
   void refresh();
 
   return {refresh, close, relocalize};

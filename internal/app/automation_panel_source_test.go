@@ -189,4 +189,19 @@ func TestPanelSourceEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	read(auth, 200, "live")
+	// A broken Codex worktree must still use the embedded bootstrap. On the
+	// next request it must serve the corrected bundle without a restart.
+	entry := filepath.Join(dir, "desktop-panel-codex-entry.mjs")
+	original, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePanelFile(t, entry, "export default 1;")
+	read(auth, 200, "live_error")
+	doc, ok := s.PanelHTML("codex")
+	if !ok || !strings.Contains(doc.HTML, `"kind":"dev_error"`) || !strings.Contains(doc.HTML, "resources/read") {
+		t.Fatal("live_error missing Codex bootstrap")
+	}
+	writePanelFile(t, entry, string(original))
+	read(auth, 200, "live")
 }

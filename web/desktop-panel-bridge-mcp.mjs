@@ -1,28 +1,48 @@
-import {getLocale, t} from "./i18n.mjs";
-
 /**
  * @typedef {import("../types/workers.d.ts").PanelTransport} PanelTransport
- */
-
-/**
- * MCP Apps JSON-RPC postMessage transport for embedding desktop panels inside
- * MCP App hosts (e.g. Codex Desktop, Antigravity aux_pane).
- * One instance per iframe; only the embedding window can satisfy a pending RPC.
- * @param {{
+ * @typedef {{
  *   onContext: (context: Record<string, any>) => void,
  *   onUpdate: (data: any) => void,
  *   onClose: () => void,
- *   lostMessage?: () => string,
- * }} callbacks
- * @param {Window} [host]
- * @returns {PanelTransport}
+ *   lostMessage: () => string,
+ *   getLocale: () => string,
+ * }} ViewCallbacks
  */
-export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage}, host = window) {
+
+export const panelURI = "ui://asterhand/codex/panel-v1.html";
+
+/** @param {ViewCallbacks} callbacks */
+export function createMCPAppTransport(callbacks, host = window) {
+  return createPanelBridge(callbacks, host).attach(callbacks);
+}
+
+// Preserve omitted fields, but replace the whole variables palette on an
+// explicit change (including an empty palette).
+function mergeContext(base, update) {
+  const merged = {...base, ...update};
+  if (update.styles) merged.styles = {...base.styles, ...update.styles};
+  return merged;
+}
+
+/**
+ * One listener and request sequence for the lifetime of the document.
+ * @param {Pick<ViewCallbacks,"onContext"|"onClose"|"lostMessage">} bootstrap
+ * @param {Window} [host]
+ */
+export function createPanelBridge(bootstrap, host = window) {
+  /** @type {ViewCallbacks | undefined} */
+  let view;
+  /** @type {Promise<void> | undefined} */
+  let handshake;
+  /** @type {Record<string, any>} */
+  let context = {};
+  let connected = false, delivered = false;
+  let firstDispatch, latestHost;
   let seq = 0, closed = false;
   /** @type {Map<number, (msg: any) => void>} */
   const pending = new Map();
   const send = msg => host.parent.postMessage({jsonrpc: "2.0", ...msg}, "*");
-  const disconnected = () => new Error(lostMessage ? lostMessage() : t("web.desktop_panel.lost"));
+  const disconnected = () => new Error((view || bootstrap).lostMessage());
 
   function dispose() {
     if (closed) return;
@@ -30,6 +50,8 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
     host.removeEventListener("message", receive);
     for (const reply of pending.values()) reply({error: disconnected()});
     pending.clear();
+    context = {};
+    firstDispatch = latestHost = undefined;
   }
 
   function receive(event) {
@@ -38,11 +60,23 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
     if (!msg.method) return pending.get(msg.id)?.(msg);
     switch (msg.method) {
       case "ui/notifications/host-context-changed":
-        onContext(msg.params || {});
+        if (delivered) view?.onContext(msg.params || {});
+        else {
+          context = mergeContext(context, msg.params || {});
+          if (!view) bootstrap.onContext(context);
+        }
         break;
       case "ui/notifications/tool-result": {
         const payload = msg.params?.structuredContent;
-        onUpdate(msg.params?.isError || payload?.error ? undefined : payload?.data);
+        const data = msg.params?.isError || payload?.error ? undefined : payload?.data;
+        if (delivered) view?.onUpdate(data);
+        else {
+          if (data?.host) latestHost = data.host;
+          if (!firstDispatch && typeof data?.worker_id === "string" && data.worker_id &&
+              typeof data.turn_id === "string" && data.turn_id) {
+            firstDispatch = {worker_id: data.worker_id, turn_id: data.turn_id};
+          }
+        }
         break;
       }
       case "ping":
@@ -50,8 +84,8 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
         break;
       case "ui/resource-teardown":
         dispose();
-        onClose();
         send({id: msg.id, result: {}});
+        (view || bootstrap).onClose();
         break;
     }
   }
@@ -63,7 +97,7 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(disconnected());
+        reject(method === "resources/read" ? new ReadTimeout() : disconnected());
       }, timeout);
       pending.set(id, msg => {
         clearTimeout(timer);
@@ -71,18 +105,54 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
         if (msg.error) reject(msg.error);
         else resolve(msg.result);
       });
-      send({id, method, params});
+      try {
+        send({id, method, params});
+      } catch (error) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   }
 
-  async function connect() {
+  async function initialize() {
     const result = await rpc("ui/initialize", {
       appInfo: {name: "Asterhand", version: "1.0.0"},
       appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]},
       protocolVersion: "2026-01-26",
     }, 12000);
-    onContext(result.hostContext || {});
+    if (closed) throw disconnected();
+    context = mergeContext(result.hostContext || {}, context);
+    if (!view) bootstrap.onContext(context);
     send({method: "ui/notifications/initialized", params: {}});
+    connected = true;
+  }
+
+  function connect() {
+    if (closed) return Promise.reject(disconnected());
+    // Share an active or successful handshake, but let a later refresh retry a failure.
+    return handshake ??= initialize().catch(error => {
+      handshake = undefined;
+      throw error;
+    });
+  }
+
+  async function connectView() {
+    await connect();
+    if (closed || !view) throw disconnected();
+    if (delivered) return;
+    delivered = true;
+    view.onContext(context);
+    if (firstDispatch || latestHost) {
+      view.onUpdate({...firstDispatch, ...(latestHost ? {host: latestHost} : {})});
+    }
+    firstDispatch = latestHost = undefined;
+    context = {};
+  }
+
+  async function readResource(uri) {
+    if (!connected || uri !== panelURI) throw disconnected();
+    return rpc("resources/read", {uri}, 15000);
   }
 
   async function call(name, args, timeout) {
@@ -106,18 +176,30 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
       if (readDenied || code === "toolset_disabled" || code === "unauthorized" ||
           (name !== "panel_review" && missing)) {
         dispose();
-        onClose();
+        view?.onClose();
       }
       throw error;
     }
   }
 
-  return {
-    connect,
-    dispose,
-    read: args => call("panel_read", args, 15000),
-    write: args => call("panel_action", args, 35000),
-    // The host waits up to 50 seconds for the human. Only it collects a decision.
-    review: ({turn_id, request_id}) => call("panel_review", {turn_id, request_id, locale: getLocale()}, 65000),
-  };
+  /** @param {ViewCallbacks} callbacks @returns {PanelTransport} */
+  function attach(callbacks) {
+    if (closed || view) throw disconnected();
+    view = callbacks;
+    return {
+      connect: connectView,
+      dispose,
+      read: args => call("panel_read", args, 15000),
+      write: args => call("panel_action", args, 35000),
+      // The host waits up to 50 seconds for the human. Only it collects a decision.
+      review: ({turn_id, request_id}) => call("panel_review", {turn_id, request_id, locale: callbacks.getLocale()}, 65000),
+    };
+  }
+
+  return {connect, readResource, attach, dispose};
+}
+
+class ReadTimeout extends Error {}
+export function isReadTimeout(error) {
+  return error instanceof ReadTimeout;
 }

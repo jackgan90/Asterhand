@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"html"
 	"os"
 	"os/exec"
@@ -13,99 +14,119 @@ import (
 
 func TestDesktopPanelHTML(t *testing.T) {
 	if DesktopPanelHTML("unknown-host") != "" {
-		t.Fatal("unknown host should not return panel HTML")
+		t.Fatal("unknown host")
 	}
-	html := DesktopPanelHTML("codex")
-	if agHTML := DesktopPanelHTML("antigravity"); agHTML == "" || agHTML != html {
-		t.Fatal("antigravity should share the bundled MCP App HTML document")
+	ag := DesktopPanelHTML("antigravity")
+	for _, host := range []string{"codex", "antigravity"} {
+		t.Run(host, func(t *testing.T) {
+			page := DesktopPanelHTML(host)
+			live, err := BuildDesktopPanelHTMLFromDir(host, ".")
+			if err != nil || live != page {
+				t.Fatalf("worktree differs: %v", err)
+			}
+			if strings.Count(page, `<script type="module">`) != 1 {
+				t.Fatal("expected one inline module")
+			}
+			_, tail, _ := strings.Cut(page, `<script type="module">`)
+			js, _, _ := strings.Cut(tail, "</script>")
+			app := js
+			if host == "codex" {
+				data := codexPayload(t, page)
+				if data["kind"] != "app" || len(data) != 6 || data["body_html"] == "" || data["css"] == "" {
+					t.Fatal("missing app payload")
+				}
+				app = data["script"].(string)
+				if !strings.Contains(js, "resources/read") || strings.Contains(js, "function mountDesktopPanel") ||
+					strings.Contains(js, `"./i18n-catalog.mjs"`) || strings.Contains(app, "createPanelBridge") ||
+					strings.Count(page, "</script>") != 2 {
+					t.Fatal("bootstrap and business dependencies not isolated")
+				}
+				for _, field := range []string{"body_html", "css"} {
+					if !strings.Contains(ag, data[field].(string)) {
+						t.Fatalf("hosts differ: %s", field)
+					}
+				}
+				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
+					marker := `__mods["./` + name + `"] = (() => {`
+					_, code, ok := strings.Cut(app, marker)
+					mod, _, _ := strings.Cut(code, "\n})();")
+					if !ok || !strings.Contains(ag, marker+mod) {
+						t.Fatalf("hosts differ: %s", name)
+					}
+				}
+				diagnostic := DesktopPanelDevErrorHTML(host, "title", "hint", "</script><img>")
+				d := codexPayload(t, diagnostic)
+				if d["kind"] != "dev_error" || len(d) != 6 || d["detail"] != "</script><img>" ||
+					strings.Contains(diagnostic, "<img>") || !strings.Contains(diagnostic, js) {
+					t.Fatal("unsafe or missing diagnostic")
+				}
+			} else if strings.Count(page, "</script>") != 1 || strings.Contains(page, "desktop-panel-codex-bootstrap.mjs") {
+				t.Fatal("direct boot changed")
+			}
+			for _, part := range []string{"ui/initialize", "ui/notifications/initialized", "panel_read", "panel_action"} {
+				if !strings.Contains(js, part) {
+					t.Fatalf("missing bridge dependency %s", part)
+				}
+			}
+			for _, part := range []string{"web.desktop_panel.empty", "function renderWorkerMarkdownBlock", "function collectAnswers", "function mountDesktopPanel", `__mods["./workers-text-page.mjs"]`, `__mods["./desktop-panel-state.mjs"]`} {
+				if !strings.Contains(app, part) {
+					t.Fatalf("missing app dependency %s", part)
+				}
+			}
+			for _, part := range []string{"<!--styles-->", "<!--app-->", "\nimport ", "\nexport {", "workers_wait", "ui/message", "fetch(", "XMLHttpRequest", `src="http`} {
+				if strings.Contains(page, part) || strings.Contains(app, part) {
+					t.Fatalf("forbidden dependency %s", part)
+				}
+			}
+			node, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("Node.js required for boot checks")
+			}
+			for _, script := range []string{js, app} {
+				cmd := exec.Command(node, "--input-type=module", "--check")
+				cmd.Stdin = strings.NewReader(script)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("module: %v %s", err, out)
+				}
+			}
+			cmd := exec.Command(node, "../tests/desktop-panel-boot.mjs", host)
+			cmd.Stdin = strings.NewReader(page)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("boot: %v %s", err, out)
+			}
+			if host == "codex" {
+				hidden := exec.Command(node, "../tests/desktop-panel-boot.mjs", host, "hidden")
+				hidden.Stdin = strings.NewReader(page)
+				if out, err := hidden.CombinedOutput(); err != nil {
+					t.Fatalf("hidden: %v %s", err, out)
+				}
+			}
+		})
 	}
-	for _, part := range []string{
-		"ui/initialize", "ui/notifications/initialized",
-		"panel_read", "panel_action",
-		"web.desktop_panel.empty",
-		"function renderWorkerMarkdownBlock",
-		"function collectAnswers",
-		"function mountDesktopPanel",
-		"__mods[\"./workers-text-page.mjs\"]",
-		"__mods[\"./desktop-panel-state.mjs\"]",
-	} {
-		if !strings.Contains(html, part) {
-			t.Fatalf("Missing embedded dependency %s", part)
-		}
-	}
-	for _, part := range []string{
-		"<!--styles-->", "<!--app-->",
-		"\nimport ", "\nexport {",
-		"workers_wait", "ui/message",
-		"fetch(", "XMLHttpRequest", `src="http`,
-	} {
-		if strings.Contains(html, part) {
-			t.Fatalf("Unexpected external reference or model interaction %s", part)
-		}
-	}
-	if strings.Count(html, "</script>") != 1 {
-		t.Fatal("expected one inline script")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("Node.js not installed, skipping inline JavaScript syntax and boot checks")
-	}
-	_, script, _ := strings.Cut(html, `<script type="module">`)
-	js, _, _ := strings.Cut(script, "</script>")
-
-	// 1. Syntax check.
-	checkCmd := exec.Command(node, "--input-type=module", "--check")
-	checkCmd.Stdin = strings.NewReader(js)
-	if output, err := checkCmd.CombinedOutput(); err != nil {
-		t.Fatalf("inline JS syntax: %s: %s", err, output)
-	}
-
-	// 2. Real Node boot check: execute the bundled script against a minimal DOM
-	// and verify it starts cleanly and sends ui/initialize without missing bindings.
-	bootHarness := `
-const posted = [];
-const makeEl = id => ({
-  id, hidden: false, disabled: false, value: "", textContent: "", title: "",
-  checked: false, readOnly: false, placeholder: "",
-  dataset: {}, style: {}, options: [], children: [],
-  append() {}, prepend() {}, replaceChildren() {}, remove() {}, insertBefore() {},
-  setAttribute() {}, getAttribute() { return null; }, toggleAttribute() {},
-  addEventListener() {}, removeEventListener() {},
-  querySelectorAll() { return []; }, querySelector() { return null; },
-  focus() {}, click() {},
-});
-const elements = new Map();
-const doc = {
-  hidden: false, title: "",
-  documentElement: { lang: "en", style: {} },
-  body: makeEl("body"),
-  getElementById(id) { if (!elements.has(id)) elements.set(id, makeEl(id)); return elements.get(id); },
-  createElement(tag) { return makeEl(tag); },
-  createTextNode(text) { return { textContent: text }; },
-  createDocumentFragment() { return makeEl("frag"); },
-  querySelectorAll() { return []; },
-  addEventListener() {}, removeEventListener() {},
-};
-const win = {
-  navigator: { language: "en-US" },
-  parent: { postMessage(msg) { posted.push(msg); } },
-  addEventListener() {}, removeEventListener() {},
-};
-globalThis.document = doc;
-globalThis.window = win;
-` + js + `
-const init = posted.find(m => m && m.jsonrpc === "2.0" && m.method === "ui/initialize");
-if (!init) {
-  console.error("missing ui/initialize message, posted:", posted);
-  process.exit(1);
 }
-process.exit(0);
-`
-	bootCmd := exec.Command(node, "--input-type=module")
-	bootCmd.Stdin = strings.NewReader(bootHarness)
-	if output, err := bootCmd.CombinedOutput(); err != nil {
-		t.Fatalf("inline JS boot to ui/initialize failed: %s: %s", err, output)
+
+func codexPayload(t *testing.T, page string) map[string]any {
+	t.Helper()
+	const marker = `<script type="application/json" id="asterhand-panel-payload">`
+	_, tail, _ := strings.Cut(page, marker)
+	data, _, _ := strings.Cut(tail, "</script>")
+	var p map[string]any
+	if strings.Count(page, marker) != 1 || json.Unmarshal([]byte(data), &p) != nil || p["version"] != float64(1) || p["format"] != "asterhand-panel" {
+		t.Fatal("missing or invalid Codex payload")
+	}
+	return p
+}
+
+func TestCodexTemplateBoundaries(t *testing.T) {
+	raw, err := Files.ReadFile("desktop-panel.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"<body>", "</body>", "<SCRIPT>alert(1)</SCRIPT>", `<button onclick="run()">`, `<img src="https://example.org">`, "<style>body{}</style>", `<p id="asterhand-panel-module">`} {
+		fsys := fstest.MapFS{"desktop-panel.html": {Data: []byte(strings.Replace(string(raw), "<header>", bad+"<header>", 1))}, "desktop-panel-codex-entry.mjs": {Data: []byte("void 0;")}}
+		if _, err := buildCodexPanel(fsys, nil); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }
 
@@ -144,7 +165,7 @@ func TestDesktopPanelRejectsSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := []byte(`import {secret} from "./link/outside.mjs";`)
-	if err := os.WriteFile(filepath.Join(dir, "desktop-panel-mcp-entry.mjs"), entry, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "desktop-panel-codex-entry.mjs"), entry, 0600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link")
@@ -178,7 +199,7 @@ func TestDesktopPanelTemplateMarkers(t *testing.T) {
 
 func TestDesktopPanelDevErrorHTML(t *testing.T) {
 	const payload = `</script><img src="x" onerror='bad()'>&`
-	page := DesktopPanelDevErrorHTML(payload, payload, payload)
+	page := DesktopPanelDevErrorHTML("antigravity", payload, payload, payload)
 	for _, tag := range []string{"h1", "p", "pre"} {
 		if !strings.Contains(page, "<"+tag+">"+html.EscapeString(payload)+"</"+tag+">") {
 			t.Fatalf("unescaped text in %s", tag)

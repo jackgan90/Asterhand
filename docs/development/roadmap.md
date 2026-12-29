@@ -2,6 +2,8 @@
 
 [桌面 Harness 原生协作](features/desktop-harness-collaboration/plan.md)首期 [Codex Desktop → Antigravity CLI](features/codex-desktop-antigravity/plan.md) 与二期 [Antigravity App → Codex CLI](features/antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收，由现有受管 MCP 提供线程/侧栏面板、宿主主题色板融合与人工审批入口（支持运行期免重启热开启与停用清屏）。发起方 CLI 维持现状，后续分阶段扩展其余桌面应用和目标 CLI。
 
+[Codex 侧栏热更新](features/codex-panel-bridge-reload/plan.md)通过 MCP Apps 桥在每次启动时读取最新业务内容。兼容引导生效后，Fast 保存修改并重开一次即可验证，Antigravity 保留直接加载。
+
 [安装版本保留](features/installed-version-retention/plan.md)统一正式与本地安装成功后的旧版本清理，保护进程仍在使用的文件。
 
 [本地安装的桌面作业识别](features/local-install-desktop-job/plan.md)区分双击入口的共享 Job 与 Codex 等宿主的受管 Job，保留脱离启动与版本核验。

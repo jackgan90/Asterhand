@@ -309,6 +309,8 @@ test("createMCPAppTransport closes panel on Antigravity disabled MCP App / permi
       },
     };
     const transport = createMCPAppTransport({
+      getLocale: () => "en-US",
+      lostMessage: () => "disconnected",
       onContext() {},
       onUpdate() {},
       onClose() { closedCount++; },

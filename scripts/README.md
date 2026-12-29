@@ -77,6 +77,8 @@ Fast 默认把当前仓库的 `web/` 绑定给桌面协作面板。**仅绑定�
 
 `-WebDir` 与 `-Worktree` 互斥。`Status` 分别显示配置有效性和加载模式。目录还在但缺入口文件时，`validity` 为 `invalid`，`mode` 仍为 `live`，重开面板会显示打包错误。工作树目录已删除时自动回退 `embedded`。切换后关闭并重开页签，面板刷新按钮只更新数据。首次升级旧版 MCP 或宿主缓存页面时，按[三级热更新说明](../docs/development/features/desktop-panel-hot-reload/plan.md)刷新 MCP 服务或重启宿主。
 
+[Codex 侧栏](../docs/development/features/codex-panel-bridge-reload/plan.md)和 Antigravity 分别使用 `desktop-panel-codex-entry.mjs`、`desktop-panel-mcp-entry.mjs`，设置目录时须同时具备这两个文件及 `desktop-panel.html`。Codex 引导、精简词表和桥随节点构建，更新这些部分需重新安装。兼容引导首次生效后，每次重开均通过桥加载最新业务内容。
+
 在 Windows 双击根目录 [install-local.cmd](../install-local.cmd)，或在 PowerShell 7 执行 `./scripts/install-local.ps1`。默认 `-Mode Fast`：共享正式构建的应用组装，生成当前源码的三个程序、内嵌资源和插件；在安装目录内复用固定运行时，不重复复制 node_modules、压缩或解压 ZIP。源码未变且应用文件摘要有效时跳过构建；缺失、损坏或输入变化时重新构建。完整输入指纹包含 txt 等内嵌资源、未提交/新增/删除/重命名文件及构建配置，构建期间和激活前变化会拒绝安装。
 
 之后调用根目录 [install.ps1](../install.ps1) 的本地目录候选模式，显式选择 StopRunning 和 StartAfterInstall。构建或候选检查失败时在线节点继续运行；停机前应保存工作，等待需要完成的命令和聊天结束。启动后核对实际进程的源码摘要，通过后才报告成功。

@@ -160,7 +160,7 @@ try {
     Copy-Item -LiteralPath $fixture -Destination $panelA -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'panel-live-source.ps1') -Destination (Join-Path $panelA 'scripts')
     [IO.Directory]::CreateDirectory((Join-Path $panelA 'web')) | Out-Null
-    foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs') {
+    foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs','desktop-panel-codex-entry.mjs') {
         Set-Content -LiteralPath (Join-Path $panelA "web/$file") -Value 'fixture'
     }
     Set-Content -LiteralPath (Join-Path $panelA 'install.ps1') -Value @'

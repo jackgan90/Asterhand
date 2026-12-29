@@ -72,7 +72,7 @@ export function validateCatalogs(manifest, catalogs) {
   return errors;
 }
 
-export function renderCatalogModule(manifest, catalogs, prefixes) {
+export function renderCatalogModule(manifest, catalogs, prefixes, exact = null) {
   const localeMeta = manifest.locales.map((entry) => ({
     id: entry.id,
     label: entry.label,
@@ -85,7 +85,7 @@ export function renderCatalogModule(manifest, catalogs, prefixes) {
     const src = catalogs[entry.id] || {};
     const out = {};
     for (const key of Object.keys(src).sort()) {
-      if (prefixes.some((prefix) => key.startsWith(prefix))) out[key] = src[key];
+      if (exact ? exact.has(key) : prefixes.some((prefix) => key.startsWith(prefix))) out[key] = src[key];
     }
     filtered[entry.id] = out;
   }
@@ -113,12 +113,19 @@ export async function syncCatalogModules(repoRoot = defaultRepoRoot, {write = tr
   const errors = validateCatalogs(manifest, catalogs);
   if (errors.length > 0) throw new Error('i18n catalog validation failed:\n' + errors.join('\n'));
 
+  const keys = manifest.desktop_panel_bootstrap_keys;
+  if (!Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length ||
+      keys.some(key => !key.startsWith('web.desktop_panel.') ||
+        manifest.locales.some(({id}) => !Object.hasOwn(catalogs[id], key)))) {
+    throw new Error('invalid desktop_panel_bootstrap_keys in manifest.json');
+  }
   const targets = [
+    {file: path.join(repoRoot, 'web', 'desktop-panel-bootstrap-catalog.mjs'), exact: new Set(keys)},
     {file: path.join(repoRoot, 'web', 'i18n-catalog.mjs'), prefixes: manifest.web_prefixes},
     {file: path.join(repoRoot, 'internal', 'quickinput', 'assets', 'i18n-catalog.mjs'), prefixes: manifest.quickinput_prefixes},
   ];
   for (const target of targets) {
-    const expected = renderCatalogModule(manifest, catalogs, target.prefixes);
+    const expected = renderCatalogModule(manifest, catalogs, target.prefixes, target.exact);
     if (write) {
       await writeFile(target.file, expected, 'utf8');
     } else {
@@ -599,8 +606,15 @@ export async function checkFrontendI18n(repoRoot = defaultRepoRoot) {
       const rel = path.relative(repoRoot, full).replaceAll('\\', '/');
       if (rules.excluded_paths.some((ex) => rel === ex || rel.startsWith(ex))) continue;
       const source = await readFile(full, 'utf8');
-      const valid = rel.startsWith('web/') ? webKeys : rel.startsWith('internal/quickinput/') ? quickKeys : allKeys;
+      const bootstrap = rel === 'web/desktop-panel-codex-bootstrap.mjs';
+      const valid = bootstrap ? new Set(manifest.desktop_panel_bootstrap_keys)
+        : rel.startsWith('web/') ? webKeys : rel.startsWith('internal/quickinput/') ? quickKeys : allKeys;
       const res = checkJsSource(rel, source, valid, rules.js_ui_sinks);
+      if (bootstrap) {
+        for (const key of valid) {
+          if (!res.referencedKeys.has(key)) errors.push(`${rel}: unused bootstrap key ${key}`);
+        }
+      }
       errors.push(...res.errors);
       for (const k of res.referencedKeys) referencedKeys.add(k);
     }
@@ -619,6 +633,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     console.log('i18n catalog and frontend guardrails verified.');
   } else {
     await syncCatalogModules(defaultRepoRoot, {write: true});
-    console.log('Generated web/i18n-catalog.mjs and internal/quickinput/assets/i18n-catalog.mjs');
+    console.log('Generated Web, panel bootstrap and quick input catalogs.');
   }
 }

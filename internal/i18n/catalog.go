@@ -25,11 +25,12 @@ type LocaleEntry struct {
 
 // Manifest is the machine-readable locale registry loaded from locales/manifest.json.
 type Manifest struct {
-	Schema             int           `json:"schema"`
-	DefaultFallback    string        `json:"default_fallback"`
-	WebPrefixes        []string      `json:"web_prefixes"`
-	QuickInputPrefixes []string      `json:"quickinput_prefixes"`
-	Locales            []LocaleEntry `json:"locales"`
+	Schema                    int           `json:"schema"`
+	DefaultFallback           string        `json:"default_fallback"`
+	WebPrefixes               []string      `json:"web_prefixes"`
+	DesktopPanelBootstrapKeys []string      `json:"desktop_panel_bootstrap_keys"`
+	QuickInputPrefixes        []string      `json:"quickinput_prefixes"`
+	Locales                   []LocaleEntry `json:"locales"`
 }
 
 var (

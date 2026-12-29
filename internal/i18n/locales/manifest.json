@@ -1,6 +1,14 @@
 {
   "schema": 1,
   "default_fallback": "en-US",
+  "desktop_panel_bootstrap_keys": [
+    "web.desktop_panel.boot_loading",
+    "web.desktop_panel.boot_reopen",
+    "web.desktop_panel.boot_compat",
+    "web.desktop_panel.boot_retry",
+    "web.desktop_panel.lost",
+    "web.desktop_panel.off"
+  ],
   "web_prefixes": [
     "common.",
     "brand.",

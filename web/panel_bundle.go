@@ -23,16 +23,23 @@ func DesktopPanelHTML(callerID string) string {
 	if !DesktopPanelSupported(callerID) {
 		return ""
 	}
-	return desktopPanelMCPHTML()
+	if callerID == "codex" {
+		return codexHTML()
+	}
+	return antigravityHTML()
 }
 
-var desktopPanelMCPHTML = sync.OnceValue(func() string {
-	html, err := bundleDesktopPanel(Files)
+var (
+	codexHTML       = sync.OnceValue(func() string { return mustPanel(bundleDesktopPanel("codex", Files)) })
+	antigravityHTML = sync.OnceValue(func() string { return mustPanel(bundleDesktopPanel("antigravity", Files)) })
+)
+
+func mustPanel(page string, err error) string {
 	if err != nil {
 		panic(err) // static embedded manifest, checked in TestDesktopPanelHTML
 	}
-	return html
-})
+	return page
+}
 
 // BuildDesktopPanelHTMLFromDir rebuilds from a trusted worktree on each read.
 func BuildDesktopPanelHTMLFromDir(callerID, dir string) (string, error) {
@@ -44,15 +51,25 @@ func BuildDesktopPanelHTMLFromDir(callerID, dir string) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	return bundleDesktopPanel(root.FS())
+	return bundleDesktopPanel(callerID, root.FS())
 }
 
-func bundleDesktopPanel(fsys fs.FS) (string, error) {
-	return buildDesktopPanelHTML(fsys, "desktop-panel.html", []string{"markdown.css", "desktop-panel.css"}, "desktop-panel-mcp-entry.mjs")
+func bundleDesktopPanel(callerID string, fsys fs.FS) (string, error) {
+	css := []string{"markdown.css", "desktop-panel.css"}
+	if callerID == "codex" {
+		return buildCodexPanel(fsys, css)
+	}
+	return buildDesktopPanelHTML(fsys, "desktop-panel.html", css, "desktop-panel-mcp-entry.mjs")
 }
 
 // DesktopPanelDevErrorHTML stays independent of the worktree, including its bridge.
-func DesktopPanelDevErrorHTML(title, hint, detail string) string {
+func DesktopPanelDevErrorHTML(callerID, title, hint, detail string) string {
+	if callerID == "codex" {
+		return codexDocument("dev_error", map[string]string{"title": title, "hint": hint, "detail": detail})
+	}
+	if callerID != "antigravity" {
+		return ""
+	}
 	return fmt.Sprintf(`<!doctype html>
 <meta charset="utf-8">
 <style>
@@ -113,21 +130,29 @@ type bundledModule struct {
 }
 
 func buildDesktopPanelHTML(fsys fs.FS, htmlName string, cssFiles []string, entryModule string) (string, error) {
+	template, styles, script, err := panelAssets(fsys, htmlName, cssFiles, entryModule)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("<!--styles-->", styles, "<!--app-->", script).Replace(template), nil
+}
+
+func panelAssets(fsys fs.FS, htmlName string, cssFiles []string, entryModule string) (string, string, string, error) {
 	tmpl, err := fs.ReadFile(fsys, htmlName)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", htmlName, err)
+		return "", "", "", fmt.Errorf("read %s: %w", htmlName, err)
 	}
 	template := string(tmpl)
 	for _, marker := range []string{"<!--styles-->", "<!--app-->"} {
 		if strings.Count(template, marker) != 1 {
-			return "", fmt.Errorf("%s must contain exactly one %s", htmlName, marker)
+			return "", "", "", fmt.Errorf("%s must contain exactly one %s", htmlName, marker)
 		}
 	}
 	var styles strings.Builder
 	for i, name := range cssFiles {
 		css, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			return "", fmt.Errorf("read %s: %w", name, err)
+			return "", "", "", fmt.Errorf("read %s: %w", name, err)
 		}
 		if i > 0 {
 			styles.WriteByte('\n')
@@ -135,13 +160,7 @@ func buildDesktopPanelHTML(fsys fs.FS, htmlName string, cssFiles []string, entry
 		styles.Write(css)
 	}
 	script, err := bundleESModules(fsys, entryModule)
-	if err != nil {
-		return "", err
-	}
-	return strings.NewReplacer(
-		"<!--styles-->", styles.String(),
-		"<!--app-->", script,
-	).Replace(template), nil
+	return template, styles.String(), script, err
 }
 
 // bundleESModules walks static relative named imports from entryModule and wraps

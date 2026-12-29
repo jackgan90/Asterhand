@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
+import {checkPanelReload} from "./desktop-panel-reload-browser.mjs";
 
 // Invoked by TestDesktopPanelBrowser. The real, assembled MCP resource runs in
 // a sandboxed iframe. Each check builds an isolated fixture with zero shared
@@ -217,6 +218,9 @@ async function mountHost(page, {call, firstResult} = {}) {
       const {method, id, params} = event.data;
       if (method === "ui/initialize") post({id, result: {hostContext: {locale: "zh-CN", theme: "light"}}});
       if (method === "ui/notifications/initialized") window.ready = true;
+      if (method === "resources/read") {
+        post({id, result: {contents: [{uri: params.uri, mimeType: "text/html;profile=mcp-app", text: html}]}});
+      }
       if (method === "tools/call") {
         if (params.arguments.action === "workers") {
           window.listReads++;
@@ -887,6 +891,7 @@ async function checkAntigravityStylesApprovalScopeFaultAndLiveDedup(page) {
 }
 
 try {
+  await checkPanelReload(browser, html);
   for (const check of [
     checkStaleDispatch,
     checkDispatchPaginationAndVisibility,

@@ -93,7 +93,7 @@ func (s *Service) withCompletionPolicyLocked(rt *runningTurn, w *Worker, commit 
 // critical section with the merged revocation state.
 func (s *Service) commitFinalizedTurn(
 	rt *runningTurn, w *Worker, t *Turn,
-	state, answer, source string, avail bool, partial, bodyToSave, errCode, errMsg string,
+	state, answer, source string, avail bool, partial string, answerItemIDs []string, bodyToSave, errCode, errMsg string,
 	resultBytes int, resultTruncated bool, latestSeq int64, afterVCS *VCSSnapshot, now time.Time,
 ) (Turn, bool, *residentProc, bool, string, error) {
 	checkTurn := requireReconcileState
@@ -146,6 +146,7 @@ func (s *Service) commitFinalizedTurn(
 				cur.AnswerSource = source
 				cur.AnswerAvailable = avail
 				cur.PartialOutput = truncateSummary(partial, 4096)
+				cur.panelAnswerItemIDs = answerItemIDs
 				cur.ErrorCode = errCode
 				cur.ErrorMessage = errMsg
 				if t.NativeTurnID != "" && cur.NativeTurnID == "" {

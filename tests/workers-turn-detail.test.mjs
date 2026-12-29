@@ -296,3 +296,80 @@ test("fourth-review regression: concurrent loadRest arriving after log expiry re
     panel.stop();
   }
 });
+
+test("Web turn logs show structured tool_status and exit_code only for Codex turns, keeping ACP non-zero exit clean", async () => {
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+  const {setLocale, getLocale} = await import("../web/i18n.mjs");
+  const prevLocale = getLocale();
+  setLocale("zh-CN");
+  try {
+    // 1. Codex turn: initial running + incremental completed with exit_code=1 rendered cleanly without duplicate exit text.
+    const byIdCodex = installFakeDOM();
+    const wCodex = {worker_id: "w_codex", alias: "codex-web", harness_id: "codex", access_mode: "read_only", state: "running", workspace_root: "F:\\proj"};
+    const tCodex = {turn_id: "t_codex", worker_id: "w_codex", harness_id: "codex", turn_seq: 1, state: "running", started_at: "2026-11-21T09:00:00Z"};
+    let codexCalls = 0;
+    const codexPanel = workersPanel({
+      api: async (url) => {
+        if (url.startsWith("/api/workers/list")) return {items: [wCodex]};
+        if (url.startsWith("/api/workers/get")) return {worker: wCodex, turns: [tCodex]};
+        if (url.startsWith("/api/workers/logs")) {
+          codexCalls++;
+          if (codexCalls === 1) {
+            return {
+              turn: tCodex,
+              entries: [{seq: 1, kind: "command", summary: "go test ./...", tool_status: "running"}],
+              has_more: false,
+            };
+          }
+          return {
+            turn: tCodex,
+            entries: [{seq: 2, kind: "command", summary: "go test ./... (42ms)", tool_status: "failed", exit_code: 1}],
+            has_more: false,
+          };
+        }
+        throw new Error("unexpected url " + url);
+      },
+      post: async () => ({}),
+      listen: (t, e, cb) => t.addEventListener(e, cb),
+      session: () => ({active: true}),
+      notice: () => {},
+    });
+    await codexPanel.open();
+    const codexDetail = byIdCodex.get("workers-detail");
+    assert.match(codexDetail.textContent, /command · 运行中/);
+    await codexPanel.refreshIfOpen();
+    assert.match(codexDetail.textContent, /command · 失败 · 退出码 1/);
+    assert.doesNotMatch(codexDetail.textContent, /\(exit 1\)/);
+    codexPanel.stop();
+
+    // 2. ACP (AGY) turn: summary already includes "(exit 1)"; Web logs must NOT append structured exit_code again.
+    const byIdAgy = installFakeDOM();
+    const wAgy = {worker_id: "w_agy", alias: "agy-web", harness_id: "antigravity", access_mode: "read_only", state: "idle", workspace_root: "F:\\proj"};
+    const tAgy = {turn_id: "t_agy", worker_id: "w_agy", harness_id: "antigravity", turn_seq: 1, state: "completed", started_at: "2026-11-21T09:00:00Z"};
+    const agyPanel = workersPanel({
+      api: async (url) => {
+        if (url.startsWith("/api/workers/list")) return {items: [wAgy]};
+        if (url.startsWith("/api/workers/get")) return {worker: wAgy, turns: [tAgy]};
+        if (url.startsWith("/api/workers/logs")) {
+          return {
+            turn: tAgy,
+            entries: [{seq: 1, kind: "command", summary: "Set-Content foo (exit 1)", tool_status: "completed", exit_code: 1}],
+            has_more: false,
+          };
+        }
+        throw new Error("unexpected url " + url);
+      },
+      post: async () => ({}),
+      listen: (t, e, cb) => t.addEventListener(e, cb),
+      session: () => ({active: true}),
+      notice: () => {},
+    });
+    await agyPanel.open();
+    const agyDetail = byIdAgy.get("workers-detail");
+    assert.match(agyDetail.textContent, /Set-Content foo \(exit 1\)/);
+    assert.doesNotMatch(agyDetail.textContent, /退出码 1|Exit 1/);
+    agyPanel.stop();
+  } finally {
+    setLocale(prevLocale);
+  }
+});

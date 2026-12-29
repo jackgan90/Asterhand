@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	"github.com/jackgan90/Asterhand/internal/notifications"
+	notifwire "github.com/jackgan90/Asterhand/internal/notifications/wire"
 	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 	"github.com/jackgan90/Asterhand/internal/workers"
@@ -19,51 +20,115 @@ func (a *App) prepareCommandNotifications(runs *localcommands.RunManager) {
 	})
 }
 
+const (
+	// Keep notification frames comfortably inside hostipc.MaxFrameBytes (128 KiB)
+	// while delivering full commands up to notifwire.MaxWorkerCommandBytes (32 KiB).
+	popupItemBudgetBytes     = notifwire.MaxWorkerCommandBytes
+	popupSnapshotBudgetBytes = 96 << 10
+)
+
+func buildNotificationWorkerInteractions(details []workers.InteractionDetails) []notifications.WorkerInteraction {
+	items := make([]notifications.WorkerInteraction, 0, min(len(details), notifwire.MaxWorkerInteractions))
+	remaining := popupSnapshotBudgetBytes
+	for _, d := range details {
+		if len(items) >= notifwire.MaxWorkerInteractions {
+			break
+		}
+		v := d.InteractionView
+		qs := make([]notifications.WorkerQuestion, 0, len(v.Questions))
+		for _, q := range v.Questions {
+			opts := make([]notifications.WorkerOption, 0, len(q.Options))
+			for _, o := range q.Options {
+				opts = append(opts, notifications.WorkerOption{Label: o.Label, Description: o.Description})
+			}
+			qs = append(qs, notifications.WorkerQuestion{
+				ID: q.ID, Header: q.Header, Question: q.Question, Multi: q.Multi,
+				IsOther: q.IsOther, IsSecret: q.IsSecret, Required: q.Required, Options: opts,
+			})
+		}
+		var paths []string
+		if len(d.ReadPaths) == 0 && len(d.WritePaths) == 0 {
+			paths = append([]string(nil), v.Paths...)
+		}
+		item := notifications.WorkerInteraction{
+			RequestID:        v.RequestID,
+			Kind:             v.Kind,
+			WorkerID:         v.WorkerID,
+			WorkerAlias:      v.WorkerAlias,
+			WorkspaceRoot:    v.WorkspaceRoot,
+			HarnessID:        v.HarnessID,
+			TurnID:           v.TurnID,
+			ToolName:         v.ToolName,
+			Summary:          v.Summary,
+			Command:          v.Command,
+			Workdir:          d.Workdir,
+			Paths:            paths,
+			ReadPaths:        append([]string(nil), d.ReadPaths...),
+			WritePaths:       append([]string(nil), d.WritePaths...),
+			NetworkRequested: d.NetworkRequested,
+			NetworkTarget:    d.NetworkTarget,
+			ScopeIncomplete:  d.ScopeIncomplete,
+			DetailsTruncated: v.DetailsTruncated,
+			Reason:           v.Reason,
+			RiskLevel:        v.RiskLevel,
+			HardRedline:      v.HardRedline,
+			OutsideWorkspace: v.OutsideWorkspace,
+			AllowSessionOK:   v.AllowSessionOK,
+			EscalationNote:   v.EscalationNote,
+			ExplicitRequired: v.ExplicitRequired,
+			Questions:        qs,
+		}
+		if len(item.Summary) > notifwire.MaxWorkerSummaryBytes {
+			item.Summary = truncateWaitText(item.Summary, notifwire.MaxWorkerSummaryBytes-3)
+			item.DetailsTruncated = true
+		}
+		budget := min(popupItemBudgetBytes, remaining)
+		if budget < 4<<10 {
+			budget = 4 << 10
+		}
+		if serializedJSONBytes(item) > budget || len(item.Command) > notifwire.MaxWorkerCommandBytes {
+			fitNotificationInteraction(&item, budget)
+		}
+		size := serializedJSONBytes(item)
+		if len(items) > 0 && size > remaining {
+			break
+		}
+		remaining -= size
+		items = append(items, item)
+	}
+	return items
+}
+
+func fitNotificationInteraction(item *notifications.WorkerInteraction, budget int) {
+	if len(item.ReadPaths) > 0 || len(item.WritePaths) > 0 || len(item.Paths) > 0 {
+		item.ReadPaths = nil
+		item.WritePaths = nil
+		item.Paths = nil
+		item.DetailsTruncated = true
+	}
+	if serializedJSONBytes(item) <= budget {
+		return
+	}
+	for (serializedJSONBytes(item) > budget || len(item.Command) > notifwire.MaxWorkerCommandBytes) && len(item.Command) > 256 {
+		item.DetailsTruncated = true
+		item.Command = truncateWaitText(item.Command, len(item.Command)/2)
+	}
+	if serializedJSONBytes(item) > budget && len(item.Reason) > 256 {
+		item.Reason = truncateWaitText(item.Reason, 256)
+		item.DetailsTruncated = true
+	}
+	if serializedJSONBytes(item) > budget && len(item.Summary) > 256 {
+		item.Summary = truncateWaitText(item.Summary, 256)
+		item.DetailsTruncated = true
+	}
+}
+
 func (a *App) wireWorkerNotifications() {
 	if a.Workers == nil || a.Notifications == nil {
 		return
 	}
-	a.Workers.SetInteractionsObserver(func(views []workers.InteractionView) {
-		items := make([]notifications.WorkerInteraction, 0, len(views))
-		for _, v := range views {
-			qs := make([]notifications.WorkerQuestion, 0, len(v.Questions))
-			for _, q := range v.Questions {
-				opts := make([]notifications.WorkerOption, 0, len(q.Options))
-				for _, o := range q.Options {
-					opts = append(opts, notifications.WorkerOption{Label: o.Label, Description: o.Description})
-				}
-				qs = append(qs, notifications.WorkerQuestion{
-					ID: q.ID, Header: q.Header, Question: q.Question, Multi: q.Multi,
-					IsOther: q.IsOther, IsSecret: q.IsSecret, Required: q.Required, Options: opts,
-				})
-			}
-			cmd := v.Command
-			if len(cmd) > 12000 {
-				cmd = cmd[:12000] + "..."
-			}
-			items = append(items, notifications.WorkerInteraction{
-				RequestID:        v.RequestID,
-				Kind:             v.Kind,
-				WorkerID:         v.WorkerID,
-				WorkerAlias:      v.WorkerAlias,
-				WorkspaceRoot:    v.WorkspaceRoot,
-				HarnessID:        v.HarnessID,
-				TurnID:           v.TurnID,
-				ToolName:         v.ToolName,
-				Summary:          v.Summary,
-				Command:          cmd,
-				Paths:            append([]string(nil), v.Paths...),
-				Reason:           v.Reason,
-				RiskLevel:        v.RiskLevel,
-				HardRedline:      v.HardRedline,
-				OutsideWorkspace: v.OutsideWorkspace,
-				AllowSessionOK:   v.AllowSessionOK,
-				EscalationNote:   v.EscalationNote,
-				ExplicitRequired: v.ExplicitRequired,
-				Questions:        qs,
-			})
-		}
-		a.Notifications.SetWorkerInteractions(items)
+	a.Workers.SetInteractionDetailsObserver(func(details []workers.InteractionDetails) {
+		a.Notifications.SetWorkerInteractions(buildNotificationWorkerInteractions(details))
 		a.notifyWorkers()
 	})
 	a.Notifications.SetWorkerActionHandler(func(act notifications.WorkerActionEvent) {

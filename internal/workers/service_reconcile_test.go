@@ -127,3 +127,59 @@ func TestCorrelationReconciliationRepeatedPromptAndRevokedProtection(t *testing.
 		t.Fatalf("revoked turn must only record audit native_turn_id and never promote to completed: %+v err=%v", rec3, err)
 	}
 }
+
+func TestReconcilePanelTurnEmptyPhasePersistsAnswerItemIDs(t *testing.T) {
+	var nativeHistory []NativeTurnRecord
+	var histMu sync.Mutex
+	fa := &fakeAdapter{
+		startFn: func(ctx context.Context, handle ThreadHandle, spec TurnStartSpec, onEvent func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
+			return "", nil, errors.New("pipe closed before turn/start ack")
+		},
+		inspectFn: func(ctx context.Context, handle ThreadHandle) ([]NativeTurnRecord, error) {
+			histMu.Lock()
+			defer histMu.Unlock()
+			return append([]NativeTurnRecord(nil), nativeHistory...), nil
+		},
+	}
+	svc, _, ws := setupTestService(t, fa)
+	w, err := svc.Create(context.Background(), CreateInput{HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath, Alias: "panel-rec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trn, err := svc.Send(context.Background(), SendInput{
+		OperationID: "op_panel_rec",
+		WorkerID:    w.ID,
+		CallerID:    harnesses.HarnessAntigravity,
+		PanelThread: "th-rec-empty-phase",
+		Prompt:      "reconcile empty phase",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, _, _, _ := svc.Wait(context.Background(), trn.ID, ws.ID, 5*time.Second)
+	if waiting.State != TurnReconcile {
+		t.Fatalf("expected reconciliation_required, got %s", waiting.State)
+	}
+	histMu.Lock()
+	nativeHistory = append(nativeHistory, NativeTurnRecord{
+		NativeTurnID: "native_rec_empty",
+		Status:       TurnCompleted,
+		Items: []NativeItem{
+			{ItemID: "u_rec", Type: "userMessage", ClientID: trn.ClientCorrelationID},
+			{ItemID: "c_rec", Type: "agentMessage", Phase: "commentary", Text: "working"},
+			{ItemID: "ans_empty_phase", Type: "agentMessage", Phase: "", Text: "Recovered answer"},
+		},
+	})
+	histMu.Unlock()
+	rec, err := svc.ReconcileTurn(context.Background(), trn.ID)
+	if err != nil || rec.State != TurnCompleted || !rec.AnswerAvailable {
+		t.Fatalf("reconcile failed: %+v err=%v", rec, err)
+	}
+	loaded, err := svc.PanelTurn("th-rec-empty-phase", trn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := loaded.PanelAnswerItemIDs(); len(ids) != 1 || ids[0] != "ans_empty_phase" {
+		t.Fatalf("expected reconciled answer_item_ids=[ans_empty_phase], got %v", ids)
+	}
+}

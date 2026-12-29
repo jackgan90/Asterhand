@@ -11,9 +11,9 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
-func TestDesktopPanelSettingIsOnlyOnCodexWebCard(t *testing.T) {
+func TestDesktopPanelSettingIsOnSupportedWebCardsWithReviewCapability(t *testing.T) {
 	n, _, _ := setupM1WorkerNode(t, &stubWorkerAdapter{})
-	check := func(method, path, body string, enabled bool) {
+	check := func(method, path, body string, wantCodex, wantAG bool) {
 		t.Helper()
 		res := httptest.NewRecorder()
 		n.app.harnessesAPI(res, httptest.NewRequest(method, path, strings.NewReader(body)))
@@ -22,36 +22,44 @@ func TestDesktopPanelSettingIsOnlyOnCodexWebCard(t *testing.T) {
 		}
 		var status struct {
 			Harnesses []struct {
-				ID      string `json:"id"`
-				Panel   *bool  `json:"desktop_panel_enabled"`
-				Caller  bool   `json:"collab_caller_enabled"`
-				Worker  bool   `json:"collab_worker_enabled"`
-				Desired bool   `json:"mcp_desired"`
+				ID            string `json:"id"`
+				Panel         *bool  `json:"desktop_panel_enabled"`
+				ReviewSupport *bool  `json:"desktop_panel_review_supported"`
+				Caller        bool   `json:"collab_caller_enabled"`
+				Worker        bool   `json:"collab_worker_enabled"`
+				Desired       bool   `json:"mcp_desired"`
 			} `json:"harnesses"`
 		}
 		if err := json.Unmarshal(res.Body.Bytes(), &status); err != nil {
 			t.Fatal(err)
 		}
-		found := false
+		foundCodex, foundAG := false, false
 		for _, h := range status.Harnesses {
-			if h.ID != harnesses.HarnessCodex {
-				if h.Panel != nil {
-					t.Fatalf("%s has no desktop panel setting", h.ID)
+			switch h.ID {
+			case harnesses.HarnessCodex:
+				foundCodex = true
+				if h.Panel == nil || *h.Panel != wantCodex || h.ReviewSupport == nil || !*h.ReviewSupport || h.Caller || !h.Worker || h.Desired {
+					t.Fatalf("incorrect Codex settings: %+v (wantPanel=%v)", h, wantCodex)
 				}
-				continue
-			}
-			found = true
-			if h.Panel == nil || *h.Panel != enabled || h.Caller || !h.Worker || h.Desired {
-				t.Fatalf("incorrect Codex settings, expected panel=%v, worker only", enabled)
+			case harnesses.HarnessAntigravity:
+				foundAG = true
+				if h.Panel == nil || *h.Panel != wantAG || h.ReviewSupport == nil || *h.ReviewSupport || !h.Caller || h.Worker || !h.Desired {
+					t.Fatalf("incorrect Antigravity settings: %+v (wantPanel=%v)", h, wantAG)
+				}
+			default:
+				if h.Panel != nil || h.ReviewSupport != nil {
+					t.Fatalf("%s has no desktop panel setting: %+v", h.ID, h)
+				}
 			}
 		}
-		if !found {
-			t.Fatal("missing Codex settings")
+		if !foundCodex || !foundAG {
+			t.Fatalf("missing expected harness cards: codex=%v ag=%v", foundCodex, foundAG)
 		}
 	}
-	check(http.MethodGet, "/api/harnesses/status", "", false)
-	check(http.MethodPost, "/api/harnesses/policy", `{"harness_id":"codex","desktop_panel_enabled":true}`, true)
-	check(http.MethodGet, "/api/harnesses/status", "", true)
+	check(http.MethodGet, "/api/harnesses/status", "", false, false)
+	check(http.MethodPost, "/api/harnesses/policy", `{"harness_id":"codex","desktop_panel_enabled":true}`, true, false)
+	check(http.MethodPost, "/api/harnesses/policy", `{"harness_id":"antigravity","desktop_panel_enabled":true}`, true, true)
+	check(http.MethodGet, "/api/harnesses/status", "", true, true)
 }
 
 func TestEnabledDesktopPanelKeepsPublicHarnessCatalogUnchanged(t *testing.T) {
@@ -90,8 +98,8 @@ func TestEnabledDesktopPanelKeepsPublicHarnessCatalogUnchanged(t *testing.T) {
 			t.Fatalf("missing definition for %s", name)
 		}
 		data, err := json.Marshal([]any{resp.Data, def.Schema, def.OutputSchema})
-		if err != nil || bytes.Contains(data, []byte("desktop_panel_enabled")) {
-			t.Fatalf("unexpected %s projection of the Web preference: %v", name, err)
+		if err != nil || bytes.Contains(data, []byte("desktop_panel_enabled")) || bytes.Contains(data, []byte("desktop_panel_review_supported")) {
+			t.Fatalf("unexpected %s projection of Web preferences: %v", name, err)
 		}
 	}
 }

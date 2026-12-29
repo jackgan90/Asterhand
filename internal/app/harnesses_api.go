@@ -91,16 +91,20 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) {
-	// Keep a Web-only setting out of the shared harnesses_get/list contract.
+	// Keep Web-only settings out of the shared harnesses_get/list contract.
 	type settingsView struct {
 		harnesses.HarnessView
-		DesktopPanelEnabled *bool `json:"desktop_panel_enabled,omitempty"`
+		DesktopPanelEnabled         *bool `json:"desktop_panel_enabled,omitempty"`
+		DesktopPanelReviewSupported *bool `json:"desktop_panel_review_supported,omitempty"`
 	}
 	items := make([]settingsView, len(st.Harnesses))
 	for i, h := range st.Harnesses {
 		items[i].HarnessView = h
 		if h.Capabilities.SupportsDesktopPanel && h.Capabilities.CallerManaged {
-			items[i].DesktopPanelEnabled = &h.DesktopPanelEnabled
+			enabled := h.DesktopPanelEnabled
+			reviewSupported := h.Capabilities.SupportsDesktopPanelReview
+			items[i].DesktopPanelEnabled = &enabled
+			items[i].DesktopPanelReviewSupported = &reviewSupported
 		}
 	}
 	payload := map[string]any{

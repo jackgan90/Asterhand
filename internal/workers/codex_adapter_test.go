@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -282,7 +283,7 @@ func TestSummarizeCodexItems(t *testing.T) {
 			{Type: "search", Query: "UpdateAtlas", Path: "engine/world/gi"},
 		},
 	})
-	if !ok || k != "command" || s != "search UpdateAtlas in engine/world/gi (exit 0, 125ms)" {
+	if !ok || k != "command" || s != "search UpdateAtlas in engine/world/gi (125ms)" {
 		t.Fatalf("unexpected structured command summary: ok=%v k=%q s=%q", ok, k, s)
 	}
 
@@ -292,19 +293,33 @@ func TestSummarizeCodexItems(t *testing.T) {
 		Command:  "pwsh -c \"Get-Content foo.cpp\"",
 		ExitCode: &exit0,
 	})
-	if !ok || k != "command" || s != `pwsh -c "Get-Content foo.cpp" (exit 0)` {
+	if !ok || k != "command" || s != `pwsh -c "Get-Content foo.cpp"` {
 		t.Fatalf("unexpected raw command summary: ok=%v k=%q s=%q", ok, k, s)
 	}
+	exit1 := 1
+	if status, code := codexCompletedEventMeta(codexThreadItem{Type: "commandExecution", Status: "completed", ExitCode: &exit0}); status != "completed" || code == nil || *code != 0 {
+		t.Fatalf("unexpected completed exit 0 meta: status=%q code=%v", status, code)
+	}
+	if status, code := codexCompletedEventMeta(codexThreadItem{Type: "commandExecution", Status: "completed", ExitCode: &exit1}); status != "failed" || code == nil || *code != 1 {
+		t.Fatalf("unexpected non-zero exit meta: status=%q code=%v", status, code)
+	}
+	if status, code := codexCompletedEventMeta(codexThreadItem{Type: "fileChange", Status: "declined"}); status != "failed" || code != nil {
+		t.Fatalf("unexpected declined edit meta: status=%q code=%v", status, code)
+	}
+	if status, code := codexCompletedEventMeta(codexThreadItem{Type: "agentMessage", Text: "hi"}); status != "" || code != nil {
+		t.Fatalf("non-tool item must not emit tool meta: status=%q code=%v", status, code)
+	}
 
-	// File changes list paths clearly.
+	// File changes list paths clearly (including move targets).
 	k, s, ok = summarizeCodexItem(codexThreadItem{
 		Type:   "fileChange",
 		Status: "completed",
-		Changes: []struct {
-			Path string `json:"path"`
-		}{{Path: "note.txt"}, {Path: "calc.go"}},
+		Changes: []codexFileChangeEntry{
+			{Path: "note.txt"},
+			{Path: "calc.go", Kind: &codexFileChangeKind{Type: "update", MovePath: "pkg/calc.go"}},
+		},
 	})
-	if !ok || k != "edit" || s != "note.txt, calc.go" {
+	if !ok || k != "edit" || s != "note.txt, calc.go -> pkg/calc.go" {
 		t.Fatalf("unexpected fileChange summary: ok=%v k=%q s=%q", ok, k, s)
 	}
 
@@ -340,8 +355,212 @@ func TestCodexAdapterStreamingDeltaNotificationsRefreshHeartbeat(t *testing.T) {
 		t.Fatalf("expected 4 delta heartbeat events, got %d", len(deltas))
 	}
 	for i, ev := range deltas {
-		if ev.Kind != "delta" || ev.Bytes <= 0 {
-			t.Fatalf("delta[%d] expected kind=delta bytes>0, got %+v", i, ev)
+		if ev.Kind != "delta" || ev.Bytes <= 0 || ev.VisibleDelta != "" {
+			t.Fatalf("delta[%d] expected hidden heartbeat only, got %+v", i, ev)
 		}
+	}
+}
+
+func TestCodexAdapterPanelStreamingToolsAndPermissionsDetails(t *testing.T) {
+	var events []AdapterEvent
+	sess := &codexSession{
+		active: &codexActiveTurn{
+			turnID: "nt1",
+			deltas: map[string]*strings.Builder{},
+			onEvent: func(ev AdapterEvent) {
+				events = append(events, ev)
+			},
+		},
+	}
+	// Agent message delta populates VisibleDelta.
+	sess.handleNotification("item/agentMessage/delta", json.RawMessage(`{"turnId":"nt1","itemId":"msg-1","delta":"Hello "}`))
+	// Tool item/started emits ToolStatus="running" with tool kind.
+	sess.handleNotification("item/started", json.RawMessage(`{"turnId":"nt1","item":{"id":"cmd-1","type":"commandExecution","command":"go test ./...","status":"inProgress"}}`))
+	// Tool item/completed emits structured ToolStatus + ExitCode without duplicating exit in summary.
+	sess.handleNotification("item/completed", json.RawMessage(`{"turnId":"nt1","item":{"id":"cmd-1","type":"commandExecution","command":"go test ./...","status":"completed","exitCode":1,"durationMs":42}}`))
+	// Non-tool item/started stays progress without ToolStatus.
+	sess.handleNotification("item/started", json.RawMessage(`{"turnId":"nt1","item":{"id":"plan-1","type":"plan","text":"Step 1"}}`))
+
+	if len(events) != 4 {
+		t.Fatalf("expected 4 events, got %d: %+v", len(events), events)
+	}
+	if events[0].Kind != "delta" || events[0].ItemID != "msg-1" || events[0].VisibleDelta != "Hello " {
+		t.Fatalf("expected visible agent delta, got %+v", events[0])
+	}
+	if events[1].Kind != "command" || events[1].ToolStatus != "running" || events[1].Summary != "go test ./..." {
+		t.Fatalf("expected running command start event, got %+v", events[1])
+	}
+	if events[2].Kind != "command" || events[2].ToolStatus != "failed" || events[2].ExitCode == nil || *events[2].ExitCode != 1 || events[2].Summary != "go test ./... (42ms)" {
+		t.Fatalf("expected structured failed command completion, got %+v", events[2])
+	}
+	if events[3].Kind != "progress" || events[3].ToolStatus != "" {
+		t.Fatalf("expected non-tool started item as plain progress, got %+v", events[3])
+	}
+
+	// Permissions approval preserves split read/write paths AND network flag even with custom reason.
+	req := parseCodexInteractionRequest("item/permissions/requestApproval", json.RawMessage(`{
+		"reason": "Need build output access and package registry",
+		"permissions": {
+			"fileSystem": {"write": ["F:\\out"], "read": ["F:\\docs", "F:\\specs"]},
+			"network": {"enabled": true}
+		}
+	}`))
+	if !req.NetworkRequested || len(req.WritePaths) != 1 || req.WritePaths[0] != `F:\out` ||
+		len(req.ReadPaths) != 2 || req.ReadPaths[0] != `F:\docs` || len(req.Paths) != 3 {
+		t.Fatalf("permissions details not preserved: %+v", req)
+	}
+}
+
+func TestCodexPermissionsCommandFileChangeSchemasAndRisk(t *testing.T) {
+	ws := t.TempDir()
+	outside := filepath.Join(filepath.Dir(ws), "outside-secret-dir")
+
+	// 1. item/permissions/requestApproval with cwd + modern fileSystem.entries (path, glob_pattern, deny ignored) + network.
+	permParams, _ := json.Marshal(map[string]any{
+		"itemId": "perm-1",
+		"cwd":    ws,
+		"reason": "Build artifact access",
+		"permissions": map[string]any{
+			"fileSystem": map[string]any{
+				"entries": []map[string]any{
+					{"access": "write", "path": map[string]any{"type": "path", "path": outside}},
+					{"access": "read", "path": map[string]any{"type": "glob_pattern", "pattern": filepath.Join(ws, "docs", "*.md")}},
+					{"access": "deny", "path": map[string]any{"type": "path", "path": `C:\Windows`}},
+				},
+			},
+			"network": map[string]any{"enabled": true},
+		},
+	})
+	permReq := parseCodexInteractionRequest("item/permissions/requestApproval", permParams)
+	if permReq.Workdir != ws || !permReq.NetworkRequested || permReq.BroadScope ||
+		len(permReq.WritePaths) != 1 || permReq.WritePaths[0] != outside ||
+		len(permReq.ReadPaths) != 1 || !strings.HasSuffix(permReq.ReadPaths[0], "*.md") {
+		t.Fatalf("modern permissions entries not parsed cleanly: %+v", permReq)
+	}
+	permRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, permReq)
+	if !permRisk.OutsideWorkspace || permRisk.RiskLevel != "high" || permRisk.HardRedline {
+		t.Fatalf("expected outside-workspace high risk for entries write path, got %+v", permRisk)
+	}
+
+	// 2. item/permissions/requestApproval with special:root must trigger BroadScope -> HardRedline critical.
+	rootReq := parseCodexInteractionRequest("item/permissions/requestApproval", json.RawMessage(`{
+		"cwd": ".",
+		"permissions": {
+			"fileSystem": {
+				"entries": [
+					{"access": "write", "path": {"type": "special", "value": {"kind": "root"}}}
+				]
+			}
+		}
+	}`))
+	if !rootReq.BroadScope || len(rootReq.WritePaths) != 1 || rootReq.WritePaths[0] != "special:root" {
+		t.Fatalf("expected special:root BroadScope, got %+v", rootReq)
+	}
+	rootRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, rootReq)
+	if !rootRisk.HardRedline || rootRisk.RiskLevel != "critical" || !rootRisk.OutsideWorkspace {
+		t.Fatalf("special:root must be critical HardRedline, got %+v", rootRisk)
+	}
+
+	// 3. item/commandExecution/requestApproval with additionalPermissions + networkApprovalContext.
+	cmdParams, _ := json.Marshal(map[string]any{
+		"command": "curl https://api.github.com",
+		"cwd":     ws,
+		"additionalPermissions": map[string]any{
+			"fileSystem": map[string]any{
+				"entries": []map[string]any{
+					{"access": "write", "path": map[string]any{"type": "path", "path": outside}},
+				},
+			},
+			"network": map[string]any{"enabled": true},
+		},
+		"networkApprovalContext": map[string]any{
+			"host":     "api.github.com",
+			"protocol": "https",
+		},
+	})
+	cmdReq := parseCodexInteractionRequest("item/commandExecution/requestApproval", cmdParams)
+	if cmdReq.Workdir != ws || !cmdReq.NetworkRequested || cmdReq.NetworkTarget != "https://api.github.com" ||
+		len(cmdReq.WritePaths) != 1 || cmdReq.WritePaths[0] != outside {
+		t.Fatalf("commandExecution additionalPermissions/networkApprovalContext lost: %+v", cmdReq)
+	}
+	cmdRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, cmdReq)
+	if !cmdRisk.OutsideWorkspace || cmdRisk.RiskLevel != "high" {
+		t.Fatalf("commandExecution additionalPermissions outside path not flagged: %+v", cmdRisk)
+	}
+
+	// 4. item/fileChange/requestApproval resolves paths from preceding item/started via itemId on codexSession.
+	gotReqCh := make(chan InteractionRequest, 1)
+	sess := &codexSession{
+		active: &codexActiveTurn{
+			turnID: "nt-fc",
+			deltas: map[string]*strings.Builder{},
+			onInteraction: func(_ context.Context, req InteractionRequest) (InteractionDecision, error) {
+				gotReqCh <- req
+				return InteractionDecision{Decision: DecisionDeny}, nil
+			},
+		},
+	}
+	startedParams, _ := json.Marshal(map[string]any{
+		"turnId": "nt-fc",
+		"item": map[string]any{
+			"id":      "fc-1",
+			"type":    "fileChange",
+			"changes": []map[string]any{{"path": outside}},
+		},
+	})
+	sess.handleNotification("item/started", startedParams)
+	sess.handleServerRequest(json.RawMessage(`99`), "item/fileChange/requestApproval", json.RawMessage(`{"itemId":"fc-1","reason":"Apply patch"}`))
+	fcReq := <-gotReqCh
+	if fcReq.ScopeIncomplete || len(fcReq.WritePaths) != 1 || fcReq.WritePaths[0] != outside || len(fcReq.Paths) != 1 {
+		t.Fatalf("fileChange approval did not link item/started paths: %+v", fcReq)
+	}
+	fcRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, fcReq)
+	if !fcRisk.OutsideWorkspace || fcRisk.RiskLevel != "high" {
+		t.Fatalf("fileChange linked outside path not flagged: %+v", fcRisk)
+	}
+
+	// 4b. item/fileChange/requestApproval with kind.move_path moving a workspace file outside workspace
+	// must include move_path in WritePaths/Paths and trigger outside-workspace high risk.
+	insideFile := filepath.Join(ws, "docs", "readme.md")
+	outsideDest := filepath.Join(outside, "index.md")
+	moveStartedParams, _ := json.Marshal(map[string]any{
+		"turnId": "nt-fc",
+		"item": map[string]any{
+			"id":   "fc-move",
+			"type": "fileChange",
+			"changes": []map[string]any{{
+				"path": insideFile,
+				"kind": map[string]any{"type": "update", "move_path": outsideDest},
+			}},
+		},
+	})
+	sess.handleNotification("item/started", moveStartedParams)
+	sess.handleServerRequest(json.RawMessage(`100`), "item/fileChange/requestApproval", json.RawMessage(`{"itemId":"fc-move","reason":"Move docs"}`))
+	moveReq := <-gotReqCh
+	if moveReq.ScopeIncomplete || len(moveReq.WritePaths) != 2 || moveReq.WritePaths[0] != insideFile || moveReq.WritePaths[1] != outsideDest {
+		t.Fatalf("fileChange move approval missed kind.move_path: %+v", moveReq)
+	}
+	moveRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, moveReq)
+	if !moveRisk.OutsideWorkspace || moveRisk.RiskLevel != "high" {
+		t.Fatalf("fileChange move to outside destination not flagged high/outside: %+v", moveRisk)
+	}
+
+	// 5. item/fileChange/requestApproval with neither grantRoot nor item/started paths sets ScopeIncomplete,
+	// elevates risk to high, disables AllowSessionOK, and refuses session auto-approve.
+	emptyFC := parseCodexInteractionRequest("item/fileChange/requestApproval", json.RawMessage(`{"itemId":"fc-missing","reason":"Edit"}`))
+	if !emptyFC.ScopeIncomplete {
+		t.Fatalf("expected ScopeIncomplete=true when fileChange has no paths: %+v", emptyFC)
+	}
+	emptyRisk := EvaluateInteractionRisk("", ws, harnesses.AccessWorkspaceWrite, emptyFC)
+	if emptyRisk.RiskLevel != "high" {
+		t.Fatalf("expected ScopeIncomplete risk high, got %+v", emptyRisk)
+	}
+	view := buildInteractionView("wir_1", Worker{ID: "w1", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws}, "t1", emptyFC, emptyRisk, false, time.Now().UTC())
+	if view.AllowSessionOK {
+		t.Fatalf("ScopeIncomplete approval must disable AllowSessionOK: %+v", view)
+	}
+	svc := &Service{}
+	if _, auto := svc.evaluateApprovalAutoPolicy("t1", Worker{SessionAutoApprove: true, ApprovalMode: ApprovalModeAskHuman}, emptyFC, emptyRisk); auto {
+		t.Fatal("ScopeIncomplete approval must not be silently auto-approved by session auto-approve")
 	}
 }

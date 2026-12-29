@@ -12,7 +12,7 @@ func (s *Service) finalizeRevoked(rt *runningTurn, w *Worker, t *Turn, reason, n
 	now := s.now().UTC()
 	afterVCS := CaptureVCSSnapshot(context.Background(), w.WorkspaceRoot)
 	latestSeq := s.turnCommentarySeq(rt)
-	s.archiveTurnCommentaries(rt, "")
+	s.archiveTurnCommentaries(rt, "", nil)
 	checkTurn := requireNonTerminalTurn
 	if rt == nil {
 		checkTurn = requireReconcileState
@@ -88,7 +88,7 @@ func (s *Service) finalizeTurn(rt *runningTurn, w *Worker, t *Turn, state string
 			return false, nil
 		}
 	}
-	answer, source, avail, partial := SelectFinalAnswer(state, items)
+	answer, source, avail, partial, answerItemIDs := selectFinalAnswerWithItems(state, items)
 	var (
 		resultBytes     int
 		resultTruncated bool
@@ -114,14 +114,14 @@ func (s *Service) finalizeTurn(rt *runningTurn, w *Worker, t *Turn, state string
 	if state == TurnCompleted && avail {
 		archivedAnswer = answer
 	}
-	s.archiveTurnCommentaries(rt, archivedAnswer)
+	s.archiveTurnCommentaries(rt, archivedAnswer, answerItemIDs)
 
 	if err := s.ensureContextAcceptedPersisted(rt, w, t); err != nil {
 		s.recordPersistFailure(rt, w, t, "state_persist_failed", fmt.Sprintf("Failed to flush confirmed context acceptance: %v", err), true, "", "", t.NativeTurnID, false, "", err)
 		return false, err
 	}
 	curTurn, workerUpdated, evicted, _, _, err := s.commitFinalizedTurn(
-		rt, w, t, state, answer, source, avail, partial, bodyToSave, errCode, errMsg,
+		rt, w, t, state, answer, source, avail, partial, answerItemIDs, bodyToSave, errCode, errMsg,
 		resultBytes, resultTruncated, latestSeq, afterVCS, now,
 	)
 	if err != nil {

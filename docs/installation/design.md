@@ -24,13 +24,13 @@
 
 ## CLI/MCP 分发
 
-### 桌面协作面板（Codex Desktop 首期）
+### 桌面协作面板（Codex Desktop 与 Antigravity App）
 
-[INST-41](requirements.md) 的面板资源由 [web/panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`）内嵌于节点应用，随原有 `asterhand-mcp.exe --caller <harness>`（首期为 `codex`，资源地址 `ui://asterhand/codex/panel-v1.html`）入口读取当前安装版本。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
+[INST-41](requirements.md) 的面板资源由 [web/panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`）内嵌于节点应用，随原有 `asterhand-mcp.exe --caller <harness>` 入口读取当前安装版本（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
 
-宿主是否开放面板开关由 `internal/harnesses.Capabilities.SupportsDesktopPanel` 内部能力声明驱动（不进入公共 `harnesses_list/get` Schema，首期由 Codex 启用）。Web「设置 → 编程智能体」仅对服务端下发布尔 `desktop_panel_enabled` 的宿主展示显示偏好开关并写入节点 `harnesses.json`。仅当宿主同时获准调用其他编程智能体，受管连接才可使用面板。修改显示偏好不签发调用权限、不触发 MCP 注册，也不改变现有任务。开发节点只保留本地 Worker 配置。
+宿主是否开放面板开关与原生审批表单由 `internal/harnesses.Capabilities.SupportsDesktopPanel` 与 `SupportsDesktopPanelReview` 内部能力声明驱动（不进入公共 `harnesses_list/get` Schema，当前由 Codex 与 Antigravity 启用面板、仅 Codex 启用表单审批）。Web「设置 → 编程智能体」仅对服务端下发布尔 `desktop_panel_enabled` 的宿主展示显示偏好开关（并按 `desktop_panel_review_supported` 区分提示文案）写入节点 `harnesses.json`。仅当宿主同时获准调用其他编程智能体，受管连接才可使用面板。修改显示偏好不签发调用权限、不触发 MCP 注册，也不改变现有任务。开发节点只保留本地 Worker 配置。
 
-首次启用或升级后，旧对话可能仍使用原有连接。此时可新建本地对话或重启 Codex Desktop，节点不主动退出用户进程。关闭面板功能后由服务端拒绝后续面板访问。验收覆盖新装、旧配置升级、开关与发起权限分开设置、旧视图失效，以及关闭面板后普通调用和已接纳任务仍可用。见[协作面板决策](../automation/adr/007-desktop-harness-panels.md)与[架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)。
+首次启用或升级后，旧对话可能仍使用原有连接。此时可新建本地对话、刷新 MCP 连接或重启宿主桌面应用，节点不主动退出用户进程。关闭面板功能后由服务端拒绝后续面板访问。验收覆盖新装、旧配置升级、开关与发起权限分开设置、旧视图失效，以及关闭面板后普通调用和已接纳任务仍可用。见[协作面板决策](../automation/adr/007-desktop-harness-panels.md)、[架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)与[Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)。
 
 ### 命令行入口
 

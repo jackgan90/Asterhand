@@ -66,6 +66,7 @@ func codexAdapterDescriptor() AdapterDescriptor {
 		SupportsTurnHistoryInspect: true,
 		SupportsSteering:           true,
 		SupportsHiddenModels:       true,
+		SupportsPanelView:          true,
 		StartTurnTimeout:           defaultStartTurnTimeout,
 		ContextAckOnStartReturn:    true,
 		BuildWireEstimateFrame:     buildCodexWireEstimateFrame,

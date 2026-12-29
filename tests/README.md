@@ -6,23 +6,23 @@
 
 聊天中工具与文字的顺序、空消息过滤、历史翻页及混合文本全文读取，见[聊天历史顺序与分页计划](../docs/development/features/chat-history-timeline/plan.md#验证入口与边界)。包含固定 OpenClaw 的 32 次工具调用跨页回归，以及公共读取与前端状态更新测试。
 
-## Codex Desktop 协作面板
+## 桌面协作面板（Codex Desktop 与 Antigravity App）
 
-跨平台内存协议测试位于 [internal/automation/mcp_panel_test.go](../internal/automation/mcp_panel_test.go)，通过 `mcp.NewInMemoryTransports()` 验证首连即生效（含 UI 与目录连接及在线开关）、`server/discover` 表单协商拒绝、`panel_read`/`panel_action` 独立 Schema 隔离、结构化 `host` 能力附加、中英文审批表单解析及 `Registry` 读写/控制槽位隔离（不双扣且读槽满载不阻断控制与审批）。前端纯状态、文本分页与设置开关单测分别位于 [desktop-panel-state.test.mjs](desktop-panel-state.test.mjs)、[workers-text-page.test.mjs](workers-text-page.test.mjs)、[worker-interaction-model.test.mjs](worker-interaction-model.test.mjs) 与 [web-dev-harnesses.test.mjs](web-dev-harnesses.test.mjs)；面板内联打包器的自动拓扑发现、模块作用域隔离、禁用语法拒绝及真实 Node 启动至 `ui/initialize` 校验位于 [web/panel_bundle_test.go](../web/panel_bundle_test.go)。
+跨平台内存协议测试位于 [internal/automation/mcp_panel_test.go](../internal/automation/mcp_panel_test.go)，通过 `mcp.NewInMemoryTransports()` 验证首连即生效（含 Codex UI/目录连接、Antigravity `aux_pane` 与无 UI 交互式 `agy` CLI 零残留、`server/discover` 表单/UI 协商回落与在线开关）、`panel_read`/`panel_action` 独立 Schema 隔离、Antigravity 精简 `panel_open` 响应、首次派发一次性 `next_step` 引导、结构化 `host` 能力附加、`AllowApprovalForms=false` 隐藏 `panel_review`、中英文审批表单解析及 `Registry` 读写/控制槽位隔离（不双扣且读槽满载不阻断控制与审批）。前端纯状态、普通 Web 日志、Web 审批卡片、文本分页与设置开关单测分别位于 [desktop-panel-state.test.mjs](desktop-panel-state.test.mjs)、[workers-turn-detail.test.mjs](workers-turn-detail.test.mjs)、[workers-approval.test.mjs](workers-approval.test.mjs)、[workers-text-page.test.mjs](workers-text-page.test.mjs)、[worker-interaction-model.test.mjs](worker-interaction-model.test.mjs) 与 [web-dev-harnesses.test.mjs](web-dev-harnesses.test.mjs)；面板内联打包器的自动拓扑发现、模块作用域隔离、禁用语法拒绝及真实 Node 启动至 `ui/initialize` 校验（覆盖 `codex` 与 `antigravity`）位于 [web/panel_bundle_test.go](../web/panel_bundle_test.go)。
 
-`TestCodexPanelStdio` 分别建立未声明 UI 能力的目录连接和支持 UI 的对话连接。验证目录可发现只读的 `panel_open`，却无法取回数据或使用面板回调。对话连接重开后只读回本线程的原有轮次。两条连接均覆盖开关变化。实机检查需在关闭最后一个标签后从右侧 New tab → Open → … 手动打开 Asterhand，核对任务数、历史和快捷方式固定功能。
+`TestCodexPanelStdio` 与 `TestAntigravityPanelStdio` 分别使用真实 stdio MCP 子进程验证 Codex（目录连接 + UI 对话连接）与 Antigravity（`antigravity.google/conversation_id` + Codex CLI 目标接纳 + 首次提示 + `panel_open` + `panel_read` + 开关停用）的端到端链路。实机检查分别在 Codex Desktop（New tab → Open → …）与 Antigravity App（右侧 `Plugins → Asterhand`）核对自动弹出、手动重开、主题融合、对话隔离与停用行为。
 
 `TestCodexPanelFirstDispatch` 核对 `workers_send` 成功结果上的面板地址、拒绝后重试、回执重放、跨连接与跨对话派发、非 UI 客户端及手动先打开。`TestPanelFirstOpenConcurrentAndReopen` 和 `TestPanelThreadsUpgradeAndRetention` 检查并发、重启、升级与清理轮次。实机在一个新对话中先后派发给两个协作者，检查首次显示、未读、切走和关闭后不打断当前工作。再在另一新对话中手动先开面板，确认首轮派发只在原面板刷新。
 
 在 Windows 上运行以下命令。默认使用临时节点、真实 MCP 子进程和可控的 AGY 适配器。测试派发与续聊、按线程隔离、授权开关、操作回执、被动读问题、回答、插话与停止。默认不注册到日常 Codex 实例。`TestCodexPanelApproval` 从客户端协议探测到原生表单，再到 Worker 回调，验证单次允许和拒绝、暂不处理后重开、取消、无效选择、Web 抢先处理、权限变化及其他线程隔离。`TestPanelPopupFollowsOnlyVisibleRequests` 用虚拟时钟验证面板持续展示时浮窗去重、6 秒回退及不支持面板审批的目标、秘密输入与 CLI 的即时提醒。
 
 ```powershell
-go test -count=1 -run '^TestCodexPanel|^TestPanel|^TestDesktopPanel|^TestBundleESModules' -v ./internal/automation ./internal/app ./internal/workers ./internal/harnesses ./web
+go test -count=1 -run '^TestCodexPanel|^TestAntigravityPanel|^TestPanel|^TestDesktopPanel|^TestBundleESModules' -v ./internal/automation ./internal/app ./internal/workers ./internal/harnesses ./web
 ```
 
-- 为验证[完整内嵌页面](workers-desktop-panel-browser.mjs)，将 `ASTERHAND_PLAYWRIGHT_MODULE` 设为本机 Playwright ESM 模块入口（`playwright/index.mjs`）的绝对路径，将 `ASTERHAND_BROWSER_EXECUTABLE` 设为 Edge 或 Chromium 可执行文件的绝对路径，执行 `go test -count=1 -v -run '^TestDesktopPanelBrowser$' ./web`。未配置时浏览器测试跳过。浏览器使用独立夹具、受限 iframe 和测试宿主，覆盖同轮与跨轮自动跟随、上滚暂停、刷新期间点击“回到最新”、前轮结果迟到、终态多页前向日志补全、`supports_steer=false` 与 `can_review=false` 降级、原生表单调用、空答提示、围栏代码续读、中英文零 `{...}` 占位符、侧栏隐藏后停止定时读取和待办回报、重新显示后补读等页面行为。
+- 为验证[完整内嵌页面](workers-desktop-panel-browser.mjs)，将 `ASTERHAND_PLAYWRIGHT_MODULE` 设为本机 Playwright ESM 模块入口（`playwright/index.mjs`）的绝对路径，将 `ASTERHAND_BROWSER_EXECUTABLE` 设为 Edge 或 Chromium 可执行文件的绝对路径，执行 `go test -count=1 -v -run '^TestDesktopPanelBrowser$' ./web`。未配置时浏览器测试跳过。浏览器使用独立夹具、受限 iframe 和测试宿主，覆盖同轮与跨轮自动跟随、上滚暂停、刷新期间点击“回到最新”、前轮结果迟到、终态多页前向日志补全、`supports_steer=false` 与 `can_review=false` 降级、原生表单调用、审批完整工作目录/读写路径/网络授权显示、宿主 `styles.variables` 色板融合与换肤旧变量清理、`--font-mono`、空答提示与错误语言切换原位重译、Codex 实时流转终态移除重复终答行、围栏代码续读、中英文零 `{...}` 占位符、侧栏隐藏后停止定时读取和待办回报、重新显示后补读等页面行为。
 - 可选的真实 AGY 联调需要已安装并登录官方 `agy.exe`，会占用模型额度。设置 `$env:ASTERHAND_LIVE_AGY_PANEL='1'` 后执行 `go test -v -count=1 -run '^TestCodexPanelAntigravityLive$' ./internal/app`。临时工作区只提供随机样本，检查读取工具事件、面板、主控与 Worker 服务的回答。要核验编译后的产品入口，另设置 `ASTERHAND_AUTOMATION_BINARY` 为本次构建的 `asterhand.exe` 绝对路径。结束后移除本次测试设置的环境变量。
-- 在真实 Codex Desktop 的本地对话中，按[首期验收表](../docs/development/features/codex-desktop-antigravity/plan.md#日常场景)验证随包分发、自动打开、手动重开和持续协作，按[原型验证](../docs/development/features/codex-desktop-antigravity/preflight.md)区分宿主实验、协议与产品验收。
+- 在真实桌面应用中，分别按 [Codex 首期验收表](../docs/development/features/codex-desktop-antigravity/plan.md#日常场景)（[原型验证](../docs/development/features/codex-desktop-antigravity/preflight.md)）与 [Antigravity 验收清单](../docs/development/features/antigravity-desktop-codex/plan.md#本机-windows-真实桌面验收清单用户验收--ap6)（[原型验证](../docs/development/features/antigravity-desktop-codex/preflight.md)）验证随包分发、自动打开、手动重开、主题融合、审批边界与持续协作。
 
 ## 自动化CLI/MCP
 

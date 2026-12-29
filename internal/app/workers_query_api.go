@@ -22,7 +22,7 @@ func (a *App) workersListAPI(w http.ResponseWriter, r *http.Request) {
 	send(w, http.StatusOK, map[string]any{
 		"items":        items,
 		"active_turns": a.Workers.ActiveTurnsSnapshot(),
-		"interactions": a.Workers.ListAllPendingInteractions(),
+		"interactions": projectWebInteractions(a.Workers.ListAllPendingInteractionDetails()),
 	})
 }
 

@@ -14,8 +14,9 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Service{interactions: newInteractionCoordinator()}
 		// panelLinked drives popup deferral independently of live preview buffering.
-		linked := &runningTurn{panelLinked: true}
-		previewOnly := &runningTurn{preview: &panelPreview{}}
+		linked := &runningTurn{callerID: harnesses.HarnessCodex, panelLinked: true}
+		agLinked := &runningTurn{callerID: harnesses.HarnessAntigravity, panelLinked: true}
+		previewOnly := &runningTurn{callerID: harnesses.HarnessCodex, preview: &panelPreview{}}
 		add := func(id, kind, harnessID string, turn *runningTurn, questions ...InteractionQuestion) {
 			s.interactions.addPendingLocked(id, &pendingInteraction{rt: turn, view: InteractionView{
 				RequestID: id, TurnID: id + "-turn", HarnessID: harnessID, Kind: kind, Questions: questions, VisibleToHuman: true,
@@ -25,6 +26,8 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 		add("question", InteractionInput, harnesses.HarnessAntigravity, linked)
 		add("other", InteractionApproval, harnesses.HarnessAntigravity, linked)
 		add("unsupported", InteractionApproval, harnesses.HarnessDeepSeek, linked)
+		add("ag-codex-approval", InteractionApproval, harnesses.HarnessCodex, agLinked)
+		add("ag-codex-question", InteractionInput, harnesses.HarnessCodex, agLinked)
 		add("cli", InteractionApproval, harnesses.HarnessAntigravity, previewOnly)
 		add("secret", InteractionInput, harnesses.HarnessAntigravity, linked, InteractionQuestion{IsSecret: true})
 
@@ -44,8 +47,10 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			}
 		}
 		s.notifyInteractionsChanged()
-		check("cli", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 6 {
+		// Antigravity->Codex approvals pop up immediately (zero delay) while
+		// ordinary Codex questions still get the 6s deferral when shown in panel.
+		check("ag-codex-approval", "cli", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 8 {
 			t.Fatal("popup filtering changed the Web queue")
 		}
 		// Virtual time. Continued panel reads suppress only the matching
@@ -55,22 +60,24 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			synctest.Wait()
 			s.PanelShowing("approval-turn", []string{"approval", "other"})
 			s.PanelShowing("question-turn", []string{"question"})
+			s.PanelShowing("ag-codex-question-turn", []string{"ag-codex-question"})
 			s.PanelShowing("unsupported-turn", []string{"unsupported"})
 		}
-		check("cli", "other", "secret", "unsupported")
+		check("ag-codex-approval", "cli", "other", "secret", "unsupported")
 		s.mu.Lock()
 		s.interactions.deletePendingLocked("question")
+		s.interactions.deletePendingLocked("ag-codex-question")
 		s.mu.Unlock()
 		s.notifyInteractionsChanged()
 		time.Sleep(6*time.Second - time.Millisecond)
-		check("cli", "other", "secret", "unsupported")
+		check("ag-codex-approval", "cli", "other", "secret", "unsupported")
 		time.Sleep(time.Millisecond)
-		check("approval", "cli", "other", "secret", "unsupported")
+		check("ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
 		// Reopening a panel must not withdraw a popup already in use.
 		s.PanelShowing("approval-turn", []string{"approval"})
 		s.notifyInteractionsChanged()
-		check("approval", "cli", "other", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 5 {
+		check("ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 6 {
 			t.Fatal("popup fallback consumed a pending request")
 		}
 	})
@@ -78,7 +85,7 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 
 func TestPanelApprovalRequiresOriginalPendingItem(t *testing.T) {
 	s := &Service{interactions: newInteractionCoordinator()}
-	turn := Turn{ID: "turn", WorkerID: "worker", WorkspaceID: "project", HarnessID: harnesses.HarnessAntigravity}
+	turn := Turn{ID: "turn", WorkerID: "worker", WorkspaceID: "project", CallerID: harnesses.HarnessCodex, HarnessID: harnesses.HarnessAntigravity}
 	v := InteractionView{TurnID: turn.ID, WorkerID: turn.WorkerID, WorkspaceID: turn.WorkspaceID,
 		HarnessID: turn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "permission"}
 	pi := &pendingInteraction{view: v, decisionCh: make(chan InteractionDecision, 1)}
@@ -110,13 +117,60 @@ func TestPanelApprovalRequiresOriginalPendingItem(t *testing.T) {
 	if _, err := s.PanelApproval(turn, v.RequestID); err == nil {
 		t.Fatal("secret question exposed to approval form")
 	}
-	nonPanelTarget := Turn{ID: "t2", WorkerID: "w2", WorkspaceID: "project", HarnessID: harnesses.HarnessDeepSeek}
+	nonPanelTarget := Turn{ID: "t2", WorkerID: "w2", WorkspaceID: "project", CallerID: harnesses.HarnessCodex, HarnessID: harnesses.HarnessDeepSeek}
 	nonPanelApproval := InteractionView{
 		TurnID: nonPanelTarget.ID, WorkerID: nonPanelTarget.WorkerID, WorkspaceID: nonPanelTarget.WorkspaceID,
 		HarnessID: nonPanelTarget.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "ds-perm",
 	}
 	if s.CanReviewPanelApproval(nonPanelTarget, nonPanelApproval) {
 		t.Fatal("target without SupportsPanelApproval should not be reviewable in panel")
+	}
+	agCallerTurn := Turn{ID: "t3", WorkerID: "w3", WorkspaceID: "project", CallerID: harnesses.HarnessAntigravity, HarnessID: harnesses.HarnessAntigravity}
+	agCallerApproval := InteractionView{
+		TurnID: agCallerTurn.ID, WorkerID: agCallerTurn.WorkerID, WorkspaceID: agCallerTurn.WorkspaceID,
+		HarnessID: agCallerTurn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "ag-caller-perm",
+	}
+	if s.CanReviewPanelApproval(agCallerTurn, agCallerApproval) {
+		t.Fatal("caller without SupportsDesktopPanelReview should not be reviewable in panel")
+	}
+	codexTargetTurn := Turn{ID: "t4", WorkerID: "w4", WorkspaceID: "project", CallerID: harnesses.HarnessAntigravity, HarnessID: harnesses.HarnessCodex}
+	codexTargetApproval := InteractionView{
+		TurnID: codexTargetTurn.ID, WorkerID: codexTargetTurn.WorkerID, WorkspaceID: codexTargetTurn.WorkspaceID,
+		HarnessID: codexTargetTurn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "codex-perm",
+	}
+	if s.CanReviewPanelApproval(codexTargetTurn, codexTargetApproval) {
+		t.Fatal("Codex target under Antigravity should not be reviewable in panel")
+	}
+}
+
+func TestListPendingInteractionDetailsPreservesInspectionFields(t *testing.T) {
+	s := &Service{interactions: newInteractionCoordinator()}
+	t0 := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	s.interactions.addPendingLocked("perm-1", &pendingInteraction{
+		workdir:          `F:\Asterhand\subdir`,
+		readPaths:        []string{`F:\docs`},
+		writePaths:       []string{`F:\out`},
+		networkRequested: true,
+		view: InteractionView{
+			RequestID:      "perm-1",
+			TurnID:         "t1",
+			Kind:           InteractionApproval,
+			VisibleToHuman: true,
+			Paths:          []string{`F:\out`, `F:\docs`},
+			CreatedAt:      t0,
+		},
+	})
+	turnDetails := s.ListTurnPendingInteractionDetails("t1")
+	if len(turnDetails) != 1 || turnDetails[0].Workdir != `F:\Asterhand\subdir` ||
+		!slices.Equal(turnDetails[0].WritePaths, []string{`F:\out`}) ||
+		!slices.Equal(turnDetails[0].ReadPaths, []string{`F:\docs`}) ||
+		!turnDetails[0].NetworkRequested {
+		t.Fatalf("unexpected turn details: %+v", turnDetails)
+	}
+	humanDetails := s.ListHumanInteractionDetails()
+	allDetails := s.ListAllPendingInteractionDetails()
+	if len(humanDetails) != 1 || len(allDetails) != 1 || !humanDetails[0].NetworkRequested || !allDetails[0].NetworkRequested {
+		t.Fatalf("unexpected human/all details: human=%+v all=%+v", humanDetails, allDetails)
 	}
 }
 

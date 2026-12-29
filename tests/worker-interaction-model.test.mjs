@@ -6,6 +6,8 @@ import {
   INTERACTION_SWITCH_GUARD_MS,
   classifyInteractionRisk,
   collectAnswers,
+  distinctApprovalSummary,
+  formatApprovalDetails,
   hasSecretQuestions,
   interactionQuestions,
   isInteractionGuarded,
@@ -125,16 +127,40 @@ test('worker-interaction-model pure helpers enforce shared thresholds, risk fact
 
   assert.deepEqual(
     classifyInteractionRisk({hard_redline: true, outside_workspace: true, allow_session_ok: true, risk_level: 'low'}),
-    {tier: 'critical', riskLevel: 'critical', hardRedline: true, outsideWorkspace: true, allowSession: false},
+    {tier: 'critical', riskLevel: 'critical', hardRedline: true, outsideWorkspace: true, scopeIncomplete: false, allowSession: false},
   );
   assert.deepEqual(
     classifyInteractionRisk({hard_redline: false, outside_workspace: true, allow_session_ok: true}),
-    {tier: 'outside', riskLevel: 'high', hardRedline: false, outsideWorkspace: true, allowSession: true},
+    {tier: 'outside', riskLevel: 'high', hardRedline: false, outsideWorkspace: true, scopeIncomplete: false, allowSession: true},
+  );
+  assert.deepEqual(
+    classifyInteractionRisk({hard_redline: false, outside_workspace: false, scope_incomplete: true, allow_session_ok: true}),
+    {tier: 'unknown', riskLevel: 'high', hardRedline: false, outsideWorkspace: false, scopeIncomplete: true, allowSession: false},
   );
   assert.deepEqual(
     classifyInteractionRisk({hard_redline: false, outside_workspace: false, allow_session_ok: true, risk_level: 'low'}),
-    {tier: 'workspace', riskLevel: 'low', hardRedline: false, outsideWorkspace: false, allowSession: true},
+    {tier: 'workspace', riskLevel: 'low', hardRedline: false, outsideWorkspace: false, scopeIncomplete: false, allowSession: true},
   );
+  assert.deepEqual(
+    formatApprovalDetails(
+      {workdir: 'F:\\proj', write_paths: ['F:\\out'], read_paths: ['F:\\docs'], network_requested: true, network_target: 'https://api.github.com', scope_incomplete: true},
+      (key, args = {}) => `${key}:${Object.values(args).join('|')}`,
+    ),
+    [
+      'common.worker_action.workdir:F:\\proj',
+      'common.worker_action.write_paths:F:\\out',
+      'common.worker_action.read_paths:F:\\docs',
+      'common.worker_action.network_requested_target:https://api.github.com',
+      'common.worker_action.scope_incomplete:',
+    ],
+  );
+  const longCmd = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Set-Content -LiteralPath \'F:\\outside\\x.txt\' -Value \'OK\'"';
+  assert.equal(distinctApprovalSummary({summary: longCmd, command: longCmd}), '');
+  assert.equal(distinctApprovalSummary({summary: longCmd.slice(0, 60) + ' ...', command: longCmd}), '');
+  assert.equal(distinctApprovalSummary({summary: longCmd.slice(0, 60) + '…', command: longCmd}), '');
+  assert.equal(distinctApprovalSummary({summary: 'Run shutdown', command: 'shutdown /s /t 0'}), 'Run shutdown');
+  assert.equal(distinctApprovalSummary({summary: 'Grant permissions', command: ''}), 'Grant permissions');
+  assert.equal(distinctApprovalSummary({summary: '...', command: 'git status'}), '...');
 
   assert.equal(workspaceFolderName('F:\\proj\\minidb\\'), 'minidb');
   assert.equal(workspaceFolderName('/home/dev/asterhand/'), 'asterhand');

@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,7 +42,7 @@ func (s *Service) turnCommentarySeq(rt *runningTurn) int64 {
 	return rt.commentarySeq
 }
 
-func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string) {
+func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string, answerItemIDs []string) {
 	if rt == nil {
 		return
 	}
@@ -55,9 +56,18 @@ func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string) {
 	}
 	cp := append([]CommentaryEntry(nil), rt.commentaries...)
 	// Protocol adapters with tool-bounded commentary (ACP) separate commentaries
-	// from the final segment even when their text matches.
-	if !rt.commentarySeparatedByTools && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {
-		cp = cp[:len(cp)-1]
+	// from the final segment even when their text matches. On panel-linked turns
+	// with authoritative answer item IDs (Codex), dedupe strictly by selected item
+	// ID so explicit commentaries with coincidentally identical text stay intact,
+	// while non-panel turns (including Claude Code) keep text-equality dedup.
+	if !rt.commentarySeparatedByTools {
+		if rt.panelLinked && len(answerItemIDs) > 0 {
+			if lastID := cp[len(cp)-1].itemID; lastID != "" && slices.Contains(answerItemIDs, lastID) {
+				cp = cp[:len(cp)-1]
+			}
+		} else if finalAnswer != "" && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {
+			cp = cp[:len(cp)-1]
+		}
 	}
 	if len(cp) == 0 {
 		return

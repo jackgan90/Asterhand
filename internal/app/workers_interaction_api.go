@@ -6,9 +6,37 @@ import (
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
+// webInteractionView exposes complete human-inspection details on authenticated
+// Web-only endpoints without modifying the public CLI/MCP InteractionView schema.
+type webInteractionView struct {
+	workers.InteractionView
+	Workdir          string   `json:"workdir,omitempty"`
+	ReadPaths        []string `json:"read_paths,omitempty"`
+	WritePaths       []string `json:"write_paths,omitempty"`
+	NetworkRequested bool     `json:"network_requested,omitempty"`
+	NetworkTarget    string   `json:"network_target,omitempty"`
+	ScopeIncomplete  bool     `json:"scope_incomplete,omitempty"`
+}
+
+func projectWebInteractions(items []workers.InteractionDetails) []webInteractionView {
+	out := make([]webInteractionView, len(items))
+	for i, d := range items {
+		out[i] = webInteractionView{
+			InteractionView:  d.InteractionView,
+			Workdir:          d.Workdir,
+			ReadPaths:        d.ReadPaths,
+			WritePaths:       d.WritePaths,
+			NetworkRequested: d.NetworkRequested,
+			NetworkTarget:    d.NetworkTarget,
+			ScopeIncomplete:  d.ScopeIncomplete,
+		}
+	}
+	return out
+}
+
 func (a *App) workersInteractionsAPI(w http.ResponseWriter, r *http.Request) {
 	send(w, http.StatusOK, map[string]any{
-		"items": a.Workers.ListHumanInteractions(),
+		"items": projectWebInteractions(a.Workers.ListHumanInteractionDetails()),
 	})
 }
 
@@ -36,7 +64,7 @@ func (a *App) workersDecideAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	send(w, http.StatusOK, map[string]any{
 		"resolved":     view,
-		"interactions": a.Workers.ListAllPendingInteractions(),
+		"interactions": projectWebInteractions(a.Workers.ListAllPendingInteractionDetails()),
 	})
 }
 

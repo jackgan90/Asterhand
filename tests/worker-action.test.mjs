@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {workerActionView} from '../internal/quickinput/assets/worker-action.mjs';
 
 function makeFakeElement(id = '', tag = 'div') {
@@ -385,4 +386,108 @@ test('workerActionView isolates is_secret option selections from ordinary drafts
   const decides = sent.filter(m => m.kind === 'decide');
   assert.equal(decides.length, 1);
   assert.deepEqual(decides[0].answers, {sec_choice: ['Key1']});
+});
+
+test('workerActionView renders full approval scope details, network target, and scope_incomplete risk', () => {
+  const doc = makeFakeDoc();
+  let onMessage = null;
+  const bridge = {send() {}, subscribe(fn) { onMessage = fn; }};
+  workerActionView({bridge, document: doc, frame: fn => fn()});
+  onMessage({kind: 'init', generation: 'g1', theme: 'star', locale: 'zh-CN'});
+  onMessage({
+    kind: 'worker_actions',
+    layout: 1,
+    theme: 'star',
+    locale: 'zh-CN',
+    items: [{
+      request_id: 'wir_scope',
+      kind: 'approval',
+      worker_alias: 'codex-1',
+      harness_id: 'codex',
+      workspace_root: 'F:\\proj',
+      tool_name: 'fileChange',
+      summary: 'Apply patch',
+      workdir: 'F:\\proj\\sub',
+      write_paths: ['F:\\out'],
+      read_paths: ['F:\\docs'],
+      network_requested: true,
+      network_target: 'https://api.github.com',
+      scope_incomplete: true,
+      allow_session_ok: true,
+    }],
+  });
+  assert.equal(doc.getElementById('action-risk-pill').textContent, '范围未明');
+  assert.equal(doc.getElementById('btn-allow-session').hidden, true);
+  const pathsText = doc.getElementById('action-paths').textContent;
+  assert.match(pathsText, /工作目录：F:\\proj\\sub/);
+  assert.match(pathsText, /写入路径：F:\\out/);
+  assert.match(pathsText, /读取路径：F:\\docs/);
+  assert.match(pathsText, /请求开启网络访问：https:\/\/api\.github\.com/);
+  assert.match(pathsText, /未提供完整目标路径/);
+
+  // Duplicate truncated command summary hides #action-summary instead of repeating the command.
+  const longCmd = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Set-Content -LiteralPath \'F:\\outside\\x.txt\' -Value \'OK\'"';
+  onMessage({
+    kind: 'worker_actions',
+    layout: 2,
+    theme: 'star',
+    locale: 'zh-CN',
+    items: [{
+      request_id: 'wir_dup_cmd',
+      kind: 'approval',
+      worker_alias: 'codex-1',
+      harness_id: 'codex',
+      workspace_root: 'F:\\proj',
+      tool_name: 'commandExecution',
+      summary: longCmd.slice(0, 50) + '...',
+      command: longCmd,
+      allow_session_ok: true,
+    }],
+  });
+  assert.equal(doc.getElementById('action-summary').hidden, true);
+  assert.equal(doc.getElementById('action-cmd').textContent, longCmd);
+  const css = fs.readFileSync(new URL('../internal/quickinput/assets/worker-action.css', import.meta.url), 'utf8');
+  assert.match(css, /\.action-cmd\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('workerActionView flags details_truncated, blocks blind allow, and keeps deny/cancel enabled', () => {
+  const doc = makeFakeDoc();
+  const sent = [];
+  let onMessage = null;
+  const bridge = {send(msg) { sent.push(msg); }, subscribe(fn) { onMessage = fn; }};
+  workerActionView({bridge, document: doc, frame: fn => fn()});
+  onMessage({kind: 'init', generation: 'g1', theme: 'star', locale: 'zh-CN'});
+  onMessage({
+    kind: 'worker_actions',
+    layout: 1,
+    theme: 'star',
+    locale: 'zh-CN',
+    items: [{
+      request_id: 'wir_trunc',
+      kind: 'approval',
+      worker_alias: 'codex-1',
+      harness_id: 'codex',
+      workspace_root: 'F:\\proj',
+      tool_name: 'commandExecution',
+      summary: 'Run huge script',
+      command: 'pwsh -Command ...',
+      details_truncated: true,
+      allow_session_ok: true,
+    }],
+  });
+  assert.equal(doc.getElementById('action-paths').hidden, false);
+  assert.match(doc.getElementById('action-paths').textContent, /详情过长已截断.*编程协作者/);
+  assert.equal(doc.getElementById('btn-allow-once').disabled, true);
+  assert.equal(doc.getElementById('btn-allow-session').hidden, true);
+  assert.equal(doc.getElementById('btn-deny').disabled, false);
+
+  // Clicking allow must be ignored when details_truncated is true.
+  doc.getElementById('btn-allow-once').dispatch('click');
+  assert.equal(sent.filter(m => m.kind === 'decide').length, 0);
+
+  // Clicking deny still succeeds.
+  doc.getElementById('btn-deny').dispatch('click');
+  const decides = sent.filter(m => m.kind === 'decide');
+  assert.equal(decides.length, 1);
+  assert.equal(decides[0].decision, 'deny');
 });

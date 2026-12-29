@@ -88,11 +88,22 @@ func TestMCPSourceHintRules(t *testing.T) {
 	}
 	getenv := func(k string) string { return env[k] }
 
-	// Antigravity MCP MUST reject missing _meta.conversationId even when env is non-empty!
+	// Antigravity MCP MUST reject missing conversation IDs even when env is non-empty!
 	reqNoMeta := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
 	if h := mcpSourceHint("antigravity", reqNoMeta, getenv); h != nil {
 		t.Fatalf("antigravity MCP must not read process env, got %+v", h)
 	}
+	// Antigravity prefers antigravity.google/conversation_id over legacy conversationId.
+	reqWithPrimary := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Meta: mcp.Meta{
+			"antigravity.google/conversation_id": "75615d8c-f7e3-4668-910f-37e8d4168c02",
+			"conversationId":                     "legacy-fallback-id",
+		},
+	}}
+	if h := mcpSourceHint("antigravity", reqWithPrimary, getenv); h == nil || h.SessionID != "75615d8c-f7e3-4668-910f-37e8d4168c02" || h.Origin != SourceHintOriginMCPMeta {
+		t.Fatalf("unexpected antigravity primary _meta hint: %+v", h)
+	}
+	// Legacy conversationId fallback remains supported.
 	reqWithMeta := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
 		Meta: mcp.Meta{"conversationId": "ag-meta-conv-42"},
 	}}

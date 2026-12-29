@@ -60,6 +60,8 @@ func panelApprovalMessage(locale string, v workers.PanelApprovalDetails) string 
 	scope := i18n.T(locale, "common.worker_action.risk_workspace")
 	if v.OutsideWorkspace {
 		scope = i18n.T(locale, "common.worker_action.risk_outside")
+	} else if v.ScopeIncomplete {
+		scope = i18n.T(locale, "common.worker_action.risk_unknown_scope")
 	}
 	worker := v.WorkerAlias
 	if worker == "" {
@@ -74,7 +76,29 @@ func panelApprovalMessage(locale string, v workers.PanelApprovalDetails) string 
 		{"web.desktop_panel.review_tool", v.ToolName},
 		{"web.desktop_panel.review_workdir", v.Workdir},
 		{"web.desktop_panel.review_command", v.Command},
-		{"web.desktop_panel.review_paths", strings.Join(v.Paths, "\n")},
+	} {
+		if field.value != "" {
+			lines = append(lines, i18n.T(locale, field.key, map[string]string{"value": field.value}))
+		}
+	}
+	if len(v.WritePaths) > 0 {
+		lines = append(lines, i18n.T(locale, "common.worker_action.write_paths", map[string]string{"paths": strings.Join(v.WritePaths, ", ")}))
+	}
+	if len(v.ReadPaths) > 0 {
+		lines = append(lines, i18n.T(locale, "common.worker_action.read_paths", map[string]string{"paths": strings.Join(v.ReadPaths, ", ")}))
+	}
+	if len(v.WritePaths) == 0 && len(v.ReadPaths) == 0 && len(v.Paths) > 0 {
+		lines = append(lines, i18n.T(locale, "web.desktop_panel.review_paths", map[string]string{"value": strings.Join(v.Paths, "\n")}))
+	}
+	if v.NetworkTarget != "" {
+		lines = append(lines, i18n.T(locale, "common.worker_action.network_requested_target", map[string]string{"target": v.NetworkTarget}))
+	} else if v.NetworkRequested {
+		lines = append(lines, i18n.T(locale, "common.worker_action.network_requested"))
+	}
+	if v.ScopeIncomplete {
+		lines = append(lines, i18n.T(locale, "common.worker_action.scope_incomplete"))
+	}
+	for _, field := range []struct{ key, value string }{
 		{"web.desktop_panel.review_summary", v.Summary},
 		{"web.desktop_panel.review_reason", v.Reason},
 	} {

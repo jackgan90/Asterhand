@@ -4,6 +4,8 @@ import {
   INTERACTION_SWITCH_GUARD_MS,
   classifyInteractionRisk,
   collectAnswers,
+  distinctApprovalSummary,
+  formatApprovalDetails,
   hasSecretQuestions,
   interactionQuestions,
   isInteractionGuarded,
@@ -18,11 +20,13 @@ import {
 const RISK_LABEL_KEYS = {
   critical: "common.worker_action.risk_critical",
   outside: "common.worker_action.risk_outside",
+  unknown: "common.worker_action.risk_unknown_scope",
   workspace: "common.worker_action.risk_workspace",
 };
 const RISK_TONES = {
   critical: "error",
   outside: "warn",
+  unknown: "warn",
   workspace: "",
 };
 
@@ -306,17 +310,26 @@ export function createWorkersInteractionsController({
     meta.append(riskBadge);
     interactionsEl.append(meta);
 
-    if (item.summary) interactionsEl.append(node("p", item.summary, "worker-meta-line"));
+    const detailsScroll = node("div", null, "workers-int-scroll");
+    const summary = distinctApprovalSummary(item);
+    if (summary) detailsScroll.append(node("p", summary, "worker-meta-line"));
+    for (const line of formatApprovalDetails(item, t)) {
+      detailsScroll.append(node("p", line, "worker-meta-line"));
+    }
+    if (item.reason && item.reason !== summary && item.reason !== item.command) {
+      detailsScroll.append(node("p", item.reason, "worker-meta-line"));
+    }
     if (item.command) {
       const pre = node("pre", item.command, interactionCmdExpanded ? "workers-int-cmd expanded" : "workers-int-cmd");
-      interactionsEl.append(pre);
+      detailsScroll.append(pre);
       if (shouldWrapCommand(item.command)) {
         const toggle = node("button", t(interactionCmdExpanded ? "common.worker_action.cmd_collapse" : "common.worker_action.cmd_expand"), "secondary");
         toggle.type = "button";
         toggle.addEventListener("click", () => { interactionCmdExpanded = !interactionCmdExpanded; render(true); });
-        interactionsEl.append(toggle);
+        detailsScroll.append(toggle);
       }
     }
+    if (detailsScroll.children.length > 0) interactionsEl.append(detailsScroll);
     const actions = node("div", null, "workers-int-actions");
     const bOnce = node("button", t("common.worker_action.allow_once"));
     bOnce.type = "button";

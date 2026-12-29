@@ -1,15 +1,15 @@
 :root {
   color-scheme: light dark;
-  --fg: light-dark(#202225, #ededee);
-  --muted: light-dark(#636971, #a6acb5);
-  --bg: light-dark(#fff, #191a1c);
-  --line: light-dark(#dfe3e7, #34373c);
-  --hover: light-dark(#f4f6f8, #25272b);
-  --accent: light-dark(#14645b, #77d9c6);
-  --ok: light-dark(#127454, #78d9b8);
-  --warn: light-dark(#965311, #f2ba72);
-  --danger: light-dark(#b62d36, #ff9595);
-  font: 14px/1.55 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --fg: var(--color-text-primary, light-dark(#202225, #ededee));
+  --muted: var(--color-text-secondary, light-dark(#636971, #a6acb5));
+  --bg: var(--color-background-primary, light-dark(#fff, #191a1c));
+  --line: var(--color-border-primary, light-dark(#dfe3e7, #34373c));
+  --hover: var(--color-background-secondary, light-dark(#f4f6f8, #25272b));
+  --accent: var(--color-ring-info, var(--color-text-info, light-dark(#14645b, #77d9c6)));
+  --ok: var(--color-text-success, light-dark(#127454, #78d9b8));
+  --warn: var(--color-text-warning, light-dark(#965311, #f2ba72));
+  --danger: var(--color-text-danger, light-dark(#b62d36, #ff9595));
+  font: 14px/1.55 var(--font-sans, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif);
   background: var(--bg);
   color: var(--fg);
 }
@@ -40,7 +40,7 @@ main { padding: 0 16px; overflow: auto; height: 100%; }
 .brand svg, .commentary small, .live small, #message { color: var(--accent); }
 p, h4, pre { margin: 5px 0; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-code, pre, time, #elapsed { font: 12px/1.55 ui-monospace, Consolas, monospace; }
+code, pre, time, #elapsed { font: 12px/1.55 var(--font-mono, ui-monospace, Consolas, monospace); }
 small, .muted, #worker, #elapsed, time, #filter label { color: var(--muted); font-size: 12px; }
 select, button, textarea { color: var(--fg); border: 1px solid var(--line); background: var(--bg); border-radius: 8px; font: inherit; min-width: 0; max-width: 100%; }
 button, select { padding: 6px 10px; font-size: 13px; cursor: pointer; }

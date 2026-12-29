@@ -48,7 +48,23 @@ func upsertTurnExec(ex sqlExecer, t Turn, body []byte) error {
 		t.ID, t.WorkerID, t.WorkspaceID, opKey, t.ClientCorrelationID, t.State, body, t.UpdatedAt.UnixMilli(),
 		t.TurnSeq, timeMillis(t.StartedAt), finishedMillis(t),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if len(t.panelAnswerItemIDs) > 0 {
+		raw, mErr := json.Marshal(t.panelAnswerItemIDs)
+		if mErr != nil {
+			return mErr
+		}
+		if _, err := ex.Exec(
+			`INSERT OR REPLACE INTO turn_panel_answer_items(turn_id, item_ids)
+			 SELECT ?, ? WHERE EXISTS (SELECT 1 FROM turn_panel_threads WHERE turn_id=?)`,
+			t.ID, string(raw), t.ID,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) SaveTurn(t Turn) error {

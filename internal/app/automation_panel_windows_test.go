@@ -27,7 +27,11 @@ func TestPanelStdioChild(t *testing.T) {
 	if os.Getenv("ASTERHAND_PANEL_CHILD") != "1" {
 		return
 	}
-	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", "codex"}, os.Stderr, AutomationDefinitions(), web.DesktopPanelHTML); err != nil {
+	caller := os.Getenv("ASTERHAND_PANEL_CALLER")
+	if caller == "" {
+		caller = "codex"
+	}
+	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", caller}, os.Stderr, AutomationDefinitions(), web.DesktopPanelHTML); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -511,4 +515,168 @@ func TestCodexPanelAntigravityLive(t *testing.T) {
 		t.Fatal("inconsistent worker result", err)
 	}
 	t.Logf("Read-only AGY result matches panel, caller and Worker service. preview samples=%d, tool status present, commentary=%t", previews, strings.Contains(raw, "commentary"))
+}
+
+type panelFakeCodex struct{ stubWorkerAdapter }
+
+func (*panelFakeCodex) HarnessID() string { return harnesses.HarnessCodex }
+
+func TestAntigravityPanelStdio(t *testing.T) {
+	a := newNode(t, &fakeExecutor{}).app
+	a.Harnesses.AntigravityConfigPath = filepath.Join(a.Config.Home, "agy-test.json")
+	a.Harnesses.ClaudeConfigPath = filepath.Join(a.Config.Home, "claude-test.json")
+	a.Harnesses.DisableVersionProbe = true
+	a.Harnesses.CmdRunner = func(context.Context, string, ...string) (string, string, error) {
+		return "", "No MCP server named 'asterhand' found.", os.ErrNotExist
+	}
+	adapter := &panelFakeCodex{}
+	adapter.startFn = func(_ context.Context, _ workers.ThreadHandle, _ workers.TurnStartSpec, onEvent func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		ch := make(chan workers.TurnOutcome, 1)
+		go func() {
+			it1 := workers.NativeItem{ItemID: "msg-empty", Type: "agentMessage", Phase: "", Text: "Codex review done"}
+			onEvent(workers.AdapterEvent{Kind: "commentary", ItemID: it1.ItemID, Phase: "", Summary: it1.Text, Item: &it1})
+			ch <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "codex-turn-1", Items: []workers.NativeItem{it1}}
+		}()
+		return "codex-turn-1", ch, nil
+	}
+	if err := a.Workers.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := workers.NewServiceWithHooks(a.Config.Home, a.Harnesses, a.workerServiceHooks(), adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Workers = svc
+
+	codexExe := filepath.Join(a.Config.Home, "codex.exe")
+	if err := os.WriteFile(codexExe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []harnesses.UpdatePolicyInput{
+		{HarnessID: harnesses.HarnessCodex, ManualPath: &codexExe, CollabWorkerEnabled: new(true)},
+		{HarnessID: harnesses.HarnessAntigravity, CollabCallerEnabled: new(true), DesktopPanelEnabled: new(true)},
+	} {
+		if _, err := a.Harnesses.UpdatePolicy(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPanelStdioChild$")
+	cmd.Env = append(os.Environ(), "ASTERHAND_PANEL_CHILD=1", "ASTERHAND_PANEL_HOME="+a.Config.Home, "ASTERHAND_PANEL_CALLER=antigravity")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.Stderr = os.Stderr
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	client := mcp.NewClient(&mcp.Implementation{Name: "antigravity-test", Version: "1.0"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{
+			Extensions: map[string]any{"io.modelcontextprotocol/ui": map[string]any{"mimeTypes": []string{"text/html;profile=mcp-app"}}},
+		},
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return &mcp.ElicitResult{Action: "cancel"}, nil
+		},
+	})
+	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	callAG := func(convID, name string, args any) (*mcp.CallToolResult, automation.Response) {
+		t.Helper()
+		meta := mcp.Meta{}
+		if convID != "" {
+			meta["antigravity.google/conversation_id"] = convID
+		}
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Meta: meta, Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("tool %s: %v", name, err)
+		}
+		var env automation.Response
+		if err := json.Unmarshal(compactResult(res.StructuredContent), &env); err != nil {
+			t.Fatalf("decode %s: %v", name, err)
+		}
+		return res, env
+	}
+
+	// Verify panel tools mounted (and panel_review absent).
+	listed, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tool := range listed.Tools {
+		names[tool.Name] = true
+	}
+	if !names["panel_open"] || !names["panel_read"] || !names["panel_action"] || names["panel_review"] {
+		t.Fatalf("unexpected Antigravity stdio toolset: %+v", names)
+	}
+
+	// Create Codex worker and dispatch from conversation A.
+	_, createEnv := callAG("conv-A", "workers_create", map[string]any{"harness_id": "codex", "workspace_root": dir, "alias": "reviewer"})
+	if createEnv.Error != nil {
+		t.Fatalf("workers_create: %+v", createEnv.Error)
+	}
+	workerID := createEnv.Data.(map[string]any)["worker_id"].(string)
+
+	sendRes, sendEnv := callAG("conv-A", "workers_send", map[string]any{"worker_id": workerID, "prompt": "Audit module"})
+	if sendEnv.Error != nil {
+		t.Fatalf("workers_send: %+v", sendEnv.Error)
+	}
+	turnID := sendEnv.Data.(map[string]any)["turn_id"].(string)
+	if !strings.Contains(sendRes.Content[0].(*mcp.TextContent).Text, "Call panel_open({}) once now") {
+		t.Fatalf("expected one-time panel_open next_step hint on first dispatch, got %s", sendRes.Content[0].(*mcp.TextContent).Text)
+	}
+
+	// Call panel_open({}) -> compact payload with host.review_available=false.
+	_, openEnv := callAG("conv-A", "panel_open", map[string]any{})
+	if openEnv.Error != nil {
+		t.Fatalf("panel_open: %+v", openEnv.Error)
+	}
+	openData := openEnv.Data.(map[string]any)
+	if openData["opened"] != true || openData["workers"] != nil {
+		t.Fatalf("expected compact panel_open response, got %+v", openData)
+	}
+	host := openData["host"].(map[string]any)
+	if host["id"] != "antigravity" || host["review_available"] != false {
+		t.Fatalf("unexpected host info: %+v", host)
+	}
+
+	// Wait for completion and verify panel_read(detail) includes answer_item_ids for conv-A, while conv-B is isolated.
+	await(t, "codex turn completed", func() bool {
+		trn, err := a.Workers.GetTurn(turnID, "")
+		return err == nil && trn.State == workers.TurnCompleted
+	})
+	_, detailEnv := callAG("conv-A", "panel_read", map[string]any{"action": "detail", "turn_id": turnID})
+	if detailEnv.Error != nil {
+		t.Fatalf("panel_read detail: %+v", detailEnv.Error)
+	}
+	turnObj := detailEnv.Data.(map[string]any)["turn"].(map[string]any)
+	ansIDs, _ := turnObj["answer_item_ids"].([]any)
+	if len(ansIDs) != 1 || ansIDs[0] != "msg-empty" {
+		t.Fatalf("expected answer_item_ids=[msg-empty] on panel detail, got %+v", turnObj)
+	}
+
+	// Conversation B sees zero workers for the same reused worker.
+	_, otherWorkers := callAG("conv-B", "panel_read", map[string]any{"action": "workers"})
+	if otherWorkers.Error != nil {
+		t.Fatalf("conv-B panel_read workers: %+v", otherWorkers.Error)
+	}
+	if list, _ := otherWorkers.Data.(map[string]any)["workers"].([]any); len(list) != 0 {
+		t.Fatalf("conv-B leaked conv-A worker: %+v", list)
+	}
+
+	// Disabling panel immediately blocks subsequent panel_read calls.
+	if _, err := a.Harnesses.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID: harnesses.HarnessAntigravity, DesktopPanelEnabled: new(false),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resAfterOff, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Meta: mcp.Meta{"antigravity.google/conversation_id": "conv-A"},
+		Name: "panel_read", Arguments: map[string]any{"action": "workers"},
+	})
+	if err == nil && !resAfterOff.IsError {
+		t.Fatalf("expected disabled panel to fail panel_read, got %+v", resAfterOff)
+	}
 }

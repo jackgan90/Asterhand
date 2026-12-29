@@ -28,7 +28,11 @@ func (a *App) registerDesktopPanel(r *automation.Registry) {
 		}
 		thread := panelThread(call)
 		if thread == "" {
-			return automation.Outcome{}, automation.Fail("thread_required", "Reopen the panel in the original conversation")
+			return automation.Outcome{}, &automation.Error{
+				Code:       "thread_required",
+				MessageKey: "err.desktop_panel.thread_required",
+				Message:    "Reopen the panel in the original conversation",
+			}
 		}
 		data, err := a.panelData(ctx, call, thread, in)
 		return automation.Outcome{Data: data}, err

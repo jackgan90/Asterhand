@@ -18,8 +18,14 @@ type panelPreview struct {
 }
 
 func (p *panelPreview) observe(ev AdapterEvent) {
-	if ev.ToolStatus == "running" {
+	if ev.ToolStatus == "running" || ev.Phase == "final_answer" || ev.Kind == "final_answer" {
 		*p = panelPreview{}
+		return
+	}
+	if ev.Kind == "partial_answer" || ev.Phase == "partial_answer" {
+		if ev.ItemID == "" || p.id == ev.ItemID {
+			*p = panelPreview{}
+		}
 		return
 	}
 	if ev.Kind != "delta" || ev.VisibleDelta == "" {

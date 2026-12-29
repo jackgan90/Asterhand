@@ -67,14 +67,14 @@ func TestDesktopPanelAllowlistDTOOmitsInternalFields(t *testing.T) {
 
 func TestDesktopPanelViewFiltersSecretQuestionsAndProjectsCanReview(t *testing.T) {
 	v := panelDetailView{Turn: panelTurnView{ID: "t", Progress: "hidden summary"}}
-	v.selectInteractions([]workers.InteractionView{
-		{TurnID: "different", Summary: "hidden other thread"},
-		{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-ok", HarnessID: harnesses.HarnessAntigravity, Command: "read example.txt"},
-		{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-unsupported", HarnessID: harnesses.HarnessDeepSeek, Command: "go test"},
-		{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-truncated", HarnessID: harnesses.HarnessAntigravity, DetailsTruncated: true},
-		{TurnID: "t", Kind: workers.InteractionInput, RequestID: "input-ok", Summary: "plain question"},
-		{TurnID: "t", Kind: workers.InteractionInput, Summary: "hidden question",
-			Questions: []workers.InteractionQuestion{{Question: "hidden", IsSecret: true, Options: []workers.InteractionOption{{Label: "hidden"}}}}},
+	v.selectInteractions([]workers.InteractionDetails{
+		{InteractionView: workers.InteractionView{TurnID: "different", Summary: "hidden other thread"}},
+		{InteractionView: workers.InteractionView{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-ok", HarnessID: harnesses.HarnessAntigravity, Command: "read example.txt"}},
+		{InteractionView: workers.InteractionView{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-unsupported", HarnessID: harnesses.HarnessDeepSeek, Command: "go test"}},
+		{InteractionView: workers.InteractionView{TurnID: "t", Kind: workers.InteractionApproval, RequestID: "ask-truncated", HarnessID: harnesses.HarnessAntigravity, DetailsTruncated: true}},
+		{InteractionView: workers.InteractionView{TurnID: "t", Kind: workers.InteractionInput, RequestID: "input-ok", Summary: "plain question"}},
+		{InteractionView: workers.InteractionView{TurnID: "t", Kind: workers.InteractionInput, Summary: "hidden question",
+			Questions: []workers.InteractionQuestion{{Question: "hidden", IsSecret: true, Options: []workers.InteractionOption{{Label: "hidden"}}}}}},
 	}, func(item workers.InteractionView) bool {
 		return item.Kind == workers.InteractionApproval && item.HarnessID == harnesses.HarnessAntigravity && !item.DetailsTruncated
 	})
@@ -114,5 +114,57 @@ func TestDesktopPanelViewPreservesCommentaryCursorWithinBudget(t *testing.T) {
 		if c.Seq != int64(i+1) {
 			t.Fatalf("missing seq %d", i+1)
 		}
+	}
+}
+
+func TestDesktopPanelViewProjectsApprovalScopeAndTruncatesOversizedPaths(t *testing.T) {
+	v := panelDetailView{Turn: panelTurnView{ID: "t"}}
+	v.selectInteractions([]workers.InteractionDetails{
+		{
+			InteractionView: workers.InteractionView{
+				TurnID:    "t",
+				WorkerID:  "w1",
+				Kind:      workers.InteractionApproval,
+				RequestID: "perm-normal",
+				HarnessID: harnesses.HarnessCodex,
+				Summary:   "Grant permissions",
+				Paths:     []string{`F:\out`, `F:\docs`},
+			},
+			Workdir:          `F:\Asterhand`,
+			WritePaths:       []string{`F:\out`},
+			ReadPaths:        []string{`F:\docs`},
+			NetworkRequested: true,
+			NetworkTarget:    "https://api.github.com",
+			ScopeIncomplete:  true,
+		},
+		{
+			InteractionView: workers.InteractionView{
+				TurnID:    "t",
+				WorkerID:  "w1",
+				Kind:      workers.InteractionApproval,
+				RequestID: "perm-huge",
+				HarnessID: harnesses.HarnessAntigravity,
+				Summary:   "Huge split paths",
+				Paths:     []string{strings.Repeat("a/", 6000)},
+			},
+			WritePaths:       []string{strings.Repeat("w/", 6000)},
+			ReadPaths:        []string{strings.Repeat("r/", 6000)},
+			NetworkRequested: true,
+		},
+	}, func(item workers.InteractionView) bool {
+		return !item.DetailsTruncated
+	})
+	if len(v.Interactions) != 2 {
+		t.Fatalf("expected 2 projected interactions, got %d", len(v.Interactions))
+	}
+	normal := v.Interactions[0]
+	if normal.Workdir != `F:\Asterhand` || !normal.NetworkRequested ||
+		normal.NetworkTarget != "https://api.github.com" || !normal.ScopeIncomplete ||
+		len(normal.WritePaths) != 1 || len(normal.ReadPaths) != 1 || len(normal.Paths) != 0 {
+		t.Fatalf("normal permissions approval should expose split paths and omit duplicate merged paths: %+v", normal)
+	}
+	huge := v.Interactions[1]
+	if !huge.DetailsTruncated || huge.CanReview || len(huge.WritePaths) != 0 || len(huge.ReadPaths) != 0 {
+		t.Fatalf("oversized split paths must truncate cleanly and disable can_review: %+v", huge)
 	}
 }

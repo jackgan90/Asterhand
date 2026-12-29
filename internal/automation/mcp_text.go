@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // FormatMCPText renders the default MCP content[].text projection for opName
@@ -188,4 +190,36 @@ func toMapSlice(v any) []map[string]any {
 	default:
 		return nil
 	}
+}
+
+// prependMCPNextStep injects a one-time text-only next_step prefix into an MCP
+// CallToolResult without modifying StructuredContent, receipts, or CLI output.
+func prependMCPNextStep(result *mcp.CallToolResult, opName string, response Response, prefix string) {
+	if result == nil || prefix == "" || len(result.Content) == 0 {
+		return
+	}
+	tc, ok := result.Content[0].(*mcp.TextContent)
+	if !ok || tc == nil || tc.Text == "" {
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(tc.Text), &payload); err != nil || payload == nil {
+		return
+	}
+	existing, _ := payload["next_step"].(string)
+	if existing != "" {
+		payload["next_step"] = prefix + existing
+	} else {
+		payload["next_step"] = strings.TrimRight(strings.TrimSpace(prefix), ", ") + "."
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	if len(raw) <= maxMCPTextBytes {
+		tc.Text = string(raw)
+		return
+	}
+	dataMap, hasMap := toStringMap(response.Data)
+	tc.Text = fitMCPText(opName, payload, dataMap, hasMap)
 }

@@ -171,7 +171,7 @@ func (s *Service) adjudicateBreakpoint3(
 		afterVCS = CaptureVCSSnapshot(context.Background(), w.WorkspaceRoot)
 	}
 	latestSeq := s.turnCommentarySeq(rt)
-	s.archiveTurnCommentaries(rt, "")
+	s.archiveTurnCommentaries(rt, "", nil)
 
 	s.mu.Lock()
 	var (

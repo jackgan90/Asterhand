@@ -726,6 +726,166 @@ async function checkNoSteerWorker(page) {
   assert.deepEqual(errors, []);
 }
 
+async function checkAntigravityStylesApprovalScopeFaultAndLiveDedup(page) {
+  let state = "running";
+  let answerItemIDs = [];
+  let faultOnce = false;
+  const logs = [
+    {seq: 1, kind: "reasoning", item_id: "r1", summary: "secret thought"},
+    {seq: 2, kind: "commentary", item_id: "m-live", summary: "Draft candidate text"},
+  ];
+  let interactions = [
+    {
+      turn_id: "c1",
+      request_id: "perm-1",
+      kind: "approval",
+      tool_name: "permissions",
+      can_review: false,
+      summary: "Grant folder & network",
+      workdir: "F:\\Asterhand\\sub",
+      write_paths: ["F:\\out"],
+      read_paths: ["F:\\docs"],
+      network_requested: true,
+    },
+    {
+      turn_id: "c1",
+      request_id: "perm-trunc",
+      kind: "approval",
+      tool_name: "permissions",
+      can_review: false,
+      details_truncated: true,
+      summary: "Oversized scope",
+    },
+    {
+      turn_id: "c1",
+      request_id: "q-1",
+      kind: "input",
+      summary: "Pick one",
+      questions: [{id: "q1", question: "Pick one", required: true}],
+    },
+  ];
+  const agHost = {id: "antigravity", name: "Antigravity", review_available: false};
+  const {view, errors} = await mountHost(page, {
+    call({name, arguments: args}) {
+      if (faultOnce) {
+        return {error: {code: "thread_required", message_key: "err.desktop_panel.thread_required", message: "fallback"}};
+      }
+      if (name === "panel_read" && args.action === "workers") {
+        return {
+          data: {
+            host: agHost,
+            workers: [{
+              worker: {worker_id: "w1", alias: "codex-rev", workspace_root: "F:\\Asterhand", harness_id: "codex", access_mode: "workspace_write", state: state === "completed" ? "idle" : "running", supports_steer: true},
+              summary: {turn_count: 1, turns_seconds: 5, wall_seconds: 5, attention_count: 0},
+              latest: {turn_id: "c1", turn_seq: 1, state, prompt_preview: "Audit", started_at: "2026-12-28T00:00:00Z", elapsed_seconds: 5},
+            }],
+            next_cursor: "",
+          },
+        };
+      }
+      if (name === "panel_read" && args.action === "turns") {
+        return {data: {turns: [{turn_id: "c1", turn_seq: 1, state, prompt_preview: "Audit", started_at: "2026-12-28T00:00:00Z", elapsed_seconds: 5}], has_more: false}};
+      }
+      if (name === "panel_read" && args.action === "detail") {
+        return {
+          data: {
+            turn: {turn_id: "c1", worker_id: "w1", harness_id: "codex", turn_seq: 1, state, answer_item_ids: answerItemIDs, started_at: "2026-12-28T00:00:00Z"},
+            activity: {commentaries: []},
+            interactions: state === "completed" ? [] : interactions,
+          },
+        };
+      }
+      if (name === "panel_read" && args.action === "logs") {
+        const after = Number(args.after_seq || 0);
+        return {data: {entries: logs.filter(e => e.seq > after), has_more: false, earlier_before_seq: 0}};
+      }
+      if (name === "panel_read" && args.action === "result") {
+        return {data: {text: args.part === "prompt" ? "Audit prompt" : "Draft candidate text", complete: true}};
+      }
+      return {data: {status: "completed"}};
+    },
+  });
+
+  // 1. Live candidate m-live renders while running, reasoning stays hidden, and approval scope + truncation hint render cleanly without host review buttons.
+  await view.getByText("Draft candidate text").waitFor();
+  assert.equal(await view.getByText("secret thought").count(), 0);
+  const qBox = view.locator("#questions");
+  await qBox.getByText(/工作目录：F:\\Asterhand\\sub/).waitFor();
+  await qBox.getByText(/写入路径：F:\\out/).waitFor();
+  await qBox.getByText(/读取路径：F:\\docs/).waitFor();
+  await qBox.getByText(/请求开启网络访问/).waitFor();
+  await qBox.getByText(/Asterhand Web「编程协作者」页面/).waitFor();
+  assert.equal(await qBox.getByRole("button", {name: /审批|Approve in/}).count(), 0);
+
+  // 2. Host styles.variables: theme-only update applies whitelisted vars & --font-mono, ignores disallowed vars, cleans stale vars on swap, and preserves palette on locale-only change.
+  await page.evaluate(() => window.notify({
+    theme: "dark",
+    styles: {
+      variables: {
+        "--color-background-primary": "#111213",
+        "--color-text-primary": "#f5f6f7",
+        "--font-mono": "JetBrains Mono, monospace",
+        "--not-allowed": "red",
+        "--color-border-primary": "1px; background: url(evil)",
+      },
+    },
+  }));
+  const styleCheck1 = await view.locator("html").evaluate(el => ({
+    bg: el.style.getPropertyValue("--color-background-primary"),
+    fg: el.style.getPropertyValue("--color-text-primary"),
+    mono: el.style.getPropertyValue("--font-mono"),
+    bad: el.style.getPropertyValue("--not-allowed"),
+    injected: el.style.getPropertyValue("--color-border-primary"),
+    scheme: el.style.colorScheme,
+  }));
+  assert.equal(styleCheck1.bg, "#111213");
+  assert.equal(styleCheck1.fg, "#f5f6f7");
+  assert.equal(styleCheck1.mono, "JetBrains Mono, monospace");
+  assert.equal(styleCheck1.bad, "");
+  assert.equal(styleCheck1.injected, "");
+  assert.equal(styleCheck1.scheme, "dark");
+
+  // Theme swap removes stale --color-text-primary while applying new --color-background-primary.
+  await page.evaluate(() => window.notify({
+    theme: "light",
+    styles: {variables: {"--color-background-primary": "#fafafa"}},
+  }));
+  const styleCheck2 = await view.locator("html").evaluate(el => ({
+    bg: el.style.getPropertyValue("--color-background-primary"),
+    fg: el.style.getPropertyValue("--color-text-primary"),
+    scheme: el.style.colorScheme,
+  }));
+  assert.equal(styleCheck2.bg, "#fafafa");
+  assert.equal(styleCheck2.fg, "");
+  assert.equal(styleCheck2.scheme, "light");
+
+  // 3. Question validation message re-translates in place on locale-only update while preserving host palette.
+  await qBox.locator(".primary").click();
+  await qBox.getByText(/请至少回答一个问题|请先回答必填问题/).waitFor();
+  await page.evaluate(() => window.notify({locale: "en-US"}));
+  await view.locator("html[lang='en-US']").waitFor();
+  await qBox.getByText(/Answer at least one question|Answer the required questions first/).waitFor();
+  assert.equal(await view.locator("html").evaluate(el => el.style.getPropertyValue("--color-background-primary")), "#fafafa");
+  await assertNoPlaceholders(view);
+
+  // 4. Live turn completes with answer_item_ids=["m-live"] -> prunes duplicate log row, renders answer once in .result, no false gap.
+  state = "completed";
+  answerItemIDs = ["m-live"];
+  interactions = [];
+  await page.evaluate(() => window.notify());
+  await view.locator(".result").getByText("Draft candidate text").waitFor();
+  assert.equal(await view.locator(".events").getByText("Draft candidate text").count(), 0);
+  assert.equal(await view.locator(".events p.muted").isVisible(), false);
+
+  // 5. Visible thread_required fault re-translates immediately on locale switch.
+  faultOnce = true;
+  await page.evaluate(() => window.notify());
+  await view.locator("#fault").getByText(/originating local conversation/).waitFor();
+  await page.evaluate(() => window.notify({locale: "zh-CN"}));
+  await view.locator("#fault").getByText(/原本地对话/).waitFor();
+  assert.deepEqual(errors, []);
+}
+
 try {
   for (const check of [
     checkStaleDispatch,
@@ -737,6 +897,7 @@ try {
     checkReviewFailureAndStaleReply,
     checkMissingReceiptSwitchAndDraftEnter,
     checkNoSteerWorker,
+    checkAntigravityStylesApprovalScopeFaultAndLiveDedup,
   ]) {
     const page = await browser.newPage({viewport: {width: 390, height: 680}});
     try {

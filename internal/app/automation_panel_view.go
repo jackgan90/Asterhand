@@ -53,11 +53,18 @@ type panelTurnView struct {
 	Progress            string               `json:"progress,omitempty"`
 	BaselineVCS         *workers.VCSSnapshot `json:"baseline_vcs,omitempty"`
 	AfterVCS            *workers.VCSSnapshot `json:"after_vcs,omitempty"`
+	AnswerItemIDs       []string             `json:"answer_item_ids,omitempty"`
 }
 
 type panelInteractionView struct {
 	workers.InteractionView
-	CanReview bool `json:"can_review,omitempty"`
+	Workdir          string   `json:"workdir,omitempty"`
+	ReadPaths        []string `json:"read_paths,omitempty"`
+	WritePaths       []string `json:"write_paths,omitempty"`
+	NetworkRequested bool     `json:"network_requested,omitempty"`
+	NetworkTarget    string   `json:"network_target,omitempty"`
+	ScopeIncomplete  bool     `json:"scope_incomplete,omitempty"`
+	CanReview        bool     `json:"can_review,omitempty"`
 }
 
 type panelDetailView struct {
@@ -139,6 +146,7 @@ func projectPanelTurn(t workers.Turn, maxBytes int) panelTurnView {
 		Progress:            progress,
 		BaselineVCS:         t.BaselineVCS,
 		AfterVCS:            t.AfterVCS,
+		AnswerItemIDs:       t.PanelAnswerItemIDs(),
 	}
 	if serializedJSONBytes(view) <= maxBytes {
 		return view
@@ -161,6 +169,7 @@ func projectPanelTurn(t workers.Turn, maxBytes int) panelTurnView {
 		FinishedAt:          t.FinishedAt,
 		LatestCommentarySeq: t.LatestCommentarySeq,
 		ErrorCode:           t.ErrorCode,
+		AnswerItemIDs:       t.PanelAnswerItemIDs(),
 	}
 }
 
@@ -209,7 +218,7 @@ func (a *App) panelDetail(t workers.Turn, after int64, visible []string) (any, e
 		Interactions: []panelInteractionView{},
 	}
 	if t.State == workers.TurnWaitingApproval || t.State == workers.TurnWaitingInput {
-		view.selectInteractions(a.Workers.ListTurnPendingInteractions(t.ID), func(item workers.InteractionView) bool {
+		view.selectInteractions(a.Workers.ListTurnPendingInteractionDetails(t.ID), func(item workers.InteractionView) bool {
 			return a.Workers.CanReviewPanelApproval(t, item)
 		})
 		if shown := view.actionableVisibleRequests(visible); len(shown) > 0 {
@@ -237,7 +246,7 @@ func (v *panelDetailView) actionableVisibleRequests(visible []string) []string {
 	return shown
 }
 
-func (v *panelDetailView) selectInteractions(pending []workers.InteractionView, canReview func(workers.InteractionView) bool) {
+func (v *panelDetailView) selectInteractions(pending []workers.InteractionDetails, canReview func(workers.InteractionView) bool) {
 	remaining := 18 << 10
 	for _, p := range pending {
 		if p.TurnID != v.Turn.ID {
@@ -248,12 +257,33 @@ func (v *panelDetailView) selectInteractions(pending []workers.InteractionView, 
 			v.Turn.Progress = ""
 			continue
 		}
-		if serializedJSONBytes(p) > remaining {
-			compactWaitInteraction(&p, p.WorkerID, p.TurnID, true)
-		}
 		entry := panelInteractionView{
-			InteractionView: p,
-			CanReview:       canReview != nil && canReview(p),
+			InteractionView:  p.InteractionView,
+			Workdir:          p.Workdir,
+			ReadPaths:        append([]string(nil), p.ReadPaths...),
+			WritePaths:       append([]string(nil), p.WritePaths...),
+			NetworkRequested: p.NetworkRequested,
+			NetworkTarget:    p.NetworkTarget,
+			ScopeIncomplete:  p.ScopeIncomplete,
+		}
+		if len(entry.ReadPaths) > 0 || len(entry.WritePaths) > 0 {
+			// Avoid duplicating merged paths in the panel payload when split
+			// read/write scopes are already provided (risk flags stay intact).
+			entry.Paths = nil
+		}
+		entry.CanReview = canReview != nil && canReview(entry.InteractionView)
+		if serializedJSONBytes(entry) > remaining {
+			compactWaitInteraction(&entry.InteractionView, entry.WorkerID, entry.TurnID, true)
+			if len(entry.ReadPaths) > 0 || len(entry.WritePaths) > 0 {
+				entry.ReadPaths = nil
+				entry.WritePaths = nil
+				entry.DetailsTruncated = true
+			}
+			if serializedJSONBytes(entry) > remaining && entry.Workdir != "" {
+				entry.Workdir = ""
+				entry.DetailsTruncated = true
+			}
+			entry.CanReview = canReview != nil && canReview(entry.InteractionView)
 		}
 		size := serializedJSONBytes(entry)
 		if size > remaining {

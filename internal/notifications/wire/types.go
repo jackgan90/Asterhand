@@ -4,7 +4,12 @@ package wire
 
 import "time"
 
-const MaxVisible = 3
+const (
+	MaxVisible            = 3
+	MaxWorkerInteractions = 32
+	MaxWorkerSummaryBytes = 1024
+	MaxWorkerCommandBytes = 32 << 10
+)
 
 type Completion struct {
 	CommandID string    `json:"command_id,omitempty"`
@@ -54,7 +59,14 @@ type WorkerInteraction struct {
 	ToolName         string           `json:"tool_name,omitempty"`
 	Summary          string           `json:"summary"`
 	Command          string           `json:"command,omitempty"`
+	Workdir          string           `json:"workdir,omitempty"`
 	Paths            []string         `json:"paths,omitempty"`
+	ReadPaths        []string         `json:"read_paths,omitempty"`
+	WritePaths       []string         `json:"write_paths,omitempty"`
+	NetworkRequested bool             `json:"network_requested,omitempty"`
+	NetworkTarget    string           `json:"network_target,omitempty"`
+	ScopeIncomplete  bool             `json:"scope_incomplete,omitempty"`
+	DetailsTruncated bool             `json:"details_truncated,omitempty"`
 	Reason           string           `json:"reason,omitempty"`
 	RiskLevel        string           `json:"risk_level,omitempty"`
 	HardRedline      bool             `json:"hard_redline,omitempty"`

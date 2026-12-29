@@ -25,16 +25,73 @@ export function shouldWrapCommand(command) {
 export function classifyInteractionRisk(item) {
   const hardRedline = Boolean(item?.hard_redline);
   const outsideWorkspace = Boolean(item?.outside_workspace);
-  const tier = hardRedline ? 'critical' : outsideWorkspace ? 'outside' : 'workspace';
-  const riskLevel = hardRedline ? 'critical' : (item?.risk_level || (outsideWorkspace ? 'high' : 'medium'));
-  const allowSession = Boolean(item?.allow_session_ok) && !hardRedline;
+  const scopeIncomplete = Boolean(item?.scope_incomplete);
+  const tier = hardRedline ? 'critical' : outsideWorkspace ? 'outside' : scopeIncomplete ? 'unknown' : 'workspace';
+  const riskLevel = hardRedline ? 'critical' : (item?.risk_level || ((outsideWorkspace || scopeIncomplete) ? 'high' : 'medium'));
+  const allowSession = Boolean(item?.allow_session_ok) && !hardRedline && !scopeIncomplete;
   return {
     tier,
     riskLevel,
     hardRedline,
     outsideWorkspace,
+    scopeIncomplete,
     allowSession,
   };
+}
+
+/**
+ * Returns the approval summary only when it adds information beyond the
+ * rendered command (preventing duplicate "truncated command + full command").
+ * @param {Record<string, any> | null | undefined} item
+ * @returns {string}
+ */
+export function distinctApprovalSummary(item) {
+  const summary = typeof item?.summary === "string" ? item.summary.trim() : "";
+  if (!summary) return "";
+  const command = typeof item?.command === "string" ? item.command.trim() : "";
+  if (!command) return summary;
+  if (summary === command) return "";
+  if (summary.endsWith("...") || summary.endsWith("…")) {
+    const prefix = summary.replace(/(?:\.\.\.|…)+$/, "").trimEnd();
+    if (prefix && command.startsWith(prefix)) return "";
+  }
+  return summary;
+}
+
+/**
+ * Formats structured human-inspection scope lines for an approval interaction
+ * so desktop panels and Web Coding Workers present the same working directory,
+ * split write/read paths (or fallback paths), and network request notice.
+ * @param {Record<string, any> | null | undefined} item
+ * @param {(key: string, args?: Record<string, string>) => string} translate
+ * @returns {string[]}
+ */
+export function formatApprovalDetails(item, translate) {
+  if (!item) return [];
+  const lines = [];
+  if (item.workdir) {
+    lines.push(translate("common.worker_action.workdir", {path: item.workdir}));
+  }
+  const hasWrite = Array.isArray(item.write_paths) && item.write_paths.length > 0;
+  const hasRead = Array.isArray(item.read_paths) && item.read_paths.length > 0;
+  if (hasWrite) {
+    lines.push(translate("common.worker_action.write_paths", {paths: item.write_paths.join(", ")}));
+  }
+  if (hasRead) {
+    lines.push(translate("common.worker_action.read_paths", {paths: item.read_paths.join(", ")}));
+  }
+  if (!hasWrite && !hasRead && Array.isArray(item.paths) && item.paths.length > 0) {
+    lines.push(translate("common.worker_action.paths", {paths: item.paths.join(", ")}));
+  }
+  if (item.network_target) {
+    lines.push(translate("common.worker_action.network_requested_target", {target: item.network_target}));
+  } else if (item.network_requested) {
+    lines.push(translate("common.worker_action.network_requested"));
+  }
+  if (item.scope_incomplete) {
+    lines.push(translate("common.worker_action.scope_incomplete"));
+  }
+  return lines;
 }
 
 export function workspaceFolderName(rootPath) {

@@ -5,13 +5,19 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
+func (s *Service) supportsPanelApproval(callerID, harnessID string) bool {
+	callerCaps, ok := harnesses.StaticCapabilities(callerID)
+	return ok && callerCaps.SupportsDesktopPanelReview && s.descriptorFor(harnessID).SupportsPanelApproval
+}
+
 // CanReviewPanelApproval reports whether v is a complete, non-secret approval
-// for turn whose target adapter supports native host approval forms.
+// for turn whose caller host and target adapter both support native approval forms.
 func (s *Service) CanReviewPanelApproval(turn Turn, v InteractionView) bool {
 	return v.Kind == InteractionApproval && v.VisibleToHuman && !v.DetailsTruncated &&
-		s.descriptorFor(v.HarnessID).SupportsPanelApproval &&
+		s.supportsPanelApproval(turn.CallerID, v.HarnessID) &&
 		v.WorkerID == turn.WorkerID && v.TurnID == turn.ID && v.WorkspaceID == turn.WorkspaceID &&
 		!hasSecretQuestion(v.Questions)
 }
@@ -29,19 +35,31 @@ func (s *Service) ListTurnPendingInteractions(turnID string) []InteractionView {
 	return out
 }
 
-// PanelApprovalDetails keeps the original command's working directory local
-// to the human prompt without changing the public interaction schema.
+// ListTurnPendingInteractionDetails returns all unresolved pending interactions
+// for a single turn with internal inspection details in canonical priority order.
+func (s *Service) ListTurnPendingInteractionDetails(turnID string) []InteractionDetails {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.interactions.pendingListForTurnLocked(turnID)
+	out := make([]InteractionDetails, 0, len(list))
+	for _, pi := range list {
+		out = append(out, pi.detailSnapshot())
+	}
+	return out
+}
+
+// PanelApprovalDetails keeps internal approval inspection fields local to the
+// human prompt without changing the public interaction schema.
 type PanelApprovalDetails struct {
-	InteractionView
-	Workdir string
+	InteractionDetails
 }
 
 func (s *Service) PanelApproval(turn Turn, requestID string) (PanelApprovalDetails, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if pi, ok := s.interactions.getPendingLocked(requestID); ok && !pi.isResolved() {
-		if v := pi.snapshot(); s.CanReviewPanelApproval(turn, v) {
-			return PanelApprovalDetails{InteractionView: v, Workdir: pi.workdir}, nil
+		if d := pi.detailSnapshot(); s.CanReviewPanelApproval(turn, d.InteractionView) {
+			return PanelApprovalDetails{InteractionDetails: d}, nil
 		}
 	}
 	return PanelApprovalDetails{}, core.Fail("not_found", "Pending approval not found")
@@ -66,13 +84,14 @@ func (s *Service) DecidePanelApproval(turn Turn, requestID, decision string, che
 // actually rendered. Neither Web visibility nor escalation timers change.
 const panelPopupDelay = 6 * time.Second
 
-func (s *Service) popupInteractionsLocked() []InteractionView {
-	views := s.interactions.listHumanLocked()
+func (s *Service) popupInteractionDetailsLocked() []InteractionDetails {
+	details := s.interactions.listHumanDetailsLocked()
 	now := s.clockNow()
-	return slices.DeleteFunc(views, func(v InteractionView) bool {
+	return slices.DeleteFunc(details, func(d InteractionDetails) bool {
+		v := d.InteractionView
 		pi := s.interactions.pending[v.RequestID]
 		if pi.rt == nil || !pi.rt.panelLinked || hasSecretQuestion(v.Questions) ||
-			(v.Kind == InteractionApproval && !s.descriptorFor(v.HarnessID).SupportsPanelApproval) {
+			(v.Kind == InteractionApproval && !s.supportsPanelApproval(pi.rt.callerID, v.HarnessID)) {
 			return false
 		}
 		if pi.popupTimer == nil {

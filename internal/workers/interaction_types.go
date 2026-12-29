@@ -71,10 +71,28 @@ type InteractionRequest struct {
 	Command          string
 	Workdir          string
 	Paths            []string
+	ReadPaths        []string
+	WritePaths       []string
+	NetworkRequested bool
+	NetworkTarget    string
+	BroadScope       bool
+	ScopeIncomplete  bool
 	Reason           string
 	NativeOptions    []string
 	ExplicitRequired bool
 	Questions        []InteractionQuestion
+}
+
+// InteractionDetails carries full human-inspection fields for Web and desktop
+// panel views without changing the public CLI/MCP InteractionView schema.
+type InteractionDetails struct {
+	InteractionView
+	Workdir          string
+	ReadPaths        []string
+	WritePaths       []string
+	NetworkRequested bool
+	NetworkTarget    string
+	ScopeIncomplete  bool
 }
 
 type InteractionDecision struct {

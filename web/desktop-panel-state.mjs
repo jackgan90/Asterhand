@@ -221,11 +221,33 @@ export function createTurnStreamState() {
   const comments = new Map();
   /** @type {Set<string>} */
   const summaryItemIDs = new Set();
+  /** @type {Set<string>} */
+  const answerItemIDs = new Set();
   let beforeSeq = 0;
   let lastSeq = 0;
   let commentSeq = 0;
   let initialized = false;
   let hasGap = false;
+
+  /**
+   * Registers authoritative answer/partial item IDs selected by the backend so
+   * they are excluded from the log stream and any previously rendered candidate
+   * rows can be pruned when a live turn finishes without causing false gaps.
+   * @param {string[] | null | undefined} ids
+   * @returns {string[]}
+   */
+  function syncAnswerItemIDs(ids) {
+    /** @type {string[]} */
+    const added = [];
+    for (const raw of Array.isArray(ids) ? ids : []) {
+      const id = String(raw || "");
+      if (!id || answerItemIDs.has(id)) continue;
+      answerItemIDs.add(id);
+      summaryItemIDs.delete(id);
+      added.push(id);
+    }
+    return added;
+  }
 
   /**
    * Merges incoming commentaries from a detail activity snapshot.
@@ -270,9 +292,10 @@ export function createTurnStreamState() {
     for (const entry of page?.entries || []) {
       if (earlier ? entry.seq >= beforeSeq : entry.seq <= lastSeq) continue;
       lastSeq = Math.max(lastSeq, entry.seq);
-      // ACP emits a short final-answer summary too. Advance cursor but show
-      // the authoritative paginated result once below the logs.
-      if (entry.kind === "item" && entry.phase === "final_answer") continue;
+      // Skip final-answer summaries (shown once in the authoritative result
+      // section below) and internal reasoning traces.
+      if (entry.phase === "final_answer" || entry.kind === "final_answer" || entry.kind === "reasoning") continue;
+      if (entry.item_id && answerItemIDs.has(entry.item_id)) continue;
       const commentary = entry.item_id ? comments.get(entry.item_id) : undefined;
       if (entry.kind === "commentary" && !commentary && entry.item_id) {
         summaryItemIDs.add(entry.item_id);
@@ -309,6 +332,7 @@ export function createTurnStreamState() {
   }
 
   return {
+    syncAnswerItemIDs,
     mergeActivity,
     nextLogRequest,
     applyLogPage,

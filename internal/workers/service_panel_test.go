@@ -134,8 +134,9 @@ func TestPanelThreadsUpgradeAndRetention(t *testing.T) {
 	if !turn.OpenPanel() {
 		t.Fatal("first associated turn did not request a panel")
 	}
+	turn.panelAnswerItemIDs = []string{"ans-1", "ans-2"}
 	body, err := json.Marshal(turn)
-	if err != nil || strings.Contains(string(body), "alpha") {
+	if err != nil || strings.Contains(string(body), "alpha") || strings.Contains(string(body), "ans-1") {
 		t.Fatalf("turn exposed panel metadata: %s %v", body, err)
 	}
 	if err := s.store.SaveTurn(turn); err != nil {
@@ -150,8 +151,12 @@ func TestPanelThreadsUpgradeAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = newPanelStore(t, home)
-	if _, err := s.PanelTurn("alpha", turn.ID); err != nil {
+	reopened, err := s.PanelTurn("alpha", turn.ID)
+	if err != nil {
 		t.Fatalf("reopened turn: %v", err)
+	}
+	if ids := reopened.PanelAnswerItemIDs(); len(ids) != 2 || ids[0] != "ans-1" || ids[1] != "ans-2" {
+		t.Fatalf("reopened turn lost panel answer_item_ids: %v", ids)
 	}
 	if err := s.store.DeleteExpiredTerminalTurns(s.now().Add(SummaryRetention), nil); err != nil {
 		t.Fatal(err)
@@ -159,6 +164,9 @@ func TestPanelThreadsUpgradeAndRetention(t *testing.T) {
 	var count int
 	if err := s.store.db.QueryRow("SELECT count(*) FROM turn_panel_threads").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("association count after retention = %d err=%v", count, err)
+	}
+	if err := s.store.db.QueryRow("SELECT count(*) FROM turn_panel_answer_items").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("answer_item_ids count after retention = %d err=%v", count, err)
 	}
 	for i, thread := range []string{"alpha", "beta"} {
 		if savePanelTestTurn(t, s, 4+i, thread, TurnCompleted).OpenPanel() {
@@ -222,6 +230,17 @@ func TestPanelPreviewBoundAndSegmentReset(t *testing.T) {
 	p.observe(AdapterEvent{Kind: "delta", ItemID: "b", VisibleDelta: "new"})
 	if p.id != "b" || p.text.String() != "new" || p.truncated || p.revision != 1 {
 		t.Fatal("new segment inherited previous text or truncation")
+	}
+	// Completed partial_answer for the active preview item clears live preview mid-turn
+	// (e.g., Codex empty-phase agentMessage completed before subsequent tool calls),
+	// whereas an unrelated item_id leaves the active preview untouched.
+	p.observe(AdapterEvent{Kind: "partial_answer", ItemID: "other", Phase: "partial_answer", Summary: "ignored"})
+	if p.id != "b" || p.text.String() != "new" {
+		t.Fatalf("unrelated partial_answer cleared active preview: %+v", p)
+	}
+	p.observe(AdapterEvent{Kind: "partial_answer", ItemID: "b", Phase: "partial_answer", Summary: "new"})
+	if p.id != "" || p.text.Len() != 0 || p.truncated || p.revision != 0 {
+		t.Fatalf("matching partial_answer did not clear active preview cleanly: id=%q text=%q rev=%d", p.id, p.text.String(), p.revision)
 	}
 }
 
@@ -427,11 +446,36 @@ func TestArchiveTurnCommentariesRespectsProtocolFlagEvenWhenPanelLinked(t *testi
 		panelLinked:                true,
 		preview:                    &panelPreview{},
 		commentarySeparatedByTools: false,
-		commentaries:               []CommentaryEntry{{Seq: 1, Text: "same final text"}},
+		commentaries:               []CommentaryEntry{{Seq: 1, itemID: "m1", Text: "same final text"}},
 	}
-	s.archiveTurnCommentaries(nonACP, "same final text")
+	s.archiveTurnCommentaries(nonACP, "same final text", []string{"m1"})
 	if got, _ := s.selectCommentaries("codex-panel", 0, true, 10); len(got) != 0 {
 		t.Fatalf("non-ACP panel turn failed to deduplicate final-matching commentary: %+v", got)
+	}
+	// Panel Codex turn: explicit commentary with DIFFERENT item_id from final_answer
+	// must be preserved even when its text happens to match final_answer.
+	codexExplicit := &runningTurn{
+		turnID:                     "codex-panel-explicit",
+		panelLinked:                true,
+		preview:                    &panelPreview{},
+		commentarySeparatedByTools: false,
+		commentaries:               []CommentaryEntry{{Seq: 1, itemID: "c-explicit", Text: "Done."}},
+	}
+	s.archiveTurnCommentaries(codexExplicit, "Done.", []string{"final-item"})
+	if got, _ := s.selectCommentaries("codex-panel-explicit", 0, true, 10); len(got) != 1 || got[0].itemID != "c-explicit" {
+		t.Fatalf("panel Codex explicit commentary with same text was erroneously dropped: %+v", got)
+	}
+	// Non-panel Claude Code turn: partial_answer has native msg.ID while final_answer
+	// has turnID+"_final". Text equality dedup must stay active to prevent duplicate wait output.
+	claudeNonPanel := &runningTurn{
+		turnID:                     "claude-nonpanel",
+		panelLinked:                false,
+		commentarySeparatedByTools: false,
+		commentaries:               []CommentaryEntry{{Seq: 1, itemID: "msg_native_1", Text: "Final Claude answer"}},
+	}
+	s.archiveTurnCommentaries(claudeNonPanel, "Final Claude answer", []string{"claude_turn_final"})
+	if got, _ := s.selectCommentaries("claude-nonpanel", 0, true, 10); len(got) != 0 {
+		t.Fatalf("Claude non-panel turn regressed duplicate commentary: %+v", got)
 	}
 	acpRT := &runningTurn{
 		turnID:                     "acp-nonpanel",
@@ -439,8 +483,127 @@ func TestArchiveTurnCommentariesRespectsProtocolFlagEvenWhenPanelLinked(t *testi
 		commentarySeparatedByTools: true,
 		commentaries:               []CommentaryEntry{{Seq: 1, Text: "same final text"}},
 	}
-	s.archiveTurnCommentaries(acpRT, "same final text")
+	s.archiveTurnCommentaries(acpRT, "same final text", nil)
 	if got, _ := s.selectCommentaries("acp-nonpanel", 0, true, 10); len(got) != 1 {
 		t.Fatalf("ACP turn dropped tool-separated commentary: %+v", got)
+	}
+}
+
+func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
+	if !supportsDesktopPanelPair(harnesses.HarnessCodex, harnesses.HarnessAntigravity) ||
+		!supportsDesktopPanelPair(harnesses.HarnessAntigravity, harnesses.HarnessCodex) {
+		t.Fatal("verified desktop panel pairs must be allowed")
+	}
+	for _, disallowed := range [][2]string{
+		{harnesses.HarnessCodex, harnesses.HarnessCodex},
+		{harnesses.HarnessAntigravity, harnesses.HarnessAntigravity},
+		{harnesses.HarnessCodex, harnesses.HarnessClaudeCode},
+		{harnesses.HarnessAntigravity, harnesses.HarnessDeepSeek},
+	} {
+		if supportsDesktopPanelPair(disallowed[0], disallowed[1]) {
+			t.Fatalf("unverified pair (%s -> %s) must be rejected", disallowed[0], disallowed[1])
+		}
+	}
+
+	// Verify selectFinalAnswerWithItems across all 4 candidate branches.
+	if _, src, avail, _, ids := selectFinalAnswerWithItems(TurnCompleted, []NativeItem{
+		{ItemID: "c1", Type: "agentMessage", Phase: "commentary", Text: "checking"},
+		{ItemID: "f1", Type: "agentMessage", Phase: "final_answer", Text: "part1"},
+		{ItemID: "f2", Type: "agentMessage", Phase: "final_answer", Text: "part2"},
+	}); src != AnswerSourceFinal || !avail || len(ids) != 2 || ids[0] != "f1" || ids[1] != "f2" {
+		t.Fatalf("explicit final_answer items mismatch: src=%s avail=%v ids=%v", src, avail, ids)
+	}
+	if _, src, avail, _, ids := selectFinalAnswerWithItems(TurnCompleted, []NativeItem{
+		{ItemID: "c1", Type: "agentMessage", Phase: "commentary", Text: "step"},
+		{ItemID: "u1", Type: "agentMessage", Phase: "", Text: "fallback answer"},
+	}); src != AnswerSourceFallback || !avail || len(ids) != 1 || ids[0] != "u1" {
+		t.Fatalf("empty-phase fallback items mismatch: src=%s avail=%v ids=%v", src, avail, ids)
+	}
+	if _, src, avail, _, ids := selectFinalAnswerWithItems(TurnCompleted, []NativeItem{
+		{ItemID: "p1", Type: "agentMessage", Phase: "partial_answer", Text: "partial fallback"},
+	}); src != AnswerSourceFallback || !avail || len(ids) != 1 || ids[0] != "p1" {
+		t.Fatalf("partial_answer fallback items mismatch: src=%s avail=%v ids=%v", src, avail, ids)
+	}
+	if _, src, avail, partial, ids := selectFinalAnswerWithItems(TurnInterrupted, []NativeItem{
+		{ItemID: "c1", Type: "agentMessage", Phase: "commentary", Text: "step"},
+		{ItemID: "u2", Type: "agentMessage", Phase: "", Text: "interrupted draft"},
+	}); src != AnswerSourceNone || avail || partial != "interrupted draft" || len(ids) != 1 || ids[0] != "u2" {
+		t.Fatalf("interrupted partialOutput items mismatch: src=%s avail=%v partial=%q ids=%v", src, avail, partial, ids)
+	}
+
+	// End-to-end Antigravity -> Codex panel persistence, reopen, and trigger cascade cleanup.
+	var nextItems []NativeItem
+	var nextState = TurnCompleted
+	fa := &fakeAdapter{
+		startFn: func(_ context.Context, _ ThreadHandle, _ TurnStartSpec, onEvent func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
+			ch := make(chan TurnOutcome, 1)
+			items := append([]NativeItem(nil), nextItems...)
+			st := nextState
+			go func() {
+				for _, it := range items {
+					if it.Phase == "commentary" || it.Phase == "" {
+						onEvent(AdapterEvent{Kind: "commentary", ItemID: it.ItemID, Phase: it.Phase, Summary: it.Text, Item: &it})
+					} else if it.Phase == "final_answer" {
+						onEvent(AdapterEvent{Kind: "final_answer", ItemID: it.ItemID, Phase: it.Phase, Summary: it.Text, Item: &it})
+					}
+				}
+				ch <- TurnOutcome{State: st, NativeTurnID: "codex-nt", Items: items}
+			}()
+			return "codex-nt", ch, nil
+		},
+	}
+	svc, _, ws := setupTestService(t, fa)
+	w, err := svc.Create(context.Background(), CreateInput{HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath, Alias: "codex-rev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Same-vendor pair (codex -> codex) must NOT bind panel thread.
+	nextItems = []NativeItem{{ItemID: "self-1", Type: "agentMessage", Phase: "final_answer", Text: "self"}}
+	selfTurn, err := svc.Send(context.Background(), SendInput{
+		OperationID: "op_self", WorkerID: w.ID, CallerID: harnesses.HarnessCodex, PanelThread: "th-self", Prompt: "self",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selfTurn.OpenPanel() {
+		t.Fatal("codex -> codex must not bind desktop panel")
+	}
+	_, _, _, _ = svc.Wait(context.Background(), selfTurn.ID, ws.ID, 5*time.Second)
+
+	// Verified pair (antigravity -> codex) binds panel thread and persists answer_item_ids.
+	nextItems = []NativeItem{
+		{ItemID: "c-note", Type: "agentMessage", Phase: "commentary", Text: "Final text"},
+		{ItemID: "m-empty", Type: "agentMessage", Phase: "", Text: "Final text"},
+	}
+	agTurn, err := svc.Send(context.Background(), SendInput{
+		OperationID: "op_ag", WorkerID: w.ID, CallerID: harnesses.HarnessAntigravity, PanelThread: "th-ag", Prompt: "review",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agTurn.OpenPanel() {
+		t.Fatal("antigravity -> codex first dispatch must set OpenPanel")
+	}
+	_, _, _, _ = svc.Wait(context.Background(), agTurn.ID, ws.ID, 5*time.Second)
+	loaded, err := svc.PanelTurn("th-ag", agTurn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := loaded.PanelAnswerItemIDs(); len(ids) != 1 || ids[0] != "m-empty" {
+		t.Fatalf("expected persisted answer_item_ids=[m-empty], got %v", ids)
+	}
+	// Verify public JSON serialization of Turn does NOT leak panelAnswerItemIDs.
+	rawTurn, _ := json.Marshal(loaded)
+	if strings.Contains(string(rawTurn), "m-empty") || strings.Contains(string(rawTurn), "answer_item") {
+		t.Fatalf("public Turn JSON leaked panel answer_item_ids: %s", rawTurn)
+	}
+	// Deleting the turn must cascade-delete turn_panel_answer_items via trg_delete_panel_answer_items.
+	if _, err := svc.store.db.Exec("DELETE FROM turns WHERE turn_id=?", agTurn.ID); err != nil {
+		t.Fatal(err)
+	}
+	var remaining int
+	if err := svc.store.db.QueryRow("SELECT count(*) FROM turn_panel_answer_items WHERE turn_id=?", agTurn.ID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("trg_delete_panel_answer_items left %d orphan rows (err=%v)", remaining, err)
 	}
 }

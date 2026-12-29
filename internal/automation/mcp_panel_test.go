@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -476,4 +477,323 @@ func TestPanelRegistrySlotIsolationAndNoDoubleAccounting(t *testing.T) {
 	close(holdControl)
 	close(holdRead)
 	wg.Wait()
+}
+
+func TestAntigravityPanelCLIZeroLeakDiscoverFallbackAndFirstSendHint(t *testing.T) {
+	sendCount := 0
+	var openCalls int
+	stub := &stubPanelCaller{
+		fn: func(ctx context.Context, op, id string, raw json.RawMessage) (Response, error) {
+			if op == "workers_send" {
+				sendCount++
+				first := sendCount == 1
+				return Response{
+					Version:   APIVersion,
+					ID:        id,
+					Data:      map[string]any{"turn_id": "turn_ag1", "worker_id": "wkr_1", "state": "prepared"},
+					openPanel: first,
+				}, nil
+			}
+			if op == panelOperation {
+				var req PanelRequest
+				_ = json.Unmarshal(raw, &req)
+				if req.Action == "open" {
+					openCalls++
+					return Response{Version: APIVersion, Data: map[string]any{
+						"workers": []any{map[string]any{"worker": map[string]any{"worker_id": "wkr_1", "role_hint": "very long prompt"}}},
+					}}, nil
+				}
+				return Response{Version: APIVersion, Data: map[string]any{"workers": []any{}, "next_cursor": ""}}, nil
+			}
+			return Response{Version: APIVersion, Data: map[string]any{"ok": true}}, nil
+		},
+	}
+	defs := []Definition{{
+		Name: "workers_send", Role: "execute", Toolset: ToolsetCollab, Write: true,
+		Description: "Dispatch a turn",
+		Schema:      map[string]any{"type": "object", "properties": map[string]any{"worker_id": map[string]any{"type": "string"}}, "additionalProperties": true},
+	}}
+	html := func(callerID string) string {
+		if callerID == "antigravity" {
+			return "<!doctype html><p>ag-panel</p>"
+		}
+		return ""
+	}
+
+	// 1. Non-UI Antigravity client (interactive agy CLI): zero panel tools, resources, or instructions.
+	cliHost := NewMCPHostWithCLIPath(stub, testPanelPrincipal("antigravity", true), defs, "")
+	cliHost.enablePanelNegotiation(html)
+	cliSession := connectInMemoryPanel(t, cliHost, false, false)
+	if inst := cliSession.InitializeResult().Instructions; strings.Contains(inst, "panel_open") {
+		t.Fatalf("global MCP instructions leaked panel_open to headless CLI: %s", inst)
+	}
+	cliTools, err := cliSession.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range cliTools.Tools {
+		if strings.HasPrefix(tool.Name, "panel_") {
+			t.Fatalf("headless CLI unexpectedly exposed %s", tool.Name)
+		}
+	}
+	cliRes, err := cliSession.ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cliRes.Resources) != 0 {
+		t.Fatalf("headless CLI unexpectedly exposed resources: %+v", cliRes.Resources)
+	}
+
+	// 2. Realistic server/discover WITHOUT UI extension -> CodeMethodNotFound, then initialize WITH UI + elicitation.
+	agHost := NewMCPHostWithCLIPath(stub, testPanelPrincipal("antigravity", true), defs, "")
+	agHost.enablePanelNegotiation(html)
+	srvTr, cliTr := mcp.NewInMemoryTransports()
+	ss, err := agHost.Server.Connect(t.Context(), srvTr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	rawConn, err := cliTr.Connect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rawConn.Close() }()
+
+	discID, _ := jsonrpc.MakeID("ag-discover-no-ui")
+	discParams, _ := json.Marshal(map[string]any{
+		"_meta": map[string]any{
+			mcp.MetaKeyProtocolVersion:    "2026-07-28",
+			mcp.MetaKeyClientInfo:         map[string]any{"name": "antigravity", "version": "1.0"},
+			mcp.MetaKeyClientCapabilities: map[string]any{},
+		},
+	})
+	if err := rawConn.Write(t.Context(), &jsonrpc.Request{ID: discID, Method: "server/discover", Params: discParams}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := rawConn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, ok := msg.(*jsonrpc.Response)
+	var rpcErr *jsonrpc.Error
+	if !ok || !errors.As(resp.Error, &rpcErr) || rpcErr.Code != jsonrpc.CodeMethodNotFound {
+		t.Fatalf("expected CodeMethodNotFound for discover without UI extension, got %#v", msg)
+	}
+
+	// Continue on the EXACT SAME rawConn: initialize (with UI + elicitation),
+	// notifications/initialized, tools/list, and resources/read must succeed cleanly.
+	initID, _ := jsonrpc.MakeID("ag-init-same-conn")
+	initParams, _ := json.Marshal(map[string]any{
+		"protocolVersion": "2025-06-18",
+		"clientInfo":      map[string]any{"name": "antigravity", "version": "1.0"},
+		"capabilities": map[string]any{
+			"extensions":  map[string]any{"io.modelcontextprotocol/ui": map[string]any{}},
+			"elicitation": map[string]any{"form": map[string]any{}},
+		},
+	})
+	if err := rawConn.Write(t.Context(), &jsonrpc.Request{ID: initID, Method: "initialize", Params: initParams}); err != nil {
+		t.Fatal(err)
+	}
+	initMsg, err := rawConn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initResp, ok := initMsg.(*jsonrpc.Response)
+	if !ok || initResp.Error != nil {
+		t.Fatalf("initialize after rejected server/discover on same conn failed: %#v", initMsg)
+	}
+	if err := rawConn.Write(t.Context(), &jsonrpc.Request{Method: "notifications/initialized", Params: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	listID, _ := jsonrpc.MakeID("ag-list-same-conn")
+	if err := rawConn.Write(t.Context(), &jsonrpc.Request{ID: listID, Method: "tools/list", Params: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	listMsg, err := rawConn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listResp, ok := listMsg.(*jsonrpc.Response)
+	if !ok || listResp.Error != nil {
+		t.Fatalf("tools/list on same conn after discover fallback failed: %#v", listMsg)
+	}
+	var sameConnTools mcp.ListToolsResult
+	if err := json.Unmarshal(listResp.Result, &sameConnTools); err != nil {
+		t.Fatal(err)
+	}
+	sameNames := map[string]bool{}
+	for _, tool := range sameConnTools.Tools {
+		sameNames[tool.Name] = true
+	}
+	if !sameNames["panel_open"] || !sameNames["panel_read"] || !sameNames["panel_action"] || sameNames["panel_review"] {
+		t.Fatalf("same-conn fallback tools mismatch: %+v", sameNames)
+	}
+	resID, _ := jsonrpc.MakeID("ag-res-same-conn")
+	resParams, _ := json.Marshal(map[string]any{"uri": antigravityPanelResourceURI})
+	if err := rawConn.Write(t.Context(), &jsonrpc.Request{ID: resID, Method: "resources/read", Params: resParams}); err != nil {
+		t.Fatal(err)
+	}
+	resMsg, err := rawConn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resResp, ok := resMsg.(*jsonrpc.Response)
+	if !ok || resResp.Error != nil {
+		t.Fatalf("resources/read on same conn after discover fallback failed: %#v", resMsg)
+	}
+	var sameRes mcp.ReadResourceResult
+	if err := json.Unmarshal(resResp.Result, &sameRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(sameRes.Contents) != 1 || sameRes.Contents[0].Text != "<!doctype html><p>ag-panel</p>" {
+		t.Fatalf("same-conn fallback resource content mismatch: %+v", sameRes.Contents)
+	}
+
+	// Now initialize with UI + elicitation via typed MCP client to exercise CallTool flows.
+	uiHost := NewMCPHostWithCLIPath(stub, testPanelPrincipal("antigravity", true), defs, "")
+	uiHost.enablePanelNegotiation(html)
+	uiClient := connectInMemoryPanel(t, uiHost, true, true)
+	listed, err := uiClient.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]*mcp.Tool{}
+	for _, tool := range listed.Tools {
+		byName[tool.Name] = tool
+	}
+	for _, want := range []string{"panel_open", "panel_read", "panel_action"} {
+		if byName[want] == nil {
+			t.Fatalf("missing %s on Antigravity UI connection", want)
+		}
+	}
+	if byName["panel_review"] != nil {
+		t.Fatal("Antigravity must never mount panel_review even when client advertises elicitation")
+	}
+	// Verify aux_pane entrypoint, hideFloatingComposer, and model+app visibility.
+	openMetaJSON, _ := json.Marshal(byName["panel_open"].Meta)
+	for _, sub := range []string{`"aux_pane"`, `"hideFloatingComposer":true`, antigravityPanelResourceURI, `"model"`, `"app"`} {
+		if !strings.Contains(string(openMetaJSON), sub) {
+			t.Fatalf("panel_open metadata missing %s: %s", sub, openMetaJSON)
+		}
+	}
+	readRes, err := uiClient.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: antigravityPanelResourceURI})
+	if err != nil || len(readRes.Contents) != 1 || readRes.Contents[0].Text != "<!doctype html><p>ag-panel</p>" {
+		t.Fatalf("unexpected antigravity resource: %+v err=%v", readRes, err)
+	}
+	resMetaJSON, _ := json.Marshal(readRes.Contents[0].Meta)
+	if !strings.Contains(string(resMetaJSON), `"prefersBorder":false`) {
+		t.Fatalf("expected prefersBorder:false on antigravity resource meta, got %s", resMetaJSON)
+	}
+
+	// 3. First workers_send injects one-time panel_open({}) hint ONLY into content[0].text, leaving StructuredContent untouched.
+	firstSend, err := uiClient.CallTool(t.Context(), &mcp.CallToolParams{
+		Meta:      mcp.Meta{"antigravity.google/conversation_id": "conv-ag-1"},
+		Name:      "workers_send",
+		Arguments: map[string]any{"worker_id": "wkr_1"},
+	})
+	if err != nil || firstSend.IsError {
+		t.Fatalf("first workers_send failed: %+v err=%v", firstSend, err)
+	}
+	if firstSend.Meta != nil && firstSend.Meta["ui"] != nil {
+		t.Fatalf("Antigravity workers_send must not emit Codex-style result._meta.ui: %+v", firstSend.Meta)
+	}
+	firstText := firstSend.Content[0].(*mcp.TextContent).Text
+	if !strings.Contains(firstText, "Call panel_open({}) once now") {
+		t.Fatalf("first workers_send missing panel_open next_step hint: %s", firstText)
+	}
+	structRaw, _ := json.Marshal(firstSend.StructuredContent)
+	if strings.Contains(string(structRaw), "panel_open") {
+		t.Fatalf("StructuredContent must not be mutated with panel_open hint: %s", structRaw)
+	}
+
+	// Second workers_send (openPanel=false) must NOT repeat the panel_open hint.
+	secondSend, err := uiClient.CallTool(t.Context(), &mcp.CallToolParams{
+		Meta:      mcp.Meta{"antigravity.google/conversation_id": "conv-ag-1"},
+		Name:      "workers_send",
+		Arguments: map[string]any{"worker_id": "wkr_1"},
+	})
+	if err != nil || secondSend.IsError {
+		t.Fatalf("second workers_send failed: %+v err=%v", secondSend, err)
+	}
+	if strings.Contains(secondSend.Content[0].(*mcp.TextContent).Text, "panel_open") {
+		t.Fatalf("second workers_send unexpectedly repeated panel_open hint: %s", secondSend.Content[0].(*mcp.TextContent).Text)
+	}
+
+	// 4. panel_open({}) returns compact {opened: true, host: {review_available: false}} without dumping workers list.
+	openRes, err := uiClient.CallTool(t.Context(), &mcp.CallToolParams{
+		Meta:      mcp.Meta{"antigravity.google/conversation_id": "conv-ag-1"},
+		Name:      "panel_open",
+		Arguments: map[string]any{},
+	})
+	if err != nil || openRes.IsError || openCalls != 1 {
+		t.Fatalf("panel_open failed: %+v err=%v openCalls=%d", openRes, err, openCalls)
+	}
+	var openEnv Response
+	ob, _ := json.Marshal(openRes.StructuredContent)
+	_ = json.Unmarshal(ob, &openEnv)
+	openData := openEnv.Data.(map[string]any)
+	if openData["opened"] != true || openData["workers"] != nil {
+		t.Fatalf("Antigravity panel_open must return compact payload without full workers list: %+v", openData)
+	}
+	hostObj := openData["host"].(map[string]any)
+	if hostObj["id"] != "antigravity" || hostObj["name"] != "Antigravity" || hostObj["review_available"] != false {
+		t.Fatalf("unexpected Antigravity host info: %+v", hostObj)
+	}
+
+	// 5. Missing conversation_id returns localized thread_required error.
+	missingConv, err := uiClient.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "panel_open", Arguments: map[string]any{},
+	})
+	if err != nil || !missingConv.IsError {
+		t.Fatalf("expected error without conversation_id, got %+v err=%v", missingConv, err)
+	}
+	var errEnv Response
+	eb, _ := json.Marshal(missingConv.StructuredContent)
+	_ = json.Unmarshal(eb, &errEnv)
+	if errEnv.Error == nil || errEnv.Error.Code != "thread_required" || errEnv.Error.MessageKey != "err.desktop_panel.thread_required" {
+		t.Fatalf("expected localized thread_required error, got %+v", errEnv.Error)
+	}
+
+	// 6. Realistic server/discover WITH UI extension succeeds directly and mounts panel tools (still no panel_review).
+	discUIHost := NewMCPHostWithCLIPath(stub, testPanelPrincipal("antigravity", true), defs, "")
+	discUIHost.enablePanelNegotiation(html)
+	srvTr2, cliTr2 := mcp.NewInMemoryTransports()
+	ss2, err := discUIHost.Server.Connect(t.Context(), srvTr2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss2.Close() }()
+	rawConn2, err := cliTr2.Connect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rawConn2.Close() }()
+	discUIID, _ := jsonrpc.MakeID("ag-discover-with-ui")
+	discUIParams, _ := json.Marshal(map[string]any{
+		"_meta": map[string]any{
+			mcp.MetaKeyProtocolVersion: "2026-07-28",
+			mcp.MetaKeyClientInfo:      map[string]any{"name": "antigravity", "version": "1.0"},
+			mcp.MetaKeyClientCapabilities: map[string]any{
+				"extensions":  map[string]any{"io.modelcontextprotocol/ui": map[string]any{}},
+				"elicitation": map[string]any{"form": map[string]any{}},
+			},
+		},
+	})
+	if err := rawConn2.Write(t.Context(), &jsonrpc.Request{ID: discUIID, Method: "server/discover", Params: discUIParams}); err != nil {
+		t.Fatal(err)
+	}
+	msg2, err := rawConn2.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2, ok := msg2.(*jsonrpc.Response)
+	if !ok || resp2.Error != nil {
+		t.Fatalf("expected server/discover with UI extension to succeed, got %#v", msg2)
+	}
+	if active, prof := discUIHost.panelActive(); !active || prof.CallerID != "antigravity" {
+		t.Fatalf("expected panelActive after discover with UI, got active=%v prof=%+v", active, prof)
+	}
+	if info, _ := discUIHost.panelHostInfo(); info.ReviewAvailable {
+		t.Fatal("review_available must remain false on Antigravity discover")
+	}
 }

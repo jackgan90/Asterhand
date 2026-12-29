@@ -33,6 +33,7 @@ type codexActiveTurn struct {
 	turnID           string
 	items            []NativeItem
 	deltas           map[string]*strings.Builder
+	itemPaths        map[string][]string
 	handledQuestions map[string]bool
 	onEvent          func(AdapterEvent)
 	onInteraction    InteractionHandler
@@ -382,14 +383,21 @@ func (s *codexSession) handleServerRequest(rawID json.RawMessage, method string,
 	active := s.active
 	var handler InteractionHandler
 	var turnCtx context.Context
+	var itemPaths map[string][]string
 	if active != nil {
 		handler = active.onInteraction
 		turnCtx = active.turnCtx
+		if len(active.itemPaths) > 0 {
+			itemPaths = make(map[string][]string, len(active.itemPaths))
+			for k, v := range active.itemPaths {
+				itemPaths[k] = append([]string(nil), v...)
+			}
+		}
 	}
 	s.mu.Unlock()
 
 	if handler != nil && active != nil {
-		req := parseCodexInteractionRequest(method, params)
+		req := parseCodexInteractionRequestWithItems(method, params, itemPaths)
 		if turnCtx == nil {
 			turnCtx = context.Background()
 		}
@@ -522,7 +530,7 @@ func (s *codexSession) handleAgentDeltaNotification(params json.RawMessage) {
 		}
 		at.deltas[p.ItemID].WriteString(p.Delta)
 		if at.onEvent != nil {
-			at.onEvent(AdapterEvent{Kind: "delta", ItemID: p.ItemID, Summary: "streaming", Bytes: len(p.Delta)})
+			at.onEvent(AdapterEvent{Kind: "delta", ItemID: p.ItemID, Summary: "streaming", VisibleDelta: p.Delta, Bytes: len(p.Delta)})
 		}
 	}
 	s.mu.Unlock()
@@ -533,14 +541,35 @@ func (s *codexSession) handleItemStartedNotification(params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	if _, summary, ok := summarizeCodexItem(p.Item); ok && summary != "" {
-		s.mu.Lock()
-		at := s.active
-		if at != nil && (at.turnID == "" || at.turnID == p.TurnID) && at.onEvent != nil {
-			at.onEvent(AdapterEvent{Kind: "progress", ItemID: p.Item.ID, Phase: p.Item.Phase, Summary: summary})
+	var changePaths []string
+	if p.Item.Type == "fileChange" && p.Item.ID != "" && len(p.Item.Changes) > 0 {
+		for _, ch := range p.Item.Changes {
+			changePaths = appendUniquePath(changePaths, ch.Path)
+			if ch.Kind != nil {
+				changePaths = appendUniquePath(changePaths, ch.Kind.MovePath)
+			}
 		}
-		s.mu.Unlock()
 	}
+	kind, summary, ok := summarizeCodexItem(p.Item)
+	ev := AdapterEvent{Kind: "progress", ItemID: p.Item.ID, Phase: p.Item.Phase, Summary: summary}
+	if isCodexToolItemType(p.Item.Type) {
+		ev.Kind = kind
+		ev.ToolStatus = "running"
+	}
+	s.mu.Lock()
+	at := s.active
+	if at != nil && (at.turnID == "" || at.turnID == p.TurnID) {
+		if len(changePaths) > 0 {
+			if at.itemPaths == nil {
+				at.itemPaths = map[string][]string{}
+			}
+			at.itemPaths[p.Item.ID] = changePaths
+		}
+		if ok && summary != "" && at.onEvent != nil {
+			at.onEvent(ev)
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *codexSession) handleItemCompletedNotification(params json.RawMessage) {
@@ -555,7 +584,16 @@ func (s *codexSession) handleItemCompletedNotification(params json.RawMessage) {
 		at.items = append(at.items, it)
 		if at.onEvent != nil {
 			if kind, summary, ok := summarizeCodexItem(p.Item); ok {
-				at.onEvent(AdapterEvent{Kind: kind, ItemID: it.ItemID, Phase: it.Phase, Summary: summary, Item: &it})
+				toolStatus, exitCode := codexCompletedEventMeta(p.Item)
+				at.onEvent(AdapterEvent{
+					Kind:       kind,
+					ItemID:     it.ItemID,
+					Phase:      it.Phase,
+					Summary:    summary,
+					ToolStatus: toolStatus,
+					ExitCode:   exitCode,
+					Item:       &it,
+				})
 			}
 		}
 	}

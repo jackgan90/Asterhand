@@ -33,9 +33,9 @@ main::before {display:none}
 .action-summary {margin:0;font-size:13px;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
 
 .action-cmd-wrap {background:var(--surface);border:1px solid var(--border-soft);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;gap:4px}
-.action-cmd {margin:0;font-family:Consolas,ui-monospace,monospace;font-size:11.5px;line-height:1.4;white-space:pre-wrap;word-break:break-all;max-height:52px;overflow:hidden}
-.action-cmd.expanded {max-height:180px;overflow-y:auto}
-.action-paths {font-size:11px;color:var(--muted);font-family:Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+.action-cmd {margin:0;font-family:Consolas,ui-monospace,monospace;font-size:11.5px;line-height:1.4;white-space:pre-wrap;word-break:break-all;max-height:52px;overflow-y:auto}
+.action-cmd.expanded {max-height:180px}
+.action-paths {font-size:11px;color:var(--muted);font-family:Consolas,ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-line;max-height:140px;overflow-y:auto;overscroll-behavior:contain}
 .action-reason {margin:0;font-size:11.5px;color:var(--muted);line-height:1.35}
 
 .action-questions {display:flex;flex-direction:column;gap:8px;max-height:190px;overflow-y:auto}

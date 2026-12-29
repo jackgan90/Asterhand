@@ -113,7 +113,9 @@ type VCSSnapshot struct {
 
 type Turn struct {
 	// Only the original admission carries panel metadata, never stored turn bodies or replays.
-	panel               *panelAdmission
+	panel *panelAdmission
+	// Populated on panel-linked terminal commits and PanelTurn reads only; never enters public Turn JSON.
+	panelAnswerItemIDs  []string
 	ID                  string           `json:"turn_id"`
 	WorkerID            string           `json:"worker_id"`
 	WorkspaceID         string           `json:"workspace_id"`

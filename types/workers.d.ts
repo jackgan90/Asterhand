@@ -196,6 +196,15 @@ export interface WorkerInteraction {
   kind: "approval" | "question" | string;
   summary?: string;
   command?: string;
+  workdir?: string;
+  paths?: string[];
+  read_paths?: string[];
+  write_paths?: string[];
+  network_requested?: boolean;
+  network_target?: string;
+  scope_incomplete?: boolean;
+  reason?: string;
+  tool_name?: string;
   workspace_root?: string;
   risk_level?: string;
   hard_redline?: boolean;
@@ -327,6 +336,7 @@ export interface PanelTurnView {
   progress?: string;
   baseline_vcs?: WorkerVCSSnapshot | null;
   after_vcs?: WorkerVCSSnapshot | null;
+  answer_item_ids?: string[];
 }
 
 export interface PanelInteractionView extends WorkerInteraction {
@@ -336,9 +346,6 @@ export interface PanelInteractionView extends WorkerInteraction {
   claimed_by_caller?: boolean;
   visible_to_human?: boolean;
   escalate_at?: string;
-  paths?: string[];
-  reason?: string;
-  tool_name?: string;
 }
 
 export interface PanelDetailView {

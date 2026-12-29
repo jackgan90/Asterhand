@@ -12,7 +12,7 @@ const NotificationFrame Kind = "notification_frame"
 const NotificationEvent Kind = "notification_event"
 
 func validNotifications(s *notifwire.Snapshot) bool {
-	if s == nil || s.Revision == 0 || len(s.Cards) > notifwire.MaxVisible || len(s.Interactions) > 32 || !validTheme(s.Theme) || !i18n.ValidLocale(s.Locale) {
+	if s == nil || s.Revision == 0 || len(s.Cards) > notifwire.MaxVisible || len(s.Interactions) > notifwire.MaxWorkerInteractions || !validTheme(s.Theme) || !i18n.ValidLocale(s.Locale) {
 		return false
 	}
 	ids := map[uint64]bool{}
@@ -31,7 +31,7 @@ func validNotifications(s *notifwire.Snapshot) bool {
 		}
 	}
 	for _, it := range s.Interactions {
-		if it.RequestID == "" || len(it.RequestID) > 64 || (it.Kind != "approval" && it.Kind != "input") || len(it.Summary) > 1024 || len(it.Command) > 16384 {
+		if it.RequestID == "" || len(it.RequestID) > 64 || (it.Kind != "approval" && it.Kind != "input") || len(it.Summary) > notifwire.MaxWorkerSummaryBytes || len(it.Command) > notifwire.MaxWorkerCommandBytes {
 			return false
 		}
 	}

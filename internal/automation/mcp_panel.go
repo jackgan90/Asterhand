@@ -11,9 +11,18 @@ import (
 )
 
 const (
-	codexPanelResourceURI = "ui://asterhand/codex/panel-v1.html"
-	panelContentType      = "text/html;profile=mcp-app"
-	panelOperation        = "_desktop_worker_view"
+	codexPanelResourceURI       = "ui://asterhand/codex/panel-v1.html"
+	antigravityPanelResourceURI = "ui://asterhand/antigravity/panel-v1.html"
+	panelContentType            = "text/html;profile=mcp-app"
+	panelOperation              = "_desktop_worker_view"
+	panelOpenNextStepPrefix     = "Call panel_open({}) once now to open the Asterhand side pane for this conversation, then "
+)
+
+type panelOpenMode int
+
+const (
+	panelOpenOnSendResult panelOpenMode = iota
+	panelOpenViaEntrypointTool
 )
 
 // PanelHostInfo exposes connection-level host identity and interactive
@@ -28,7 +37,14 @@ type panelHostProfile struct {
 	CallerID                        string
 	HostName                        string
 	ResourceURI                     string
+	OpenMode                        panelOpenMode
+	AllowApprovalForms              bool
+	ListEntryWithoutUICapability    bool
 	RequiresStatefulFormNegotiation bool
+	RequiresInitializeForUI         bool
+	EntryVisibility                 []string
+	EntryDescription                string
+	CompactOpenResponse             bool
 	resourceMeta                    func() mcp.Meta
 	entrypointMeta                  func() mcp.Meta
 }
@@ -40,7 +56,11 @@ func lookupPanelHostProfile(callerID string) *panelHostProfile {
 			CallerID:                        "codex",
 			HostName:                        "Codex",
 			ResourceURI:                     codexPanelResourceURI,
+			OpenMode:                        panelOpenOnSendResult,
+			AllowApprovalForms:              true,
+			ListEntryWithoutUICapability:    true,
 			RequiresStatefulFormNegotiation: true,
+			EntryVisibility:                 []string{"app"},
 			resourceMeta: func() mcp.Meta {
 				return mcp.Meta{"openai/ui": mcp.Meta{
 					"availableDisplayModes": []string{"inline", "fullscreen"},
@@ -50,6 +70,32 @@ func lookupPanelHostProfile(callerID string) *panelHostProfile {
 			entrypointMeta: func() mcp.Meta {
 				return mcp.Meta{"openai/ui": mcp.Meta{
 					"entrypoints": []mcp.Meta{{"type": "thread"}},
+				}}
+			},
+		}
+	case "antigravity":
+		return &panelHostProfile{
+			CallerID:                        "antigravity",
+			HostName:                        "Antigravity",
+			ResourceURI:                     antigravityPanelResourceURI,
+			OpenMode:                        panelOpenViaEntrypointTool,
+			AllowApprovalForms:              false,
+			ListEntryWithoutUICapability:    false,
+			RequiresStatefulFormNegotiation: false,
+			RequiresInitializeForUI:         true,
+			EntryVisibility:                 []string{"model", "app"},
+			EntryDescription:                "Open the read-only Asterhand collaboration side pane for this conversation (call with empty arguments {} once when instructed after workers_send or when the user asks to view the side pane).",
+			CompactOpenResponse:             true,
+			resourceMeta: func() mcp.Meta {
+				return mcp.Meta{"ui": mcp.Meta{"prefersBorder": false}}
+			},
+			entrypointMeta: func() mcp.Meta {
+				return mcp.Meta{"com.google.antigravity/ui": mcp.Meta{
+					"entrypoints": []mcp.Meta{{
+						"type":                 "aux_pane",
+						"title":                "Asterhand",
+						"hideFloatingComposer": true,
+					}},
 				}}
 			},
 		}
@@ -97,8 +143,12 @@ func (h *MCPHost) enablePanelNegotiation(panelHTML func(callerID string) string)
 				caps = r.ClientCapabilities()
 				discover = true
 			}
-			if caps != nil && caps.Extensions["io.modelcontextprotocol/ui"] != nil {
-				forms := caps.Elicitation != nil && (caps.Elicitation.Form != nil || caps.Elicitation.URL == nil)
+			hasUI := caps != nil && caps.Extensions["io.modelcontextprotocol/ui"] != nil
+			if discover && !hasUI && profile.RequiresInitializeForUI {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Use initialize for desktop UI negotiation"}
+			}
+			if hasUI {
+				forms := profile.AllowApprovalForms && caps.Elicitation != nil && (caps.Elicitation.Form != nil || caps.Elicitation.URL == nil)
 				// Some hosts probe stateless server/discover first, which cannot
 				// send elicitation/create. Negotiate initialize when forms exist.
 				if discover && forms && profile.RequiresStatefulFormNegotiation {
@@ -110,19 +160,51 @@ func (h *MCPHost) enablePanelNegotiation(panelHTML func(callerID string) string)
 				h.syncPanelLocked()
 				h.mu.Unlock()
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if err == nil && hasUI {
+				// Advertise resources capability on UI-capable desktop connections even
+				// when the panel toggle starts OFF, so hot-enabling later via AddResource
+				// works without restarting the host app.
+				ensurePanelResourceCapability(res)
+			}
+			return res, err
 		}
 	})
 }
 
-func (h *MCPHost) panelActive() (bool, string) {
+func ensurePanelResourceCapability(res mcp.Result) {
+	switch r := res.(type) {
+	case *mcp.InitializeResult:
+		if r == nil {
+			return
+		}
+		if r.Capabilities == nil {
+			r.Capabilities = &mcp.ServerCapabilities{}
+		}
+		if r.Capabilities.Resources == nil {
+			r.Capabilities.Resources = &mcp.ResourceCapabilities{ListChanged: true}
+		}
+	case *mcp.DiscoverResult:
+		if r == nil {
+			return
+		}
+		if r.Capabilities == nil {
+			r.Capabilities = &mcp.ServerCapabilities{}
+		}
+		if r.Capabilities.Resources == nil {
+			r.Capabilities.Resources = &mcp.ResourceCapabilities{ListChanged: true}
+		}
+	}
+}
+
+func (h *MCPHost) panelActive() (bool, *panelHostProfile) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	active := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil && h.panel.supported
 	if !active {
-		return false, ""
+		return false, nil
 	}
-	return true, h.panel.profile.ResourceURI
+	return true, h.panel.profile
 }
 
 func (h *MCPHost) panelHostInfo() (PanelHostInfo, bool) {
@@ -140,10 +222,12 @@ func (h *MCPHost) panelHostInfo() (PanelHostInfo, bool) {
 }
 
 func (h *MCPHost) syncPanelLocked() {
-	// Hosts may build their New tab menu on a separate connection without UI
-	// capabilities. Advertise only the app entry there, never the callbacks.
-	listed := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil
-	active := listed && h.panel.supported
+	// Some hosts (Codex) build their New tab menu on a separate connection without
+	// UI capabilities and need a directory-only entry; others (Antigravity) must
+	// not advertise panel tools to non-UI headless CLI connections.
+	listed := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil &&
+		(h.panel.profile.ListEntryWithoutUICapability || h.panel.supported)
+	active := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil && h.panel.supported
 
 	desiredTools := map[string]struct{}{}
 	if listed {
@@ -207,7 +291,15 @@ func (h *MCPHost) syncPanelLocked() {
 
 func (h *MCPHost) addPanelToolLocked(name string) {
 	profile := h.panel.profile
-	ui := mcp.Meta{"visibility": []string{"app"}}
+	visibility := []string{"app"}
+	description := ""
+	if name == "panel_open" && profile != nil {
+		if len(profile.EntryVisibility) > 0 {
+			visibility = append([]string(nil), profile.EntryVisibility...)
+		}
+		description = profile.EntryDescription
+	}
+	ui := mcp.Meta{"visibility": visibility}
 	meta := mcp.Meta{"ui": ui}
 	if name == "panel_open" && profile != nil {
 		ui["resourceUri"] = profile.ResourceURI
@@ -218,7 +310,7 @@ func (h *MCPHost) addPanelToolLocked(name string) {
 		}
 	}
 	h.Server.AddTool(&mcp.Tool{
-		Name: name, Title: "Asterhand", Meta: meta, InputSchema: panelInputSchema(name),
+		Name: name, Title: "Asterhand", Description: description, Meta: meta, InputSchema: panelInputSchema(name),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: name == "panel_read" || name == "panel_open"},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return h.handlePanelTool(ctx, name, req), nil
@@ -251,7 +343,7 @@ func (h *MCPHost) handlePanelTool(ctx context.Context, name string, req *mcp.Cal
 	}
 	hint := mcpSourceHint(h.callerID, req, nil)
 	if hint == nil || hint.SessionID == "" || ValidateSourceHint(hint) != nil {
-		return failure(Fail("thread_required", "Open the panel in the originating local conversation"))
+		return failure(&Error{Code: "thread_required", MessageKey: "err.desktop_panel.thread_required", Message: "Open the panel in the originating local conversation"})
 	}
 	ctx = WithSourceHint(ctx, hint)
 	if name == "panel_review" {
@@ -276,10 +368,20 @@ func (h *MCPHost) handlePanelTool(ctx context.Context, name string, req *mcp.Cal
 		if info, ok := h.panelHostInfo(); ok {
 			hostInfo = info
 		}
-		out.Data = withPanelHostInfo(out.Data, hostInfo)
+		if input.Action == "open" && h.panelCompactOpenResponse() {
+			out.Data = map[string]any{"opened": true, "host": hostInfo}
+		} else {
+			out.Data = withPanelHostInfo(out.Data, hostInfo)
+		}
 	}
 	out.ID = input.OperationID
 	return panelToolResult(out)
+}
+
+func (h *MCPHost) panelCompactOpenResponse() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.panel.profile != nil && h.panel.profile.CompactOpenResponse
 }
 
 func decodePanelToolInput(name string, raw json.RawMessage) (PanelRequest, error) {

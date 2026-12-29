@@ -4,6 +4,8 @@ import {
   INTERACTION_SWITCH_GUARD_MS,
   classifyInteractionRisk,
   collectAnswers,
+  distinctApprovalSummary,
+  formatApprovalDetails,
   hasSecretQuestions,
   interactionQuestions,
   isInteractionGuarded,
@@ -19,6 +21,7 @@ const RESIZE_FALLBACK_MS = 120;
 const RISK_LABEL_KEYS = {
   critical: 'common.worker_action.risk_critical',
   outside: 'common.worker_action.risk_outside',
+  unknown: 'common.worker_action.risk_unknown_scope',
   workspace: 'common.worker_action.risk_workspace',
 };
 
@@ -225,7 +228,10 @@ export function workerActionView({
       riskPill.dataset.risk = risk.riskLevel;
       riskPill.textContent = t(RISK_LABEL_KEYS[risk.tier]);
       byID('action-project').textContent = proj;
-      byID('action-summary').textContent = item.summary || '';
+      const summaryEl = byID('action-summary');
+      const summaryText = distinctApprovalSummary(item);
+      summaryEl.textContent = summaryText;
+      summaryEl.hidden = !summaryText;
 
       const cmdWrap = byID('action-cmd-wrap');
       const cmdPre = byID('action-cmd');
@@ -241,26 +247,29 @@ export function workerActionView({
         cmdWrap.hidden = true;
       }
 
+      const truncated = Boolean(item.details_truncated);
       const pathsEl = byID('action-paths');
-      if (item.paths && item.paths.length) {
+      const detailLines = formatApprovalDetails(item, t);
+      if (truncated) detailLines.push(t('common.worker_action.details_truncated'));
+      if (detailLines.length) {
         pathsEl.hidden = false;
-        pathsEl.textContent = item.paths.join(', ');
+        pathsEl.textContent = detailLines.join('\n');
       } else {
         pathsEl.hidden = true;
       }
 
       const reasonEl = byID('action-reason');
-      if (item.reason) {
+      if (item.reason && item.reason !== summaryText && item.reason !== item.command) {
         reasonEl.hidden = false;
         reasonEl.textContent = item.reason;
       } else {
         reasonEl.hidden = true;
       }
 
-      byID('btn-allow-once').disabled = actionDisabled;
+      byID('btn-allow-once').disabled = actionDisabled || truncated;
       const allowSessBtn = byID('btn-allow-session');
-      allowSessBtn.hidden = !risk.allowSession;
-      allowSessBtn.disabled = actionDisabled;
+      allowSessBtn.hidden = !risk.allowSession || truncated;
+      allowSessBtn.disabled = actionDisabled || truncated;
       byID('btn-deny').disabled = actionDisabled;
       byID('btn-cancel-approval').disabled = actionDisabled;
     } else {
@@ -448,6 +457,7 @@ export function workerActionView({
   function submitApproval(decision) {
     const item = currentItem();
     if (!item || submittingID === item.request_id || isActionGuarded()) return;
+    if (item.details_truncated && (decision === 'allow_once' || decision === 'allow_session')) return;
     clearSecretInputs();
     submittingID = item.request_id;
     paint();

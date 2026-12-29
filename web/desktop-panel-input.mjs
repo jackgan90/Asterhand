@@ -1,7 +1,7 @@
 import {node} from "./ui.mjs";
 import {t, localizeError} from "./i18n.mjs";
 import {TERMINAL_STATES} from "./workers-timeline-format.mjs";
-import {classifyInteractionRisk, collectAnswers, interactionQuestions, validateAnswers} from "./worker-interaction-model.mjs";
+import {classifyInteractionRisk, collectAnswers, distinctApprovalSummary, formatApprovalDetails, interactionQuestions, validateAnswers} from "./worker-interaction-model.mjs";
 import {
   computeVisibleRequestIDs,
   createActionReconciler,
@@ -113,7 +113,7 @@ function approvalControl(box, title, item, {transport, refresh, disposed, getHos
   button.type = "button";
   hint.setAttribute("role", "status");
   box.append(details, hint);
-  let available = false, waiting = false, resolved = false, failed = false, feedback = "";
+  let available = false, waiting = false, resolved = false, failed = false, feedback = "", truncated = false;
 
   function render() {
     const hostName = getHost().name || "";
@@ -124,7 +124,8 @@ function approvalControl(box, title, item, {transport, refresh, disposed, getHos
       if (button.textContent !== label) button.textContent = label;
     } else button.remove();
     hint.hidden = available && !feedback;
-    const text = hint.hidden ? "" : t(available || resolved ? feedback : "web.desktop_panel.manual");
+    const manualKey = truncated ? "web.desktop_panel.approval_truncated" : "web.desktop_panel.manual";
+    const text = hint.hidden ? "" : t(available || resolved ? feedback : manualKey);
     if (hint.textContent !== text) hint.textContent = text;
   }
 
@@ -161,13 +162,18 @@ function approvalControl(box, title, item, {transport, refresh, disposed, getHos
     const tiers = {
       workspace: "common.worker_action.risk_workspace",
       outside: "common.worker_action.risk_outside",
+      unknown: "common.worker_action.risk_unknown_scope",
       critical: "common.worker_action.risk_critical",
     };
     const label = [t("common.worker_action.badge_approval"), current.tool_name, t(tiers[risk.tier]), risk.riskLevel].filter(Boolean).join(" · ");
     if (title.textContent !== label) title.textContent = label;
-    const text = [current.summary, current.command, ...(current.paths || []), current.reason].filter(Boolean).join("\n");
+    const summary = distinctApprovalSummary(current);
+    const scopeLines = formatApprovalDetails(current, t);
+    const reason = current.reason && current.reason !== summary && current.reason !== current.command ? current.reason : "";
+    const text = [summary, current.command, ...scopeLines, reason].filter(Boolean).join("\n");
     if (details.textContent !== text) details.textContent = text;
     details.hidden = !text;
+    truncated = Boolean(current.details_truncated);
     const host = getHost();
     available = Boolean(host.name) && panelCanRespond(current, detail?.turn?.turn_id, Boolean(host.review_available));
     render();
@@ -188,6 +194,7 @@ function answerFields(item, act, getHarnessName) {
   submit.type = "button";
   submit.dataset.i18n = "common.worker_action.send_answer";
   const validation = node("span", null, "issue");
+  let validationKey = "";
 
   function syncTitle() {
     const harness = getHarnessName();
@@ -195,17 +202,19 @@ function answerFields(item, act, getHarnessName) {
     for (const badge of fields.querySelectorAll("[data-required-badge]")) {
       badge.textContent = " · " + t("web.desktop_panel.required");
     }
+    validation.textContent = validationKey ? t(validationKey) : "";
   }
 
   function validate(collected) {
     const {valid, reason} = validateAnswers(item, collected);
-    validation.textContent = valid ? "" : t(reason === "empty"
+    validationKey = valid ? "" : (reason === "empty"
       ? "web.desktop_panel.question_empty" : "web.desktop_panel.question_error");
+    validation.textContent = validationKey ? t(validationKey) : "";
     return valid;
   }
 
   function onEdit() {
-    if (validation.textContent) validate(collectAnswers({item, draft}));
+    if (validationKey) validate(collectAnswers({item, draft}));
   }
 
   submit.onclick = () => {

@@ -149,6 +149,15 @@ func openStoreWithHook(home string, beforeV3 func(*sql.Tx) error) (*Store, error
 		DELETE FROM turn_panel_threads WHERE turn_id=OLD.turn_id;
 	END;
 
+	CREATE TABLE IF NOT EXISTS turn_panel_answer_items(
+		turn_id TEXT PRIMARY KEY,
+		item_ids TEXT NOT NULL
+	) WITHOUT ROWID;
+	CREATE TRIGGER IF NOT EXISTS trg_delete_panel_answer_items AFTER DELETE ON turns
+	BEGIN
+		DELETE FROM turn_panel_answer_items WHERE turn_id=OLD.turn_id;
+	END;
+
 	CREATE TABLE IF NOT EXISTS turn_results(
 		turn_id TEXT PRIMARY KEY,
 		body BLOB NOT NULL,

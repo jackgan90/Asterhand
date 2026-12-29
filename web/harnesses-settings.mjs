@@ -283,13 +283,13 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     const needsRepair = hasConflict || hasError || hasDrift;
     if (entry.panelHint) {
       entry.panelHint.hidden = !h.desktop_panel_enabled;
+      const readyHint = h.desktop_panel_review_supported === false
+        ? "web.harnesses.desktop_panel_hint_no_review"
+        : "web.harnesses.desktop_panel_hint";
       const hint = !h.collab_caller_enabled
         ? "web.harnesses.desktop_panel_needs_caller"
-        : (needsRepair ? "web.harnesses.desktop_panel_needs_connection" : "web.harnesses.desktop_panel_hint");
-      const text = hint === "web.harnesses.desktop_panel_hint"
-        ? t(hint, {host: desktopHostName(h.id)})
-        : t(hint);
-      setTextIfChanged(entry.panelHint, text);
+        : (needsRepair ? "web.harnesses.desktop_panel_needs_connection" : readyHint);
+      setTextIfChanged(entry.panelHint, t(hint, {host: desktopHostName(h.id)}));
     }
     if (!needsRepair) {
       entry.issueEl.hidden = true;

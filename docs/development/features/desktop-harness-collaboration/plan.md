@@ -2,7 +2,7 @@
 
 在一个桌面开发会话里委派任务、看另一位协作者的工作过程、插话和处理待办。用户可以一直留在发起方的桌面应用内写代码。Asterhand 在后台运行目标 CLI，Web 和桌面交互浮窗继续独立可用。
 
-**阶段**　[Codex Desktop 调用 Antigravity CLI](../codex-desktop-antigravity/plan.md) 已通过 Windows 桌面主流程验收。后续组合按真实宿主分别验证。
+**阶段**　[Codex Desktop 调用 Antigravity CLI](../codex-desktop-antigravity/plan.md) 与 [Antigravity App 调用 Codex CLI](../antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收（后者原型记录见 [preflight.md](../antigravity-desktop-codex/preflight.md)）。当前严格限定这两对已验证组合，后续组合按真实宿主分别验证。
 
 ## 产品范围
 
@@ -24,7 +24,7 @@
 | 桌面发起方 | 首选的宿主接口 | 交付前需要证明 |
 |---|---|---|
 | Codex Desktop 本地线程 | [OpenAI MCP Extensions](https://developers.openai.com/plugins/build/extensions) 的会话标签页及本地 MCP App | 本地随包分发能渲染、关联原线程、持续读写。自动打开与手动打开分别验证 |
-| Antigravity App | [MCP Apps](https://antigravity.google/docs/mcp-apps/) 的 `aux_pane` | 在桌面 App 内调用后打开和更新同一标签。复用已验证的 HTML 视图，单独验证宿主元数据、插件命名、关闭与重开 |
+| Antigravity App | [MCP Apps](https://antigravity.google/docs/mcp-apps/) 的 `aux_pane` | 已完成原型验证（见[预检结论](../antigravity-desktop-codex/preflight.md)）：复用既有 `mcp_config.json` 受管入口、经 `antigravity.google/conversation_id` 隔离对话、经 `panel_open({})` 打开右侧标签页且 `styles.variables` 贴合主题；因宿主 `elicitation/create` 无表单弹窗，权限审批保持走 Asterhand 浮窗与 Web |
 | Claude Desktop 本地 Code 页 | [Mods 的 Pane](https://code.claude.com/docs/en/plugins/mods/interface) | 同一 Mod 可能被终端加载，须在注册界面、命令、计时器和外部访问前判定宿主。无法限定到 Desktop 时先解决隔离，不为 CLI 另做界面 |
 | DeepSeek Harness Desktop | [Web Client 会话右侧标签](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/sidebar-right)和[桌面专用插件管理](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md) | 补齐受管发起方接入。由 Desktop 初始化配置后完全退出，再用随 Desktop 安装的 dsh 管理插件，单独验证客户端兼容性 |
 

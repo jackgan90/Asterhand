@@ -1,6 +1,6 @@
 import {node, removeChildNode} from "./ui.mjs";
 import {t} from "./i18n.mjs";
-import {TERMINAL_STATES, formatLogTime} from "./workers-timeline-format.mjs";
+import {TERMINAL_STATES, formatLogTime, turnStateLabel} from "./workers-timeline-format.mjs";
 
 export function readTurnLogs(api, id, afterSeq) {
   const cursor = afterSeq === undefined ? "" : `&after_seq=${afterSeq}`;
@@ -19,10 +19,16 @@ export function appendLogs(d, incoming, hasMoreLogs) {
   if (wasEmpty && d.logs.length > 0) d.bodyRev++;
 }
 
-export function createLogRow(entry) {
+export function createLogRow(entry, showToolMeta = false) {
   const row = node("div", null, "worker-log-row");
   const ts = formatLogTime(entry.timestamp);
-  const tag = entry.phase && entry.phase !== entry.kind ? `${entry.kind}/${entry.phase}` : entry.kind;
+  let tag = entry.phase && entry.phase !== entry.kind ? `${entry.kind}/${entry.phase}` : (entry.kind || "");
+  if (showToolMeta) {
+    const parts = [tag];
+    if (entry.tool_status) parts.push(turnStateLabel(entry.tool_status));
+    if (Number.isInteger(entry.exit_code)) parts.push(t("web.workers.log_exit", {code: String(entry.exit_code)}));
+    tag = parts.filter(Boolean).join(" · ");
+  }
   if (ts) row.append(node("span", ts, "worker-log-time"));
   row.append(node("span", tag, "worker-log-tag"), node("span", entry.summary || "", "worker-log-msg"));
   return row;
@@ -53,11 +59,12 @@ export function buildTurnLogs(id, d, trn, loadMoreLogs) {
   const logSummary = node("summary", formatLogsHeading(d));
   logs.append(logSummary);
   let logBox = null;
+  const showToolMeta = (trn?.harness_id || d.turn?.harness_id) === "codex";
   if (!d.logs.length) {
     logs.append(node("p", t("web.workers.logs_empty"), "worker-meta-line"));
   } else {
     logBox = node("div", null, "worker-logs-box");
-    for (const entry of d.logs) logBox.append(createLogRow(entry));
+    for (const entry of d.logs) logBox.append(createLogRow(entry, showToolMeta));
     logs.append(logBox);
   }
   let logMoreBtn = null;
@@ -70,9 +77,10 @@ export function buildTurnLogs(id, d, trn, loadMoreLogs) {
 
 export function syncLogsInPlace(id, v, d, loadMoreLogs) {
   if (v.logBox && d.logs.length > v.logCount) {
+    const showToolMeta = d.turn?.harness_id === "codex";
     const pinned = isPinnedToBottom(v.logBox);
     const prevTop = v.logBox.scrollTop;
-    for (let i = v.logCount; i < d.logs.length; i++) v.logBox.append(createLogRow(d.logs[i]));
+    for (let i = v.logCount; i < d.logs.length; i++) v.logBox.append(createLogRow(d.logs[i], showToolMeta));
     v.logCount = d.logs.length;
     if (pinned) v.logBox.scrollTop = v.logBox.scrollHeight;
     else v.logBox.scrollTop = prevTop;

@@ -13,11 +13,12 @@ import (
 // All *Locked methods require the caller to hold Service.mu so interaction
 // state transitions commit atomically with turns, workers, and store writes.
 type interactionCoordinator struct {
-	publishMu     sync.Mutex // serialize popup snapshots from decisions and fallback timers
-	pending       map[string]*pendingInteraction
-	replyReceipts map[replyReceiptKey]replyReceipt
-	onChanged     func([]InteractionView)
-	waiters       map[string][]chan struct{} // turnID -> waiter notification channels
+	publishMu        sync.Mutex // serialize popup snapshots from decisions and fallback timers
+	pending          map[string]*pendingInteraction
+	replyReceipts    map[replyReceiptKey]replyReceipt
+	onChanged        func([]InteractionView)
+	onDetailsChanged func([]InteractionDetails)
+	waiters          map[string][]chan struct{} // turnID -> waiter notification channels
 }
 
 func newInteractionCoordinator() interactionCoordinator {
@@ -88,6 +89,31 @@ func (c *interactionCoordinator) waitingApprovalLocked(t Turn) bool {
 	return pending != nil && pending.Kind == InteractionApproval
 }
 
+func (c *interactionCoordinator) listHumanDetailsLocked() []InteractionDetails {
+	out := make([]InteractionDetails, 0, len(c.pending))
+	for _, pi := range c.pending {
+		if pi.isResolved() {
+			continue
+		}
+		d := pi.detailSnapshot()
+		if d.VisibleToHuman {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (c *interactionCoordinator) listAllDetailsLocked() []InteractionDetails {
+	out := make([]InteractionDetails, 0, len(c.pending))
+	for _, pi := range c.pending {
+		if pi.isResolved() {
+			continue
+		}
+		out = append(out, pi.detailSnapshot())
+	}
+	return out
+}
+
 func (c *interactionCoordinator) listHumanLocked() []InteractionView {
 	out := make([]InteractionView, 0, len(c.pending))
 	for _, pi := range c.pending {
@@ -141,6 +167,14 @@ func (c *interactionCoordinator) setObserverLocked(fn func([]InteractionView)) {
 
 func (c *interactionCoordinator) observerLocked() func([]InteractionView) {
 	return c.onChanged
+}
+
+func (c *interactionCoordinator) setDetailsObserverLocked(fn func([]InteractionDetails)) {
+	c.onDetailsChanged = fn
+}
+
+func (c *interactionCoordinator) detailsObserverLocked() func([]InteractionDetails) {
+	return c.onDetailsChanged
 }
 
 func (c *interactionCoordinator) subscribeWaiterLocked(turnID string) chan struct{} {

@@ -115,6 +115,19 @@ func EvaluateInteractionRisk(nodeHome, workspaceRoot, accessMode string, req Int
 
 	out.assessCommandPaths(nodeHome, canonWS, cmd, req)
 
+	if req.BroadScope {
+		out.RiskLevel = "critical"
+		out.HardRedline = true
+		out.OutsideWorkspace = true
+		out.Reasons = appendUniqueReason(out.Reasons, "Permission request covers broad or root filesystem scope")
+	}
+	if req.ScopeIncomplete {
+		if out.RiskLevel == "low" || out.RiskLevel == "medium" {
+			out.RiskLevel = "high"
+		}
+		out.Reasons = appendUniqueReason(out.Reasons, "Target file paths were not provided by the harness")
+	}
+
 	// Escalation keywords (e.g. danger-full-access) elevate risk to high when not already critical.
 	combined := strings.ToLower(req.ToolName + " " + req.Summary + " " + req.Reason)
 	if strings.Contains(combined, "danger-full-access") || strings.Contains(combined, "full-access") || strings.Contains(combined, "escalat") {

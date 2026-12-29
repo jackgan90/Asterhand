@@ -106,6 +106,11 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Turn, error) {
 	})
 }
 
+func supportsDesktopPanelPair(callerID, targetID string) bool {
+	return (callerID == harnesses.HarnessCodex && targetID == harnesses.HarnessAntigravity) ||
+		(callerID == harnesses.HarnessAntigravity && targetID == harnesses.HarnessCodex)
+}
+
 func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string) (Turn, error) {
 	s.mu.Lock()
 	if s.stopping || s.closed {
@@ -165,7 +170,7 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 	}
 	callerCaps, callerOK := harnesses.StaticCapabilities(in.CallerID)
 	desc := s.descriptorFor(w.HarnessID)
-	if in.PanelThread != "" && callerOK && callerCaps.SupportsDesktopPanel && desc.SupportsPanelView {
+	if in.PanelThread != "" && callerOK && callerCaps.SupportsDesktopPanel && desc.SupportsPanelView && supportsDesktopPanelPair(in.CallerID, w.HarnessID) {
 		t.panel = &panelAdmission{thread: in.PanelThread}
 	}
 	if w.AccessMode == harnesses.AccessWorkspaceWrite {

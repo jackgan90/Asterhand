@@ -306,6 +306,16 @@ type codexItemNotification struct {
 	Item   codexThreadItem `json:"item"`
 }
 
+type codexFileChangeKind struct {
+	Type     string `json:"type"`
+	MovePath string `json:"move_path"`
+}
+
+type codexFileChangeEntry struct {
+	Path string               `json:"path"`
+	Kind *codexFileChangeKind `json:"kind"`
+}
+
 type codexThreadItem struct {
 	ID             string               `json:"id"`
 	Type           string               `json:"type"`
@@ -329,14 +339,40 @@ type codexThreadItem struct {
 		Path    string `json:"path"`
 		Query   string `json:"query"`
 	} `json:"commandActions"`
-	Changes []struct {
-		Path string `json:"path"`
-	} `json:"changes"`
+	Changes []codexFileChangeEntry `json:"changes"`
 }
 
 func compactOneLine(s string, max int) string {
 	fields := strings.Fields(s)
 	return truncateSummary(strings.Join(fields, " "), max)
+}
+
+func isCodexToolItemType(typ string) bool {
+	switch typ {
+	case "", "userMessage", "hookPrompt", "agentMessage", "reasoning", "plan":
+		return false
+	default:
+		return true
+	}
+}
+
+func codexCompletedEventMeta(it codexThreadItem) (string, *int) {
+	if !isCodexToolItemType(it.Type) {
+		return "", nil
+	}
+	var code *int
+	if it.Type == "commandExecution" && it.ExitCode != nil {
+		c := *it.ExitCode
+		code = &c
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Status)) {
+	case "failed", "declined", "error", "interrupted":
+		return "failed", code
+	}
+	if code != nil && *code != 0 {
+		return "failed", code
+	}
+	return "completed", code
 }
 
 func summarizeCodexItem(it codexThreadItem) (kind, summary string, emit bool) {
@@ -362,9 +398,7 @@ func summarizeCodexItem(it codexThreadItem) (kind, summary string, emit bool) {
 			desc = "commandExecution"
 		}
 		meta := []string{}
-		if it.ExitCode != nil {
-			meta = append(meta, fmt.Sprintf("exit %d", *it.ExitCode))
-		} else if it.Status != "" && it.Status != "completed" {
+		if it.Status != "" && it.Status != "completed" && it.Status != "inProgress" && it.ExitCode == nil {
 			meta = append(meta, it.Status)
 		}
 		if it.DurationMs != nil && *it.DurationMs > 0 {
@@ -377,8 +411,18 @@ func summarizeCodexItem(it codexThreadItem) (kind, summary string, emit bool) {
 	case "fileChange":
 		paths := make([]string, 0, len(it.Changes))
 		for _, ch := range it.Changes {
-			if p := strings.TrimSpace(ch.Path); p != "" {
+			p := strings.TrimSpace(ch.Path)
+			mp := ""
+			if ch.Kind != nil {
+				mp = strings.TrimSpace(ch.Kind.MovePath)
+			}
+			switch {
+			case p != "" && mp != "" && mp != p:
+				paths = append(paths, p+" -> "+mp)
+			case p != "":
 				paths = append(paths, p)
+			case mp != "":
+				paths = append(paths, mp)
 			}
 		}
 		desc := "fileChange"
@@ -389,7 +433,7 @@ func summarizeCodexItem(it codexThreadItem) (kind, summary string, emit bool) {
 				desc = strings.Join(paths, ", ")
 			}
 		}
-		if it.Status != "" && it.Status != "completed" {
+		if it.Status != "" && it.Status != "completed" && it.Status != "inProgress" {
 			desc += " (" + it.Status + ")"
 		}
 		return "edit", desc, true
@@ -398,7 +442,7 @@ func summarizeCodexItem(it codexThreadItem) (kind, summary string, emit bool) {
 		if name == "" {
 			name = "mcpToolCall"
 		}
-		if it.Status != "" && it.Status != "completed" {
+		if it.Status != "" && it.Status != "completed" && it.Status != "inProgress" {
 			name += " (" + it.Status + ")"
 		}
 		return "mcp", name, true

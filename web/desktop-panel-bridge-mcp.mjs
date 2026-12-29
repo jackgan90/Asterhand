@@ -94,10 +94,16 @@ export function createMCPAppTransport({onContext, onUpdate, onClose, lostMessage
       return payload.data;
     } catch (error) {
       const code = error?.code;
+      const message = typeof error?.message === "string" ? error.message : "";
       // A write may be denied or the optional form tool may disappear while
       // logs remain authorized. The next read detects a broader loss of access.
-      const missing = code === -32601 || /unknown tool|tool not found|no such tool|unknown mcp server/i.test(error?.message);
-      if ((name === "panel_read" && code === "forbidden") || code === "toolset_disabled" || code === "unauthorized" ||
+      const missing = code === -32601 || /unknown tool|tool not found|no such tool|unknown mcp server|has no enabled mcp app/i.test(message);
+      const readDenied = name === "panel_read" && (
+        code === "forbidden" ||
+        code === "permission_denied" ||
+        /\bpermission_denied\b/i.test(message)
+      );
+      if (readDenied || code === "toolset_disabled" || code === "unauthorized" ||
           (name !== "panel_review" && missing)) {
         dispose();
         onClose();

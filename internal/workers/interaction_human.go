@@ -15,6 +15,14 @@ func (s *Service) SetInteractionsObserver(fn func([]InteractionView)) {
 	s.mu.Unlock()
 }
 
+// SetInteractionDetailsObserver registers a human-popup observer that receives
+// internal approval inspection fields without changing the public InteractionView schema.
+func (s *Service) SetInteractionDetailsObserver(fn func([]InteractionDetails)) {
+	s.mu.Lock()
+	s.interactions.setDetailsObserverLocked(fn)
+	s.mu.Unlock()
+}
+
 func (s *Service) notifyInteractionsChanged() {
 	// A concurrent timer must not publish an older queue after the user
 	// already resolved the request. The observer runs outside Service.mu.
@@ -22,14 +30,24 @@ func (s *Service) notifyInteractionsChanged() {
 	defer s.interactions.publishMu.Unlock()
 	s.mu.Lock()
 	fn := s.interactions.observerLocked()
-	if fn == nil {
+	dfn := s.interactions.detailsObserverLocked()
+	if fn == nil && dfn == nil {
 		s.mu.Unlock()
 		return
 	}
-	views := s.popupInteractionsLocked()
+	details := s.popupInteractionDetailsLocked()
 	s.mu.Unlock()
-	sortInteractions(views)
-	fn(views)
+	sortInteractionDetails(details)
+	if dfn != nil {
+		dfn(details)
+	}
+	if fn != nil {
+		views := make([]InteractionView, len(details))
+		for i, d := range details {
+			views[i] = d.InteractionView
+		}
+		fn(views)
+	}
 }
 
 // ListHumanInteractions returns all currently pending interactions visible to
@@ -51,6 +69,33 @@ func (s *Service) ListAllPendingInteractions() []InteractionView {
 	s.mu.Unlock()
 	sortInteractions(out)
 	return out
+}
+
+// ListHumanInteractionDetails returns pending human-visible interactions with
+// internal inspection fields (workdir, split read/write paths, network flag)
+// for Web UI rendering without modifying the public CLI/MCP schema.
+func (s *Service) ListHumanInteractionDetails() []InteractionDetails {
+	s.mu.Lock()
+	out := s.interactions.listHumanDetailsLocked()
+	s.mu.Unlock()
+	sortInteractionDetails(out)
+	return out
+}
+
+// ListAllPendingInteractionDetails returns all pending interactions with
+// internal inspection fields for Web UI rendering.
+func (s *Service) ListAllPendingInteractionDetails() []InteractionDetails {
+	s.mu.Lock()
+	out := s.interactions.listAllDetailsLocked()
+	s.mu.Unlock()
+	sortInteractionDetails(out)
+	return out
+}
+
+func sortInteractionDetails(items []InteractionDetails) {
+	sort.Slice(items, func(i, j int) bool {
+		return compareInteractionView(items[i].InteractionView, items[j].InteractionView)
+	})
 }
 
 func compareInteractionView(a, b InteractionView) bool {

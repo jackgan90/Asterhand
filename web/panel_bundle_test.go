@@ -13,6 +13,9 @@ func TestDesktopPanelHTML(t *testing.T) {
 		t.Fatal("unknown host should not return panel HTML")
 	}
 	html := DesktopPanelHTML("codex")
+	if agHTML := DesktopPanelHTML("antigravity"); agHTML == "" || agHTML != html {
+		t.Fatal("antigravity should share the bundled MCP App HTML document")
+	}
 	for _, part := range []string{
 		"ui/initialize", "ui/notifications/initialized",
 		"panel_read", "panel_action",

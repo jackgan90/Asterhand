@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createMCPAppTransport} from "../web/desktop-panel-bridge-mcp.mjs";
+import {desktopPanelElements, mountDesktopPanel} from "../web/desktop-panel-app.mjs";
 import {
   computeVisibleRequestIDs,
   createActionReconciler,
@@ -163,6 +165,37 @@ test("createTurnStreamState links commentaries by item_id, filters final_answer,
   assert.equal(stream.isPreviewConfirmed("completed", "c2"), true);
 });
 
+test("createTurnStreamState filters Codex final_answer, reasoning, and synced answer_item_ids without false gap", () => {
+  // Case 1: Live turn receives empty-phase candidate as commentary, then terminal detail syncs answer_item_ids.
+  const live = createTurnStreamState();
+  const page1 = live.applyLogPage({
+    entries: [
+      {seq: 1, kind: "reasoning", item_id: "r1", summary: "private reasoning"},
+      {seq: 2, kind: "commentary", item_id: "m-empty", summary: "Final answer text"},
+      {seq: 3, kind: "final_answer", item_id: "m-final", summary: "Explicit final summary"},
+    ],
+  });
+  assert.deepEqual(page1.renderable.map(r => r.entry.item_id), ["m-empty"]);
+  assert.equal(live.lastSeq, 3);
+  const removed = live.syncAnswerItemIDs(["m-empty"]);
+  assert.deepEqual(removed, ["m-empty"]);
+  // Removing m-empty must also clear summaryItemIDs so markFinalGap does not false-positive.
+  assert.equal(live.markFinalGap(), false);
+
+  // Case 2: Reopened history syncs answer_item_ids before loading logs -> candidate skipped cleanly.
+  const reopened = createTurnStreamState();
+  reopened.syncAnswerItemIDs(["m-empty"]);
+  const page2 = reopened.applyLogPage({
+    entries: [
+      {seq: 1, kind: "commentary", item_id: "c-keep", summary: "Working"},
+      {seq: 2, kind: "commentary", item_id: "m-empty", summary: "Final answer text"},
+      {seq: 3, kind: "reasoning", item_id: "r2", summary: "hidden"},
+    ],
+  });
+  assert.deepEqual(page2.renderable.map(r => r.entry.item_id), ["c-keep"]);
+  assert.equal(reopened.lastSeq, 3);
+});
+
 test("createActionReconciler isolates lost responses per worker and clears drafts only on completion", () => {
   const rec = createActionReconciler();
   const req = {action: "steer", turn_id: "t1", operation_id: "op1", text: "focus"};
@@ -251,4 +284,188 @@ test("panelComposerState disables mid-turn steering and shows guidance when work
   assert.equal(followup.showNoSteerHint, false);
   assert.equal(followup.placeholderKey, "web.desktop_panel.next");
   assert.equal(followup.submitKey, "web.desktop_panel.ask");
+});
+
+test("createMCPAppTransport closes panel on Antigravity disabled MCP App / permission_denied errors without false positives", async () => {
+  function runCase(toolName, rpcError) {
+    const listeners = [];
+    let closedCount = 0;
+    const fakeHost = {
+      parent: {
+        postMessage(msg) {
+          if (msg.method === "tools/call") {
+            queueMicrotask(() => {
+              for (const fn of [...listeners]) {
+                fn({source: fakeHost.parent, data: {jsonrpc: "2.0", id: msg.id, error: rpcError}});
+              }
+            });
+          }
+        },
+      },
+      addEventListener(type, fn) { if (type === "message") listeners.push(fn); },
+      removeEventListener(type, fn) {
+        const idx = listeners.indexOf(fn);
+        if (idx >= 0) listeners.splice(idx, 1);
+      },
+    };
+    const transport = createMCPAppTransport({
+      onContext() {},
+      onUpdate() {},
+      onClose() { closedCount++; },
+    }, /** @type {any} */ (fakeHost));
+    const callPromise = toolName === "panel_read"
+      ? transport.read({action: "workers"})
+      : transport.write({action: "send", turn_id: "t1", operation_id: "op1", text: "hi"});
+    return callPromise.then(
+      () => { throw new Error("expected rejection"); },
+      () => {
+        transport.dispose();
+        return closedCount;
+      },
+    );
+  }
+
+  // Antigravity gateway error when panel resource is dynamically disabled (on both read and write).
+  const agDisabledErr = {
+    code: -32000,
+    message: '[permission_denied] permission_denied: mcp server "asterhand" has no enabled MCP App with resource "ui://asterhand/antigravity/panel-v1.html"',
+  };
+  assert.equal(await runCase("panel_read", agDisabledErr), 1);
+  assert.equal(await runCase("panel_action", agDisabledErr), 1);
+
+  // Explicit permission_denied code on panel_read also triggers close.
+  assert.equal(await runCase("panel_read", {code: "permission_denied", message: "denied"}), 1);
+
+  // Ordinary write-only forbidden error must NOT close the read-only panel.
+  assert.equal(await runCase("panel_action", {code: "forbidden", message: "Write denied for this worker"}), 0);
+});
+
+test("mountDesktopPanel hides initial Refreshing state on thread_required error and restores empty state on recovery", async () => {
+  const prevDoc = globalThis.document;
+  const makeEl = (id = "", tag = "div") => {
+    const attrs = new Map();
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      value: "",
+      title: "",
+      checked: false,
+      hidden: false,
+      disabled: false,
+      readOnly: false,
+      dataset: {},
+      style: {
+        _props: new Map(),
+        colorScheme: "",
+        setProperty(k, v) { this._props.set(k, v); },
+        removeProperty(k) { this._props.delete(k); },
+      },
+      children: [],
+      options: [],
+      childElementCount: 0,
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 100,
+      append(...nodes) {
+        for (const n of nodes) {
+          if (typeof n === "string") this.textContent += n;
+          else if (n) this.children.push(n);
+        }
+        this.childElementCount = this.children.length;
+      },
+      replaceChildren(...nodes) {
+        this.children = [];
+        this.append(...nodes);
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelectorAll() { return []; },
+      remove() {},
+    };
+    return el;
+  };
+  const ids = [
+    "brand-name", "project", "model", "worker", "meta", "stats", "state", "elapsed", "pending",
+    "questions", "questions-secret", "questions-more", "question-items", "review-outcome",
+    "notice", "message", "composer", "no-steer", "scroll", "empty", "filter", "turns", "fault",
+    "workers", "draft", "attention", "send", "retry", "stop", "earlier", "others", "refresh",
+    "dismiss", "latest",
+  ];
+  const byId = new Map(ids.map(id => [id, makeEl(id)]));
+  byId.get("fault").hidden = true;
+  byId.get("empty").textContent = "Refreshing...";
+  const fakeDoc = {
+    title: "",
+    hidden: false,
+    documentElement: makeEl("html", "html"),
+    body: makeEl("body", "body"),
+    getElementById: id => byId.get(id),
+    createElement: tag => makeEl("", tag),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const fakeWin = {
+    navigator: {language: "en-US"},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  let failThread = true;
+  let triggerClose = () => {};
+  const fakeTransportFactory = ({onContext, onClose}) => {
+    triggerClose = onClose;
+    return {
+      async connect() { onContext({locale: "en-US"}); },
+      dispose() {},
+      async read(args) {
+        if (args.action === "workers") {
+          if (failThread) {
+            throw {code: "thread_required", message_key: "err.desktop_panel.thread_required"};
+          }
+          return {workers: [], host: {id: "antigravity", name: "Antigravity", review_available: false}};
+        }
+        return {};
+      },
+      async write() { return {}; },
+      async review() { return {status: "pending"}; },
+    };
+  };
+
+  try {
+    globalThis.document = /** @type {any} */ (fakeDoc);
+    const dom = desktopPanelElements(/** @type {any} */ (fakeDoc));
+    const panel = mountDesktopPanel({
+      dom,
+      createTransport: fakeTransportFactory,
+      doc: /** @type {any} */ (fakeDoc),
+      win: /** @type {any} */ (fakeWin),
+    });
+
+    // Wait for initial refresh() to complete and hit thread_required.
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(dom.fault.hidden, false);
+    assert.match(dom.fault.textContent, /originating local conversation/);
+    assert.equal(dom.empty.hidden, true, "initial Refreshing placeholder must hide when initial load fails");
+
+    // Once conversation gets an ID, refresh recovers to the normal empty state.
+    failThread = false;
+    dom.refresh.onclick();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(dom.fault.hidden, true);
+    assert.equal(dom.empty.hidden, false);
+    assert.match(dom.empty.textContent, /Antigravity/);
+
+    // Disabling the panel closes cleanly and shows localized off state.
+    triggerClose();
+    assert.equal(fakeDoc.body.children.length, 1);
+    assert.match(fakeDoc.body.children[0].textContent, /disabled|no longer authorized/i);
+    panel.close();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

@@ -141,8 +141,9 @@ func cliSourceHint(callerID string, rawArgs []byte, getenv func(string) string) 
 }
 
 // mcpSourceHint extracts trusted per-caller session attribution for MCP calls.
-// Antigravity MCP strictly accepts only per-request _meta.conversationId and
-// never reads process-level ANTIGRAVITY_CONVERSATION_ID.
+// Antigravity MCP strictly accepts only per-request _meta conversation IDs
+// ("antigravity.google/conversation_id", with compatibility fallback to
+// "conversationId") and never reads process-level ANTIGRAVITY_CONVERSATION_ID.
 func mcpSourceHint(callerID string, req *mcp.CallToolRequest, getenv func(string) string) *SourceHint {
 	if callerID == "" {
 		return nil
@@ -168,7 +169,10 @@ func mcpSourceHint(callerID string, req *mcp.CallToolRequest, getenv func(string
 		}
 		return h
 	case "antigravity":
-		cid := metaString(meta, "conversationId")
+		cid := metaString(meta, "antigravity.google/conversation_id")
+		if cid == "" {
+			cid = metaString(meta, "conversationId")
+		}
 		if cid == "" {
 			return nil
 		}

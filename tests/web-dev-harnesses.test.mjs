@@ -17,7 +17,8 @@ async function fixture(t, development = true, id = "codex") {
   });
   const harness = {
     id, capabilities:{caller_managed:true, worker_managed:true, supports_worker:true},
-    ...(id === "codex" ? {desktop_panel_enabled:false} : {}),
+    ...(id === "codex" ? {desktop_panel_enabled:false, desktop_panel_review_supported:true} : {}),
+    ...(id === "antigravity" ? {desktop_panel_enabled:false, desktop_panel_review_supported:false} : {}),
     collab_worker_enabled:false, allow_workspace_write:false, mcp_observed:"conflict",
   };
   const status = () => ({development, harnesses:[structuredClone(harness)]});
@@ -216,8 +217,34 @@ test("Codex Desktop panel preference is independent of caller permission and MCP
   ]);
 });
 
+test("Antigravity panel preference shows no-review hint across locales without placeholder leaks", async t => {
+  const {switches, card, requests, toggle, panel, harness} = await fixture(t, false, "antigravity");
+  const display = switches.desktop_panel_enabled;
+  const caller = switches.collab_caller_enabled;
+  const hint = card.querySelectorAll(".harness-note").find(el => el.id === display.getAttribute("aria-describedby"));
+  const host = "Antigravity";
+  assert.equal(hint.id, "antigravity-desktop-panel-hint");
+  assert.equal(display.parentElement.children[0].textContent, translate("web.harnesses.switch_desktop_panel", {host}));
+  assert.doesNotMatch(display.parentElement.children[0].textContent, /\{host\}/);
+  await toggle(display);
+  await toggle(caller);
+  harness.mcp_observed = "registered";
+  harness.mcp_desired = true;
+  await panel.open();
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint_no_review", {host}));
+  assert.doesNotMatch(hint.textContent, /\{host\}/);
+  setLocale("en-US");
+  panel.relocalize();
+  assert.equal(hint.textContent, translate("web.harnesses.desktop_panel_hint_no_review", {host}));
+  assert.doesNotMatch(hint.textContent, /\{host\}/);
+  assert.deepEqual(requests, [
+    {harness_id:"antigravity", desktop_panel_enabled:true},
+    {harness_id:"antigravity", collab_caller_enabled:true, reconcile_mcp:true},
+  ]);
+});
+
 test("other desktop harnesses do not get a placeholder switch", async t => {
-  const {switches} = await fixture(t, false, "antigravity");
+  const {switches} = await fixture(t, false, "claude-code");
   assert.equal(switches.desktop_panel_enabled, undefined);
   assert.ok(switches.collab_caller_enabled);
 });

@@ -14,7 +14,7 @@ import (
 // supported desktop host. Unknown hosts return "".
 func DesktopPanelHTML(callerID string) string {
 	switch callerID {
-	case "codex":
+	case "codex", "antigravity":
 		return desktopPanelMCPHTML()
 	default:
 		return ""
@@ -30,16 +30,16 @@ var desktopPanelMCPHTML = sync.OnceValue(func() string {
 })
 
 var (
-	reNamedImport       = regexp.MustCompile(`(?m)^import[\t ]*\{([^}]*)\}[\t ]*from[\t ]*["']([^"'\n]+)["'][\t ]*;?[\t ]*\r?$`)
-	reLocalExportList   = regexp.MustCompile(`(?m)^export[\t ]*\{([^}]*)\}[\t ]*;?[\t ]*\r?$`)
-	reExportDestruct    = regexp.MustCompile(`(?m)^export[\t ]+const[\t ]*\{([^}]*)\}[\t ]*=`)
-	reExportConst       = regexp.MustCompile(`(?m)^export[\t ]+const[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]*=`)
-	reExportFunc        = regexp.MustCompile(`(?m)^export[\t ]+(async[\t ]+)?function[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]*\(`)
-	reRemainingESM      = regexp.MustCompile(`(?m)^(?:import|export)\b.*$`)
-	reDynamicImport     = regexp.MustCompile(`\bimport\s*\(`)
-	reIdent             = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
-	reBlockComment      = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	reLineComment       = regexp.MustCompile(`(?m)//.*$`)
+	reNamedImport     = regexp.MustCompile(`(?m)^import[\t ]*\{([^}]*)\}[\t ]*from[\t ]*["']([^"'\n]+)["'][\t ]*;?[\t ]*\r?$`)
+	reLocalExportList = regexp.MustCompile(`(?m)^export[\t ]*\{([^}]*)\}[\t ]*;?[\t ]*\r?$`)
+	reExportDestruct  = regexp.MustCompile(`(?m)^export[\t ]+const[\t ]*\{([^}]*)\}[\t ]*=`)
+	reExportConst     = regexp.MustCompile(`(?m)^export[\t ]+const[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]*=`)
+	reExportFunc      = regexp.MustCompile(`(?m)^export[\t ]+(async[\t ]+)?function[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]*\(`)
+	reRemainingESM    = regexp.MustCompile(`(?m)^(?:import|export)\b.*$`)
+	reDynamicImport   = regexp.MustCompile(`\bimport\s*\(`)
+	reIdent           = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+	reBlockComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	reLineComment     = regexp.MustCompile(`(?m)//.*$`)
 )
 
 type moduleImport struct {

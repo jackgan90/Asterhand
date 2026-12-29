@@ -22,6 +22,29 @@ import {createPanelTurn} from "./desktop-panel-turn.mjs";
  */
 
 /**
+ * Allowlist of SEP-1865 MCP Apps host CSS variables applied to the panel root.
+ * Unknown or malformed variables are ignored; missing keys fall back to CSS light-dark().
+ */
+const ALLOWED_HOST_STYLE_VARS = new Set([
+  "--color-background-primary",
+  "--color-background-secondary",
+  "--color-background-tertiary",
+  "--color-text-primary",
+  "--color-text-secondary",
+  "--color-text-tertiary",
+  "--color-text-info",
+  "--color-text-success",
+  "--color-text-warning",
+  "--color-text-danger",
+  "--color-border-primary",
+  "--color-border-secondary",
+  "--color-ring-primary",
+  "--color-ring-info",
+  "--font-sans",
+  "--font-mono",
+]);
+
+/**
  * @param {Record<string, any>} dom
  * @param {PanelWorkerEntry} entry
  * @param {PanelTurnView | null | undefined} actual
@@ -150,7 +173,11 @@ function panelDirectory(dom, transport, refresh, onHostInfo) {
     select: id => state.select(id),
     load,
     showSelection,
-    onUpdate(data) { state.recordUpdate(data); refresh(); },
+    onUpdate(data) {
+      if (data?.host) onHostInfo(data.host);
+      state.recordUpdate(data);
+      refresh();
+    },
     clear: () => state.clear(),
     active: () => state.hasActive(),
   };
@@ -445,10 +472,41 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     renderEmpty,
   });
 
+  /** @type {Set<string>} */
+  const appliedHostVars = new Set();
+  /** @type {any} */
+  let lastFault = null;
+
+  /** @param {any} variables */
+  function applyHostStyles(variables) {
+    if (!variables || typeof variables !== "object" || Array.isArray(variables)) return;
+    /** @type {Set<string>} */
+    const nextVars = new Set();
+    for (const [key, raw] of Object.entries(variables)) {
+      if (!ALLOWED_HOST_STYLE_VARS.has(key) || typeof raw !== "string") continue;
+      const value = raw.trim();
+      if (!value || value.length > 200 || /[;{}]/.test(value)) continue;
+      doc.documentElement.style.setProperty(key, value);
+      nextVars.add(key);
+    }
+    for (const prev of appliedHostVars) {
+      if (!nextVars.has(prev)) doc.documentElement.style.removeProperty(prev);
+    }
+    appliedHostVars.clear();
+    for (const key of nextVars) appliedHostVars.add(key);
+  }
+
+  function formatFaultText(reason) {
+    return reason?.code || reason?.message_key
+      ? localizeError(reason, "web.desktop_panel.lost")
+      : (reason?.message || lostMessage());
+  }
+
   function onContext(context) {
     if (context.theme === "light" || context.theme === "dark") {
       doc.documentElement.style.colorScheme = context.theme;
     }
+    applyHostStyles(context.styles?.variables);
     const locale = context.locale || win.navigator?.language;
     if (!context.locale && connected) return;
     if (setLocale(matchLocale(locale))) {
@@ -462,6 +520,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     directory.showSelection();
     renderBrand(directory.current());
     if (!dom.empty.hidden) renderEmpty(emptyMode);
+    if (!dom.fault.hidden && lastFault) dom.fault.textContent = formatFaultText(lastFault);
     timeline.relocalize();
     for (const button of doc.querySelectorAll(".md-code-bar button, .md-table-bar button")) {
       const key = button.closest(".md-code-bar") ? "web.workers.copy_code" : "web.workers.copy_table";
@@ -472,15 +531,16 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
 
   function error(reason) {
     if (closed) return;
+    lastFault = reason || {};
+    if (emptyMode === "loading") dom.empty.hidden = true;
     dom.fault.hidden = false;
-    dom.fault.textContent = reason?.code || reason?.message_key
-      ? localizeError(reason, "web.desktop_panel.lost")
-      : (reason?.message || lostMessage());
+    dom.fault.textContent = formatFaultText(lastFault);
   }
 
   function close() {
     if (closed) return;
     closed = true;
+    lastFault = null;
     clearTimeout(timer);
     visibility?.disconnect();
     timeline.dispose();
@@ -510,7 +570,10 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
         renderBrand(selectedEntry);
         await timeline.sync(selectedEntry);
       }
-      if (!closed) dom.fault.hidden = true;
+      if (!closed) {
+        dom.fault.hidden = true;
+        lastFault = null;
+      }
     } catch (reason) {
       error(reason);
     } finally {

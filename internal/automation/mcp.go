@@ -456,8 +456,15 @@ func (h *MCPHost) addDefinition(d Definition) {
 		result := mcpResultWithProjector(d.Name, response, projector)
 		// A descriptor-level resource would open a new tab on every invocation.
 		if panelSend && response.openPanel && response.Error == nil {
-			if stillActive, currentURI := h.panelActive(); stillActive && currentURI != "" {
-				result.Meta = mcp.Meta{"ui": mcp.Meta{"resourceUri": currentURI}}
+			if stillActive, profile := h.panelActive(); stillActive && profile != nil {
+				switch profile.OpenMode {
+				case panelOpenOnSendResult:
+					if profile.ResourceURI != "" {
+						result.Meta = mcp.Meta{"ui": mcp.Meta{"resourceUri": profile.ResourceURI}}
+					}
+				case panelOpenViaEntrypointTool:
+					prependMCPNextStep(result, d.Name, response, panelOpenNextStepPrefix)
+				}
 			}
 		}
 		return result, nil

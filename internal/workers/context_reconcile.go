@@ -104,7 +104,7 @@ func (s *Service) commitRevokedMatch(w *Worker, t *Turn, matched NativeTurnRecor
 }
 
 func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnRecord, candidateSID string, expectedEpoch int, now time.Time) (Turn, error) {
-	answer, source, avail, partial := SelectFinalAnswer(matched.Status, matched.Items)
+	answer, source, avail, partial, answerItemIDs := selectFinalAnswerWithItems(matched.Status, matched.Items)
 	var (
 		resultBytes     int
 		resultTruncated bool
@@ -150,6 +150,7 @@ func (s *Service) commitTerminalMatch(w *Worker, t *Turn, matched NativeTurnReco
 			cur.AnswerSource = source
 			cur.AnswerAvailable = avail
 			cur.PartialOutput = truncateSummary(partial, 4096)
+			cur.panelAnswerItemIDs = answerItemIDs
 			cur.ErrorCode = ""
 			cur.ErrorMessage = ""
 			if bodyToSave != "" {

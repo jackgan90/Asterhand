@@ -93,7 +93,7 @@ INST-TOOLS-01：新节点及未设置过工具权限的旧节点默认开启本�
 
 ## 稳定 MCP 与 CLI 转发入口
 
-**INST-41 · Codex Desktop 协作面板**　正式包和本地 Fast、Full 安装均随节点提供[面板资源](../development/features/codex-desktop-antigravity/plan.md)。复用 Codex 已有的用户级受管 MCP，手动入口可在不同项目中发现，无需额外安装插件、添加市场或另配服务。新装和此前未设置过的节点默认关闭，升级保留用户选择。面板开关独立于调用权限，关闭时停止面板访问，保留普通协作和已接纳的任务。开发节点不提供此开关。
+**INST-41 · 桌面协作面板**　正式包和本地 Fast、Full 安装均随节点提供[Codex 面板资源](../development/features/codex-desktop-antigravity/plan.md)与[Antigravity 面板资源](../development/features/antigravity-desktop-codex/plan.md)。复用 Codex 与 Antigravity（`~/.gemini/config/mcp_config.json`）既有的用户级受管 MCP 入口（`asterhand-mcp.exe --caller <harness>`），手动入口可在不同项目中发现，无需额外安装插件目录、添加市场或另配服务。新装和此前未设置过的节点默认关闭，升级保留用户选择。各宿主面板开关独立于调用权限，关闭时停止对应面板访问，保留普通协作和已接纳的任务。开发节点不提供此开关。
 
 INST-33：正式安装的 Windows 节点在安装根目录随 `AsterhandLauncher.exe` 同级提供无版本号的稳定 MCP 转发入口（`asterhand-mcp.exe`），启动时复用安装记录校验读取同目录 `installation.json` 的 `Executable` 与 `Data`，在未显式指定 `--home` 时自动向当前活动版本 `asterhand.exe mcp` 透传 `--home <Installation.Data>`、stdio 与参数；覆盖升级与自定义数据目录安装均保持外部 Coding Harness 中已托管的 MCP 配置连接正确节点实例且无需反复改写外部工具配置。详见[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)。
 

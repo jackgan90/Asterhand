@@ -17,6 +17,11 @@ const (
 //     never publish a final answer (available=false), returning any assistant text
 //     strictly as explicit partialOutput.
 func SelectFinalAnswer(status string, items []NativeItem) (answer string, source string, available bool, partialOutput string) {
+	answer, source, available, partialOutput, _ = selectFinalAnswerWithItems(status, items)
+	return answer, source, available, partialOutput
+}
+
+func selectFinalAnswerWithItems(status string, items []NativeItem) (answer string, source string, available bool, partialOutput string, itemIDs []string) {
 	dedup := dedupeItems(items)
 	if status != TurnCompleted {
 		for i := len(dedup) - 1; i >= 0; i-- {
@@ -25,22 +30,30 @@ func SelectFinalAnswer(status string, items []NativeItem) (answer string, source
 				continue
 			}
 			if txt := strings.TrimSpace(it.Text); txt != "" {
-				return "", AnswerSourceNone, false, txt
+				var ids []string
+				if it.ItemID != "" {
+					ids = []string{it.ItemID}
+				}
+				return "", AnswerSourceNone, false, txt, ids
 			}
 		}
-		return "", AnswerSourceNone, false, ""
+		return "", AnswerSourceNone, false, "", nil
 	}
 
 	var finals []string
+	var finalIDs []string
 	for _, it := range dedup {
 		if it.Type == "agentMessage" && it.Phase == "final_answer" {
 			if txt := strings.TrimSpace(it.Text); txt != "" {
 				finals = append(finals, txt)
+				if it.ItemID != "" {
+					finalIDs = append(finalIDs, it.ItemID)
+				}
 			}
 		}
 	}
 	if len(finals) > 0 {
-		return strings.Join(finals, "\n\n"), AnswerSourceFinal, true, ""
+		return strings.Join(finals, "\n\n"), AnswerSourceFinal, true, "", finalIDs
 	}
 
 	for i := len(dedup) - 1; i >= 0; i-- {
@@ -53,11 +66,15 @@ func SelectFinalAnswer(status string, items []NativeItem) (answer string, source
 		}
 		if it.Phase == "" || it.Phase == "partial_answer" {
 			if txt := strings.TrimSpace(it.Text); txt != "" {
-				return txt, AnswerSourceFallback, true, ""
+				var ids []string
+				if it.ItemID != "" {
+					ids = []string{it.ItemID}
+				}
+				return txt, AnswerSourceFallback, true, "", ids
 			}
 		}
 	}
-	return "", AnswerSourceNone, false, ""
+	return "", AnswerSourceNone, false, "", nil
 }
 
 func dedupeItems(items []NativeItem) []NativeItem {

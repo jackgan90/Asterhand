@@ -11,16 +11,21 @@ import (
 )
 
 type pendingInteraction struct {
-	mu              sync.Mutex
-	view            InteractionView
-	workdir         string
-	resolved        bool
-	ctx             context.Context
-	rt              *runningTurn
-	decisionCh      chan InteractionDecision
-	escalateStop    chan struct{}
-	escalateResetCh chan time.Duration
-	escalateOnce    sync.Once
+	mu               sync.Mutex
+	view             InteractionView
+	workdir          string
+	readPaths        []string
+	writePaths       []string
+	networkRequested bool
+	networkTarget    string
+	scopeIncomplete  bool
+	resolved         bool
+	ctx              context.Context
+	rt               *runningTurn
+	decisionCh       chan InteractionDecision
+	escalateStop     chan struct{}
+	escalateResetCh  chan time.Duration
+	escalateOnce     sync.Once
 	// Guarded by Service.mu. Affects only the desktop notification observer.
 	popupTimer *time.Timer
 	popupAfter time.Time
@@ -86,9 +91,7 @@ func (pi *pendingInteraction) isResolved() bool {
 	return pi.resolved
 }
 
-func (pi *pendingInteraction) snapshot() InteractionView {
-	pi.mu.Lock()
-	defer pi.mu.Unlock()
+func (pi *pendingInteraction) snapshotLocked() InteractionView {
 	v := pi.view
 	if len(v.Paths) > 0 {
 		v.Paths = append([]string(nil), v.Paths...)
@@ -104,6 +107,26 @@ func (pi *pendingInteraction) snapshot() InteractionView {
 		v.Questions = qs
 	}
 	return v
+}
+
+func (pi *pendingInteraction) snapshot() InteractionView {
+	pi.mu.Lock()
+	defer pi.mu.Unlock()
+	return pi.snapshotLocked()
+}
+
+func (pi *pendingInteraction) detailSnapshot() InteractionDetails {
+	pi.mu.Lock()
+	defer pi.mu.Unlock()
+	return InteractionDetails{
+		InteractionView:  pi.snapshotLocked(),
+		Workdir:          pi.workdir,
+		ReadPaths:        append([]string(nil), pi.readPaths...),
+		WritePaths:       append([]string(nil), pi.writePaths...),
+		NetworkRequested: pi.networkRequested,
+		NetworkTarget:    pi.networkTarget,
+		ScopeIncomplete:  pi.scopeIncomplete,
+	}
 }
 
 func hasSecretQuestion(questions []InteractionQuestion) bool {
@@ -216,7 +239,7 @@ func (s *Service) evaluateApprovalAutoPolicy(turnID string, effWorker Worker, re
 		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmpty(req.Summary, req.ToolName)))
 		return InteractionDecision{Decision: DecisionCancelTurn, Message: "Approval rejected under strict_deny approval_mode", Actor: "policy"}, true
 	}
-	if effWorker.SessionAutoApprove && !risk.HardRedline {
+	if effWorker.SessionAutoApprove && !risk.HardRedline && !req.ScopeIncomplete {
 		s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmpty(req.ToolName, "action"), firstNonEmpty(req.Summary, truncateSummary(req.Command, 120))))
 		return InteractionDecision{Decision: DecisionAllowOnce, Actor: "policy"}, true
 	}
@@ -249,7 +272,7 @@ func buildInteractionView(reqID string, effWorker Worker, turnID string, req Int
 		RiskLevel:        risk.RiskLevel,
 		HardRedline:      risk.HardRedline,
 		OutsideWorkspace: risk.OutsideWorkspace,
-		AllowSessionOK:   req.Kind == InteractionApproval && !risk.HardRedline,
+		AllowSessionOK:   req.Kind == InteractionApproval && !risk.HardRedline && !req.ScopeIncomplete,
 		ExplicitRequired: req.ExplicitRequired,
 		Questions:        req.Questions,
 		VisibleToHuman:   req.Kind == InteractionApproval || isSecretInput,
@@ -287,13 +310,18 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 	view := buildInteractionView(reqID, effWorker, turnID, req, risk, isSecretInput, now)
 
 	pi := &pendingInteraction{
-		view:            view,
-		workdir:         req.Workdir,
-		ctx:             ctx,
-		rt:              rt,
-		decisionCh:      make(chan InteractionDecision, 1),
-		escalateStop:    make(chan struct{}),
-		escalateResetCh: make(chan time.Duration, 1),
+		view:             view,
+		workdir:          req.Workdir,
+		readPaths:        append([]string(nil), req.ReadPaths...),
+		writePaths:       append([]string(nil), req.WritePaths...),
+		networkRequested: req.NetworkRequested,
+		networkTarget:    req.NetworkTarget,
+		scopeIncomplete:  req.ScopeIncomplete,
+		ctx:              ctx,
+		rt:               rt,
+		decisionCh:       make(chan InteractionDecision, 1),
+		escalateStop:     make(chan struct{}),
+		escalateResetCh:  make(chan time.Duration, 1),
 	}
 
 	waitState := TurnWaitingApproval

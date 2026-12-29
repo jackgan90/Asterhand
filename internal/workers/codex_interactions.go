@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +42,183 @@ func codexTurnPolicies(accessMode, approvalMode string, sessionAutoApprove bool,
 	}
 }
 
+type codexFileSystemSpecialPath struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Subpath string `json:"subpath"`
+}
+
+type codexFileSystemPath struct {
+	Type    string                      `json:"type"` // path | glob_pattern | special
+	Path    string                      `json:"path"`
+	Pattern string                      `json:"pattern"`
+	Value   *codexFileSystemSpecialPath `json:"value"`
+}
+
+type codexFileSystemEntry struct {
+	Access string              `json:"access"` // read | write | deny
+	Path   codexFileSystemPath `json:"path"`
+}
+
+type codexPermissionProfile struct {
+	FileSystem *struct {
+		Write   []string               `json:"write"`
+		Read    []string               `json:"read"`
+		Entries []codexFileSystemEntry `json:"entries"`
+	} `json:"fileSystem"`
+	Network *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"network"`
+}
+
+type codexNetworkApprovalContext struct {
+	Host     string `json:"host"`
+	Protocol string `json:"protocol"`
+}
+
+func appendUniquePath(dst []string, raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" || slices.Contains(dst, s) {
+		return dst
+	}
+	return append(dst, s)
+}
+
+func globBasePrefix(pattern string) (string, bool) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return "", false
+	}
+	idx := strings.IndexAny(pattern, "*?[")
+	if idx < 0 {
+		return pattern, false
+	}
+	prefix := strings.TrimRight(pattern[:idx], `/\`)
+	if prefix == "" || (len(prefix) == 2 && prefix[1] == ':') {
+		return "", true
+	}
+	return prefix, false
+}
+
+func formatCodexFileSystemPath(p codexFileSystemPath) (display, riskPath string, broadScope bool) {
+	switch strings.TrimSpace(p.Type) {
+	case "path":
+		s := strings.TrimSpace(p.Path)
+		return s, s, false
+	case "glob_pattern":
+		s := strings.TrimSpace(p.Pattern)
+		if s == "" {
+			return "", "", false
+		}
+		base, broad := globBasePrefix(s)
+		return s, base, broad
+	case "special":
+		if p.Value == nil {
+			return "special", "", true
+		}
+		kind := strings.TrimSpace(p.Value.Kind)
+		sub := strings.TrimSpace(p.Value.Subpath)
+		switch kind {
+		case "root":
+			return "special:root", "", true
+		case "minimal":
+			return "special:minimal", "", false
+		case "project_roots":
+			if sub != "" {
+				return "project_roots/" + strings.TrimLeft(sub, `/\`), "", false
+			}
+			return "project_roots", "", false
+		case "tmpdir":
+			return "tmpdir", os.TempDir(), false
+		case "slash_tmp":
+			return "/tmp", "/tmp", false
+		case "unknown":
+			target := strings.TrimSpace(p.Value.Path)
+			if target != "" && sub != "" {
+				target = filepath.Join(target, sub)
+			}
+			if target == "" {
+				return "special:unknown", "", true
+			}
+			return target, target, false
+		default:
+			if kind == "" {
+				kind = "unknown"
+			}
+			return "special:" + kind, "", true
+		}
+	default:
+		if s := strings.TrimSpace(p.Path); s != "" {
+			return s, s, false
+		}
+		return "", "", false
+	}
+}
+
+func extractCodexPermissions(prof *codexPermissionProfile) (paths, readPaths, writePaths []string, network, broadScope bool) {
+	if prof == nil {
+		return nil, nil, nil, false, false
+	}
+	if prof.FileSystem != nil {
+		for _, w := range prof.FileSystem.Write {
+			writePaths = appendUniquePath(writePaths, w)
+			paths = appendUniquePath(paths, w)
+		}
+		for _, r := range prof.FileSystem.Read {
+			readPaths = appendUniquePath(readPaths, r)
+			paths = appendUniquePath(paths, r)
+		}
+		for _, entry := range prof.FileSystem.Entries {
+			access := strings.ToLower(strings.TrimSpace(entry.Access))
+			if access == "deny" {
+				continue
+			}
+			disp, riskPath, broad := formatCodexFileSystemPath(entry.Path)
+			if broad {
+				broadScope = true
+			}
+			if riskPath != "" {
+				paths = appendUniquePath(paths, riskPath)
+			}
+			switch access {
+			case "read":
+				readPaths = appendUniquePath(readPaths, disp)
+			case "write":
+				writePaths = appendUniquePath(writePaths, disp)
+			default:
+				if disp != "" {
+					writePaths = appendUniquePath(writePaths, disp)
+					broadScope = true
+				}
+			}
+		}
+	}
+	if prof.Network != nil && prof.Network.Enabled != nil && *prof.Network.Enabled {
+		network = true
+	}
+	return paths, readPaths, writePaths, network, broadScope
+}
+
+func formatCodexNetworkTarget(nc *codexNetworkApprovalContext) string {
+	if nc == nil {
+		return ""
+	}
+	host := strings.TrimSpace(nc.Host)
+	if host == "" {
+		return ""
+	}
+	proto := strings.TrimSpace(nc.Protocol)
+	if proto == "" {
+		return host
+	}
+	return proto + "://" + host
+}
+
 func parseCodexInteractionRequest(method string, params json.RawMessage) InteractionRequest {
+	return parseCodexInteractionRequestWithItems(method, params, nil)
+}
+
+func parseCodexInteractionRequestWithItems(method string, params json.RawMessage, itemPaths map[string][]string) InteractionRequest {
 	switch method {
 	case "item/tool/requestUserInput":
 		var p struct {
@@ -84,79 +263,101 @@ func parseCodexInteractionRequest(method string, params json.RawMessage) Interac
 
 	case "item/commandExecution/requestApproval", "execCommandApproval":
 		var p struct {
-			Command string   `json:"command"`
-			Cwd     string   `json:"cwd"`
-			Reason  string   `json:"reason"`
-			Paths   []string `json:"paths"`
+			Command                string                       `json:"command"`
+			Cwd                    string                       `json:"cwd"`
+			Reason                 string                       `json:"reason"`
+			Paths                  []string                     `json:"paths"`
+			AdditionalPermissions  *codexPermissionProfile      `json:"additionalPermissions"`
+			NetworkApprovalContext *codexNetworkApprovalContext `json:"networkApprovalContext"`
 		}
 		_ = json.Unmarshal(params, &p)
+		paths := append([]string(nil), p.Paths...)
+		extraPaths, readPaths, writePaths, network, broadScope := extractCodexPermissions(p.AdditionalPermissions)
+		for _, ep := range extraPaths {
+			paths = appendUniquePath(paths, ep)
+		}
+		netTarget := formatCodexNetworkTarget(p.NetworkApprovalContext)
+		if netTarget != "" {
+			network = true
+		}
 		summary := firstNonEmpty(truncateSummary(p.Command, 160), p.Reason, "Run command")
 		return InteractionRequest{
-			Kind:     InteractionApproval,
-			ToolName: "commandExecution",
-			Summary:  summary,
-			Command:  p.Command,
-			Workdir:  p.Cwd,
-			Paths:    p.Paths,
-			Reason:   p.Reason,
+			Kind:             InteractionApproval,
+			ToolName:         "commandExecution",
+			Summary:          summary,
+			Command:          p.Command,
+			Workdir:          strings.TrimSpace(p.Cwd),
+			Paths:            paths,
+			ReadPaths:        readPaths,
+			WritePaths:       writePaths,
+			NetworkRequested: network,
+			NetworkTarget:    netTarget,
+			BroadScope:       broadScope,
+			Reason:           p.Reason,
 		}
 
 	case "item/fileChange/requestApproval", "applyPatchApproval":
 		var p struct {
-			Reason    string `json:"reason"`
-			GrantRoot string `json:"grantRoot"`
-			Changes   []struct {
-				Path string `json:"path"`
-			} `json:"changes"`
+			ItemID    string                 `json:"itemId"`
+			Reason    string                 `json:"reason"`
+			GrantRoot string                 `json:"grantRoot"`
+			Changes   []codexFileChangeEntry `json:"changes"`
 		}
 		_ = json.Unmarshal(params, &p)
-		var paths []string
+		var paths, writePaths []string
 		if p.GrantRoot != "" {
-			paths = append(paths, p.GrantRoot)
+			paths = appendUniquePath(paths, p.GrantRoot)
+			writePaths = appendUniquePath(writePaths, p.GrantRoot)
 		}
 		for _, c := range p.Changes {
-			if c.Path != "" {
-				paths = append(paths, c.Path)
+			paths = appendUniquePath(paths, c.Path)
+			writePaths = appendUniquePath(writePaths, c.Path)
+			if c.Kind != nil {
+				paths = appendUniquePath(paths, c.Kind.MovePath)
+				writePaths = appendUniquePath(writePaths, c.Kind.MovePath)
 			}
 		}
-		summary := firstNonEmpty(p.Reason, strings.Join(paths, ", "), "Modify files")
+		if p.ItemID != "" && len(itemPaths) > 0 {
+			for _, ip := range itemPaths[p.ItemID] {
+				paths = appendUniquePath(paths, ip)
+				writePaths = appendUniquePath(writePaths, ip)
+			}
+		}
+		scopeIncomplete := len(paths) == 0
+		summary := firstNonEmpty(p.Reason, strings.Join(writePaths, ", "), "Modify files")
 		return InteractionRequest{
-			Kind:     InteractionApproval,
-			ToolName: "fileChange",
-			Summary:  truncateSummary(summary, 160),
-			Paths:    paths,
-			Reason:   p.Reason,
+			Kind:            InteractionApproval,
+			ToolName:        "fileChange",
+			Summary:         truncateSummary(summary, 160),
+			Paths:           paths,
+			WritePaths:      writePaths,
+			ScopeIncomplete: scopeIncomplete,
+			Reason:          p.Reason,
 		}
 
 	case "item/permissions/requestApproval":
 		var p struct {
-			Reason      string `json:"reason"`
-			Permissions struct {
-				FileSystem *struct {
-					Write []string `json:"write"`
-					Read  []string `json:"read"`
-				} `json:"fileSystem"`
-				Network *struct {
-					Enabled *bool `json:"enabled"`
-				} `json:"network"`
-			} `json:"permissions"`
+			Cwd         string                 `json:"cwd"`
+			Reason      string                 `json:"reason"`
+			Permissions codexPermissionProfile `json:"permissions"`
 		}
 		_ = json.Unmarshal(params, &p)
-		var paths []string
-		if p.Permissions.FileSystem != nil {
-			paths = append(paths, p.Permissions.FileSystem.Write...)
-			paths = append(paths, p.Permissions.FileSystem.Read...)
-		}
+		paths, readPaths, writePaths, networkRequested, broadScope := extractCodexPermissions(&p.Permissions)
 		summary := firstNonEmpty(p.Reason, "Grant additional permissions")
-		if p.Permissions.Network != nil && p.Permissions.Network.Enabled != nil && *p.Permissions.Network.Enabled {
+		if networkRequested {
 			summary = firstNonEmpty(p.Reason, "Enable network access")
 		}
 		return InteractionRequest{
-			Kind:     InteractionApproval,
-			ToolName: "permissions",
-			Summary:  truncateSummary(summary, 160),
-			Paths:    paths,
-			Reason:   p.Reason,
+			Kind:             InteractionApproval,
+			ToolName:         "permissions",
+			Summary:          truncateSummary(summary, 160),
+			Workdir:          strings.TrimSpace(p.Cwd),
+			Paths:            paths,
+			ReadPaths:        readPaths,
+			WritePaths:       writePaths,
+			NetworkRequested: networkRequested,
+			BroadScope:       broadScope,
+			Reason:           p.Reason,
 		}
 	}
 

@@ -23,6 +23,15 @@ func (t Turn) OpenPanel() bool {
 	return t.panel != nil && t.panel.first
 }
 
+// PanelAnswerItemIDs returns the authoritative item IDs selected for the
+// turn's final answer or non-completed partial output on panel-linked turns.
+func (t Turn) PanelAnswerItemIDs() []string {
+	if len(t.panelAnswerItemIDs) == 0 {
+		return nil
+	}
+	return append([]string(nil), t.panelAnswerItemIDs...)
+}
+
 // A successful manual open, even in an empty conversation, consumes the same
 // one-time offer as automatic presentation. Polling the directory does not.
 func (s *Service) RecordPanelOpen(thread string) error {
@@ -182,12 +191,29 @@ func (s *Store) panelTurn(thread, turnID string) (Turn, error) {
 	}
 	var seq int
 	var b []byte
-	err := s.db.QueryRow(`SELECT turn_seq,body FROM turns WHERE turn_id=? AND `+panelThreadPredicate, turnID, thread).Scan(&seq, &b)
+	var answerItemsJSON string
+	err := s.db.QueryRow(
+		`SELECT t.turn_seq, t.body, COALESCE(a.item_ids, '')
+		 FROM turns AS t
+		 LEFT JOIN turn_panel_answer_items AS a ON a.turn_id = t.turn_id
+		 WHERE t.turn_id=? AND t.`+panelThreadPredicate,
+		turnID, thread,
+	).Scan(&seq, &b, &answerItemsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Turn{}, ErrNotFound
 	}
 	if err != nil {
 		return Turn{}, err
 	}
-	return decodeTurnRow(seq, b)
+	t, err := decodeTurnRow(seq, b)
+	if err != nil {
+		return Turn{}, err
+	}
+	if answerItemsJSON != "" {
+		var ids []string
+		if json.Unmarshal([]byte(answerItemsJSON), &ids) == nil && len(ids) > 0 {
+			t.panelAnswerItemIDs = ids
+		}
+	}
+	return t, nil
 }

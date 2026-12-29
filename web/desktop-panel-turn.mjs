@@ -185,6 +185,21 @@ function panelEvents(turnID, hooks) {
   /** @type {Array<{row: HTMLElement, entry: WorkerLogEntry, commentary?: PanelCommentary}>} */
   const renderedRows = [];
 
+  /** @param {string[] | null | undefined} ids */
+  function syncAnswerItemIDs(ids) {
+    const added = stream.syncAnswerItemIDs(ids);
+    if (!added.length) return;
+    const drop = new Set(added);
+    for (const id of drop) summaryRows.delete(id);
+    for (let i = renderedRows.length - 1; i >= 0; i--) {
+      const itemID = renderedRows[i].entry.item_id;
+      if (itemID && drop.has(itemID)) {
+        renderedRows[i].row.remove();
+        renderedRows.splice(i, 1);
+      }
+    }
+  }
+
   /** @param {PanelActivity | null | undefined} activity */
   function merge(activity) {
     const {updated, hasGap} = stream.mergeActivity(activity);
@@ -258,6 +273,7 @@ function panelEvents(turnID, hooks) {
 
   return {
     area,
+    syncAnswerItemIDs,
     load,
     merge,
     finish,
@@ -350,6 +366,7 @@ export function createPanelTurn(item, hooks) {
       opened = true;
       update({...item, state: turn.state, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
       hooks.onDetail(id, next);
+      logs.syncAnswerItemIDs(turn.answer_item_ids);
       logs.merge(next.activity);
       renderIssue(turn);
       const sig = JSON.stringify([turn.baseline_vcs, turn.after_vcs]);

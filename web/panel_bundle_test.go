@@ -46,7 +46,7 @@ func TestDesktopPanelHTML(t *testing.T) {
 						t.Fatalf("hosts differ: %s", field)
 					}
 				}
-				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
+				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-stream.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
 					marker := `__mods["./` + name + `"] = (() => {`
 					_, code, ok := strings.Cut(app, marker)
 					mod, _, _ := strings.Cut(code, "\n})();")
@@ -68,7 +68,7 @@ func TestDesktopPanelHTML(t *testing.T) {
 					t.Fatalf("missing bridge dependency %s", part)
 				}
 			}
-			for _, part := range []string{"web.desktop_panel.empty", "function renderWorkerMarkdownBlock", "function collectAnswers", "function mountDesktopPanel", `__mods["./workers-text-page.mjs"]`, `__mods["./desktop-panel-state.mjs"]`} {
+			for _, part := range []string{"web.desktop_panel.empty", "function renderWorkerMarkdownBlock", "function collectAnswers", "function mountDesktopPanel", `__mods["./workers-text-page.mjs"]`, `__mods["./desktop-panel-state.mjs"]`, `__mods["./desktop-panel-stream.mjs"]`} {
 				if !strings.Contains(app, part) {
 					t.Fatalf("missing app dependency %s", part)
 				}

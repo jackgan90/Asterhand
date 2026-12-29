@@ -211,9 +211,9 @@ function panelScroll({scroll, turns, latest}) {
  * Coordinates the selected worker's timeline, incremental detail polling,
  * overlap-safe head page merges, and scroll following.
  */
-function panelTimeline(dom, transport, input, error, copyOptions, {getHost, renderEmpty}) {
+function panelTimeline(dom, transport, input, error, copyOptions, {getHost, renderEmpty, win}) {
   const scrolling = panelScroll(dom);
-  let generation = 0, selected = "", earliest = "", hasMore = false, lastList = "";
+  let generation = 0, selected = "", earliest = "", hasMore = false, lastList = "", visible = true;
   /** @type {PanelDetailView | null} */
   let detail = null;
   /** @type {PanelWorkerEntry | null} */
@@ -222,6 +222,11 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
   let orderedItems = [];
   /** @type {Map<string, ReturnType<typeof createPanelTurn>>} */
   const turns = new Map();
+
+  function disposeTurns() {
+    for (const row of turns.values()) row.dispose();
+    turns.clear();
+  }
 
   function read(args) {
     if (args.action === "detail") {
@@ -238,7 +243,7 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
     orderedItems = [];
     lastList = earliest = "";
     hasMore = false;
-    turns.clear();
+    disposeTurns();
     dom.turns.replaceChildren();
     dom.latest.hidden = true;
     dom.earlier.hidden = true;
@@ -266,10 +271,12 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
           scrolling,
           disposed,
           copyOptions,
+          win,
           harnessID: () => entry?.worker.harness_id || "",
           error: reason => { if (!disposed()) error(reason); },
           onDetail: applyDetail,
         });
+        record.setVisible(visible);
         turns.set(item.turn_id, record);
         frag.append(record.root);
       } else {
@@ -314,7 +321,7 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
         earliest,
       });
       if (merged.reset) {
-        turns.clear();
+        disposeTurns();
         dom.turns.replaceChildren();
       }
       orderedItems = merged.items;
@@ -378,11 +385,77 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
   return {
     reset,
     sync,
-    dispose: scrolling.dispose,
+    setVisible(next) {
+      visible = Boolean(next);
+      for (const row of turns.values()) row.setVisible(visible);
+    },
+    isStreaming() {
+      for (const row of turns.values()) {
+        if (row.root.open && row.streaming) return true;
+      }
+      return false;
+    },
+    dispose() {
+      disposeTurns();
+      scrolling.dispose();
+    },
     relocalize() {
       if (entry) renderWorker(dom, entry, detail?.turn);
       for (const row of turns.values()) row.relocalize();
       void getHost;
+    },
+  };
+}
+
+/**
+ * Tracks document-level keyboard vs. pointer modality for `#workers`.
+ * Uses opt-in `data-keyboard-focus="true"` so native `<select>` popup blur/refocus
+ * cycles on Windows Chromium/Electron never leave a lingering focus outline after
+ * pointer selection, while keyboard Tab/Arrow navigation keeps `:focus-visible`.
+ * @param {HTMLSelectElement} select
+ * @param {Document} doc
+ */
+function bindWorkersKeyboardFocus(select, doc) {
+  let keyboardNav = false;
+  const navKeys = new Set([
+    "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "Home", "End", "PageUp", "PageDown", " ", "Enter",
+  ]);
+  const setFlag = on => {
+    if (!select.dataset) return;
+    if (on) select.dataset.keyboardFocus = "true";
+    else delete select.dataset.keyboardFocus;
+  };
+  const onDocPointer = () => {
+    keyboardNav = false;
+    setFlag(false);
+  };
+  const onDocKeyDown = event => {
+    if (event.key === "Escape") {
+      if (!keyboardNav && doc.activeElement === select) select.blur?.();
+      return;
+    }
+    if (!navKeys.has(event.key)) return;
+    keyboardNav = true;
+    if (doc.activeElement === select) setFlag(true);
+  };
+  doc.addEventListener("pointerdown", onDocPointer, true);
+  doc.addEventListener("mousedown", onDocPointer, true);
+  doc.addEventListener("keydown", onDocKeyDown, true);
+  select.addEventListener("focus", () => { setFlag(keyboardNav); });
+  select.addEventListener("blur", () => { setFlag(false); });
+  return {
+    onChange() {
+      if (keyboardNav) return;
+      setFlag(false);
+      select.blur?.();
+      // Guard against Chromium/Electron re-focusing `<select>` on popup close.
+      setTimeout(() => { if (!keyboardNav && doc.activeElement === select) select.blur?.(); }, 0);
+    },
+    dispose() {
+      doc.removeEventListener("pointerdown", onDocPointer, true);
+      doc.removeEventListener("mousedown", onDocPointer, true);
+      doc.removeEventListener("keydown", onDocKeyDown, true);
     },
   };
 }
@@ -436,12 +509,19 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     doc.title = harness ? t("web.desktop_panel.title_target", {harness}) : t("web.desktop_panel.title");
   }
 
+  function syncVisibility() {
+    const shown = visible();
+    if (doc.documentElement.dataset) doc.documentElement.dataset.paused = String(!shown);
+    timeline.setVisible(shown);
+  }
+
   const visibility = typeof IntersectionObserver === "function"
     ? new IntersectionObserver(entries => {
       for (const {intersectionRect: rect} of entries) {
         const shown = rect.width > 0 && rect.height > 0;
         if (shown === inView) continue;
         inView = shown;
+        syncVisibility();
         if (!shown) clearTimeout(timer);
         else if (connected || !running) void refresh();
       }
@@ -474,6 +554,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
   const timeline = panelTimeline(dom, transport, input, error, copyOptions, {
     getHost: () => hostInfo,
     renderEmpty,
+    win,
   });
 
   /** @type {Set<string>} */
@@ -549,6 +630,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     visibility?.disconnect();
     timeline.dispose();
     transport.dispose();
+    workersFocus.dispose();
     doc.removeEventListener("visibilitychange", onVisibilityChange);
     win.removeEventListener("pagehide", onPageHide);
     timeline.reset("");
@@ -584,23 +666,31 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     } finally {
       running = dom.refresh.disabled = false;
       const active = directory.active();
-      if (!closed && visible()) timer = setTimeout(refresh, queued ? 0 : active ? 1000 : 4500);
+      const delay = queued ? 0 : timeline.isStreaming() ? 450 : active ? 1000 : 4500;
+      if (!closed && visible()) timer = setTimeout(refresh, delay);
       queued = false;
     }
   }
 
-  const onVisibilityChange = () => { void refresh(); };
+  const workersFocus = bindWorkersKeyboardFocus(dom.workers, doc);
+  const onVisibilityChange = () => { syncVisibility(); void refresh(); };
   const onPageHide = event => { if (!event.persisted) close(); };
-  dom.workers.onchange = dom.attention.onchange = () => {
+  function onWorkerOrFilterChange() {
     directory.select(dom.workers.value);
     timeline.reset(dom.workers.value);
     renderBrand(directory.current());
     void refresh();
+  }
+  dom.workers.onchange = () => {
+    workersFocus.onChange();
+    onWorkerOrFilterChange();
   };
+  dom.attention.onchange = onWorkerOrFilterChange;
   dom.refresh.onclick = () => { void refresh(); };
   onContext({});
   if (visibility) visibility.observe(doc.body);
   else inView = true;
+  syncVisibility();
   doc.addEventListener("visibilitychange", onVisibilityChange);
   win.addEventListener("pagehide", onPageHide);
   void refresh();

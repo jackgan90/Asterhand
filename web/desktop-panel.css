@@ -52,11 +52,14 @@ button.primary:not(:disabled):hover { color: var(--bg); background: var(--accent
 button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--hover); }
 button.icon { display: grid; place-items: center; padding: 7px; margin-left: auto; border-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#workers:focus,
+#workers:focus-visible { outline: none; }
+#workers[data-keyboard-focus=true]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 select { flex: 1; text-overflow: ellipsis; }
 summary { cursor: pointer; padding-block: 5px; }
 #worker summary { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #model { margin-left: 6px; }
-#meta pre, .live div { white-space: pre-wrap; font: inherit; }
+#meta pre, .live div, .live-body { white-space: pre-wrap; font: inherit; }
 #filter { font-size: 13px; flex-wrap: wrap; }
 #filter label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 input { accent-color: var(--accent); }
@@ -84,8 +87,77 @@ input { accent-color: var(--accent); }
 .event time { margin-left: 8px; font-size: 11px; }
 .event code { color: inherit; }
 .event pre { margin: 3px 0; }
+.tool-group {
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--hover) 45%, transparent);
+}
+.tool-group-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--muted);
+  list-style: none;
+  user-select: none;
+  border-radius: 7px;
+}
+.tool-group-summary::-webkit-details-marker { display: none; }
+.tool-group[open] > .tool-group-summary {
+  border-bottom: 1px solid var(--line);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.tool-group[data-tone=running] > .tool-group-summary { color: var(--accent); }
+.tool-group[data-tone=error] > .tool-group-summary { color: var(--danger); }
+.tool-group-caret {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  transition: transform .15s ease;
+}
+.tool-group-caret::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateX(-1px) rotate(-45deg);
+}
+.tool-group[open] > .tool-group-summary .tool-group-caret { transform: rotate(90deg); }
+.tool-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-group-body { padding: 4px 8px 6px; }
+.tool-group-body > .event:first-child { margin-top: 2px; }
+.tool-group-body > .event:last-child { margin-bottom: 2px; }
 .commentary, .live { padding: 5px 0; border: none; font-size: 14px; }
-.live small::before { content: "●"; margin-right: 6px; }
+.live-head { display: inline-flex; align-items: baseline; }
+.live-head::before { content: "●"; margin-right: 6px; }
+.live-dots { display: inline-flex; margin-left: 1px; }
+.live-dots span { opacity: 1; }
+.live-dots span:nth-child(2) { animation: live-dot-2 1.2s steps(1, end) infinite; }
+.live-dots span:nth-child(3) { animation: live-dot-3 1.2s steps(1, end) infinite; }
+@keyframes live-dot-2 {
+  0%, 33.332% { opacity: 0; }
+  33.333%, 100% { opacity: 1; }
+}
+@keyframes live-dot-3 {
+  0%, 66.666% { opacity: 0; }
+  66.667%, 100% { opacity: 1; }
+}
+:root[data-paused=true] .live-dots span { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .live-dots span { animation: none; opacity: 1; }
+  .tool-group-caret { transition: none; }
+}
 .result h4 { font-size: 13px; color: var(--accent); }
 #composer { margin-top: 4px; border: 1px solid var(--line); border-radius: 12px; padding: 7px; }
 #composer:focus-within { border-color: var(--accent); }
@@ -110,4 +182,7 @@ fieldset button { margin: 0 4px 4px 0; white-space: normal; text-align: left; }
 @media (forced-colors: active) {
   button.primary, button[aria-pressed=true] { border: 2px solid Highlight; }
   :focus-visible { outline: 2px solid Highlight; }
+  #workers:focus,
+  #workers:focus-visible { outline: none; }
+  #workers[data-keyboard-focus=true]:focus-visible { outline: 2px solid Highlight; }
 }

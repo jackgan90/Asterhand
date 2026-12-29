@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {checkPanelReload} from "./desktop-panel-reload-browser.mjs";
+import {checkPanelUXPolish} from "./desktop-panel-ux-browser.mjs";
 
 // Invoked by TestDesktopPanelBrowser. The real, assembled MCP resource runs in
 // a sandboxed iframe. Each check builds an isolated fixture with zero shared
@@ -395,6 +396,8 @@ async function checkNextTurnScrollAndLogDrain(page) {
   await view.getByText(fx.state.preview).waitFor();
   await page.evaluate(() => window.releaseRead());
   await view.getByText(/完成 a4/).waitFor();
+  const a4Tools = view.locator('details.turn[data-turn="a4"] details.tool-group');
+  await a4Tools.last().locator("summary").click();
   await view.getByText("a4 尾部日志页 1").waitFor();
   await view.locator("#fault").waitFor();
   assert.equal(await view.getByText("a4 尾部日志页 2").count(), 0);
@@ -412,6 +415,10 @@ async function checkRunningQuestionsAndReconcile(page) {
   await view.getByText("正在检查输入").waitFor();
   await view.getByText("已检查配置").waitFor();
   assert.equal(await view.getByText("缩短的摘要").count(), 0);
+  const firstToolGroup = view.locator("details.tool-group").first();
+  await firstToolGroup.waitFor();
+  assert.equal(await firstToolGroup.evaluate(el => el.open), false);
+  await firstToolGroup.locator("summary").click();
   await view.getByText(/退出码 0/).waitFor();
   await assertNoPlaceholders(view);
 
@@ -903,6 +910,7 @@ try {
     checkMissingReceiptSwitchAndDraftEnter,
     checkNoSteerWorker,
     checkAntigravityStylesApprovalScopeFaultAndLiveDedup,
+    page => checkPanelUXPolish(page, mountHost),
   ]) {
     const page = await browser.newPage({viewport: {width: 390, height: 680}});
     try {

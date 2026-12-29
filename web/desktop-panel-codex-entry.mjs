@@ -5,6 +5,6 @@ if (!entry) throw new Error("Missing panel entry");
 entry.dispatchEvent(new CustomEvent("asterhand:panel-ready", {
   detail: {
     version: 1,
-    mount: ({createTransport}) => mountDesktopPanel({createTransport}),
+    mount: ({createTransport}) => mountDesktopPanel({createTransport, fullscreenOnly: true}),
   },
 }));

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {checkPanelReload} from "./desktop-panel-reload-browser.mjs";
-import {checkPanelUXPolish} from "./desktop-panel-ux-browser.mjs";
+import {checkPanelUXPolish, checkInlineRestore} from "./desktop-panel-ux-browser.mjs";
 
 // Invoked by TestDesktopPanelBrowser. The real, assembled MCP resource runs in
 // a sandboxed iframe. Each check builds an isolated fixture with zero shared
@@ -192,7 +192,7 @@ async function assertNoPlaceholders(view) {
   }
 }
 
-async function mountHost(page, {call, firstResult} = {}) {
+async function mountHost(page, {call, firstResult, displayMode} = {}) {
   const errors = [];
   page.setDefaultTimeout(5500);
   await page.clock.install();
@@ -205,7 +205,7 @@ async function mountHost(page, {call, firstResult} = {}) {
     : route.abort());
   await page.exposeFunction("testCall", call);
   await page.goto("https://test.invalid/");
-  await page.evaluate(({html, firstResult}) => {
+  await page.evaluate(({html, firstResult, displayMode}) => {
     const frame = document.querySelector("iframe");
     const post = payload => frame.contentWindow.postMessage({jsonrpc: "2.0", ...payload}, "*");
     window.toolResult = data => post({method: "ui/notifications/tool-result", params: {structuredContent: {data}}});
@@ -213,11 +213,13 @@ async function mountHost(page, {call, firstResult} = {}) {
       ? {method: "ui/notifications/host-context-changed", params: change}
       : {method: "ui/notifications/tool-result", params: {}});
     window.reviews = [];
+    window.sizes = [];
     window.listReads = 0;
     window.addEventListener("message", async event => {
       if (event.source !== frame.contentWindow) return;
       const {method, id, params} = event.data;
-      if (method === "ui/initialize") post({id, result: {hostContext: {locale: "zh-CN", theme: "light"}}});
+      if (method === "ui/initialize") post({id, result: {hostContext: {locale: "zh-CN", theme: "light", displayMode}}});
+      if (method === "ui/notifications/size-changed") window.sizes.push(params);
       if (method === "ui/notifications/initialized") window.ready = true;
       if (method === "resources/read") {
         post({id, result: {contents: [{uri: params.uri, mimeType: "text/html;profile=mcp-app", text: html}]}});
@@ -241,7 +243,7 @@ async function mountHost(page, {call, firstResult} = {}) {
       }
     });
     frame.srcdoc = html;
-  }, {html, firstResult});
+  }, {html, firstResult, displayMode});
   await page.waitForFunction(() => window.ready);
   assert.equal(await page.evaluate(() => window.listReads), 0);
   const view = page.frameLocator("iframe");
@@ -315,13 +317,25 @@ async function checkDispatchPaginationAndVisibility(page) {
 async function checkNextTurnScrollAndLogDrain(page) {
   const fx = createPanelFixture({state: "completed"});
   const turns = [fx.worker("a").latest];
+  let startA5 = false;
   let a4Terminal = false;
   let a4TerminalForwardReads = 0;
   let failA4LogsOnce = true;
   const {view, errors} = await mountHost(page, {
     call({name, arguments: args}) {
       assert.equal(name, "panel_read");
-      if (args.action === "workers") return {data: {host: fx.state.host, workers: [{...fx.worker("a"), latest: turns[0]}]}};
+      if (args.action === "workers") {
+        // Switch at the directory read. A poll already reading a4 must not
+        // encounter its held terminal answer before a5 is in the directory.
+        if (startA5) {
+          startA5 = false;
+          a4Terminal = true;
+          turns[0].state = "completed";
+          fx.state.preview = "显示新一轮";
+          turns.unshift({...fx.worker("a").latest, turn_id: "a5", turn_seq: 5});
+        }
+        return {data: {host: fx.state.host, workers: [{...fx.worker("a"), latest: turns[0]}]}};
+      }
       if (args.action === "turns") return {data: {turns, has_more: false}};
       if (args.action === "result" && args.part === "answer") {
         return {data: {text: "检查结果  \n".repeat(30) + "完成 " + args.turn_id, complete: true}};
@@ -387,13 +401,11 @@ async function checkNextTurnScrollAndLogDrain(page) {
   // Previous turn finishes right as a5 starts; page 1 loads, page 2 hits a
   // transient capacity error, and the next refresh automatically resumes and
   // finishes draining the expanded older turn while keeping a5 in view.
-  a4Terminal = true;
-  turns[0].state = "completed";
-  fx.state.preview = "显示新一轮";
-  turns.unshift({...fx.worker("a").latest, turn_id: "a5", turn_seq: 5});
-  await page.evaluate(() => { window.holdRead = "answer"; window.notify(); });
+  await page.evaluate(() => { window.holdRead = "answer"; });
+  startA5 = true;
+  await notify();
   await page.waitForFunction(() => Boolean(window.releaseRead));
-  await view.getByText(fx.state.preview).waitFor();
+  await view.locator('details.turn[data-turn="a5"]').getByText("显示新一轮").waitFor();
   // Let the current refresh settle while the older answer is still held.
   // Automatic polling must not clear the transient error before we inspect it.
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
@@ -910,6 +922,7 @@ try {
   await checkPanelReload(browser, html);
   for (const check of [
     checkStaleDispatch,
+    page => checkInlineRestore(page, mountHost, createPanelFixture()),
     checkDispatchPaginationAndVisibility,
     checkNextTurnScrollAndLogDrain,
     checkRunningQuestionsAndReconcile,

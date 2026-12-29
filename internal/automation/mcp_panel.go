@@ -62,10 +62,13 @@ func lookupPanelHostProfile(callerID string) *panelHostProfile {
 			RequiresStatefulFormNegotiation: true,
 			EntryVisibility:                 []string{"app"},
 			resourceMeta: func() mcp.Meta {
-				return mcp.Meta{"openai/ui": mcp.Meta{
-					"availableDisplayModes": []string{"inline", "fullscreen"},
+				// A closed dispatch view must not offer an inline copy of the
+				// side panel alongside a manually reopened thread entry.
+				display := mcp.Meta{
+					"availableDisplayModes": []string{"fullscreen"},
 					"preferredDisplayMode":  "fullscreen",
-				}}
+				}
+				return mcp.Meta{"openai/ui": display, "ui": display}
 			},
 			entrypointMeta: func() mcp.Meta {
 				return mcp.Meta{"openai/ui": mcp.Meta{

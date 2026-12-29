@@ -51,7 +51,7 @@ function startPanel() {
     },
     onClose: () => stop("off"),
     lostMessage: () => catalog[locale]["web.desktop_panel.lost"],
-  });
+  }, window, ["fullscreen"]);
 
   function show(next) {
     state = next;

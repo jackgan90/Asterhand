@@ -82,6 +82,8 @@ if (hidden) {
 assert.deepEqual(sent.map(m => m.method), [
   "ui/initialize", "ui/notifications/initialized", ...(codex ? ["resources/read"] : []), "tools/call",
 ]);
+assert.deepEqual(sent[0].params.appCapabilities.availableDisplayModes,
+  codex ? ["fullscreen"] : ["inline", "fullscreen"]);
 assert.equal(Boolean(globalThis.latest), codex);
 assert.equal(sent.at(-1).params.name, "panel_read");
 assert.equal(sent.at(-1).params.arguments.action, "workers");

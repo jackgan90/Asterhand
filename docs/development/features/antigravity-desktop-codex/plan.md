@@ -162,7 +162,7 @@
      | `RequiresInitializeForUI` | `false` | `true` |
      | `EntryVisibility` | `["app"]` | `["model", "app"]` |
      | `CompactOpenResponse` | `false` | `true` |
-     | `resourceMeta` | `openai/ui` (`inline`/`fullscreen`) | `ui: {prefersBorder: false}` |
+     | `resourceMeta` | `openai/ui` 与 `ui`（仅 `fullscreen`） | `ui: {prefersBorder: false}` |
      | `entrypointMeta` | `openai/ui.entrypoints: [{type:"thread"}]` | `com.google.antigravity/ui.entrypoints: [{type:"aux_pane", title:"Asterhand", hideFloatingComposer:true}]` |
 
    - **握手与 `server/discover` 处理**：

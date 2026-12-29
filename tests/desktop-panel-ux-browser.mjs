@@ -1,5 +1,39 @@
 import assert from "node:assert/strict";
 
+export async function checkInlineRestore(page, mountHost, fx) {
+  const {view, errors} = await mountHost(page, {call: fx.call, displayMode: "inline"});
+  const change = displayMode => page.evaluate(mode => window.notify({displayMode: mode}), displayMode);
+  const body = view.locator("body");
+  const draft = view.locator("#draft");
+  await page.waitForFunction(() => window.sizes.length === 1);
+  assert.equal(await body.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.listReads), 0);
+  assert.deepEqual(await page.evaluate(() => window.sizes), [{width: 390, height: 0}]);
+
+  await change("fullscreen");
+  await view.getByText(fx.state.preview).waitFor();
+  await draft.fill("保留我的草稿");
+  await view.locator("#refresh:enabled").waitFor();
+  await change("inline");
+  await page.waitForFunction(() => window.sizes.length === 2);
+  assert.equal(await body.isVisible(), false);
+  assert.equal(await draft.isVisible(), false);
+  const before = await page.evaluate(() => window.listReads);
+  fx.state.preview = "重新展开后补读";
+  await page.evaluate(() => { window.notify(); window.notify({theme: "dark"}); });
+  await page.clock.runFor(5000);
+  assert.equal(await view.locator("html").evaluate(el => el.style.colorScheme), "dark");
+  assert.equal(await body.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.listReads), before);
+
+  await change("fullscreen");
+  await view.getByText(fx.state.preview).waitFor();
+  assert.equal(await draft.inputValue(), "保留我的草稿");
+  assert.equal(await view.locator(".turn").count(), 1);
+  assert.deepEqual(fx.state.writes, []);
+  assert.deepEqual(errors, []);
+}
+
 // Exercise the assembled panel's actual button wiring, without touching the
 // machine clipboard. This host exposes writeText but refuses every request.
 async function checkPanelCopy(view, block) {

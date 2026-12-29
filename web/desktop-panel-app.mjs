@@ -469,10 +469,14 @@ function bindWorkersKeyboardFocus(select, doc) {
  *   createTransport: (callbacks: {onContext: (ctx: any) => void, onUpdate: (data: any) => void, onClose: () => void, lostMessage: () => string, getLocale: () => string}) => PanelTransport,
  *   doc?: Document,
  *   win?: Window,
+ *   fullscreenOnly?: boolean,
  * }} options
  */
-export function mountDesktopPanel({dom = desktopPanelElements(document), createTransport, doc = document, win = window}) {
+export function mountDesktopPanel({
+  dom = desktopPanelElements(document), createTransport, doc = document, win = window, fullscreenOnly = false,
+}) {
   let running = false, queued = false, closed = false, connected = false, inView = false;
+  let inline = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   /** @type {"loading" | "empty" | "turns_empty" | "turns_empty_attention"} */
@@ -480,7 +484,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
   /** @type {PanelHostInfo} */
   let hostInfo = {id: "", name: "", review_available: false};
 
-  const visible = () => inView && !doc.hidden;
+  const visible = () => inView && !doc.hidden && !inline;
   const lostMessage = () => (hostInfo.name
     ? t("web.desktop_panel.lost_host", {host: hostInfo.name})
     : t("web.desktop_panel.lost"));
@@ -599,6 +603,20 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
   }
 
   function onContext(context) {
+    // The host can restore a previous tool result inline even when the new
+    // resource only offers fullscreen. Keep the bridge and draft for reopening.
+    if (fullscreenOnly && (context.displayMode === "inline" || context.displayMode === "fullscreen")) {
+      const wasInline = inline;
+      inline = context.displayMode === "inline";
+      if (inline !== wasInline) {
+        doc.body.hidden = inline;
+        syncVisibility();
+        if (inline) {
+          clearTimeout(timer);
+          if (context.containerDimensions?.height == null) transport.collapseInline?.();
+        } else if (connected && visible()) void refresh();
+      }
+    }
     if (context.theme === "light" || context.theme === "dark") {
       doc.documentElement.style.colorScheme = context.theme;
     }
@@ -652,7 +670,7 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
 
   async function refresh() {
     clearTimeout(timer);
-    if (closed || (connected && doc.hidden)) return;
+    if (closed || (connected && (doc.hidden || inline))) return;
     if (running) { queued = true; return; }
     running = true;
     dom.refresh.disabled = true;

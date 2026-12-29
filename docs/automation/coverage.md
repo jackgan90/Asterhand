@@ -167,7 +167,7 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 | 人类入口 | CLI 和 MCP 等价操作 | 边界 |
 |---|---|---|
-| 桌面面板中查看任务、可见输出、工具、历史和结果 | `workers_list/get/turns/logs/result`，主控通过 `workers_wait` 取阶段说明 | 自动跟随和“回到最新”仅在本地移动视图，不请求新数据。面板刷新不得调用会认领提问的等待操作。流式 Markdown 排版与表格、代码复制只使用已展示的可见预览，确认后从日志或结果读取原文。Antigravity 的 `panel_open({})` 为只读展示入口，仅触发侧栏打开并记录已打开标记，返回精简打开确认，不改变任务状态。若引入新的公共数据读取，须同步两种入口、schema、机器覆盖与行为测试 |
+| 桌面面板中查看任务、可见输出、工具、历史和结果 | `workers_list/get/turns/logs/result`，主控通过 `workers_wait` 取阶段说明 | Codex 仅声明 `fullscreen`，关闭与手动重开只影响视图，不新增派发。自动跟随和“回到最新”仅在本地移动视图，不请求新数据。面板刷新不得调用会认领提问的等待操作。流式 Markdown 排版与表格、代码复制只使用已展示的可见预览，确认后从日志或结果读取原文。Antigravity 的 `panel_open({})` 为只读展示入口，仅触发侧栏打开并记录已打开标记，返回精简打开确认，不改变任务状态。若引入新的公共数据读取，须同步两种入口、schema、机器覆盖与行为测试 |
 | 派发、继续、插话、普通提问与精确停止 | `workers_create/send/steer/reply/cancel`，结果未知用 `operations_get` | 同主体、权限、操作身份、状态检查和结果。主控与用户的显式操作共用同一服务。首次展示由 Codex 的 MCP 结果 `_meta.ui.resourceUri` 或 Antigravity 的一次性 `next_step` 引导调用 `panel_open({})` 触发，手动重开只读原历史，不新增业务操作。管理和归档沿用下表的原入口 |
 | 安装或撤销桌面集成、接管外部注册，人工审批、免审管理与秘密输入 | 保留人工入口 | AUTO-19、20。Codex 与 Antigravity 的显示开关复用已有注册，不能代替发起权限。限定到人类的决定不能通过新增 MCP 工具代办。Codex 面板可唤起[宿主原生表单](adr/008-codex-desktop-approval.md)收集 AGY 单次决定，仍属人工操作；Antigravity 不挂载 `panel_review`，Codex 权限审批由 Asterhand 右下角浮窗与 Web（含完整工作目录/读写路径/网络授权）直接处理，不新增公共命令 |
 

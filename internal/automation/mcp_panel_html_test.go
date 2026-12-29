@@ -63,8 +63,19 @@ func TestPanelHTMLReadEachTime(t *testing.T) {
 			t.Fatalf("read %s: %v", want, err)
 		}
 		got := res.Contents[0]
-		if got.Text != want || got.MIMEType != panelContentType || got.URI != codexPanelResourceURI || got.Meta["openai/ui"] == nil {
+		if got.Text != want || got.MIMEType != panelContentType || got.URI != codexPanelResourceURI {
 			t.Fatalf("unexpected resource for %s: %+v", want, got)
+		}
+		for _, key := range []string{"openai/ui", "ui"} {
+			var display struct {
+				Modes     []string `json:"availableDisplayModes"`
+				Preferred string   `json:"preferredDisplayMode"`
+			}
+			raw, err := json.Marshal(got.Meta[key])
+			if err != nil || json.Unmarshal(raw, &display) != nil || len(display.Modes) != 1 ||
+				display.Modes[0] != "fullscreen" || display.Preferred != "fullscreen" {
+				t.Fatalf("unexpected %s display modes for %s: %s", key, want, raw)
+			}
 		}
 	}
 }

@@ -295,6 +295,8 @@ GFM 管道表格与轻量安全 Markdown 渲染核心现已抽离为 `web/` 下�
 
 ### 面板组件与宿主
 
+Codex 的正常页面和开发诊断页共用引导页，`ui/initialize` 只声明 `fullscreen`，与[自动化资源声明](../automation/design.md)一致。Antigravity 直接加载的页面仍声明 `inline` 与 `fullscreen`。宿主明确报告 Codex 视图进入 `inline` 时，页面隐藏正文与输入区，暂停轮询并停止报告可见待办。宿主未指定固定高度时通过桥发送 `ui/notifications/size-changed`，将已收起的内容高度报告为零，兼容没有这个入口的旧引导页。收到 `fullscreen` 才恢复显示和补读原任务，保留草稿。主题、语言等不带显示模式的更新不改变该状态。宿主没有提供显示模式时保留原有可见性判断。页面不主动请求新标签，无法移除宿主保留的工具卡片外框。见[侧栏显示验证](../development/features/codex-panel-fullscreen/plan.md)。
+
 [开发热读](../development/features/desktop-panel-hot-reload/plan.md)通过 `os.OpenRoot` 限制在可信工作树内。同一宿主的同源目录和内嵌资源逐字节一致。Antigravity 直接挂载，初始化失败时由下一次刷新重新握手，打包错误返回独立诊断页。Codex 采用[引导页与业务模块分离](../development/features/codex-panel-bridge-reload/plan.md)，每次启动先用同一座桥握手并回读固定 URI，只挂载本次回读的 v1 JSON 载荷。布局来自剥离样式和脚本占位的受信模板。诊断只按文本展示，保留桥以响应 ping、主题变更和销毁，不触发业务请求。模块以当前文档的 CSP 和 nonce 执行，在专用脚本节点上登记挂载工厂，三秒未登记就停止并提示重开。挂载成功后才移除引导样式，异常时错误提示仍有基础排版。桥在视图首次连接时一次性交付早到的上下文与首开目标，首轮加载消费目标。页面销毁或失权清理监听、请求和业务数据。
 
 协作面板按“纯状态归约 → 薄视图 → 可替换宿主传输桥 → 极薄启动入口”四层解耦（详见[桌面协作面板架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)与 [Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)），并由零 npm 运行期依赖的确定性模块作用域打包器 [panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`，共享服务 `codex` 与 `antigravity`）从各自的模块入口 自动发现静态相对 `import`、拓扑排序、校验每个命名导入均存在于目标导出表并将每个模块包进独立闭包作用域后内联为单页 HTML（显式拒绝 `export default`、`export let/var`、单语句多声明 `export const a = 1, b = 2`、`import * as`、`export * from`、动态 `import()` 与循环依赖，并经真实 Node 启动校验至发出 `ui/initialize`）：

@@ -1,5 +1,7 @@
 # 文档导航
 
+[Codex 侧栏显示模式](development/features/codex-panel-fullscreen/plan.md)说明侧栏关闭、重开与旧对话的验证方法。
+
 [桌面协作侧栏流式 Markdown](development/features/desktop-panel-streaming-markdown/plan.md)说明生成中的表格、代码块、行内格式、自适应吐字与终答切换。
 
 [桌面 Harness 原生协作总计划](development/features/desktop-harness-collaboration/plan.md)限定四家桌面发起方和受管 CLI 协作者。已落地与在研组合见 [Codex Desktop 调用 Antigravity CLI](development/features/codex-desktop-antigravity/plan.md)（[原型验证](development/features/codex-desktop-antigravity/preflight.md)）、[Antigravity App 调用 Codex CLI](development/features/antigravity-desktop-codex/plan.md)（[原型验证](development/features/antigravity-desktop-codex/preflight.md)）、[桌面协作面板前后端架构重构计划](development/features/desktop-panel-architecture-refactor/plan.md)、[桌面协作面板前端交互体验优化](development/features/desktop-panel-ux-polish/plan.md)和[协作视图决策](automation/adr/007-desktop-harness-panels.md)。

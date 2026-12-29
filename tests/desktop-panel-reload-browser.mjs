@@ -69,6 +69,9 @@ async function open(page, html, policy) {
     frame.src = "/panel";
   });
   await page.waitForFunction(() => window.messages.some(m => m.method === "resources/read"));
+  const modes = await page.evaluate(() => window.messages
+    .filter(m => m.method === "ui/initialize").map(m => m.params.appCapabilities.availableDisplayModes));
+  assert.deepEqual(modes, [["fullscreen"]]);
   const view = page.frames().find(f => f.url().endsWith("/panel"));
   const answer = async (text, error) => page.evaluate(({text, error, uri, mimeType}) => {
     const req = window.messages.filter(m => m.method === "resources/read").at(-1);
@@ -107,7 +110,35 @@ async function checkDiagnostic(page, view, answer, html, hide) {
   ]);
 }
 
+// The host owns tab placement. Exercise our side of a close/reopen on the
+// same host, including teardown, a fresh handshake and one initial read.
+async function checkReopen(page, html) {
+  const {view, answer} = await open(page, html);
+  const mount = async count => {
+    await answer(html);
+    // The button initially exists before the first visibility callback.
+    await page.waitForFunction(n => window.messages.filter(m => m.method === "tools/call").length >= n, count);
+    await view.locator("#refresh:enabled").waitFor();
+  };
+  await mount(1);
+  await page.evaluate(() => window.send({method: "ui/resource-teardown", id: 98}));
+  await page.waitForFunction(() => window.messages.some(m => m.id === 98));
+  await view.locator("header").waitFor({state: "detached"});
+  await page.evaluate(() => { document.querySelector("iframe").src = "/panel"; });
+  await page.waitForFunction(() => window.messages.filter(m => m.method === "resources/read").length === 2);
+  await mount(2);
+  const messages = await page.evaluate(() => window.messages);
+  const handshakes = messages.filter(m => m.method === "ui/initialize");
+  assert.deepEqual(handshakes.map(m => m.params.appCapabilities.availableDisplayModes),
+    [["fullscreen"], ["fullscreen"]]);
+  assert.deepEqual(messages.filter(m => m.method === "tools/call").map(m => m.params.name),
+    ["panel_read", "panel_read"]);
+  assert.equal(messages.some(m => m.method === "ui/request-display-mode"), false);
+  assert.equal(await view.locator("header").count(), 1);
+}
+
 async function checkRevision(page, html, scenario) {
+  if (scenario === "reopen") return checkReopen(page, html);
   const policy = ["block", "report", "nonce"].includes(scenario) ? scenario : "";
   const {view, answer} = await open(page, html, policy);
   const payload = JSON.parse(marker.exec(html)[2]);
@@ -200,7 +231,7 @@ async function checkRevision(page, html, scenario) {
 }
 
 export async function checkPanelReload(browser, html) {
-  for (const scenario of ["nonce", "report", "block", "syntax", "throws", "timeout", "retry",
+  for (const scenario of ["reopen", "nonce", "report", "block", "syntax", "throws", "timeout", "retry",
     "mount-error", "diagnostic", "diagnostic-hide", "teardown", "denied", "mixed", "pagehide", "module-hide"]) {
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);

@@ -28,8 +28,9 @@ function mergeContext(base, update) {
  * One listener and request sequence for the lifetime of the document.
  * @param {Pick<ViewCallbacks,"onContext"|"onClose"|"lostMessage">} bootstrap
  * @param {Window} [host]
+ * @param {Array<"inline" | "fullscreen">} [availableDisplayModes]
  */
-export function createPanelBridge(bootstrap, host = window) {
+export function createPanelBridge(bootstrap, host = window, availableDisplayModes = ["inline", "fullscreen"]) {
   /** @type {ViewCallbacks | undefined} */
   let view;
   /** @type {Promise<void> | undefined} */
@@ -118,7 +119,7 @@ export function createPanelBridge(bootstrap, host = window) {
   async function initialize() {
     const result = await rpc("ui/initialize", {
       appInfo: {name: "Asterhand", version: "1.0.0"},
-      appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]},
+      appCapabilities: {availableDisplayModes},
       protocolVersion: "2026-01-26",
     }, 12000);
     if (closed) throw disconnected();
@@ -189,6 +190,10 @@ export function createPanelBridge(bootstrap, host = window) {
     return {
       connect: connectView,
       dispose,
+      collapseInline() {
+        if (!connected || closed || availableDisplayModes.includes("inline")) return;
+        send({method: "ui/notifications/size-changed", params: {width: host.innerWidth, height: 0}});
+      },
       read: args => call("panel_read", args, 15000),
       write: args => call("panel_action", args, 35000),
       // The host waits up to 50 seconds for the human. Only it collects a decision.

@@ -359,6 +359,7 @@ export interface PanelDetailView {
 export interface PanelTransport {
   connect(): Promise<void>;
   dispose(): void;
+  collapseInline?(): void;
   read(args: Record<string, any>): Promise<any>;
   write(args: Record<string, any>): Promise<any>;
   review(args: {turn_id: string; request_id: string}): Promise<{status?: string; unavailable?: boolean}>;

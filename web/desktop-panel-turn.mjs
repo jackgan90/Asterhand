@@ -5,6 +5,7 @@ import {TERMINAL_STATES, formatDuration, formatLogTime, formatTurnTime, stateTon
 import {applyTextContinuation, createTextPageState, resolveTextPageNoticeKey} from "./workers-text-page.mjs";
 import {createTurnStreamState, harnessDisplayName} from "./desktop-panel-state.mjs";
 import {createAdaptiveTextStreamer, isToolGroupEntry, summarizeToolGroup} from "./desktop-panel-stream.mjs";
+import {createPanelMarkdown} from "./desktop-panel-markdown.mjs";
 
 /**
  * @typedef {import("../types/workers.d.ts").PanelActivity} PanelActivity
@@ -77,8 +78,9 @@ function showWorktree(container, turn) {
  * @param {string} turnID
  * @param {"prompt" | "answer"} part
  * @param {Record<string, any>} hooks
+ * @param {(body: HTMLElement, text: string) => void} [onLoaded]
  */
-function panelText(turnID, part, hooks) {
+function panelText(turnID, part, hooks, onLoaded) {
   const prompt = part === "prompt";
   const section = prompt ? disclosure("web.workers.prompt_heading", "request") : node("section", null, "result");
   const label = node("h4"), body = node("div"), warning = node("p", null, "muted");
@@ -125,6 +127,7 @@ function panelText(turnID, part, hooks) {
       }
       if (page?.text) body.replaceChildren(renderWorkerMarkdownBlock(page.text, "", hooks.copyOptions));
       renderMeta();
+      if (page) onLoaded?.(body, page.text);
       if (pinned) hooks.scrolling.jump();
     } finally {
       loading = more.disabled = false;
@@ -471,27 +474,36 @@ function panelLiveView(hooks) {
   dots.setAttribute("aria-hidden", "true");
   for (let i = 0; i < 3; i++) dots.append(node("span", "."));
   head.append(label, dots);
-  const body = node("div", null, "live-body");
+  const body = node("div", null, "live-body md-body worker-rich-block");
+  const markdown = createPanelMarkdown(body, hooks.copyOptions);
   const truncated = node("small", t("web.desktop_panel.truncated"));
   truncated.dataset.i18n = "web.desktop_panel.truncated";
   root.append(head, body, truncated);
   root.hidden = body.hidden = truncated.hidden = true;
 
   let lastHasText = false, lastHarness = "", lastTruncated = false, streaming = false;
+  let settingTarget = false;
   const streamer = createAdaptiveTextStreamer({
     now: () => (typeof win.performance?.now === "function" ? win.performance.now() : Date.now()),
     requestFrame: typeof win.requestAnimationFrame === "function" ? cb => win.requestAnimationFrame(cb) : null,
     cancelFrame: typeof win.cancelAnimationFrame === "function" ? id => win.cancelAnimationFrame(id) : null,
     prefersReducedMotion: () => Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
     onRender(visibleText, done) {
-      const pinned = hooks.scrolling.nearEnd();
-      body.textContent = visibleText;
-      body.hidden = !visibleText;
-      truncated.hidden = !(visibleText && done && lastTruncated);
+      // Synchronous updates already use the position sampled before refresh.
+      // Sampling a half-cleared segment here would spuriously resume following.
+      const pinned = !settingTarget && hooks.scrolling.nearEnd();
+      markdown.reveal(visibleText.length);
+      truncated.hidden = !(done && lastTruncated);
       if (done) streaming = false;
       if (pinned) hooks.scrolling.jump();
     },
   });
+
+  function setTarget(text, id, options = {}) {
+    settingTarget = true;
+    try { return streamer.setTarget(text, id, options); }
+    finally { settingTarget = false; }
+  }
 
   function updateHeading() {
     const text = lastHasText
@@ -500,6 +512,13 @@ function panelLiveView(hooks) {
     if (label.textContent !== text) label.textContent = text;
     const truncText = t("web.desktop_panel.truncated");
     if (truncated.textContent !== truncText) truncated.textContent = truncText;
+  }
+
+  function clear() {
+    streaming = lastHasText = lastTruncated = false;
+    root.hidden = body.hidden = truncated.hidden = true;
+    markdown.prepare("", "", false);
+    setTarget("", "");
   }
 
   /**
@@ -511,19 +530,16 @@ function panelLiveView(hooks) {
     const text = confirmed ? "" : (activity?.preview || "");
     const harness = harnessDisplayName(turn.harness_id || hooks.harnessID?.());
     const active = turn.state === "running" || turn.state === "prepared";
-    root.hidden = !text && !active;
+    if (!text && !active) return clear();
+    root.hidden = false;
     lastHasText = Boolean(text);
     lastHarness = harness;
     lastTruncated = Boolean(text && activity?.preview_truncated);
-    if (root.hidden) {
-      streaming = false;
-      streamer.setTarget("", "");
-      body.hidden = truncated.hidden = true;
-      return;
-    }
+    const id = activity?.preview_id || "";
+    const next = markdown.prepare(text, id, lastTruncated);
     updateHeading();
-    const res = streamer.setTarget(text, activity?.preview_id || "");
-    streaming = Boolean(text && (res.grew || res.active));
+    const res = setTarget(next.text, id, next);
+    streaming = Boolean(text && (res.grew || res.active || next.pending));
     if (!text) {
       body.hidden = truncated.hidden = true;
     } else if (!res.active) {
@@ -534,7 +550,8 @@ function panelLiveView(hooks) {
   return {
     root,
     render,
-    relocalize: updateHeading,
+    finish(result, text) { markdown.transferScroll(result, text); clear(); },
+    relocalize() { updateHeading(); markdown.relocalize(); },
     setVisible: next => streamer.setVisible(next),
     snap: () => streamer.snap(),
     dispose: () => streamer.dispose(),
@@ -555,8 +572,9 @@ export function createPanelTurn(item, hooks) {
   const preview = node("span", item.prompt_preview || t("web.workers.turn_no_prompt_preview"));
   preview.title = preview.textContent || "";
   title.append(number, preview, stamp);
-  const prompt = panelText(id, "prompt", hooks), answer = panelText(id, "answer", hooks);
   const logs = panelEvents(id, hooks), liveView = panelLiveView(hooks), issue = node("p", null, "issue");
+  // Retire the preview with the answer, even if log pagination stalls or fails.
+  const prompt = panelText(id, "prompt", hooks), answer = panelText(id, "answer", hooks, liveView.finish);
   const vcs = disclosure("web.workers.vcs_heading", "vcs"), snapshots = node("div");
   vcs.append(snapshots);
   issue.hidden = vcs.hidden = true;

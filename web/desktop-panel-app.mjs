@@ -10,6 +10,7 @@ import {
   mergeTurnsOlderPage,
 } from "./desktop-panel-state.mjs";
 import {createPanelInput} from "./desktop-panel-input.mjs";
+import {copyPanelText} from "./desktop-panel-copy.mjs";
 import {createPanelTurn} from "./desktop-panel-turn.mjs";
 
 /**
@@ -546,9 +547,19 @@ export function mountDesktopPanel({dom = desktopPanelElements(document), createT
     disposed: () => closed,
     getHost: () => hostInfo,
   });
+  let copyNotice = "";
   const copyOptions = {
     isDisposed: () => closed,
-    onError: key => input.message(t(key) + " " + t("web.desktop_panel.copy")),
+    copy(text) {
+      if (copyNotice && dom.message.textContent === copyNotice) input.message("");
+      copyNotice = "";
+      return copyPanelText(doc, win.navigator, text);
+    },
+    onError(key) {
+      if (dom.message.textContent && dom.message.textContent !== copyNotice) return;
+      copyNotice = t(key === "web.workers.copy_failed" ? "web.desktop_panel.copy" : key);
+      input.message(copyNotice);
+    },
   };
   const directory = panelDirectory(dom, transport, refresh, updateHostInfo);
   const timeline = panelTimeline(dom, transport, input, error, copyOptions, {

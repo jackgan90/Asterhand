@@ -46,7 +46,7 @@ func TestDesktopPanelHTML(t *testing.T) {
 						t.Fatalf("hosts differ: %s", field)
 					}
 				}
-				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-stream.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
+				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-stream.mjs", "desktop-panel-markdown.mjs", "desktop-panel-copy.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
 					marker := `__mods["./` + name + `"] = (() => {`
 					_, code, ok := strings.Cut(app, marker)
 					mod, _, _ := strings.Cut(code, "\n})();")

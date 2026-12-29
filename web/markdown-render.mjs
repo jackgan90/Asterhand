@@ -6,6 +6,7 @@ import {
   MAX_CELL_BREAKS,
   MAX_MESSAGE_TABLE_CELLS,
   parseTableAt,
+  pendingTablePrefix,
   renderTable,
 } from './markdown-table.mjs';
 
@@ -60,7 +61,13 @@ function appendText(parent, text, breakBudget) {
 
 // Raw HTML is never interpreted. Inside table cells, bare <br>/<br/> literals
 // are whitelisted to safe <br> elements within a per-cell budget.
-function inline(parent, text, breakBudget = null) {
+function inline(parent, text, breakBudget = null, streaming = false) {
+  // A single unpaired star is also arithmetic or a path glob. Only anticipate
+  // the closing pair of a clear strong span, never change the copied source.
+  if (streaming && /(?:^|[\s，。！？：；、（(])\*\*[^*\s][^*]*\*?$/.test(text) &&
+    (text.match(/\*\*/g)?.length ?? 0) % 2 === 1) {
+    text += text.endsWith('*') ? '*' : '**';
+  }
   const pattern = /(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
   let start = 0;
   for (const match of text.matchAll(pattern)) {
@@ -76,7 +83,7 @@ function inline(parent, text, breakBudget = null) {
   appendText(parent, text.slice(start), breakBudget);
 }
 
-function codeBlock(token, {copy, classes, labels, roles}) {
+function codeBlock(token, {copy, classes, labels, roles, bindCopy}) {
   const wrapper = el('div', undefined, classes.code);
   const bar = el('div', undefined, classes.codeBar);
   const lang = el('span', token.language || labels.codeDefault);
@@ -84,7 +91,8 @@ function codeBlock(token, {copy, classes, labels, roles}) {
   const button = el('button', labels.copyCode);
   button.type = 'button';
   if (roles) button.setAttribute('data-i18n-role', 'code-copy');
-  button.addEventListener('click', () => copy?.(token.text, button, 'code'));
+  if (bindCopy) bindCopy(button, token.text, 'code', copy);
+  else button.addEventListener('click', () => copy?.(token.text, button, 'code'));
   bar.append(lang, button);
   const pre = el('pre');
   pre.append(el('code', token.text));
@@ -92,7 +100,7 @@ function codeBlock(token, {copy, classes, labels, roles}) {
   return wrapper;
 }
 
-function tableBlock(table, renderCell, {copy, classes, labels, roles}) {
+function tableBlock(table, renderCell, {copy, classes, labels, roles, bindCopy}) {
   const wrapper = el('div', undefined, classes.tableBlock);
   const bar = el('div', undefined, classes.tableBar);
   const label = el('span', labels.tableLabel);
@@ -100,7 +108,8 @@ function tableBlock(table, renderCell, {copy, classes, labels, roles}) {
   const button = el('button', labels.copyTable);
   button.type = 'button';
   if (roles) button.setAttribute('data-i18n-role', 'table-copy');
-  button.addEventListener('click', () => copy?.(table.source, button, 'table'));
+  if (bindCopy) bindCopy(button, table.source, 'table', copy);
+  else button.addEventListener('click', () => copy?.(table.source, button, 'table'));
   bar.append(label, button);
   wrapper.append(bar, renderTable(table, renderCell, {wrapClass: classes.tableWrap, tableClass: classes.table}));
   return wrapper;
@@ -133,9 +142,10 @@ function splitTokenSegments(tokens) {
 function formattedBlocks(tokens, target, ctx) {
   let paragraph = [];
   let remainingTableCells = ctx.maxTableCells;
+  let pendingToken;
   function append(parent, parts, breakBudget = null) {
     for (const token of parts) {
-      if (token.kind === 'text') inline(parent, token.text, breakBudget);
+      if (token.kind === 'text') inline(parent, token.text, breakBudget, token === pendingToken);
       else if (token.kind === 'math' && ctx.math) parent.append(ctx.math.render(token));
       else if (token.kind === 'code') parent.append(el('code', token.text));
       else parent.append(el('span', token.raw ?? token.text, token.kind === 'source' ? ctx.classes.mathSource : undefined));
@@ -161,6 +171,7 @@ function formattedBlocks(tokens, target, ctx) {
       const dom = el(heading ? 'h' + Math.min(heading[1].length + 1, 6) : quote ? 'blockquote' : 'p',
         undefined, bullet ? ctx.classes.bullet : undefined);
       line[0] = {kind: 'text', text: (bullet ? '• ' : '') + first.slice(prefix[0].length)};
+      if (lineTokens[0] === pendingToken) pendingToken = line[0];
       append(dom, line);
       target.append(dom);
     } else {
@@ -168,7 +179,8 @@ function formattedBlocks(tokens, target, ctx) {
       paragraph.push(...line);
     }
   }
-  for (const segment of splitTokenSegments(tokens)) {
+  const segments = splitTokenSegments(tokens);
+  for (const segment of segments) {
     if (segment.kind === 'block') {
       flushParagraph();
       const token = segment.token;
@@ -178,12 +190,18 @@ function formattedBlocks(tokens, target, ctx) {
       continue;
     }
     const {lines} = segment;
+    const tail = ctx.streaming && segment === segments.at(-1);
+    if (tail && !ctx.endsWithNewline) pendingToken = lines.at(-1)?.at(-1);
     for (let i = 0; i < lines.length;) {
       const parsed = parseTableAt(lines, i, remainingTableCells);
       if (parsed) {
         if (parsed.table) {
           flushParagraph();
           remainingTableCells -= parsed.table.cells;
+          if (tail && !ctx.endsWithNewline && i + parsed.consumed === lines.length &&
+            !/\|[ \t\r]*$/.test(parsed.table.source)) {
+            pendingToken = parsed.table.rows.at(-1)?.at(-1)?.at(-1);
+          }
           target.append(tableBlock(parsed.table, (cell, cellTokens) => {
             append(cell, cellTokens, {remaining: MAX_CELL_BREAKS});
           }, ctx));
@@ -193,6 +211,14 @@ function formattedBlocks(tokens, target, ctx) {
         i += parsed.consumed;
         continue;
       }
+      const prefix = tail && pendingTablePrefix(lines, i, ctx.endsWithNewline);
+      if (prefix) {
+        if (prefix.length) flushLine(prefix);
+        break;
+      }
+      if (tail && i === lines.length - 1 && !ctx.endsWithNewline &&
+        lines[i].length === 1 && lines[i][0].kind === 'text' &&
+        /^(?:#{1,6}|[-+*]|\*\*|~{1,2})$/.test(lines[i][0].text)) break;
       flushLine(lines[i]);
       i++;
     }
@@ -211,6 +237,8 @@ export function renderMarkdown(text, {
   classPrefix = '',
   labels = {},
   roles = false,
+  streaming = false,
+  bindCopy = null,
   includePlainCopyButton = false,
   includeMathSourceCopyButton = false,
 } = {}) {
@@ -232,8 +260,9 @@ export function renderMarkdown(text, {
     }
     return out;
   }
-  const tokens = markupTokens(text, {parseMath});
-  formattedBlocks(tokens, out, {copy, math, maxTableCells, classes, labels, roles});
+  const tokens = markupTokens(text, {parseMath, streaming});
+  formattedBlocks(tokens, out, {copy, math, maxTableCells, classes, labels, roles, streaming, bindCopy,
+    endsWithNewline: text.endsWith('\n')});
   if (includeMathSourceCopyButton && tokens.some(token => token.kind === 'math' || token.kind === 'source')) {
     const button = el('button', labels.copySource, classes.copySource);
     button.type = 'button';

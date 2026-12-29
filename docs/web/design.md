@@ -283,6 +283,18 @@ GFM 管道表格与轻量安全 Markdown 渲染核心现已抽离为 `web/` 下�
 
 ## 桌面协作面板（Codex Desktop 与 Antigravity App）
 
+### 流式 Markdown
+
+预览数据限于节点已提供的当前段（最多 16 KiB）。[侧栏 Markdown 视图](../../web/desktop-panel-markdown.mjs)在正文、截断状态或语言变化时，使用共享 Markdown 渲染器在文档外生成结构。代码保护、表格解析、行内样式和超限回退与静态结果共用。原始 HTML 按文本处理，数学解析保持关闭。
+
+视图复用已显示的行、单元格、代码容器和工具栏。自适应吐字按排版后的正文推进，行边界和代码框占一个显示位置，分隔语法与按钮文案不参与计速。动画帧只插入新节点或追加文字，不重新解析整篇。表格按列均分可用空间，单列至少 104 CSS 像素，长命令在格内折行，宽表局部横滚。某个表格或代码块在当前批次的内容全部显示后才启用其复制按钮，避免把尚未显示的内容复制出去。
+
+疑似表头从第一个未转义的列分隔符起暂存，分隔行列数匹配后直接进入网格。没有起始竖线的表头保留已显示的第一列文字，确认后原位改排。排除表格时恢复普通 Markdown。动画追上本批预览时仍可能收到后续文字，明确截断时立即展示未决尾部。换段或正文被重写时清理旧视图。阶段说明和结果以节点返回的实际内容静态展示，结果到达时同步移除预览，无需等待其余日志页。见[流式 Markdown 计划](../development/features/desktop-panel-streaming-markdown/plan.md)。
+
+侧栏的提示词、阶段说明、预览与结果共用[复制逻辑](../../web/desktop-panel-copy.mjs)。点击时在当前文档执行浏览器复制命令，仅在本次 `copy` 事件写入 `text/plain`，随即解除监听，保留原有选区和输入框内容。命令失败或事件未写入时再尝试异步剪贴板。两者都不可用时提示手动复制。沿用协作者单次 64 KiB 的 UTF-8 上限，不读剪贴板，不经 MCP 转发。
+
+### 面板组件与宿主
+
 [开发热读](../development/features/desktop-panel-hot-reload/plan.md)通过 `os.OpenRoot` 限制在可信工作树内。同一宿主的同源目录和内嵌资源逐字节一致。Antigravity 直接挂载，初始化失败时由下一次刷新重新握手，打包错误返回独立诊断页。Codex 采用[引导页与业务模块分离](../development/features/codex-panel-bridge-reload/plan.md)，每次启动先用同一座桥握手并回读固定 URI，只挂载本次回读的 v1 JSON 载荷。布局来自剥离样式和脚本占位的受信模板。诊断只按文本展示，保留桥以响应 ping、主题变更和销毁，不触发业务请求。模块以当前文档的 CSP 和 nonce 执行，在专用脚本节点上登记挂载工厂，三秒未登记就停止并提示重开。挂载成功后才移除引导样式，异常时错误提示仍有基础排版。桥在视图首次连接时一次性交付早到的上下文与首开目标，首轮加载消费目标。页面销毁或失权清理监听、请求和业务数据。
 
 协作面板按“纯状态归约 → 薄视图 → 可替换宿主传输桥 → 极薄启动入口”四层解耦（详见[桌面协作面板架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)与 [Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)），并由零 npm 运行期依赖的确定性模块作用域打包器 [panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`，共享服务 `codex` 与 `antigravity`）从各自的模块入口 自动发现静态相对 `import`、拓扑排序、校验每个命名导入均存在于目标导出表并将每个模块包进独立闭包作用域后内联为单页 HTML（显式拒绝 `export default`、`export let/var`、单语句多声明 `export const a = 1, b = 2`、`import * as`、`export * from`、动态 `import()` 与循环依赖，并经真实 Node 启动校验至发出 `ui/initialize`）：

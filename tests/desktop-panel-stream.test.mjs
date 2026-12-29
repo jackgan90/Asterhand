@@ -81,6 +81,33 @@ test("snapCodePointBoundary never splits UTF-16 surrogate pairs", () => {
   assert.equal(text.slice(0, snapCodePointBoundary(text, 2)), "A🚀");
 });
 
+test("Markdown reflow retains the visible prefix and a raw rewrite resets even if the displayed text matches", () => {
+  const frames = new Map(), output = [];
+  let clock = 0, id = 0;
+  const streamer = createAdaptiveTextStreamer({
+    now: () => clock,
+    requestFrame: callback => { frames.set(++id, callback); return id; },
+    cancelFrame: key => frames.delete(key),
+    onRender: value => output.push(value),
+  });
+  streamer.setTarget("已经显示的说明\n\n名称 ", "p");
+  streamer.snap();
+  const before = streamer.displayedLength;
+  const table = "已经显示的说明\n\n\n名称说明\n命令执行中";
+  streamer.setTarget(table, "p", {reflow: true});
+  assert.equal(streamer.displayedLength, before);
+  assert.equal(frames.size, 1);
+  clock += 50;
+  const frame = [...frames.values()][0];
+  frames.clear();
+  frame(clock);
+  assert.ok(output.at(-1).length > before && table.startsWith(output.at(-1)));
+  streamer.setTarget(table, "p", {reset: true});
+  assert.equal(output.at(-1), "已");
+  streamer.dispose();
+  assert.equal(frames.size, 0);
+});
+
 test("createAdaptiveTextStreamer reveals progressively, adapts to fast/slow speed, and avoids lagging behind", () => {
   let clock = 0;
   let nextID = 1;

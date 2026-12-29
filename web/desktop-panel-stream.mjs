@@ -190,7 +190,7 @@ export function createAdaptiveTextStreamer({
   };
 
   /** @param {string | null | undefined} text @param {string | null | undefined} [id] */
-  function setTarget(text, id = "") {
+  function setTarget(text, id = "", {reflow = false, reset = false} = {}) {
     const nextText = text || "", nextID = id || "";
     if (!nextText) {
       stopFrame();
@@ -199,7 +199,15 @@ export function createAdaptiveTextStreamer({
       return {grew: false, active: false};
     }
     const instant = s.disposed || !s.visible || Boolean(prefersReducedMotion()) || !requestFrame;
-    const sameSegment = s.observedAny && nextID === s.segmentID && s.target.length > 0 && nextText.startsWith(s.target);
+    // New Markdown syntax can change a previously visible suffix, e.g. when
+    // an ordinary line becomes a table. Keep the reading position and speed.
+    if (reflow && nextID === s.segmentID && s.target) {
+      s.target = nextText;
+      s.displayed = Math.min(s.displayed, nextText.length);
+      if (instant || s.displayed === nextText.length) snapToEnd(); else ensureRunning();
+      return {grew: true, active: s.displayed < s.target.length};
+    }
+    const sameSegment = !reset && s.observedAny && nextID === s.segmentID && s.target.length > 0 && nextText.startsWith(s.target);
     if (sameSegment && nextText.length === s.target.length) {
       if (instant && s.displayed < s.target.length) snapToEnd();
       return {grew: false, active: s.displayed < s.target.length};

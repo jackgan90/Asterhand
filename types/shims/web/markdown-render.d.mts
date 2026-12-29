@@ -19,6 +19,9 @@ export interface RenderMarkdownOptions {
   copy?: ((text: string, button: HTMLButtonElement, kind: "code" | "table" | "plain" | "source") => void) | null;
   math?: MarkdownMathRenderer | null;
   parseMath?: boolean;
+  streaming?: boolean;
+  bindCopy?: ((button: HTMLButtonElement, source: string, kind: "table" | "code",
+    copy: RenderMarkdownOptions["copy"]) => void) | null;
   maxLength?: number;
   maxMarkers?: number;
   maxTableCells?: number;

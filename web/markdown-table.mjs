@@ -52,15 +52,12 @@ function trimCellTokens(tokens) {
   return out.filter(token => token.kind !== 'text' || token.text.length > 0);
 }
 
-function hasUnescapedPipe(lineTokens) {
-  for (const token of lineTokens) {
-    if (token.kind !== 'text') continue;
-    const text = token.text;
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === '|' && countPrecedingSlashes(text, i) % 2 === 0) return true;
-    }
+function firstPipe(token) {
+  if (token.kind !== 'text') return -1;
+  for (let i = 0; i < token.text.length; i++) {
+    if (token.text[i] === '|' && countPrecedingSlashes(token.text, i) % 2 === 0) return i;
   }
-  return false;
+  return -1;
 }
 
 function splitTableRow(lineTokens) {
@@ -134,7 +131,27 @@ function tableSource(lines, startIndex, endIndex) {
 }
 
 function isBodyContinuation(lineTokens) {
-  return !isTableLineBlank(lineTokens) && !isBlockPrefixLine(lineTokens) && hasUnescapedPipe(lineTokens);
+  return !isTableLineBlank(lineTokens) && !isBlockPrefixLine(lineTokens) && lineTokens.some(token => firstPipe(token) >= 0);
+}
+
+// Keep any already visible first-column text while waiting for a delimiter.
+// An empty prefix holds a pipe-led header. null means ordinary Markdown.
+export function pendingTablePrefix(lines, index, endsWithNewline) {
+  const count = lines.length - index;
+  if (count > 2 || (count === 2 && endsWithNewline)) return null;
+  const header = lines[index];
+  if (isBlockPrefixLine(header)) return null;
+  if (count === 2 && !DELIMITER_ROW.test(lines[index + 1].map(tokenSource).join(''))) return null;
+  const prefix = [];
+  for (const token of header) {
+    const pipe = firstPipe(token);
+    if (pipe >= 0) {
+      if (pipe) prefix.push({kind: 'text', text: token.text.slice(0, pipe)});
+      return prefix;
+    }
+    prefix.push(token);
+  }
+  return null;
 }
 
 export function parseTableAt(lines, startIndex, remainingCells = MAX_MESSAGE_TABLE_CELLS) {

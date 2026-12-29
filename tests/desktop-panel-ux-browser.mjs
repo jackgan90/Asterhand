@@ -1,11 +1,138 @@
 import assert from "node:assert/strict";
 
+// Exercise the assembled panel's actual button wiring, without touching the
+// machine clipboard. This host exposes writeText but refuses every request.
+async function checkPanelCopy(view, block) {
+  const source = [
+    "| 执行命令 | 结果 | 耗时 | 模式 | 范围 | 说明 |",
+    "|---|---|---|---|---|---|",
+    "| `go vet` | ✅ 通过 | 1s | 本机 | 全部 | **无报错** |",
+    "| `node --check ./scripts/sync-i18n.mjs` | 通过 | 2s | 本机 | 前端 | 已检查 |",
+  ].join("\n");
+  const clipboard = await block.evaluateHandle(() => {
+    const state = {allow: true, payloads: [], asyncCalls: 0};
+    Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
+      async writeText() { state.asyncCalls++; throw new DOMException("Blocked", "NotAllowedError"); },
+    }});
+    document.execCommand = command => {
+      if (command !== "copy" || !state.allow) return false;
+      const clipboardData = new DataTransfer();
+      const event = new ClipboardEvent("copy", {clipboardData, bubbles: true, cancelable: true});
+      document.activeElement.dispatchEvent(event);
+      if (event.defaultPrevented) state.payloads.push(clipboardData.getData("text/plain"));
+      return true;
+    };
+    return state;
+  });
+  const table = block.locator(".md-table-bar button");
+  const code = block.locator(".md-code-bar button");
+  await table.click();
+  await code.click();
+  assert.equal(await table.getAttribute("data-copied"), "true");
+  assert.equal(await code.getAttribute("data-copied"), "true");
+  assert.deepEqual(await clipboard.jsonValue(), {
+    allow: true, payloads: [source, "  echo 'a | b'"], asyncCalls: 0,
+  });
+  await clipboard.evaluate(state => { state.allow = false; });
+  await code.click();
+  await view.getByText("请选中文本后手动复制。", {exact: true}).waitFor();
+  assert.equal(await code.getAttribute("data-copied"), null);
+  assert.equal(await clipboard.evaluate(state => state.asyncCalls), 1);
+  await clipboard.evaluate(state => { state.allow = true; });
+  await code.click();
+  assert.equal(await code.getAttribute("data-copied"), "true");
+  assert.equal(await view.locator("#notice").isHidden(), true);
+  await clipboard.evaluate(() => {
+    delete navigator.clipboard;
+    delete document.execCommand;
+  });
+  await clipboard.dispose();
+}
+
+async function checkStreamingMarkdown(page, view, append) {
+  const live = view.locator(".live-body");
+  // Observe intermediate frames too. A correct final DOM can hide a flash of raw Markdown.
+  const probe = await live.evaluateHandle(root => {
+    let sawPipe = false;
+    const observer = new MutationObserver(() => { sawPipe ||= root.textContent.includes("|"); });
+    observer.observe(root, {subtree: true, childList: true, characterData: true});
+    return () => { observer.disconnect(); return sawPipe; };
+  });
+
+  // With motion disabled the heading signals that the entire first chunk has been consumed.
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await append("\n\n### 检查清单\n\n| 执行命令 | 结果 | 耗时 | 模式 | 范围 | 说明 |\n|---|---|--");
+  await live.getByRole("heading", {name: "检查清单"}).waitFor();
+  const headingStyle = el => [getComputedStyle(el).fontSize, getComputedStyle(el).color];
+  const previewStyle = await live.locator("h4").evaluate(headingStyle);
+  const table = live.locator(".md-table");
+  assert.equal(await table.count(), 0);
+  await page.emulateMedia({reducedMotion: "no-preference"});
+  await append("-|---|---|---|\n");
+  await table.getByRole("columnheader", {name: "说明"}).waitFor();
+  assert.equal(await table.locator("th").count(), 6);
+  assert.equal(await table.locator("tbody tr").count(), 0);
+
+  await append("| `go vet` | ✅ 通");
+  const result = table.locator("tbody tr").first().locator("td").nth(1);
+  await result.filter({hasText: "✅ 通"}).waitFor();
+  await append("过 | 1s | 本机 | 全部 | **无报错** |\n");
+  await table.locator("strong").filter({hasText: "无报错"}).waitFor();
+  assert.equal(await result.textContent(), "✅ 通过");
+
+  const readState = await table.evaluateHandle(grid => {
+    const row = grid.tBodies[0].rows[0];
+    const wrap = grid.closest(".md-table-wrap");
+    document.getSelection().selectAllChildren(row.querySelector("code"));
+    wrap.scrollLeft = 40;
+    const left = wrap.scrollLeft, width = row.cells[0].offsetWidth;
+    return () => ({
+      retained: grid.isConnected && grid.tBodies[0].rows[0] === row,
+      selected: document.getSelection().toString(),
+      scrolled: left > 0 && wrap.scrollLeft === left,
+      stableWidth: row.cells[0].offsetWidth === width,
+    });
+  });
+  await append("| `node --check ./scripts/sync-i18n.mjs` | 通过 | 2s | 本机 | 前端 | 已检查 |\n\n> 测试记录\n- 复查完成");
+  await live.locator(".md-bullet").filter({hasText: "复查完成"}).waitFor();
+  assert.equal(await live.locator("blockquote").textContent(), "测试记录");
+  assert.equal(await table.locator("tbody tr").count(), 2);
+  assert.equal(await probe.evaluate(stop => stop()), false, "live table exposed raw pipes");
+  assert.deepEqual(await readState.evaluate(read => read()), {
+    retained: true, selected: "go vet", scrolled: true, stableWidth: true,
+  });
+  await probe.dispose();
+  await readState.dispose();
+
+  await append("\n\n```sh\n  echo");
+  const code = live.locator(".md-code pre code");
+  await code.filter({hasText: "echo"}).waitFor();
+  await code.evaluate(el => { el.dataset.marker = "open-fence"; });
+  await append(" 'a | b'\n```\n\n**预览完成**");
+  await live.locator("strong").filter({hasText: "预览完成"}).waitFor();
+  assert.equal(await code.textContent(), "  echo 'a | b'");
+  assert.equal(await code.getAttribute("data-marker"), "open-fence");
+  await checkPanelCopy(view, live);
+
+  const horizontal = await live.locator(".md-table-wrap").evaluate(el => el.scrollLeft);
+  assert.ok(horizontal > 0);
+  await append("", true);
+  await view.locator(".result").getByText("节点已确认").waitFor();
+  await view.locator(".live").waitFor({state: "hidden"});
+  assert.equal(await view.locator(".result table").count(), 1);
+  assert.equal(await view.locator(".turn table:visible").count(), 1);
+  assert.equal(await view.locator(".result .md-table-wrap").evaluate(el => el.scrollLeft), horizontal);
+  assert.deepEqual(await view.locator(".result .md-body h4").evaluate(headingStyle), previewStyle);
+  await checkPanelCopy(view, view.locator(".result"));
+}
+
 /**
- * Browser E2E checks for the 4 side-panel UX optimizations:
+ * Browser E2E checks for the side-panel UX optimizations:
  * 1) Default-collapsed consecutive tool-call groups with click-to-expand chevron;
  * 2) Animated 1->2->3 dot working indicator with stable DOM across polls;
  * 3) Pointer worker switching clears select focus outline without breaking keyboard focus;
  * 4) Adaptive progressive left-to-right/top-to-bottom streaming preview reveal.
+ * 5) Streaming Markdown across side-panel updates and final answer confirmation.
  */
 export async function checkPanelUXPolish(page, mountHost) {
   let state = "running";
@@ -87,7 +214,8 @@ export async function checkPanelUXPolish(page, mountHost) {
         return {data: {entries: logs.filter(e => e.seq > after), has_more: false, earlier_before_seq: 0}};
       }
       if (args.action === "result") {
-        return {data: {text: args.part === "prompt" ? "优化侧栏体验" : "全部完成", complete: true}};
+        const answer = args.turn_id === "w1-t1" ? preview + "\n\n节点已确认" : "全部完成";
+        return {data: {text: args.part === "prompt" ? "优化侧栏体验" : answer, complete: true}};
       }
       return {data: {}};
     },
@@ -156,5 +284,12 @@ export async function checkPanelUXPolish(page, mountHost) {
   }));
   assert.equal(activeAfterKeyboard.focused, true, "keyboard switch keeps focus");
   assert.equal(activeAfterKeyboard.keyboardAttr, "true");
+  await view.getByText(/第三行继续流畅推进到结尾。/).waitFor();
+  await checkStreamingMarkdown(page, view, async (delta, complete = false) => {
+    preview += delta;
+    previewRev++;
+    if (complete) state = "completed";
+    await page.evaluate(() => window.notify());
+  });
   assert.deepEqual(errors, []);
 }

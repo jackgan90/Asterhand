@@ -394,18 +394,27 @@ async function checkNextTurnScrollAndLogDrain(page) {
   await page.evaluate(() => { window.holdRead = "answer"; window.notify(); });
   await page.waitForFunction(() => Boolean(window.releaseRead));
   await view.getByText(fx.state.preview).waitFor();
+  // Let the current refresh settle while the older answer is still held.
+  // Automatic polling must not clear the transient error before we inspect it.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
+  await view.locator("#refresh:enabled").waitFor();
   await page.evaluate(() => window.releaseRead());
   await view.getByText(/完成 a4/).waitFor();
-  const a4Tools = view.locator('details.turn[data-turn="a4"] details.tool-group');
-  await a4Tools.last().locator("summary").click();
-  await view.getByText("a4 尾部日志页 1").waitFor();
+  const a4 = view.locator('details.turn[data-turn="a4"]');
+  await a4.getByText("a4 尾部日志页 1").waitFor({state: "attached"});
   await view.locator("#fault").waitFor();
+  assert.equal(await a4.locator(".live").isVisible(), false, "answer retires preview even on log failure");
   assert.equal(await view.getByText("a4 尾部日志页 2").count(), 0);
   await notify();
-  await view.getByText("a4 尾部日志页 2").waitFor();
+  await a4.getByText("a4 尾部日志页 2").waitFor({state: "attached"});
   await view.locator("#fault").waitFor({state: "hidden"});
   assert.ok(a4TerminalForwardReads >= 3, "expected post-terminal drain to retry and complete after transient error");
   assert.equal(await atEnd(), true, "late previous answer and older-turn drain should keep the latest turn visible");
+  await page.clock.resume();
+  // Clicking an offscreen summary scrolls to the older turn and ends following.
+  await a4.locator("details.tool-group").last().locator("summary").click();
+  await a4.getByText("a4 尾部日志页 1").waitFor();
+  await a4.getByText("a4 尾部日志页 2").waitFor();
   assert.deepEqual(errors, []);
 }
 

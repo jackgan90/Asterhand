@@ -14,23 +14,29 @@ function utf8Bytes(text) {
   return typeof TextEncoder === "function" ? new TextEncoder().encode(text).length : text.length * 3;
 }
 
+function resetCopied(button, kind) {
+  clearTimeout(copiedTimers.get(button));
+  copiedTimers.delete(button);
+  button.textContent = t(kind === "table" ? "web.workers.copy_table" : "web.workers.copy_code");
+  if (button.dataset) delete button.dataset.copied;
+}
+
 function flashCopied(button, kind, resetMs, isDisposed) {
   if (!button || isDisposed?.()) return;
-  const prev = copiedTimers.get(button);
-  if (prev) clearTimeout(prev);
+  clearTimeout(copiedTimers.get(button));
   button.textContent = t("web.workers.copied");
   if (button.dataset) button.dataset.copied = "true";
   const timer = setTimeout(() => {
-    copiedTimers.delete(button);
-    if (isDisposed?.()) return;
-    button.textContent = t(kind === "table" ? "web.workers.copy_table" : "web.workers.copy_code");
-    if (button.dataset) delete button.dataset.copied;
+    if (!isDisposed?.()) resetCopied(button, kind);
+    else copiedTimers.delete(button);
   }, resetMs);
   /** @type {any} */ (timer)?.unref?.();
   copiedTimers.set(button, timer);
 }
 
 function handleCopy(value, button, kind, {copy, onError, isDisposed, copiedResetMs}) {
+  // A second click may fail even while the previous success label is visible.
+  if (copiedTimers.has(button)) resetCopied(button, kind);
   const text = String(value ?? "");
   if (utf8Bytes(text) > MAX_WORKER_COPY_BYTES) {
     onError?.("web.workers.copy_limit");
@@ -61,13 +67,19 @@ function handleCopy(value, button, kind, {copy, onError, isDisposed, copiedReset
 /**
  * @param {string} text
  * @param {string} blockClass
- * @param {{copy?: any, onError?: (key: string) => void, isDisposed?: () => boolean, copiedResetMs?: number}} [options]
+ * @param {{copy?: any, onError?: (key: string) => void, isDisposed?: () => boolean, copiedResetMs?: number,
+ *          streaming?: boolean, bindCopy?: import("./markdown-render.mjs").RenderMarkdownOptions["bindCopy"]}} [options]
  */
-export function renderWorkerMarkdownBlock(text, blockClass, {copy = undefined, onError = undefined, isDisposed = undefined, copiedResetMs = 1500} = {}) {
+export function renderWorkerMarkdownBlock(text, blockClass, {
+  copy = undefined, onError = undefined, isDisposed = undefined, copiedResetMs = 1500,
+  streaming = false, bindCopy = null,
+} = {}) {
   const box = node("div", null, `md-body worker-rich-block ${blockClass}`);
   renderMarkdown(String(text ?? ""), {
     target: box,
     parseMath: false,
+    streaming,
+    bindCopy,
     maxLength: MAX_WORKER_RICH_TEXT_LENGTH,
     maxMarkers: MAX_WORKER_RICH_TEXT_MARKERS,
     includePlainCopyButton: false,

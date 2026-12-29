@@ -59,7 +59,11 @@ select { flex: 1; text-overflow: ellipsis; }
 summary { cursor: pointer; padding-block: 5px; }
 #worker summary { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 #model { margin-left: 6px; }
-#meta pre, .live div, .live-body { white-space: pre-wrap; font: inherit; }
+#meta pre { white-space: pre-wrap; font: inherit; }
+/* The first row sets a readable minimum per column. Extra width is shared
+   evenly, so streaming long commands never resize earlier rows. */
+.turn .md-table { table-layout: fixed; overflow-wrap: anywhere; }
+.turn .md-table th { width: 104px; }
 #filter { font-size: 13px; flex-wrap: wrap; }
 #filter label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 input { accent-color: var(--accent); }
@@ -158,7 +162,7 @@ input { accent-color: var(--accent); }
   .live-dots span { animation: none; opacity: 1; }
   .tool-group-caret { transition: none; }
 }
-.result h4 { font-size: 13px; color: var(--accent); }
+.result > h4 { font-size: 13px; color: var(--accent); }
 #composer { margin-top: 4px; border: 1px solid var(--line); border-radius: 12px; padding: 7px; }
 #composer:focus-within { border-color: var(--accent); }
 #no-steer { margin: 2px 4px 6px; }

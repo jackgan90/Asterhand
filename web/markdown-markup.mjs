@@ -17,7 +17,7 @@ function formulaEnd(text, start, delimiter) {
   return -1;
 }
 
-function proseTokens(text, parseMath) {
+function proseTokens(text, parseMath, streaming = false) {
   const tokens = [];
   let plain = 0, at = 0;
   const push = (token, end) => {
@@ -32,6 +32,12 @@ function proseTokens(text, parseMath) {
       const end = text.indexOf(ticks, at + ticks.length);
       if (end !== -1 && !text.slice(at + ticks.length, end).includes('\n')) {
         push({kind: 'code', text: text.slice(at + ticks.length, end), raw: text.slice(at, end + ticks.length)}, end + ticks.length);
+        continue;
+      }
+      if (streaming && end === -1 && !text.includes('\n', at)) {
+        // Protect pipes in the last unfinished code span without synthesizing
+        // a closing delimiter in the source used for table copy.
+        push({kind: 'code', text: text.slice(at + ticks.length), raw: text.slice(at)}, text.length);
         continue;
       }
     }
@@ -72,7 +78,7 @@ function proseTokens(text, parseMath) {
   return tokens;
 }
 
-export function markupTokens(text, {parseMath = true} = {}) {
+export function markupTokens(text, {parseMath = true, streaming = false} = {}) {
   const tokens = [];
   const fences = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/gm;
   const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/gm;
@@ -87,11 +93,18 @@ export function markupTokens(text, {parseMath = true} = {}) {
     // A shorter fence or the other marker is literal code.
     let end = closing.exec(text);
     while (end && !end[1].startsWith(match[1])) end = closing.exec(text);
-    const code = text.slice(bodyStart, end ? end.index : text.length).replace(/\r?\n$/, '');
+    let code = text.slice(bodyStart, end ? end.index : text.length);
+    if (streaming && !end) {
+      const tail = code.slice(code.lastIndexOf('\n') + 1);
+      if (/^ {0,3}(`+|~+)$/.test(tail) && match[1].startsWith(tail.trim())) {
+        code = code.slice(0, -tail.length);
+      }
+    }
+    code = code.replace(/\r?\n$/, '');
     tokens.push({kind: 'code-block', text: code, language});
     start = end ? closing.lastIndex : text.length;
     fences.lastIndex = start;
   }
-  tokens.push(...proseTokens(text.slice(start), parseMath));
+  tokens.push(...proseTokens(text.slice(start), parseMath, streaming));
   return tokens;
 }

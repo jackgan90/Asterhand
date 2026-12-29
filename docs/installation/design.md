@@ -26,9 +26,15 @@
 
 ### 桌面协作面板（Codex Desktop 与 Antigravity App）
 
-[INST-41](requirements.md) 的面板资源由 [web/panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`）内嵌于节点应用，随原有 `asterhand-mcp.exe --caller <harness>` 入口读取当前安装版本（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
+[INST-41](requirements.md) 的面板随节点内嵌交付。[同源打包器](../../web/panel_bundle.go)也支持本地 Fast 从工作树实时读取。原有 `asterhand-mcp.exe --caller <harness>` 启动的 MCP 进程按需向当前节点请求页面（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
 
 宿主是否开放面板开关与原生审批表单由 `internal/harnesses.Capabilities.SupportsDesktopPanel` 与 `SupportsDesktopPanelReview` 内部能力声明驱动（不进入公共 `harnesses_list/get` Schema，当前由 Codex 与 Antigravity 启用面板、仅 Codex 启用表单审批）。Web「设置 → 编程智能体」仅对服务端下发布尔 `desktop_panel_enabled` 的宿主展示显示偏好开关（并按 `desktop_panel_review_supported` 区分提示文案）写入节点 `harnesses.json`。仅当宿主同时获准调用其他编程智能体，受管连接才可使用面板。修改显示偏好不签发调用权限、不触发 MCP 注册，也不改变现有任务。开发节点只保留本地 Worker 配置。
+
+节点启动时只认已校验安装记录中非空 `local_build_sha256` 且无包摘要的 Fast 安装。正式 Release、Full 与未安装进程忽略残留来源。Fast 每次读取数据目录中的 `dev-panel-source.json`（最多 4 KiB，UTF-8 可带 BOM，单个对象）。节点与来源脚本都按大小写精确匹配 `schema` 和 `web_dir`，要求前者为整数 1，后者为普通文件系统目录的绝对路径。缺失使用内嵌页，损坏或工作树已删时去重告警并回退，目录有效但打包失败时显示诊断页。
+
+[应用构建](../../scripts/build-application.ps1)在编译发布用二进制前运行 `TestDesktopPanelHTML`，提前拦截模板占位符和静态模块打包错误，避免 MCP 启动时加载损坏的内嵌页。
+
+[本地安装入口](../../scripts/README.md#本地一键安装)持锁按显式数据目录、既有记录、用户默认目录依次定位。激活前失败保留原绑定。Fast 覆盖已初始化且有来源的节点，在激活后、防火墙同步与启动前按新安装记录绑定或清除。此时若首次源码核验或来源同步失败，安装入口会尝试清除旧绑定并报告原始错误。其余路径在启动及源码核验后同步，保护首启空目录。Fast 默认信任当前工作树的前端代码，它可调用既有面板工具，线程归属、权限和人工审批仍由节点校验。`-NoLivePanel` 和 Full 清除来源。
 
 首次启用或升级后，旧对话可能仍使用原有连接。此时可新建本地对话、刷新 MCP 连接或重启宿主桌面应用，节点不主动退出用户进程。关闭面板功能后由服务端拒绝后续面板访问。验收覆盖新装、旧配置升级、开关与发起权限分开设置、旧视图失效，以及关闭面板后普通调用和已接纳任务仍可用。见[协作面板决策](../automation/adr/007-desktop-harness-panels.md)、[架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)与[Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)。
 

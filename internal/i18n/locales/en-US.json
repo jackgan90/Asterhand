@@ -195,6 +195,8 @@
   "quickinput.nav.unavailable": "Loading assistants…",
   "quickinput.nav.unread_only": "Unread only",
   "quickinput.people.join_hint": "Join the chat to send messages visible to both devices.",
+  "desktop.panel.dev_error_title": "Could not build the collaboration panel",
+  "desktop.panel.dev_error_hint": "Fix the error below, save your changes, then close and reopen the panel tab.",
   "desktop.tray.review_approvals": "Review pending approvals",
   "desktop.tray.approval_pending": "An action needs your approval. Click to review.",
   "desktop.tray.chat_result": "Background work has a new result. Click to view unread conversations.",

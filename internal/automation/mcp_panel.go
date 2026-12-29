@@ -197,10 +197,74 @@ func ensurePanelResourceCapability(res mcp.Result) {
 	}
 }
 
+func (p *desktopPanel) active() bool {
+	return p.allowed && p.profile != nil && p.html != nil && p.supported
+}
+
+func (h *MCPHost) resolvePanelHTML(ctx context.Context) (string, error) {
+	h.mu.Lock()
+	active, fallbackHTML := h.panel.active(), h.panel.html
+	h.mu.Unlock()
+	denied := Fail("forbidden", "Desktop panel is disabled")
+	if !active {
+		return "", denied
+	}
+
+	var html string
+	if provider, ok := h.client.(PanelHTMLProvider); ok {
+		doc, err := provider.FetchPanelHTML(ctx)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil {
+			html = doc.HTML
+		} else {
+			if err := h.checkPanelFallback(ctx, err); err != nil {
+				return "", err
+			}
+			html = fallbackHTML()
+		}
+	} else {
+		html = fallbackHTML()
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if ok, _ := h.panelActive(); !ok {
+		return "", denied
+	}
+	return html, nil
+}
+
+// An older daemon can reject the route before authenticating the token.
+// Only a successful capabilities call establishes current access in that case.
+func (h *MCPHost) checkPanelFallback(ctx context.Context, fetchErr error) error {
+	code := PublicError(fetchErr).Code
+	switch {
+	case isAuthDeniedCode(code):
+		return fetchErr
+	case code == "node_unavailable":
+		return nil
+	case code != "unsupported":
+		return fetchErr
+	}
+	p, _, _, status := fetchLivePrincipal(ctx, h.client, h.callerID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if status == principalAuthDenied || status == principalOnline && (!p.DesktopPanelEnabled || !p.AllowsToolset(ToolsetCollab)) {
+		return Fail("forbidden", "Desktop panel is disabled")
+	}
+	if status != principalOnline {
+		return Fail("invalid_response", "Could not verify desktop panel access")
+	}
+	return nil
+}
+
 func (h *MCPHost) panelActive() (bool, *panelHostProfile) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	active := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil && h.panel.supported
+	active := h.panel.active()
 	if !active {
 		return false, nil
 	}
@@ -213,7 +277,7 @@ func (h *MCPHost) panelHostInfo() (PanelHostInfo, bool) {
 	if h.panel.profile == nil {
 		return PanelHostInfo{}, false
 	}
-	active := h.panel.allowed && h.panel.html != nil && h.panel.supported
+	active := h.panel.active()
 	return PanelHostInfo{
 		ID:              h.panel.profile.CallerID,
 		Name:            h.panel.profile.HostName,
@@ -227,7 +291,7 @@ func (h *MCPHost) syncPanelLocked() {
 	// not advertise panel tools to non-UI headless CLI connections.
 	listed := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil &&
 		(h.panel.profile.ListEntryWithoutUICapability || h.panel.supported)
-	active := h.panel.allowed && h.panel.profile != nil && h.panel.html != nil && h.panel.supported
+	active := h.panel.active()
 
 	desiredTools := map[string]struct{}{}
 	if listed {
@@ -259,15 +323,18 @@ func (h *MCPHost) syncPanelLocked() {
 	}
 	if active && !h.panel.resourceMounted {
 		profile := h.panel.profile
-		html := h.panel.html
 		h.Server.AddResource(&mcp.Resource{URI: profile.ResourceURI, Name: "Asterhand", MIMEType: panelContentType},
-			func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				html, err := h.resolvePanelHTML(ctx)
+				if err != nil {
+					return nil, err
+				}
 				var meta mcp.Meta
 				if profile.resourceMeta != nil {
 					meta = profile.resourceMeta()
 				}
 				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-					URI: profile.ResourceURI, MIMEType: panelContentType, Text: html(), Meta: meta,
+					URI: profile.ResourceURI, MIMEType: panelContentType, Text: html, Meta: meta,
 				}}}, nil
 			})
 		h.panel.resourceMounted = true

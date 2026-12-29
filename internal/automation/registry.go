@@ -44,16 +44,20 @@ func Register[T any](r *Registry, d Definition, target func(T) string, access fu
 	r.definitions[d.Name] = bindDefinition(d, target, access, handler)
 }
 
+func authorizeDesktopPanel(p Principal) error {
+	if p.CallerID == "" || !p.DesktopPanelEnabled || p.CollabCallerEpoch == 0 || !p.Role("read") || !p.AllowsToolset(ToolsetCollab) {
+		return Fail("forbidden", "Desktop panel is disabled")
+	}
+	return p.Require("workers", "*")
+}
+
 // RegisterPanel uses the same dispatch, validation and authorization as ordinary
 // calls but keeps the view adapter out of public catalogs and batch operations.
 // The adapter invokes existing operations through Call.Run with their original ID.
 func RegisterPanel(r *Registry, handler func(context.Context, Call, PanelRequest) (Outcome, error)) {
 	d := bindDefinition(Definition{Name: panelOperation, Role: "read", Toolset: ToolsetCollab},
 		nil, func(p Principal, _ PanelRequest) error {
-			if p.CallerID == "" || !p.DesktopPanelEnabled || p.CollabCallerEpoch == 0 {
-				return Fail("forbidden", "Desktop panel is disabled")
-			}
-			return p.Require("workers", "*")
+			return authorizeDesktopPanel(p)
 		}, handler)
 	// Delegated actions (logs, result, receipt, send, steer, reply, cancel) run
 	// through Call.Run and reserve once under their public definition's bucket.

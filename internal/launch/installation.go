@@ -18,9 +18,15 @@ import (
 )
 
 type Installation struct {
-	Schema     int    `json:"schema"`
-	Executable string `json:"executable"`
-	Data       string `json:"data"`
+	Schema           int    `json:"schema"`
+	Executable       string `json:"executable"`
+	Data             string `json:"data"`
+	LocalBuildSHA256 string `json:"local_build_sha256,omitempty"`
+	PackageSHA256    string `json:"package_sha256,omitempty"`
+}
+
+func (i Installation) IsLocalFastBuild() bool {
+	return i.LocalBuildSHA256 != "" && i.PackageSHA256 == ""
 }
 
 // ReadInstallation accepts additional installer metadata, but only absolute

@@ -41,7 +41,15 @@ func (a *App) prepareAutomation() error {
 	}
 	r.Authorize = access.Authenticate
 	registerAutomationCatalog(a, r)
-	a.Automation = &automation.Server{Registry: r, Access: access}
+	localFastInstall := false
+	if profile.Installation != "" {
+		install, err := launch.ReadInstallation(profile.Installation)
+		localFastInstall = err == nil && install.IsLocalFastBuild()
+	}
+	a.Automation = &automation.Server{
+		Registry: r, Access: access,
+		PanelHTML: newPanelHTMLSource(a.Config.Home, localFastInstall),
+	}
 
 	a.Editors = editors.New()
 	a.Input.SetEditorHandler(a.serveNativeEditors)

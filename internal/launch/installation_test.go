@@ -35,6 +35,28 @@ func writeJSON(t *testing.T, path string, value any) {
 	}
 }
 
+func TestIsLocalFastBuild(t *testing.T) {
+	path, install := installationFixture(t)
+	for _, tc := range []struct {
+		local, pkg string
+		want       bool
+	}{
+		{"", "", false},
+		{"local", "", true},
+		{"", "package", false},
+		{"local", "package", false},
+	} {
+		writeJSON(t, path, map[string]any{
+			"schema": 1, "executable": install.Executable, "data": install.Data,
+			"local_build_sha256": tc.local, "package_sha256": tc.pkg,
+		})
+		got, err := ReadInstallation(path)
+		if err != nil || got.IsLocalFastBuild() != tc.want {
+			t.Fatalf("local=%q package=%q: fast=%t, err=%v", tc.local, tc.pkg, got.IsLocalFastBuild(), err)
+		}
+	}
+}
+
 func TestInstallationAllowsBOMAndAdditionalMetadata(t *testing.T) {
 	path, expected := installationFixture(t)
 	b, _ := json.Marshal(map[string]any{"schema": 1, "executable": expected.Executable, "data": expected.Data, "desktop_shortcut": true, "version": "test"})

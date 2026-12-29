@@ -1,8 +1,11 @@
 package web
 
 import (
+	"html"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -103,6 +106,138 @@ process.exit(0);
 	bootCmd.Stdin = strings.NewReader(bootHarness)
 	if output, err := bootCmd.CombinedOutput(); err != nil {
 		t.Fatalf("inline JS boot to ui/initialize failed: %s: %s", err, output)
+	}
+}
+
+func TestDesktopPanelFromDir(t *testing.T) {
+	for _, caller := range []string{"codex", "antigravity"} {
+		got, err := BuildDesktopPanelHTMLFromDir(caller, ".")
+		if err != nil || got == "" || got != DesktopPanelHTML(caller) {
+			t.Fatalf("%s: worktree bytes differ from embedded: %v", caller, err)
+		}
+	}
+	if got, err := BuildDesktopPanelHTMLFromDir("unknown", "missing"); got != "" || err != nil {
+		t.Fatalf("unsupported host: %q %v", got, err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, Files); err != nil {
+		t.Fatal(err)
+	}
+	for _, css := range []string{"/* first */", "/* second */"} {
+		if err := os.WriteFile(filepath.Join(dir, "desktop-panel.css"), []byte(css), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := BuildDesktopPanelHTMLFromDir("codex", dir)
+		if err != nil || !strings.Contains(got, css) {
+			t.Fatalf("CSS change %q: %v", css, err)
+		}
+	}
+}
+
+func TestDesktopPanelRejectsSymlinkEscape(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, Files); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, "outside.mjs"), []byte("export const secret = 1;"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := []byte(`import {secret} from "./link/outside.mjs";`)
+	if err := os.WriteFile(filepath.Join(dir, "desktop-panel-mcp-entry.mjs"), entry, 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		// A junction exercises the same directory escape without SeCreateSymbolicLinkPrivilege.
+		cmd := exec.Command("pwsh", "-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET")
+		cmd.Env = append(os.Environ(), "LINK_PATH="+link, "LINK_TARGET="+target)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v %s", err, out)
+		}
+	}
+	if got, err := BuildDesktopPanelHTMLFromDir("codex", dir); err == nil || got != "" || !strings.Contains(err.Error(), "outside.mjs") {
+		t.Fatalf("external module link was not rejected: %v", err)
+	}
+}
+
+func TestDesktopPanelTemplateMarkers(t *testing.T) {
+	const valid = "<!--styles--><!--app-->"
+	for _, marker := range []string{"<!--styles-->", "<!--app-->"} {
+		for _, tmpl := range []string{strings.Replace(valid, marker, "", 1), valid + marker} {
+			fsys := fstest.MapFS{"index": {Data: []byte(tmpl)}}
+			if _, err := buildDesktopPanelHTML(fsys, "index", nil, "entry"); err == nil || !strings.Contains(err.Error(), marker) {
+				t.Fatalf("expected marker error for %q: %v", tmpl, err)
+			}
+		}
+	}
+}
+
+func TestDesktopPanelDevErrorHTML(t *testing.T) {
+	const payload = `</script><img src="x" onerror='bad()'>&`
+	page := DesktopPanelDevErrorHTML(payload, payload, payload)
+	for _, tag := range []string{"h1", "p", "pre"} {
+		if !strings.Contains(page, "<"+tag+">"+html.EscapeString(payload)+"</"+tag+">") {
+			t.Fatalf("unescaped text in %s", tag)
+		}
+	}
+	for _, forbidden := range []string{"<img", "href=", "<link", "<script src", "http:", "https:", "fetch(", "tools/call", "panel_read"} {
+		if strings.Contains(page, forbidden) {
+			t.Fatalf("unexpected %s", forbidden)
+		}
+	}
+	_, tail, ok := strings.Cut(page, `<script type="module">`)
+	js, _, closed := strings.Cut(tail, "</script>")
+	if !ok || !closed || strings.Count(page, "</script>") != 1 || strings.Contains(js, "bad()") {
+		t.Fatal("expected one isolated inline module")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required for the bridge test")
+	}
+	check := exec.Command(node, "--input-type=module", "--check")
+	check.Stdin = strings.NewReader(js)
+	if out, err := check.CombinedOutput(); err != nil {
+		t.Fatalf("syntax: %v %s", err, out)
+	}
+	run := exec.Command(node, "--input-type=module")
+	run.Stdin = strings.NewReader(`
+import assert from "node:assert/strict";
+const posted = [];
+let listener;
+globalThis.window = {
+  parent: {postMessage(msg, origin) {assert.equal(origin, "*"); posted.push(msg)}},
+  addEventListener(name, fn) {assert.equal(name, "message"); listener = fn},
+  removeEventListener(name, fn) {assert.equal(name, "message"); assert.equal(fn, listener); listener = null},
+};
+` + js + `
+const init = posted.shift();
+assert.deepEqual(init, {id: init.id, jsonrpc: "2.0", method: "ui/initialize", params: {
+  appInfo: {name: "Asterhand", version: "1.0.0"},
+  appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]},
+  protocolVersion: "2026-01-26",
+}});
+const reply = (fields, source = window.parent) => listener({source, data: {jsonrpc: "2.0", ...fields}});
+const success = {id: init.id, result: {}};
+reply(success, {});
+reply({...success, jsonrpc: "1.0"});
+reply({...success, id: 999});
+reply({id: init.id, error: {code: -1}});
+assert.equal(posted.length, 0);
+reply(success);
+reply(success);
+assert.deepEqual(posted.splice(0), [{jsonrpc: "2.0", method: "ui/notifications/initialized", params: {}}]);
+for (const method of ["ping", "ui/resource-teardown"]) {
+  reply({id: 7, method});
+  assert.deepEqual(posted.splice(0), [{jsonrpc: "2.0", id: 7, result: {}}]);
+}
+assert.equal(listener, null);
+`)
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("handshake: %v %s", err, out)
 	}
 }
 

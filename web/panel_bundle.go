@@ -2,7 +2,9 @@ package web
 
 import (
 	"fmt"
+	"html"
 	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -10,24 +12,79 @@ import (
 	"sync"
 )
 
+// DesktopPanelSupported reports whether the caller can render the MCP App.
+func DesktopPanelSupported(callerID string) bool {
+	return callerID == "codex" || callerID == "antigravity"
+}
+
 // DesktopPanelHTML returns the self-contained MCP App HTML document for a
 // supported desktop host. Unknown hosts return "".
 func DesktopPanelHTML(callerID string) string {
-	switch callerID {
-	case "codex", "antigravity":
-		return desktopPanelMCPHTML()
-	default:
+	if !DesktopPanelSupported(callerID) {
 		return ""
 	}
+	return desktopPanelMCPHTML()
 }
 
 var desktopPanelMCPHTML = sync.OnceValue(func() string {
-	html, err := buildDesktopPanelHTML(Files, "desktop-panel.html", []string{"markdown.css", "desktop-panel.css"}, "desktop-panel-mcp-entry.mjs")
+	html, err := bundleDesktopPanel(Files)
 	if err != nil {
 		panic(err) // static embedded manifest, checked in TestDesktopPanelHTML
 	}
 	return html
 })
+
+// BuildDesktopPanelHTMLFromDir rebuilds from a trusted worktree on each read.
+func BuildDesktopPanelHTMLFromDir(callerID, dir string) (string, error) {
+	if !DesktopPanelSupported(callerID) {
+		return "", nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	return bundleDesktopPanel(root.FS())
+}
+
+func bundleDesktopPanel(fsys fs.FS) (string, error) {
+	return buildDesktopPanelHTML(fsys, "desktop-panel.html", []string{"markdown.css", "desktop-panel.css"}, "desktop-panel-mcp-entry.mjs")
+}
+
+// DesktopPanelDevErrorHTML stays independent of the worktree, including its bridge.
+func DesktopPanelDevErrorHTML(title, hint, detail string) string {
+	return fmt.Sprintf(`<!doctype html>
+<meta charset="utf-8">
+<style>
+:root { color-scheme: light dark; font: 14px/1.5 system-ui; }
+body { margin: 1.25rem; }
+h1 { font-size: 1.15rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>%s</h1><p>%s</p><pre>%s</pre>
+<script type="module">
+const send = msg => window.parent.postMessage({jsonrpc: "2.0", ...msg}, "*");
+const initID = 1;
+let pending = true;
+function receive(event) {
+  const msg = event.data;
+  if (event.source !== window.parent || msg?.jsonrpc !== "2.0") return;
+  if (msg.method === "ping" || msg.method === "ui/resource-teardown") {
+    if (msg.method === "ui/resource-teardown") window.removeEventListener("message", receive);
+    send({id: msg.id, result: {}});
+  } else if (pending && !msg.method && msg.id === initID && !msg.error && msg.result) {
+    pending = false;
+    send({method: "ui/notifications/initialized", params: {}});
+  }
+}
+window.addEventListener("message", receive);
+send({id: initID, method: "ui/initialize", params: {
+  appInfo: {name: "Asterhand", version: "1.0.0"},
+  appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]},
+  protocolVersion: "2026-01-26",
+}});
+</script>`, html.EscapeString(title), html.EscapeString(hint), html.EscapeString(detail))
+}
 
 var (
 	reNamedImport     = regexp.MustCompile(`(?m)^import[\t ]*\{([^}]*)\}[\t ]*from[\t ]*["']([^"'\n]+)["'][\t ]*;?[\t ]*\r?$`)
@@ -55,10 +112,16 @@ type bundledModule struct {
 	exports map[string]string // exportedName -> localName
 }
 
-func buildDesktopPanelHTML(fsys fs.ReadFileFS, htmlName string, cssFiles []string, entryModule string) (string, error) {
+func buildDesktopPanelHTML(fsys fs.FS, htmlName string, cssFiles []string, entryModule string) (string, error) {
 	tmpl, err := fs.ReadFile(fsys, htmlName)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", htmlName, err)
+	}
+	template := string(tmpl)
+	for _, marker := range []string{"<!--styles-->", "<!--app-->"} {
+		if strings.Count(template, marker) != 1 {
+			return "", fmt.Errorf("%s must contain exactly one %s", htmlName, marker)
+		}
 	}
 	var styles strings.Builder
 	for i, name := range cssFiles {
@@ -78,14 +141,14 @@ func buildDesktopPanelHTML(fsys fs.ReadFileFS, htmlName string, cssFiles []strin
 	return strings.NewReplacer(
 		"<!--styles-->", styles.String(),
 		"<!--app-->", script,
-	).Replace(string(tmpl)), nil
+	).Replace(template), nil
 }
 
 // bundleESModules walks static relative named imports from entryModule and wraps
 // each ES module in its own isolated function scope so private top-level
 // identifiers cannot collide across bundled files. Only the repository's safe
 // immutable ESM subset is accepted; unsupported syntax fails loudly.
-func bundleESModules(fsys fs.ReadFileFS, entryModule string) (string, error) {
+func bundleESModules(fsys fs.FS, entryModule string) (string, error) {
 	state := map[string]int{} // 0=unvisited, 1=visiting, 2=done
 	modules := map[string]bundledModule{}
 	var ordered []bundledModule

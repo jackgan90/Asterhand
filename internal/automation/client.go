@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type Client struct {
@@ -213,6 +214,68 @@ func (c *Client) remoteCall(ctx context.Context, operation, id string, arguments
 	}
 	result.openPanel = response.Header.Get(openPanelHeader) == "1"
 	return result, nil
+}
+
+type PanelHTMLProvider interface {
+	FetchPanelHTML(context.Context) (PanelHTMLDocument, error)
+}
+
+func (c *Client) FetchPanelHTML(ctx context.Context) (PanelHTMLDocument, error) {
+	var empty PanelHTMLDocument
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	c.ReloadCallerToken()
+	token := c.currentToken()
+	if token == "" {
+		return empty, Fail("forbidden", "Managed caller credential is missing or revoked")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, "https://asterhand.local/v1/panel-html", nil)
+	if err != nil {
+		return empty, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
+		return empty, Fail("node_unavailable", "The node could not be reached")
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxPanelHTMLBytes+1))
+	if ctx.Err() != nil {
+		return empty, ctx.Err()
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return empty, Fail("forbidden", "Caller credential is not authorized")
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return empty, Fail("unsupported", "The node does not provide panel HTML")
+	}
+	invalid := Fail("invalid_response", "The node returned an invalid panel document")
+	if err != nil || len(b) > maxPanelHTMLBytes || !utf8.Valid(b) {
+		return empty, invalid
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		var rejection Response
+		if json.Unmarshal(b, &rejection) == nil && rejection.Error != nil && rejection.Error.Code == "invalid_request" {
+			return empty, Fail("unsupported", "The node does not provide panel HTML")
+		}
+	}
+	var result panelHTMLResponse
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &result) != nil ||
+		result.Version != APIVersion || result.Instance == "" || strings.TrimSpace(result.HTML) == "" {
+		return empty, invalid
+	}
+	switch result.Source {
+	case "embedded", "live", "live_error":
+		return result.PanelHTMLDocument, nil
+	default:
+		return empty, invalid
+	}
 }
 
 // FetchDefinitions pulls the running daemon's live tool definitions and schemas

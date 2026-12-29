@@ -88,11 +88,25 @@ func operationClientTimeout(operation string, arguments json.RawMessage) time.Du
 	return defaultClientTimeout
 }
 
+const maxPanelHTMLBytes = 4 << 20
+
+type PanelHTMLDocument struct {
+	HTML   string `json:"html"`
+	Source string `json:"source"`
+}
+
+type panelHTMLResponse struct {
+	Version  string `json:"api_version"`
+	Instance string `json:"instance_id"`
+	PanelHTMLDocument
+}
+
 type Server struct {
-	Registry *Registry
-	Access   *Access
-	server   *http.Server
-	Handler  http.Handler
+	PanelHTML func(callerID string) (PanelHTMLDocument, bool)
+	Registry  *Registry
+	Access    *Access
+	server    *http.Server
+	Handler   http.Handler
 }
 
 func PipeName(home, node string) string {
@@ -129,6 +143,10 @@ const openPanelHeader = "X-Asterhand-Open-Panel"
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if req.Method == http.MethodGet && req.URL.Path == "/v1/panel-html" && req.URL.RawQuery == "" && req.Header.Get("Origin") == "" {
+		s.servePanelHTML(w, req)
+		return
+	}
 	if req.Method == "GET" && req.URL.Path == "/v1/definitions" && req.URL.RawQuery == "" && req.Header.Get("Origin") == "" {
 		token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 		p, err := s.Access.Authenticate(token)
@@ -174,6 +192,38 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set(openPanelHeader, "1")
 	}
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (s *Server) servePanelHTML(w http.ResponseWriter, req *http.Request) {
+	token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if !bearer {
+		token = ""
+	}
+	p, err := s.Access.Authenticate(token)
+	if err == nil {
+		err = authorizeDesktopPanel(p)
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(Response{Version: APIVersion, Error: PublicError(err)})
+		return
+	}
+	var doc PanelHTMLDocument
+	var ok bool
+	if s.PanelHTML != nil {
+		doc, ok = s.PanelHTML(p.CallerID)
+	}
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	b, err := json.Marshal(panelHTMLResponse{Version: APIVersion, Instance: s.Registry.Instance, PanelHTMLDocument: doc})
+	if err != nil || len(b) > maxPanelHTMLBytes {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(Response{Version: APIVersion, Error: Fail("invalid_response", "Panel HTML exceeds the response budget")})
+		return
+	}
+	_, _ = w.Write(b)
 }
 
 func pinnedTLS(profile Profile) (*tls.Config, error) {

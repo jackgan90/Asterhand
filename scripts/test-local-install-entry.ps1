@@ -117,6 +117,7 @@ Add-Content (Join-Path $root 'application-calls.txt') 'built'
 '@
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
 $sharedCache = Join-Path $OutputDirectory 'shared local cache'
+$savedAppData = $env:APPDATA
 $savedCacheEnv = $env:ASTERHAND_LOCAL_CACHE_DIR
 $savedDevToolEnv = $env:ASTERHAND_DEV_TOOL
 function Invoke-FixtureEntry { & $entry -Mode Full -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip @args }
@@ -124,6 +125,8 @@ $compiler = Join-Path $fixture 'compiler.ps1'
 $target = Join-Path $OutputDirectory 'program space'
 $report = [ordered]@{status='running';powershell=$PSVersionTable.PSVersion.ToString();checks=$checks;boundaries='fixture-builder-installer-and-network'}
 try {
+    $env:APPDATA = Join-Path $OutputDirectory 'roaming'
+    [IO.Directory]::CreateDirectory($env:APPDATA) | Out-Null
     # Pre-build asterhand-dev.exe once into OutputDirectory so isolated fake-compiler fixtures run the real Go devtool without rebuilding Go.
     $devToolBootstrapCache = Join-Path $OutputDirectory 'devtool-prebuild-cache'
     $env:ASTERHAND_DEV_TOOL = $null
@@ -145,6 +148,169 @@ try {
     $prebuiltDevTool = Join-Path $OutputDirectory 'asterhand-dev.exe'
     Copy-Item -LiteralPath $builtDevTool -Destination $prebuiltDevTool -Force
     $env:ASTERHAND_DEV_TOOL = $prebuiltDevTool
+
+    # Keep the original record-less fixtures separate. These two worktrees model
+    # the real installer's publication of installation.json and first node start.
+    $panelA = Join-Path $OutputDirectory 'panel A'
+    $panelB = Join-Path $OutputDirectory 'panel B'
+    $panelInstall = Join-Path $OutputDirectory 'panel program'
+    $panelCache = Join-Path $OutputDirectory 'panel cache'
+    $defaultHome = Join-Path $env:APPDATA 'Asterhand'
+    $customHome = Join-Path $OutputDirectory 'panel custom home'
+    Copy-Item -LiteralPath $fixture -Destination $panelA -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'panel-live-source.ps1') -Destination (Join-Path $panelA 'scripts')
+    [IO.Directory]::CreateDirectory((Join-Path $panelA 'web')) | Out-Null
+    foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs') {
+        Set-Content -LiteralPath (Join-Path $panelA "web/$file") -Value 'fixture'
+    }
+    Set-Content -LiteralPath (Join-Path $panelA 'install.ps1') -Value @'
+param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,
+    [switch]$SkipTailscale,[switch]$InitializeLocalCache,$LocalBuildPath,$LocalRuntimePath,
+    [scriptblock]$BeforeLocalActivation,$ExpectedSourceDigest,[scriptblock]$VerifyLocalInstall)
+if ($InitializeLocalCache) {
+    [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
+    return $InstallDir
+}
+$recordPath = Join-Path $InstallDir 'installation.json'
+if (-not $DataDir) {
+    $DataDir = if (Test-Path -LiteralPath $recordPath) {
+        try {
+            $existing = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+            if ([string]::IsNullOrWhiteSpace($existing.data)) { throw 'Missing data' }
+            $existing.data
+        } catch { throw 'Fixture installer rejected the installation record.' }
+    } else { Join-Path $env:APPDATA 'Asterhand' }
+}
+[IO.Directory]::CreateDirectory($DataDir) | Out-Null
+$record = @{schema=1;data=$DataDir;executable=(Join-Path $InstallDir 'versions/v1/asterhand.exe')}
+if ($LocalBuildPath) {
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'change-before-activation')) {
+        Set-Content -LiteralPath (Join-Path $PSScriptRoot 'current-source.txt') -Value 'changed before activation'
+    }
+    & $BeforeLocalActivation
+    $record.local_build_sha256 = (Get-FileHash -LiteralPath (Join-Path $LocalBuildPath 'source.txt')).Hash
+} else {
+    $record.package_sha256 = 'b' * 64
+}
+$record | ConvertTo-Json | Set-Content -LiteralPath $recordPath
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'change-after-activation')) {
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot 'current-source.txt') -Value 'changed after activation'
+}
+if ($StartAfterInstall) { Start-LocalInstalledNode -InstallDir $InstallDir -LaunchMode 'installer' }
+& $VerifyLocalInstall
+'@
+    Add-Content -LiteralPath (Join-Path $panelA 'scripts/local-detached-launch.ps1') -Value @'
+function Test-LocalDesktopShellAvailable { return $true }
+function Start-LocalInstalledNode {
+    param($InstallDir,$ExpectedSourceDigest,$LaunchMode,[switch]$AutoSelected,[switch]$NoBrowser,$DevToolPath)
+    $record = Get-Content -LiteralPath (Join-Path $InstallDir 'installation.json') -Raw | ConvertFrom-Json
+    $configPath = Join-Path $record.data 'config.json'
+    $sourcePath = Join-Path $record.data 'dev-panel-source.json'
+    if (-not (Test-Path -LiteralPath $configPath)) {
+        if (@(Get-ChildItem -LiteralPath $record.data -Force).Count) { throw 'data_dir_not_empty' }
+        Set-Content -LiteralPath $configPath -Value '{"node_id":"fixture"}'
+    }
+    $seen = if (Test-Path -LiteralPath $sourcePath) { (Get-Content -LiteralPath $sourcePath -Raw | ConvertFrom-Json).web_dir } else { '' }
+    @{mode=$LaunchMode;seen=$seen;data=$record.data} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir 'startup.json')
+    if (Test-Path -LiteralPath (Join-Path $InstallDir 'fail-start')) { throw 'Synthetic node verification failure.' }
+}
+'@
+    Copy-Item -LiteralPath $panelA -Destination $panelB -Recurse
+    Set-Content -LiteralPath (Join-Path $panelB 'current-source.txt') -Value 'second source'
+    function Invoke-PanelInstallFixture {
+        param([string]$Tree,[string]$Startup,[string]$Seen,[string]$ExpectedHome,
+            [switch]$Explicit,[switch]$Full,[switch]$Disable,[switch]$Reuse,[switch]$FailStart)
+        $runs = Join-Path $panelCache 'runs'
+        $before = @(Get-ChildItem -LiteralPath $runs -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        $options = @{
+            Go=(Join-Path $Tree 'compiler.ps1'); InstallDir=$panelInstall; CacheDir=$panelCache; Firewall='Skip'
+            LaunchMode='Direct'; NoLivePanel=[bool]$Disable
+        }
+        if ($Startup -eq 'detached') { $options.LaunchMode = 'Detached' }
+        if ($Explicit) { $options.DataDir = $ExpectedHome }
+        if ($Full) { $options.Mode = 'Full' }
+        $panelEntry = Join-Path $Tree 'scripts/install-local.ps1'
+        if ($FailStart) {
+            $flag = Join-Path $panelInstall 'fail-start'
+            Set-Content -LiteralPath $flag -Value 'fail'
+            try { Expect-Failure { & $panelEntry @options } 'Synthetic node verification failure' }
+            finally { Remove-Item -LiteralPath $flag }
+        } else { & $panelEntry @options }
+        $startupInfo = Get-Content -LiteralPath (Join-Path $panelInstall 'startup.json') -Raw | ConvertFrom-Json
+        Assert ($startupInfo.mode -eq $Startup -and $startupInfo.data -eq $ExpectedHome) "Unexpected startup: $startupInfo"
+        Assert ($startupInfo.seen -eq $Seen) "Start saw '$($startupInfo.seen)', expected '$Seen'"
+        $binding = Join-Path $ExpectedHome 'dev-panel-source.json'
+        $mode = if ($Full -or $Disable) { 'embedded' } else { 'live' }
+        if ($mode -eq 'live') {
+            $selection = Get-Content -LiteralPath $binding -Raw | ConvertFrom-Json
+            Assert ($selection.schema -eq 1 -and $selection.web_dir -eq (Join-Path $Tree 'web')) "Wrong worktree: $selection"
+        } else { Assert (-not (Test-Path -LiteralPath $binding)) 'Embedded mode retained a worktree.' }
+        $created = @(Get-ChildItem -LiteralPath $runs -Directory | Where-Object { $before -notcontains $_.Name })
+        Assert ($created.Count -eq 1) 'Expected one new timings report.'
+        $timings = Get-Content -LiteralPath (Join-Path $created[0].FullName 'timings.json') -Raw | ConvertFrom-Json
+        $expectedStatus = if ($FailStart) { 'failed' } else { 'passed' }
+        Assert ($timings.status -eq $expectedStatus -and $timings.live_panel -eq $mode) 'Incorrect live_panel or install status.'
+        if ($Reuse) { Assert $timings.application_reused 'Panel switch lost application cache hit.' }
+    }
+    $webA = Join-Path $panelA 'web'
+    $webB = Join-Path $panelB 'web'
+    Invoke-PanelInstallFixture $panelA installer '' $defaultHome
+    Invoke-PanelInstallFixture $panelA direct $webA $defaultHome -Reuse
+    $binding = Join-Path $defaultHome 'dev-panel-source.json'
+    $panelRecord = Join-Path $panelInstall 'installation.json'
+    $recordA = [IO.File]::ReadAllText($panelRecord)
+    $sourceB = Join-Path $panelB 'current-source.txt'
+    $contentB = [IO.File]::ReadAllText($sourceB)
+    $digestB = (Get-FileHash -LiteralPath $sourceB).Hash
+    $startup = Join-Path $panelInstall 'startup.json'
+    Remove-Item -LiteralPath $startup
+    foreach ($phase in 'before','after') {
+        $flag = Join-Path $panelB "change-$phase-activation"
+        Set-Content -LiteralPath $flag -Value 'change'
+        $expected = if ($phase -eq 'before') { 'Source changed before activation' } else { 'Source changed during installation' }
+        try {
+            Expect-Failure { Invoke-PanelInstallFixture $panelB direct $webB $defaultHome } $expected
+        } finally {
+            [IO.File]::WriteAllText($sourceB, $contentB)
+            Remove-Item -LiteralPath $flag
+        }
+        Assert (-not (Test-Path -LiteralPath $startup)) "Node started despite a source change $phase activation."
+        if ($phase -eq 'before') {
+            Assert ([IO.File]::ReadAllText($panelRecord) -ceq $recordA) 'Pre-activation failure changed the installation.'
+            Assert ((Get-Content -LiteralPath $binding -Raw | ConvertFrom-Json).web_dir -eq $webA) 'Pre-activation failure lost A.'
+        } else {
+            Assert ((Get-Content -LiteralPath $panelRecord -Raw | ConvertFrom-Json).local_build_sha256 -eq $digestB) 'B was not activated.'
+            Assert (-not (Test-Path -LiteralPath $binding)) 'Post-activation failure retained A.'
+        }
+    }
+    Invoke-PanelInstallFixture $panelA installer '' $defaultHome -Reuse
+    $entryB = Join-Path $webB 'desktop-panel-mcp-entry.mjs'
+    Remove-Item -LiteralPath $entryB
+    try {
+        Expect-Failure { Invoke-PanelInstallFixture $panelB direct $webB $defaultHome } 'Missing desktop-panel-mcp-entry'
+        Assert (-not (Test-Path -LiteralPath $binding)) 'Failed Set retained A.'
+    } finally { Set-Content -LiteralPath $entryB -Value 'fixture' }
+    Invoke-PanelInstallFixture $panelA installer '' $defaultHome -Reuse
+    try {
+        foreach ($badRecord in '{','{"schema":1}','{"schema":1,"data":""}') {
+            Set-Content -LiteralPath $panelRecord -Value $badRecord
+            Expect-Failure { Invoke-PanelInstallFixture $panelB direct $webB $defaultHome } 'Fixture installer rejected'
+        }
+    } finally { [IO.File]::WriteAllText($panelRecord, $recordA) }
+    Assert ((Get-Content -LiteralPath $binding -Raw | ConvertFrom-Json).web_dir -eq $webA) 'Invalid record changed A.'
+    $checks.Add('panel-activation-failure-cleanup-and-invalid-record-handling')
+    Invoke-PanelInstallFixture $panelB direct $webB $defaultHome
+    Invoke-PanelInstallFixture $panelA direct $webA $defaultHome -Reuse
+    Invoke-PanelInstallFixture $panelA installer $webA $defaultHome -Full
+    Invoke-PanelInstallFixture $panelB detached '' $defaultHome -Reuse
+    Invoke-PanelInstallFixture $panelB direct '' $defaultHome -Disable
+    Invoke-PanelInstallFixture $panelA installer '' $defaultHome -Reuse
+    Invoke-PanelInstallFixture $panelB installer '' $customHome -Explicit
+    Invoke-PanelInstallFixture $panelA direct $webA $customHome -FailStart
+    Invoke-PanelInstallFixture $panelB direct $webB $customHome -Reuse
+    Invoke-PanelInstallFixture $panelB direct '' $defaultHome -Explicit -Disable
+    Assert ((Get-Content -LiteralPath (Join-Path $customHome 'dev-panel-source.json') -Raw | ConvertFrom-Json).web_dir -eq $webB) 'Explicit DataDir changed the previous node.'
+    $checks.Add('panel-first-start-reuse-switch-full-disable-custom-home-and-post-activation-failure')
 
     Invoke-FixtureEntry -Go $compiler -InstallDir $target -SkipTailscale
     $first = Get-Content (Join-Path $fixture 'invocation.json') -Raw | ConvertFrom-Json
@@ -534,6 +700,7 @@ function Invoke-LocalTailscaleFirewallSync {
     $report.status = 'passed'
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }
 finally {
+    $env:APPDATA = $savedAppData
     $env:ASTERHAND_LOCAL_CACHE_DIR = $savedCacheEnv
     $env:ASTERHAND_DEV_TOOL = $savedDevToolEnv
     Write-TestReport -Report $report -Path (Join-Path $OutputDirectory 'local-entry.json') -Depth 6

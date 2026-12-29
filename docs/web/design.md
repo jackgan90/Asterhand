@@ -283,6 +283,8 @@ GFM 管道表格与轻量安全 Markdown 渲染核心现已抽离为 `web/` 下�
 
 ## 桌面协作面板（Codex Desktop 与 Antigravity App）
 
+[开发热读](../development/features/desktop-panel-hot-reload/plan.md)与内嵌页共用 `fs.FS` 打包流程。目录通过 `os.OpenRoot` 限制在所选文件树内，模板必须各含一次 `<!--styles-->` 和 `<!--app-->`。同一份源码产出逐字节相同的页面，无额外标记。文件读取、占位符或静态 ESM 校验失败时返回独立的本地化诊断页，所有动态文本只写入转义后的文本元素。内联脚本仅与父窗口完成 MCP Apps 初始化、ping 与销毁，不加载外部资源或调用业务工具。读取时不运行 Node，普通 JS 运行错误用宿主开发工具定位。
+
 协作面板按“纯状态归约 → 薄视图 → 可替换宿主传输桥 → 极薄启动入口”四层解耦（详见[桌面协作面板架构重构计划](../development/features/desktop-panel-architecture-refactor/plan.md)与 [Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)），并由零 npm 运行期依赖的确定性模块作用域打包器 [panel_bundle.go](../../web/panel_bundle.go)（`DesktopPanelHTML(callerID)`，共享服务 `codex` 与 `antigravity`）从入口 [desktop-panel-mcp-entry.mjs](../../web/desktop-panel-mcp-entry.mjs) 自动发现静态相对 `import`、拓扑排序、校验每个命名导入均存在于目标导出表并将每个模块包进独立闭包作用域后内联为单页 HTML（显式拒绝 `export default`、`export let/var`、单语句多声明 `export const a = 1, b = 2`、`import * as`、`export * from`、动态 `import()` 与循环依赖，并经真实 Node 启动校验至发出 `ui/initialize`）：
 
 - **零 DOM 纯状态层**：[desktop-panel-state.mjs](../../web/desktop-panel-state.mjs) 集中管理目录选择/首开竞态/跨页保选/未读标记、首页刷新重叠合并与超一页断档重置（复用 [workers-timeline.mjs](../../web/workers-timeline.mjs) 的重叠判断）、单轮日志/commentary/预览/缺口与终答条目去重状态机（过滤 `final_answer` / `reasoning` 日志及服务端 `answer_item_ids`，并在运行转终态时同步通知视图撤销已渲染的候选终答行且不误报缺口）、按 Worker 隔离的失联操作核对状态、双侧审批准入判定（`host.review_available && item.can_review`）及按 `worker.supports_steer` 区分的输入区模式；

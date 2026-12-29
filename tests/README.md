@@ -6,7 +6,11 @@
 
 聊天中工具与文字的顺序、空消息过滤、历史翻页及混合文本全文读取，见[聊天历史顺序与分页计划](../docs/development/features/chat-history-timeline/plan.md#验证入口与边界)。包含固定 OpenClaw 的 32 次工具调用跨页回归，以及公共读取与前端状态更新测试。
 
+<a id="codex-desktop-协作面板"></a>
+
 ## 桌面协作面板（Codex Desktop 与 Antigravity App）
+
+按[热更新计划第 5 节](../docs/development/features/desktop-panel-hot-reload/plan.md)在 Windows 下用锁定 Go、Node 和 PowerShell 7 执行工程检查。[打包测试](../web/panel_bundle_test.go)验证逐字节一致性和诊断页握手，[节点测试](../internal/app/automation_panel_source_test.go)覆盖来源选择与安装隔离，[MCP 测试](../internal/automation/mcp_panel_html_test.go)覆盖动态读取、撤权及旧版回退。[来源脚本测试](../scripts/test-panel-live-source.ps1)和[安装夹具](../scripts/test-local-install-entry.ps1)在隔离目录验证首次初始化、工作树切换与清除顺序。两家宿主重开页签是否重发资源读取需要分别实测。
 
 跨平台内存协议测试位于 [internal/automation/mcp_panel_test.go](../internal/automation/mcp_panel_test.go)，通过 `mcp.NewInMemoryTransports()` 验证首连即生效（含 Codex UI/目录连接、Antigravity `aux_pane` 与无 UI 交互式 `agy` CLI 零残留、`server/discover` 表单/UI 协商回落与在线开关）、`panel_read`/`panel_action` 独立 Schema 隔离、Antigravity 精简 `panel_open` 响应、首次派发一次性 `next_step` 引导、结构化 `host` 能力附加、`AllowApprovalForms=false` 隐藏 `panel_review`、中英文审批表单解析及 `Registry` 读写/控制槽位隔离（不双扣且读槽满载不阻断控制与审批）。前端纯状态、普通 Web 日志、Web 审批卡片、文本分页与设置开关单测分别位于 [desktop-panel-state.test.mjs](desktop-panel-state.test.mjs)、[workers-turn-detail.test.mjs](workers-turn-detail.test.mjs)、[workers-approval.test.mjs](workers-approval.test.mjs)、[workers-text-page.test.mjs](workers-text-page.test.mjs)、[worker-interaction-model.test.mjs](worker-interaction-model.test.mjs) 与 [web-dev-harnesses.test.mjs](web-dev-harnesses.test.mjs)；面板内联打包器的自动拓扑发现、模块作用域隔离、禁用语法拒绝及真实 Node 启动至 `ui/initialize` 校验（覆盖 `codex` 与 `antigravity`）位于 [web/panel_bundle_test.go](../web/panel_bundle_test.go)。
 

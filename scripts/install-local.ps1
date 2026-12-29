@@ -12,6 +12,7 @@ param(
     [ValidateSet('Auto','Apply','Skip')][string]$Firewall = 'Auto',
     [ValidateSet('Auto','Direct','Detached')][string]$LaunchMode = 'Auto',
     [switch]$NoBrowser,
+    [switch]$NoLivePanel,
     [switch]$SkipTailscale,
     [switch]$InstallTailscale
 )
@@ -284,34 +285,81 @@ try {
     $txLockPath = Assert-LocalCacheSubpath $program '.local-install.lock' 'File'
     try { $installTxGuard = New-Object IO.FileStream($txLockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose) }
     catch { throw 'Another local installation is activating or verifying this directory. Wait for it to finish, then retry.' }
+    $panelRecord = Join-Path $program 'installation.json'
+    $panelHelper = Join-Path $PSScriptRoot 'panel-live-source.ps1'
+    $effectiveDataDir = $resolvedData
+    if (-not $effectiveDataDir -and (Test-Path -LiteralPath $panelRecord -PathType Leaf)) {
+        try {
+            $existingRecord = Get-Content -LiteralPath $panelRecord -Raw | ConvertFrom-Json
+            if ($null -ne $existingRecord -and $existingRecord.PSObject.Properties['data'] -and
+                $existingRecord.data -is [string] -and -not [string]::IsNullOrWhiteSpace($existingRecord.data)) {
+                $effectiveDataDir = $existingRecord.data
+            }
+        } catch {
+            # This is only a startup hint. install.ps1 validates the installation record.
+        }
+    }
+    if (-not $effectiveDataDir) { $effectiveDataDir = Join-Path $env:APPDATA 'Asterhand' }
+    $needsPreStartPanelSync = ($Mode -eq 'Fast') -and
+        (Test-Path -LiteralPath (Join-Path $effectiveDataDir 'config.json')) -and
+        (Test-Path -LiteralPath (Join-Path $effectiveDataDir 'dev-panel-source.json'))
+    $useExternalStart = $useExternalStart -or $needsPreStartPanelSync
+    $parameters.StartAfterInstall = -not $useExternalStart
+    $panelAction = if ($Mode -eq 'Fast' -and -not $NoLivePanel) { 'Set' } else { 'Disable' }
+    $report.live_panel = 'embedded'
+    $syncPanel = {
+        if ((Test-Path -LiteralPath $panelRecord -PathType Leaf) -and (Test-Path -LiteralPath $panelHelper -PathType Leaf)) {
+            & $panelHelper -InstallDir $program -Action $panelAction
+            if ($panelAction -eq 'Set') { $report.live_panel = 'live' }
+        }
+    }
+
     # Finish detached startup and source verification before the installer
     # considers any old version eligible for removal.
     # The callback runs in install.ps1's script scope. Pass the local session's
     # resolved tool explicitly, including when ASTERHAND_DEV_TOOL is unset.
     $launchDevToolPath = $script:AsterhandDevToolSessionPath
-    $parameters.VerifyLocalInstall = {
-        if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
-        if (-not $useExternalStart) {
-            $report.firewall_status = 'skipped'
-            return
-        }
-        if ($firewallPlan.action -eq 'apply') {
-            $fwResult = Measure-LocalStage 'Configure Tailscale firewall' {
-                Invoke-LocalTailscaleFirewallSync -InstallDir $program -Plan $firewallPlan
-            }
-            $report.firewall_status = $fwResult.status
-            $report.firewall_reason = $fwResult.reason
-            $report.firewall_error = $fwResult.error
-        } else {
-            $report.firewall_status = 'skipped'
-        }
-        Measure-LocalStage 'Start and verify installed node' {
-            Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode `
-                -AutoSelected:$autoDetached -NoBrowser:$NoBrowser -DevToolPath $launchDevToolPath
-        }
+    $verifyInstalledSource = {
         if ((Get-SourceFingerprint $repo) -ne $source) { throw 'Source changed during installation; run again before acceptance.' }
     }
+    $parameters.VerifyLocalInstall = {
+        if ($needsPreStartPanelSync) {
+            try {
+                & $verifyInstalledSource
+                & $syncPanel
+            } catch {
+                # Activation already published the new record. Do not leave the old worktree bound.
+                try { & $panelHelper -InstallDir $program -Action Disable }
+                catch { Write-Warning "Could not clear the old panel binding: $($_.Exception.Message)" -WarningAction Continue }
+                throw
+            }
+        } else {
+            & $verifyInstalledSource
+        }
+        $report.firewall_status = 'skipped'
+        if ($useExternalStart) {
+            if ($firewallPlan.action -eq 'apply') {
+                $fwResult = Measure-LocalStage 'Configure Tailscale firewall' {
+                    Invoke-LocalTailscaleFirewallSync -InstallDir $program -Plan $firewallPlan
+                }
+                $report.firewall_status = $fwResult.status
+                $report.firewall_reason = $fwResult.reason
+                $report.firewall_error = $fwResult.error
+            }
+            Measure-LocalStage 'Start and verify installed node' {
+                Start-LocalInstalledNode -InstallDir $program -ExpectedSourceDigest $source -LaunchMode $launchPlan.mode `
+                    -AutoSelected:$autoDetached -NoBrowser:$NoBrowser -DevToolPath $launchDevToolPath
+            }
+            & $verifyInstalledSource
+        }
+        if (-not $needsPreStartPanelSync) { & $syncPanel }
+    }
     Measure-LocalStage 'Verify, activate and start' { & (Join-Path $repo 'install.ps1') @parameters }
+    if ($report.live_panel -eq 'live') {
+        Write-Host "Live desktop panel web_dir: $(Join-Path $repo 'web'). Disable with -NoLivePanel or scripts/panel-live-source.ps1 -Action Disable -InstallDir '$program'."
+    } else {
+        Write-Host 'Desktop panel uses embedded HTML.'
+    }
     $report.status = 'passed'
     Write-Host ("Local installation complete, current source verified. Total: {0:n1}s. Log: {1}" -f $total.Elapsed.TotalSeconds,(Join-Path $run 'install.log'))
 } catch { $report.status='failed'; $report.error=$_.Exception.Message; throw }

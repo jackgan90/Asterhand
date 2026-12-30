@@ -207,6 +207,7 @@ func (a *App) reconcileAutoStart(_ context.Context, receipt operations.Receipt) 
 func (a *App) workerServiceHooks() workers.ServiceHooks {
 	return workers.ServiceHooks{
 		BeforePruneTerminalTurns: a.reconcileReceiptsBeforeTurnPrune,
+		ReadOnlyCommandRunner:    appReadOnlyCommandRunner{},
 	}
 }
 

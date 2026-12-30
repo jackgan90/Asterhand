@@ -29,6 +29,7 @@ type acpDialect interface {
 	clientCapabilities() map[string]any
 	verifyInit(s *acpSession, initResult json.RawMessage) error
 	sessionMeta(s *acpSession) map[string]any
+	sessionMCPServers(s *acpSession) []any
 	configureSession(ctx context.Context, s *acpSession, rawSession json.RawMessage) error
 
 	configureTurn(ctx context.Context, s *acpSession, spec TurnStartSpec) error

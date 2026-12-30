@@ -13,44 +13,26 @@ import (
 )
 
 func TestAgyReadOnlyAndClaudeGitCommandFilters(t *testing.T) {
+	scope := agyReadScope{root: t.TempDir(), nodeHome: t.TempDir()}
 	for _, okCmd := range []string{
 		"git status --short",
 		"git diff HEAD~1",
 		"git diff -- .",
 		"git log -n 5 --oneline",
-		"rg TODO .",
-		"rg TODO internal/",
-		"Select-String -Path src\\* -Pattern foo -Recurse",
+		"git -C F:/other/repo log -2 --oneline",
+		"git log; git diff",
+		"rg TODO . | Select-Object -First 20",
 		"Get-ChildItem -Recurse | Select-Object -First 20",
-		"git branch",
 		"git branch -a",
-		"git branch --show-current",
-		"git branch --list feat/*",
-		"git tag",
 		"git tag -l v*",
 		"go list ./...",
 	} {
-		if !isSafeReadOnlyAgyCommand(okCmd) {
-			t.Errorf("expected read-only safe command: %q", okCmd)
+		if err := scope.checkReadOnlyExecArgs(okCmd, ""); err != nil {
+			t.Errorf("expected readonly_exec command allowed: %q (%v)", okCmd, err)
 		}
 	}
-	for _, badCmd := range []string{
-		"git commit -m x",
-		"git checkout -- .",
-		"git branch new-branch",
-		"git branch -D feat",
-		"git tag v1.0.0",
-		"git tag -a v1.0.0 -m release",
-		"git status > out.txt",
-		"git status && del foo.txt",
-		"git status; Remove-Item foo.txt",
-		"rg foo | Set-Content bar.txt",
-		"git -c core.pager=calc status",
-		"powershell -Command 'Set-Content x y'",
-	} {
-		if isSafeReadOnlyAgyCommand(badCmd) {
-			t.Errorf("expected mutating/unsafe command to be blocked: %q", badCmd)
-		}
+	if scope.checkReadOnlyExecArgs("", "") == nil {
+		t.Fatal("expected empty readonly_exec command denied")
 	}
 	ws := t.TempDir()
 	nodeHome := t.TempDir()
@@ -137,23 +119,60 @@ func TestAgyPermissionPoliciesAndCancelTurn(t *testing.T) {
 	if _, opt := sendPerm(harnesses.AccessWorkspaceWrite, ApprovalModeAskHuman, "call_mcp_tool", "other", map[string]any{"ServerName": "asterhand", "ToolName": "workers_send"}); opt != "deny" {
 		t.Fatalf("expected call_mcp_tool asterhand deny, got %q", opt)
 	}
-	// 2. read_only allows safe inspection commands (including '.' inside workspace), denies edits, mutating commands, and nodeHome.
+	// 2. Read-only AGY delegates shell queries strictly to asterhand_ro/readonly_exec
+	// and rejects native run_command, edits, unrelated MCP servers, and protected paths.
 	s.openSpec.WorkspaceRoot = t.TempDir()
 	s.openSpec.NodeHome = t.TempDir()
-	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "git status --short"}); opt != "allow" {
-		t.Fatalf("expected read_only git status allow, got %q", opt)
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "call_mcp_tool", "execute", map[string]any{
+		"ServerName": ReadOnlyMCPServerName,
+		"ToolName":   ReadOnlyMCPToolName,
+		"Arguments":  map[string]any{"command": "git -C . log -2 --oneline; rg --files | Select-Object -First 1"},
+	}); opt != "allow" {
+		t.Fatalf("expected read_only asterhand_ro/readonly_exec allow, got %q", opt)
 	}
-	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "rg TODO ."}); opt != "allow" {
-		t.Fatalf("expected read_only rg TODO . allow, got %q", opt)
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "mcp_"+ReadOnlyMCPServerName+"_"+ReadOnlyMCPToolName, "execute", map[string]any{
+		"command": "git status --short",
+	}); opt != "allow" {
+		t.Fatalf("expected direct mcp_asterhand_ro_readonly_exec allow, got %q", opt)
 	}
-	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "Get-Content " + filepath.Join(s.openSpec.NodeHome, "node.json")}); opt != "deny" {
-		t.Fatalf("expected read_only nodeHome read deny, got %q", opt)
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "", "execute", map[string]any{
+		"ServerName": ReadOnlyMCPServerName,
+		"ToolName":   ReadOnlyMCPToolName,
+		"Arguments":  map[string]any{"command": "git status --short"},
+	}); opt != "allow" {
+		t.Fatalf("expected unnamed ACP call_mcp_tool asterhand_ro/readonly_exec allow, got %q", opt)
 	}
-	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "git branch oops"}); opt != "deny" {
-		t.Fatalf("expected read_only git branch create deny, got %q", opt)
+	if _, opt := sendPerm(harnesses.AccessWorkspaceWrite, ApprovalModeAskHuman, "", "other", map[string]any{
+		"ServerName": "asterhand",
+		"ToolName":   "workers_send",
+	}); opt != "deny" {
+		t.Fatalf("expected unnamed ACP recursive asterhand MCP deny, got %q", opt)
 	}
-	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "git commit -m bad"}); opt != "deny" {
-		t.Fatalf("expected read_only mutating git deny, got %q", opt)
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "call_mcp_tool", "execute", map[string]any{
+		"ServerName": ReadOnlyMCPServerName,
+		"ToolName":   ReadOnlyMCPToolName,
+		"Arguments":  map[string]any{"command": "Get-Content " + filepath.Join(s.openSpec.NodeHome, "node.json")},
+	}); opt != "deny" {
+		t.Fatalf("expected read_only readonly_exec targeting nodeHome denied, got %q", opt)
+	}
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "call_mcp_tool", "execute", map[string]any{
+		"ServerName": "renderdocmcp",
+		"ToolName":   "execute_python",
+		"Arguments":  map[string]any{"script": "print(1)"},
+	}); opt != "deny" {
+		t.Fatalf("expected unrelated third-party MCP denied in read_only, got %q", opt)
+	}
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "run_command", "execute", map[string]any{"CommandLine": "git status --short"}); opt != "deny" {
+		t.Fatalf("expected native run_command denied in read_only, got %q", opt)
+	}
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "read_file", "read", map[string]any{"AbsolutePath": filepath.Join(s.openSpec.WorkspaceRoot, "main.go")}); opt != "allow" {
+		t.Fatalf("expected workspace read_file allow, got %q", opt)
+	}
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "read_file", "read", map[string]any{"AbsolutePath": filepath.Join(s.openSpec.NodeHome, "secret")}); opt != "deny" {
+		t.Fatal("absolute file target not protected")
+	}
+	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "read_file", "read", map[string]any{"AbsolutePath": filepath.Join(s.openSpec.WorkspaceRoot, "a.go"), "BypassSandbox": true}); opt != "deny" {
+		t.Fatal("sandbox override accepted")
 	}
 	if _, opt := sendPerm(harnesses.AccessReadOnly, ApprovalModeDenyEscalation, "edit_file", "edit", map[string]any{"Path": "hello.txt"}); opt != "deny" {
 		t.Fatalf("expected read_only edit deny, got %q", opt)
@@ -374,24 +393,14 @@ func TestAgyReadOnlyCommandFiltersRound2(t *testing.T) {
 		t.Fatalf("expected quoted nodeHome path with spaces to trigger hard redline: %s", cmd)
 	}
 
-	// P2-6 & P2-8: Write flags (including quoted) on git diff/log/show and go env must be rejected.
-	for _, bad := range []string{
-		"git diff --output=patch.txt",
-		`git diff "--output=patch with spaces.txt"`,
-		"git diff --output patch.txt HEAD",
-		"git log --output=log.txt -n 1",
-		"go env -w GOOS=linux",
-		"go env -u GOOS",
-	} {
-		if isSafeReadOnlyAgyCommand(bad) {
-			t.Errorf("expected mutating flag command blocked: %q", bad)
-		}
+	scope := agyReadScope{root: ws, nodeHome: spacedNodeHome}
+	if err := scope.checkReadOnlyExecArgs("Get-Date; "+cmd, ""); err == nil {
+		t.Fatal("compound command lost protected path guard")
 	}
 	if isClaudeAlignedReadOnlyGitCommand("git diff --output=patch.txt") || isClaudeAlignedReadOnlyGitCommand(`git diff "--output=patch.txt"`) {
 		t.Error("expected ask_human git diff --output to require approval")
 	}
 
-	// P3-1 (R2 & R3): Optional commit arg on git branch/tag and literal --output in git grep must be allowed.
 	for _, ok := range []string{
 		"git branch --merged",
 		"git branch --no-merged",
@@ -403,8 +412,8 @@ func TestAgyReadOnlyCommandFiltersRound2(t *testing.T) {
 		"git diff -- --output=literal.txt",
 		"go env GOOS GOARCH",
 	} {
-		if !isSafeReadOnlyAgyCommand(ok) {
-			t.Errorf("expected read-only query allowed: %q", ok)
+		if err := scope.checkReadOnlyExecArgs(ok, ""); err != nil {
+			t.Errorf("expected read-only query allowed: %q (%v)", ok, err)
 		}
 	}
 }

@@ -88,13 +88,19 @@ type Worker struct {
 }
 
 // ServiceHooks allows the parent application to participate in retention
-// lifecycle points without creating a circular dependency on the receipt store.
+// lifecycle points and inject OS-sandboxed read-only command execution without
+// introducing circular or cross-layer package dependencies.
 type ServiceHooks struct {
 	// BeforePruneTerminalTurns runs before terminal turn summaries older than
 	// SummaryRetention are deleted. It may reconcile pending non-terminal
 	// receipts using expired turn records and return turn IDs whose summaries
 	// must be retained if reconciliation persistence has not yet succeeded.
 	BeforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) (keepTurnIDs []string, err error)
+
+	// ReadOnlyCommandRunner executes read-only shell commands inside a platform
+	// OS write-restricted sandbox for harnesses without a native read-only shell
+	// sandbox (Antigravity and Claude Code).
+	ReadOnlyCommandRunner ReadOnlyCommandRunner
 }
 
 type VCSSnapshot struct {

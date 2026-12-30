@@ -47,12 +47,16 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 	isWin := runtime.GOOS == "windows"
 	switch harnessID {
 	case HarnessAntigravity:
+		readOnly := ProtectionHarnessRestrict
+		if isWin {
+			readOnly = ProtectionOSSandbox
+		}
 		return Capabilities{
 			SupportsCaller:             true,
 			SupportsWorker:             true,
 			CallerManaged:              true,
 			WorkerManaged:              true,
-			ReadOnlyLevel:              ProtectionHarnessRestrict,
+			ReadOnlyLevel:              readOnly,
 			WorkspaceWriteLevel:        ProtectionHarnessRestrict,
 			HasNativeFileTools:         true,
 			SupportsAutoApproval:       true,
@@ -85,12 +89,16 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			ReasoningEfforts:           []string{"low", "medium", "high", "xhigh"},
 		}, true
 	case HarnessClaudeCode:
+		readOnly := ProtectionHarnessRestrict
+		if isWin {
+			readOnly = ProtectionOSSandbox
+		}
 		return Capabilities{
 			SupportsCaller:         true,
 			SupportsWorker:         true,
 			CallerManaged:          true,
 			WorkerManaged:          true,
-			ReadOnlyLevel:          ProtectionHarnessRestrict,
+			ReadOnlyLevel:          readOnly,
 			WorkspaceWriteLevel:    ProtectionHarnessRestrict,
 			HasNativeFileTools:     true,
 			SupportsAutoApproval:   true,

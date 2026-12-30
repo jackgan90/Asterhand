@@ -845,6 +845,8 @@
   "err.store.not_found": "Record not found",
   "err.store.unchanged": "Record is already in the target state",
   "err.store.schema_newer": "Database schema {schema} is newer than supported version {supported}; use a newer Asterhand release",
+  "err.worker.readonly_tool": "Read-only workers reject unsupported tools, empty commands and elevation requests.",
+  "err.worker.readonly_path": "Read-only worker denied access to a protected directory or credential. Check the command, working directory and file paths.",
   "err.textcodec.invalid_cursor": "Invalid log read cursor",
   "err.textcodec.invalid_encoding": "Unsupported text encoding",
   "err.executor.missing_credential": "Configure the credential for the selected model in local Settings",

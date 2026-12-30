@@ -207,6 +207,7 @@ func (s *Service) Close(ctx context.Context) error {
 		}
 	}
 	s.closeDetachedResidents(residents)
+	s.readOnlyMCP.Close()
 	errs = append(errs, s.collectCloseTurnAndProbeErrors(ctx, turns)...)
 
 	if !drained {

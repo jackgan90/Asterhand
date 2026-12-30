@@ -102,6 +102,9 @@ func workerTurnHint(dataMap map[string]any) string {
 			return fmt.Sprintf("Turn completed without a candidate final answer; inspect workers_logs(turn_id=%q).", tid)
 		}
 	case "blocked_unsupported_approval", "blocked_unsupported_user_input":
+		if dataMap["error_code"] == "read_only_permission_denied" {
+			return appendChangedFilesNote(fmt.Sprintf("The read-only policy denied a tool and the worker returned no final answer. Check error_message and match the call ID in workers_logs(turn_id=%q, tail=true). No approval is pending.", tid), dataMap)
+		}
 		return appendChangedFilesNote("Worker requested an unsupported interactive approval or user question and stopped cleanly; report the reason to the user.", dataMap)
 	case "interrupted", "cancelled", "cancelled_authorization_revoked", "failed":
 		return appendChangedFilesNote(fmt.Sprintf("Turn ended with non-success state %q (partial output is not a completed review); inspect workers_logs(turn_id=%q).", state, tid), dataMap)

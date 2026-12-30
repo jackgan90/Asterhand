@@ -14,7 +14,43 @@ var claudeAskHumanAllowedTools = strings.Join([]string{
 	"Bash(git status*)", "Bash(git diff*)", "Bash(git log*)",
 }, ",")
 
-const claudeInlineRoleHintThresholdBytes = 4096
+const (
+	claudeInlineRoleHintThresholdBytes = 4096
+	claudeReadOnlyExecHint             = "You are operating in read-only mode. Use Read/Glob/Grep for source files. For read-only shell commands (such as git status/diff/log/show, git -C, rg, pipes, or cross-repo queries), call mcp__asterhand_ro__readonly_exec (backed by an OS write-restricted sandbox where standard-ACL project and global files are write-protected). Do not attempt to modify files."
+)
+
+func effectiveClaudeRoleHint(spec ThreadOpenSpec) string {
+	base := strings.TrimSpace(spec.RoleHint)
+	if spec.AccessMode != harnesses.AccessReadOnly || spec.ReadOnlyMCP == nil {
+		return base
+	}
+	if base == "" {
+		return claudeReadOnlyExecHint
+	}
+	return base + "\n\n" + claudeReadOnlyExecHint
+}
+
+func buildClaudeReadOnlyMCPConfig(ep *ReadOnlyMCPEndpoint) string {
+	if ep == nil || strings.TrimSpace(ep.URL) == "" || strings.TrimSpace(ep.BearerToken) == "" {
+		return ""
+	}
+	name := firstNonEmpty(ep.ServerName, ReadOnlyMCPServerName)
+	raw, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			name: map[string]any{
+				"type": "http",
+				"url":  ep.URL,
+				"headers": map[string]string{
+					"Authorization": "Bearer " + ep.BearerToken,
+				},
+			},
+		},
+	})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
 
 func buildClaudeArgs(spec ThreadOpenSpec, sessionID string, resume bool, modelName, effort string) []string {
 	return buildClaudeArgsWithPromptFile(spec, sessionID, resume, modelName, effort, "")
@@ -50,11 +86,21 @@ func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume
 			)
 		}
 	} else {
+		allowed := "Read,Glob,Grep"
+		mcpConfig := `{"mcpServers":{}}`
+		if spec.ReadOnlyMCP != nil {
+			if cfg := buildClaudeReadOnlyMCPConfig(spec.ReadOnlyMCP); cfg != "" {
+				allowed += "," + ClaudeReadOnlyMCPToolName
+				mcpConfig = cfg
+			}
+		}
 		args = append(args,
 			"--tools", "Read,Glob,Grep,AskUserQuestion",
-			"--allowed-tools", "Read,Glob,Grep",
+			"--allowed-tools", allowed,
 			"--permission-mode", "default",
 			"--permission-prompt-tool", "stdio",
+			"--mcp-config", mcpConfig,
+			"--strict-mcp-config",
 		)
 	}
 	if strings.TrimSpace(modelName) != "" {
@@ -65,8 +111,8 @@ func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume
 	}
 	if strings.TrimSpace(roleHintFile) != "" {
 		args = append(args, "--append-system-prompt-file", strings.TrimSpace(roleHintFile))
-	} else if strings.TrimSpace(spec.RoleHint) != "" {
-		args = append(args, "--append-system-prompt", strings.TrimSpace(spec.RoleHint))
+	} else if hint := effectiveClaudeRoleHint(spec); hint != "" {
+		args = append(args, "--append-system-prompt", hint)
 	}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -77,12 +123,15 @@ func buildClaudeArgsWithPromptFile(spec ThreadOpenSpec, sessionID string, resume
 }
 
 func buildClaudeWorkerEnv(spec ThreadOpenSpec) []string {
+	var env []string
 	if spec.MemoryMode == MemoryModeDisabled {
-		return sanitizedWorkerEnvWith(map[string]string{
+		env = sanitizedWorkerEnvWith(map[string]string{
 			"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
 		})
+	} else {
+		env = sanitizedWorkerEnv()
 	}
-	return sanitizedWorkerEnv()
+	return applyReadOnlyGitEnv(spec.AccessMode, spec.WorkspaceRoot, spec.NodeHome, env)
 }
 
 func claudeMessageHasToolResult(raw json.RawMessage) bool {
@@ -162,6 +211,11 @@ func summarizeClaudeToolUse(name string, raw json.RawMessage) (string, string) {
 			return "command", truncateSummary("Bash: "+in.Command, 160)
 		}
 		return "command", "Bash"
+	case ClaudeReadOnlyMCPToolName:
+		if in.Command != "" {
+			return "command", truncateSummary(ReadOnlyMCPToolName+": "+in.Command, 160)
+		}
+		return "command", ReadOnlyMCPToolName
 	case "Glob", "Grep":
 		target := firstNonEmpty(in.Pattern, in.Path)
 		if target != "" {

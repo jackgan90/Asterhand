@@ -69,6 +69,10 @@ func (*antigravityACPDialect) sessionMeta(s *acpSession) map[string]any {
 	return s.agySessionMeta()
 }
 
+func (*antigravityACPDialect) sessionMCPServers(s *acpSession) []any {
+	return s.agySessionMCPServers()
+}
+
 func (*antigravityACPDialect) configureSession(ctx context.Context, s *acpSession, raw json.RawMessage) error {
 	return s.configureAgySession(ctx, raw)
 }
@@ -147,12 +151,31 @@ mainAgent: true
 subagent: false
 tools:
   - read_file
-  - run_command
   - ask_question
   - search_web
 ---
-You are operating in read-only mode. Inspect project files, search code, check git status/diff/log, and ask clarifying questions as needed, without modifying files or running mutating commands.
+You are operating in read-only mode. Prefer read_file for reading source files. For read-only shell commands (such as git status/diff/log/show, git -C, rg, pipes, or cross-repo queries), call MCP server asterhand_ro tool readonly_exec with JSON arguments {"command": "<powershell command>"} (optional "workdir", "timeout_seconds"); it runs inside an OS write-restricted sandbox where standard-ACL project and global files are write-protected. Do not modify files or Git configuration, request elevation, access private credentials, or call unrelated MCP servers. Report denied operations without retrying them.
 `
+
+func (s *acpSession) agySessionMCPServers() []any {
+	if s == nil || s.openSpec.AccessMode != harnesses.AccessReadOnly || s.openSpec.ReadOnlyMCP == nil {
+		return []any{}
+	}
+	ep := s.openSpec.ReadOnlyMCP
+	if strings.TrimSpace(ep.URL) == "" || strings.TrimSpace(ep.BearerToken) == "" {
+		return []any{}
+	}
+	return []any{
+		map[string]any{
+			"type": "http",
+			"name": firstNonEmpty(ep.ServerName, ReadOnlyMCPServerName),
+			"url":  ep.URL,
+			"headers": []map[string]string{
+				{"name": "Authorization", "value": "Bearer " + ep.BearerToken},
+			},
+		},
+	}
+}
 
 func (a *AntigravityAdapter) launch(ctx context.Context, spawn spawnProcessFunc, s *acpSession) (workerProcess, error) {
 	spec := s.openSpec
@@ -177,6 +200,7 @@ func (a *AntigravityAdapter) launch(ctx context.Context, spawn spawnProcessFunc,
 		args = append(args, "--add-dir", roAgentDir, "--agent", agyReadOnlyAgentName)
 	}
 
+	env := applyReadOnlyGitEnv(spec.AccessMode, spec.WorkspaceRoot, spec.NodeHome, agyWorkerEnv())
 	var (
 		proc workerProcess
 		err  error
@@ -186,11 +210,11 @@ func (a *AntigravityAdapter) launch(ctx context.Context, spawn spawnProcessFunc,
 		if fn == nil {
 			fn = defaultSpawnWorkerProcessWithAdmit
 		}
-		proc, err = fn(spec.Executable, args, spec.WorkspaceRoot, agyWorkerEnv(), func(p workerProcess, resume func() error) error {
+		proc, err = fn(spec.Executable, args, spec.WorkspaceRoot, env, func(p workerProcess, resume func() error) error {
 			return spec.AdmitResume(ctx, p, resume)
 		})
 	} else {
-		proc, err = spawn(spec.Executable, args, spec.WorkspaceRoot, agyWorkerEnv())
+		proc, err = spawn(spec.Executable, args, spec.WorkspaceRoot, env)
 		if err == nil && spec.AdmitResume != nil {
 			if aErr := spec.AdmitResume(ctx, proc, func() error { return nil }); aErr != nil {
 				_ = proc.Kill()

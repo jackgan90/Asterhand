@@ -15,5 +15,6 @@
 
 - [009-cross-harness-context-sharing — 跨 Harness 点时上下文共享](009-cross-harness-context-sharing.md)
 - [010-antigravity-worker — 使用官方 Antigravity CLI 运行本机协作者](010-antigravity-worker.md)
+- [011-unified-readonly-worker-sandbox — 统一只读协作者主进程对称与受限命令沙箱](011-unified-readonly-worker-sandbox.md)
 
 新增决策使用 [ADR 模板](../../development/templates/adr.md)。历史决定通过新 ADR 替代，不改写历史理由。

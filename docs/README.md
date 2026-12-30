@@ -36,6 +36,8 @@
 
 [运行期开机自动启动与跨平台拓展接口计划](development/features/runtime-login-autostart/plan.md)：Windows 正式安装节点在 Web「设置 → 通用」与 CLI/MCP（`settings_get.auto_start` / `settings_auto_start`）提供开机自启动开关及 Windows `StartupApproved` 系统禁用识别/恢复，并在 `internal/launch` 预留跨平台 `AutoStartBackend` 接口；决策见 [ADR-011](installation/adr/011-runtime-login-autostart.md)。
 
+[统一只读协作者计划](development/features/unified-readonly-workers/plan.md)保持四家主进程统一使用 `OrdinaryToken` 与原生用户目录，将只读防写入下沉至命令执行子进程边界（AGY 与 Claude Code 经会话级本机 HTTP MCP 复用 Windows 写受限令牌执行器，四家共享只读 Git 信任环境，Codex 优先启用 `prefer_mxc`/回退 `unelevated`）。决策见 [ADR-011](executors/adr/011-unified-readonly-worker-sandbox.md)。
+
 [Antigravity 编程协作者](development/features/antigravity-worker/plan.md)支持通过本机官方 `agy` 原生 ACP 接收委派任务、共享首轮上下文、续聊、原生审批/提问/同轮插话并查询实时模型目录。架构决策与边界见[执行器 ADR-010](executors/adr/010-antigravity-worker.md)。
 
 [协作 Harness 原生实时模型列表查询计划](development/features/harness-model-catalog/plan.md)：`harnesses.Capabilities` 新增 `supports_model_catalog`（`codex` / `claude-code` / `antigravity` 为 `true`，`deepseek-harness` 为 `false`），新增 `collab` 只读公共操作 `harnesses_models` 在隔离空目录执行零提示词探测（`AdmitResume` + `WithWorkerPolicyAdmit` 原子准入与撤权代际、阻塞 I/O 异步强杀、singleflight、5 分钟内存缓存与 44 KiB/48 KiB 响应裁剪），且不硬拦截 `workers_create`/`workers_send` 透传。

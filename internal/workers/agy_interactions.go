@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 )
 
 func (s *acpSession) handleAgyServerRequest(proc workerProcess, rawID json.RawMessage, method string, params json.RawMessage) {
@@ -76,7 +77,7 @@ func (s *acpSession) handleAgyPermissionRequest(proc workerProcess, idVal any, p
 	}
 
 	// Never allow recursive calls back into Asterhand MCP, even if an older binary is registered.
-	if !live || isAgyAsterhandMCPCall(p.ToolCall.Name, p.ToolCall.Args, p.ToolCall.RawInput) {
+	if !live || isAgyAsterhandMCPCall(p.ToolCall.Name, p.ToolCall.Args, p.ToolCall.RawInput, fallbackRaw) {
 		replyDecision(DecisionDeny)
 		return
 	}
@@ -85,26 +86,14 @@ func (s *acpSession) handleAgyPermissionRequest(proc workerProcess, idVal any, p
 	toolKind := strings.ToLower(strings.TrimSpace(p.ToolCall.Kind))
 
 	if s.openSpec.AccessMode == harnesses.AccessReadOnly {
-		if isAgyWriteTool(toolName, toolKind) {
+		scope := agyReadScope{root: wsRoot, workdir: ireq.Workdir, nodeHome: nodeHome}
+		if err := scope.checkTool(toolName, toolKind, ireq, p.ToolCall.RawInput, p.ToolCall.Args, fallbackRaw); err != nil {
+			s.recordReadOnlyDenial(active, p.ToolCall.ToolCallID, err)
 			replyDecision(DecisionDeny)
-			return
+		} else {
+			replyDecision(DecisionAllowOnce)
 		}
-		if toolName == "run_command" || toolKind == "execute" {
-			if isSafeReadOnlyAgyCommand(ireq.Command) && !commandTouchesHardRedlineInDir(ireq.Command, wsRoot, ireq.Workdir, nodeHome) {
-				replyDecision(DecisionAllowOnce)
-			} else {
-				replyDecision(DecisionDeny)
-			}
-			return
-		}
-		if toolName == "read_file" || toolName == "search_web" || toolKind == "read" || toolKind == "search" {
-			if !pathsTouchHardRedlineInDir(ireq.Paths, wsRoot, ireq.Workdir, nodeHome) {
-				replyDecision(DecisionAllowOnce)
-				return
-			}
-			replyDecision(DecisionDeny)
-			return
-		}
+		return
 	}
 
 	// Align workspace_write + ask_human (including downgraded auto) with Claude Code:
@@ -127,6 +116,117 @@ func (s *acpSession) handleAgyPermissionRequest(proc workerProcess, idVal any, p
 	replyDecision(DecisionDeny)
 }
 
+func (scope agyReadScope) checkTool(name, kind string, req InteractionRequest, inputs ...json.RawMessage) error {
+	if isAgyWriteTool(name, kind) {
+		return i18n.Err("err.worker.readonly_tool")
+	}
+	// Read-only AGY executes shell queries exclusively through the host-managed
+	// OS-sandboxed asterhand_ro/readonly_exec MCP tool, never native run_command.
+	if cmd, wd, ok := parseAgyReadOnlyMCPCall(name, inputs...); ok {
+		return scope.checkReadOnlyExecArgs(cmd, wd)
+	}
+	// Native ACP can put file targets or sandbox overrides on the original
+	// tool call instead of repeating them in the permission request.
+	for _, raw := range inputs {
+		if len(raw) == 0 {
+			continue
+		}
+		var args struct {
+			BypassSandbox                           bool
+			AbsolutePath, TargetFile, DirectoryPath string
+			Paths                                   []string
+		}
+		if err := json.Unmarshal(raw, &args); err != nil || args.BypassSandbox {
+			return i18n.Err("err.worker.readonly_tool")
+		}
+		req.Paths = append(req.Paths, args.AbsolutePath, args.TargetFile, args.DirectoryPath)
+		req.Paths = append(req.Paths, args.Paths...)
+	}
+	if err := scope.checkReadOnlyPaths(req.Paths); err != nil {
+		return err
+	}
+	switch {
+	case name == "read_file" || name == "search_web" || (name == "" && (kind == "read" || kind == "search")):
+		return nil
+	default:
+		return i18n.Err("err.worker.readonly_tool")
+	}
+}
+
+func parseAgyReadOnlyMCPCall(name string, inputs ...json.RawMessage) (cmd, workdir string, ok bool) {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	directName := "mcp_" + ReadOnlyMCPServerName + "_" + ReadOnlyMCPToolName
+	if lower == directName {
+		for _, raw := range inputs {
+			if len(raw) == 0 {
+				continue
+			}
+			var args struct {
+				Command string `json:"command"`
+				Workdir string `json:"workdir"`
+			}
+			if json.Unmarshal(raw, &args) == nil && strings.TrimSpace(args.Command) != "" {
+				return args.Command, args.Workdir, true
+			}
+		}
+		return "", "", true
+	}
+	if lower != "call_mcp_tool" && lower != "" {
+		return "", "", false
+	}
+	for _, raw := range inputs {
+		if len(raw) == 0 {
+			continue
+		}
+		var call struct {
+			ServerName string `json:"ServerName"`
+			Server     string `json:"serverName"`
+			ToolName   string `json:"ToolName"`
+			Tool       string `json:"toolName"`
+			Arguments  struct {
+				Command string `json:"command"`
+				Workdir string `json:"workdir"`
+			} `json:"Arguments"`
+			ArgsLower struct {
+				Command string `json:"command"`
+				Workdir string `json:"workdir"`
+			} `json:"arguments"`
+		}
+		if json.Unmarshal(raw, &call) != nil {
+			continue
+		}
+		srv := strings.TrimSpace(firstNonEmpty(call.ServerName, call.Server))
+		tool := strings.TrimSpace(firstNonEmpty(call.ToolName, call.Tool))
+		if strings.EqualFold(srv, ReadOnlyMCPServerName) && strings.EqualFold(tool, ReadOnlyMCPToolName) {
+			return firstNonEmpty(call.Arguments.Command, call.ArgsLower.Command),
+				firstNonEmpty(call.Arguments.Workdir, call.ArgsLower.Workdir), true
+		}
+	}
+	return "", "", false
+}
+
+// AGY may end normally with no answer after rejecting a tool. Remember the
+// first denial on this turn only. Keep raw shell arguments out of the error.
+func (s *acpSession) recordReadOnlyDenial(active *acpActiveTurn, callID string, reason error) {
+	message := reason.Error()
+	if callID != "" {
+		message += " [" + firstLine(callID, 80) + "]"
+	}
+	s.mu.Lock()
+	if active == nil || active != s.active || active.interrupted || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if active.permissionDenial == "" {
+		active.permissionDenial = message
+	}
+	onEvent := active.onEvent
+	s.mu.Unlock()
+	if onEvent != nil {
+		onEvent(AdapterEvent{Kind: "permission_denied", ItemID: callID, Summary: message})
+	}
+}
+
 func isAgyWriteTool(name, kind string) bool {
 	switch name {
 	case "edit_file", "write_file":
@@ -135,15 +235,18 @@ func isAgyWriteTool(name, kind string) bool {
 	return kind == "edit" || kind == "write" || kind == "delete"
 }
 
-func isAgyAsterhandMCPCall(name string, args, rawInput json.RawMessage) bool {
+func isAgyAsterhandMCPCall(name string, inputs ...json.RawMessage) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "mcp_"+ReadOnlyMCPServerName+"_"+ReadOnlyMCPToolName {
+		return false
+	}
 	if strings.HasPrefix(lower, "mcp_asterhand_") || lower == "mcp_asterhand" {
 		return true
 	}
-	if lower != "call_mcp_tool" {
+	if lower != "call_mcp_tool" && lower != "" {
 		return false
 	}
-	for _, raw := range []json.RawMessage{args, rawInput} {
+	for _, raw := range inputs {
 		if len(raw) == 0 {
 			continue
 		}

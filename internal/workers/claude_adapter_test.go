@@ -17,7 +17,7 @@ import (
 
 func assertClaudeWorkerSettings(t *testing.T, args []string, memoryDisabled bool) {
 	t.Helper()
-	for _, flag := range []string{"--strict-mcp-config", "--mcp-config", "--chrome", "--no-chrome", "--bare", "--safe-mode", "--restricted", "--no-session-persistence"} {
+	for _, flag := range []string{"--chrome", "--no-chrome", "--bare", "--safe-mode", "--restricted", "--no-session-persistence"} {
 		if slices.Contains(args, flag) {
 			t.Fatalf("unexpected worker flag %s", flag)
 		}
@@ -53,6 +53,8 @@ func TestClaudeAdapterBuildArgsAndAntiRecursion(t *testing.T) {
 		"--allowed-tools Read,Glob,Grep",
 		"--permission-mode default",
 		"--permission-prompt-tool stdio",
+		`--mcp-config {"mcpServers":{}}`,
+		"--strict-mcp-config",
 		"--model claude-sonnet",
 		"--effort low",
 		"--append-system-prompt Be concise",
@@ -82,6 +84,9 @@ func TestClaudeAdapterBuildArgsAndAntiRecursion(t *testing.T) {
 	if strings.Contains(joinedAuto, "--allowed-tools") {
 		t.Fatalf("auto mode must not restrict tools with --allowed-tools: %s", joinedAuto)
 	}
+	if slices.Contains(wwAuto, "--strict-mcp-config") || slices.Contains(wwAuto, "--mcp-config") {
+		t.Fatalf("workspace_write auto must preserve user MCPs (no --strict-mcp-config/--mcp-config): %v", wwAuto)
+	}
 
 	wwAsk := buildClaudeArgs(ThreadOpenSpec{
 		AccessMode:   harnesses.AccessWorkspaceWrite,
@@ -110,6 +115,41 @@ func TestClaudeAdapterBuildArgsAndAntiRecursion(t *testing.T) {
 		if strings.Contains(allowedSeg, forbid) {
 			t.Fatalf("ask_human --allowed-tools must not pre-approve %q: %s", forbid, allowedSeg)
 		}
+	}
+
+	if slices.Contains(wwAsk, "--strict-mcp-config") || slices.Contains(wwAsk, "--mcp-config") {
+		t.Fatalf("workspace_write ask_human must preserve user MCPs (no --strict-mcp-config/--mcp-config): %v", wwAsk)
+	}
+
+	roMCP := buildClaudeArgs(ThreadOpenSpec{
+		AccessMode: harnesses.AccessReadOnly,
+		RoleHint:   "Be concise",
+		ReadOnlyMCP: &ReadOnlyMCPEndpoint{
+			URL:         "http://127.0.0.1:45123/mcp",
+			BearerToken: "claude-tok",
+			ServerName:  ReadOnlyMCPServerName,
+			ToolName:    ReadOnlyMCPToolName,
+		},
+	}, "33333333-3333-4333-8333-333333333333", false, "", "")
+	if !slices.Contains(roMCP, "--strict-mcp-config") {
+		t.Fatalf("read_only MCP must pass --strict-mcp-config to block pre-approved user MCPs: %v", roMCP)
+	}
+	joinedRoMCP := strings.Join(roMCP, " ")
+	for _, want := range []string{
+		"--tools Read,Glob,Grep,AskUserQuestion",
+		"--allowed-tools Read,Glob,Grep," + ClaudeReadOnlyMCPToolName,
+		"--mcp-config ",
+		`"type":"http"`,
+		"http://127.0.0.1:45123/mcp",
+		"Bearer claude-tok",
+		"mcp__asterhand_ro__readonly_exec",
+	} {
+		if !strings.Contains(joinedRoMCP, want) {
+			t.Fatalf("expected %q in read_only MCP args: %s", want, joinedRoMCP)
+		}
+	}
+	if kind, summary := summarizeClaudeToolUse(ClaudeReadOnlyMCPToolName, json.RawMessage(`{"command":"git log -2 --oneline"}`)); kind != "command" || summary != "readonly_exec: git log -2 --oneline" {
+		t.Fatalf("unexpected Claude readonly_exec summary: kind=%q summary=%q", kind, summary)
 	}
 }
 

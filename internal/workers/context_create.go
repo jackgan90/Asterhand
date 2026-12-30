@@ -183,10 +183,35 @@ func (s *Service) commitCreatedWorker(ctx, extractBaseCtx context.Context, in Cr
 	return committed, nil
 }
 
+func (s *Service) effectiveProtectionLevel(harnessID, accessMode string) string {
+	caps, ok := harnesses.StaticCapabilities(harnessID)
+	if !ok {
+		return harnesses.ProtectionUnsupported
+	}
+	if accessMode == harnesses.AccessWorkspaceWrite {
+		return caps.WorkspaceWriteLevel
+	}
+	protLevel := caps.ReadOnlyLevel
+	if harnessNeedsReadOnlyMCP(harnessID, accessMode) && s.readOnlyMCP == nil && protLevel == harnesses.ProtectionOSSandbox {
+		return harnesses.ProtectionHarnessRestrict
+	}
+	return protLevel
+}
+
+func (s *Service) applyEffectiveProtectionLevel(w *Worker) {
+	if w == nil || w.State == WorkerClosed {
+		return
+	}
+	if eff := s.effectiveProtectionLevel(w.HarnessID, w.AccessMode); eff != harnesses.ProtectionUnsupported {
+		w.ProtectionLevel = eff
+	}
+}
+
 func (s *Service) hydrateWorkerSnapshot(w *Worker) {
 	if w == nil || w.ID == "" {
 		return
 	}
+	s.applyEffectiveProtectionLevel(w)
 	if view, err := s.store.GetContextSnapshotView(w.ID); err == nil && view != nil {
 		w.ContextSnapshot = view
 	}
@@ -198,6 +223,7 @@ func (s *Service) hydrateWorkerSnapshots(ws []Worker) {
 	}
 	ids := make([]string, len(ws))
 	for i := range ws {
+		s.applyEffectiveProtectionLevel(&ws[i])
 		ids[i] = ws[i].ID
 	}
 	views, err := s.store.ListContextSnapshotViews(ids)

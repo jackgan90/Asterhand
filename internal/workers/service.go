@@ -48,50 +48,50 @@ const (
 )
 
 type runningTurn struct {
-	turnID                 string
-	workerID               string
-	workspaceID            string
-	workspaceRoot          string
-	worktreeKey            string
-	harnessID              string
-	accessMode             string
-	callerID               string
-	callerEpoch            uint64
-	targetWorkerEpoch      uint64
-	targetDisableEpoch     uint64
-	targetWriteEpoch       uint64
-	contextSnapshotID      string
-	contextDispatched      bool
-	contextAccepted        bool
-	contextAcceptPersisted bool
-	contextAttemptEpoch    int
-	contextCandidateSID    string
-	contextDeliveredAt     time.Time
-	nativeTurnID           string
-	handle                 *ThreadHandle
-	revoked                bool
-	revokeReason           string
-	cancelled              bool
-	enteredReconcile       bool
-	turnCtx                context.Context
-	turnCancel             context.CancelFunc
-	cancelCh               chan struct{}
-	cancelOnce             sync.Once
-	forceKillCtx           context.Context
-	forceKillCancel        context.CancelFunc
-	forceKillCh            chan struct{}
-	forceKillOnce          sync.Once
-	forceKillErr           error
-	stopErr                error
-	persistErr             error
-	wallClock              time.Duration
-	execStarted            time.Time
-	waitingSince           time.Time
-	pausedTotal            time.Duration
-	lastEventAt            time.Time
-	lastProgress           string
-	streamEvents           int64
-	streamBytes            int64
+	turnID                     string
+	workerID                   string
+	workspaceID                string
+	workspaceRoot              string
+	worktreeKey                string
+	harnessID                  string
+	accessMode                 string
+	callerID                   string
+	callerEpoch                uint64
+	targetWorkerEpoch          uint64
+	targetDisableEpoch         uint64
+	targetWriteEpoch           uint64
+	contextSnapshotID          string
+	contextDispatched          bool
+	contextAccepted            bool
+	contextAcceptPersisted     bool
+	contextAttemptEpoch        int
+	contextCandidateSID        string
+	contextDeliveredAt         time.Time
+	nativeTurnID               string
+	handle                     *ThreadHandle
+	revoked                    bool
+	revokeReason               string
+	cancelled                  bool
+	enteredReconcile           bool
+	turnCtx                    context.Context
+	turnCancel                 context.CancelFunc
+	cancelCh                   chan struct{}
+	cancelOnce                 sync.Once
+	forceKillCtx               context.Context
+	forceKillCancel            context.CancelFunc
+	forceKillCh                chan struct{}
+	forceKillOnce              sync.Once
+	forceKillErr               error
+	stopErr                    error
+	persistErr                 error
+	wallClock                  time.Duration
+	execStarted                time.Time
+	waitingSince               time.Time
+	pausedTotal                time.Duration
+	lastEventAt                time.Time
+	lastProgress               string
+	streamEvents               int64
+	streamBytes                int64
 	commentarySeq              int64
 	commentaries               []CommentaryEntry
 	panelLinked                bool
@@ -105,6 +105,23 @@ func (s *Service) clockNow() time.Time {
 		return s.now()
 	}
 	return time.Now()
+}
+
+func (s *Service) activeTurnContext(workerID string) (string, context.Context, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping || s.closed {
+		return "", nil, false
+	}
+	tid, ok := s.workerTurn[workerID]
+	if !ok || tid == "" {
+		return "", nil, false
+	}
+	rt := s.activeTurns[tid]
+	if rt == nil || rt.cancelled || rt.revoked || rt.turnCtx == nil {
+		return "", nil, false
+	}
+	return tid, rt.turnCtx, true
 }
 
 func (rt *runningTurn) signalCancel() {
@@ -168,6 +185,7 @@ type Service struct {
 	interactions    interactionCoordinator
 	contextDelivery contextDeliveryCoordinator
 	modelCatalog    modelCatalogManager
+	readOnlyMCP     *readonlyMCPHost
 
 	wg         sync.WaitGroup
 	reaperStop chan struct{}
@@ -205,6 +223,9 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		contextDelivery:          newContextDeliveryCoordinator(),
 		modelCatalog:             newModelCatalogManager(),
 		reaperStop:               make(chan struct{}),
+	}
+	if hooks.ReadOnlyCommandRunner != nil {
+		s.readOnlyMCP = newReadOnlyMCPHost(hooks.ReadOnlyCommandRunner, s.activeTurnContext)
 	}
 	if err := s.markInterruptedOnStartup(); err != nil {
 		_ = st.Close()
@@ -286,10 +307,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	if exe == "" && caps.WorkerManaged {
 		return Worker{}, core.Fail("unavailable", "Target harness executable was not found")
 	}
-	protLevel := caps.ReadOnlyLevel
-	if in.AccessMode == harnesses.AccessWorkspaceWrite {
-		protLevel = caps.WorkspaceWriteLevel
-	}
+	protLevel := s.effectiveProtectionLevel(in.HarnessID, in.AccessMode)
 	if protLevel == harnesses.ProtectionUnsupported {
 		return Worker{}, core.Fail("unsupported_access_mode", "Requested access_mode is not supported for this harness")
 	}

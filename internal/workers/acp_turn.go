@@ -39,6 +39,7 @@ type acpActiveTurn struct {
 	cancelSent         bool
 	blockedCode        string
 	blockedMsg         string
+	permissionDenial   string
 }
 
 func (t *acpActiveTurn) finish(out TurnOutcome) {

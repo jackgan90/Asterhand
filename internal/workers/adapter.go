@@ -70,6 +70,7 @@ type ThreadOpenSpec struct {
 	NativeDefaultReasoningEffort string
 	RoleHint                     string
 	NativeSessionID              string
+	ReadOnlyMCP                  *ReadOnlyMCPEndpoint
 	AdmitResume                  func(ctx context.Context, proc workerProcess, resume func() error) error
 	CheckPolicy                  func() error
 }

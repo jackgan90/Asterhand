@@ -21,6 +21,7 @@ func (s *acpSession) awaitPromptResponse(ch <-chan rpcReply, active *acpActiveTu
 	answerText := strings.TrimSpace(active.answerBuf.String())
 	blockedCode := active.blockedCode
 	blockedMsg := active.blockedMsg
+	denial := active.permissionDenial
 	interrupted := active.interrupted
 	s.mu.Unlock()
 
@@ -83,6 +84,13 @@ func (s *acpSession) awaitPromptResponse(ch <-chan rpcReply, active *acpActiveTu
 			Items:        items,
 			ErrorCode:    d.errorPrefix() + "_invalid_response",
 			ErrorMessage: "ACP prompt response missing valid stopReason",
+		})
+		return
+	}
+	if !interrupted && stopReason == "end_turn" && answerText == "" && denial != "" {
+		active.finish(TurnOutcome{
+			State: TurnBlockedApproval, NativeTurnID: active.turnID, Items: commentary,
+			ErrorCode: "read_only_permission_denied", ErrorMessage: denial,
 		})
 		return
 	}

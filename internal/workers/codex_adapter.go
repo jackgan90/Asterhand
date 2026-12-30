@@ -17,7 +17,6 @@ type CodexAdapter struct {
 
 func NewCodexAdapter() *CodexAdapter {
 	return &CodexAdapter{
-		spawn:      defaultSpawnWorkerProcess,
 		spawnAdmit: defaultSpawnWorkerProcessWithAdmit,
 	}
 }
@@ -33,8 +32,10 @@ func (a *CodexAdapter) OpenThread(ctx context.Context, spec ThreadOpenSpec) (Thr
 	spawnFn := a.spawn
 	if spawnFn == nil {
 		spawnFn = defaultSpawnWorkerProcess
+		args = append(args, codexWindowsSandboxArgsForMode(spec.AccessMode, spec.Executable)...)
 	}
-	mp, err := spawnFn(spec.Executable, args, spec.WorkspaceRoot, sanitizedWorkerEnv())
+	env := applyReadOnlyGitEnv(spec.AccessMode, spec.WorkspaceRoot, spec.NodeHome, sanitizedWorkerEnv())
+	mp, err := spawnFn(spec.Executable, args, spec.WorkspaceRoot, env)
 	if err != nil {
 		return ThreadHandle{}, err
 	}

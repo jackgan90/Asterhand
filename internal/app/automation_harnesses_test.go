@@ -12,6 +12,24 @@ import (
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
+func TestReadOnlyWorkerDenialGuidance(t *testing.T) {
+	turn := workers.Turn{ID: "turn_denied", State: workers.TurnBlockedApproval, ErrorCode: "read_only_permission_denied"}
+	for _, tc := range []struct {
+		hints *workerHintFormatter
+		logs  string
+	}{
+		{&automationWorkerHints, "workers_logs("},
+		{&chatPlatformWorkerHints, "coding_worker_wait("},
+	} {
+		hint := workerWaitNextStepFormatted(turn, false, "", 0, false, tc.hints)
+		for _, token := range []string{"read-only policy", "error_message", tc.logs, turn.ID, "No approval is pending"} {
+			if !strings.Contains(hint, token) {
+				t.Fatalf("missing %q in denial guidance: %s", token, hint)
+			}
+		}
+	}
+}
+
 func TestM2HarnessesDiscoveryOpsAndWorkspaceWritePolicy(t *testing.T) {
 	n, ws, tok := setupM1WorkerNode(t, &stubWorkerAdapter{})
 	a := n.app

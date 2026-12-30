@@ -14,6 +14,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestWorkerDeniedReadOnlyFallbackHint(t *testing.T) {
+	response := automation.Response{Data: map[string]any{
+		"turn_id": "turn_denied", "state": "blocked_unsupported_approval",
+		"error_code": "read_only_permission_denied", "error_message": "Denied [call_45]",
+	}}
+	text := automation.FormatMCPText("workers_wait", response)
+	for _, token := range []string{"workers_logs(", "turn_denied", "read-only policy", "call_45", "No approval is pending"} {
+		if !strings.Contains(text, token) {
+			t.Fatalf("missing %q in MCP denial: %s", token, text)
+		}
+	}
+}
+
 func TestToolsetFilteringAndDynamicSync(t *testing.T) {
 	s, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {

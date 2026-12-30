@@ -3,6 +3,7 @@ package workers
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -72,8 +73,20 @@ func isCollapsedPorcelainDir(entry string) bool {
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = withGitOptionalLocksDisabled(os.Environ())
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.String(), err
+}
+
+func withGitOptionalLocksDisabled(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if k, _, ok := strings.Cut(entry, "="); ok && strings.EqualFold(k, "GIT_OPTIONAL_LOCKS") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "GIT_OPTIONAL_LOCKS=0")
 }

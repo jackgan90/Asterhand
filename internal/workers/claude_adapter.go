@@ -136,7 +136,7 @@ func (s *claudeSession) spawnAndInit(ctx context.Context, resume bool, modelName
 		spawnFn = defaultSpawnWorkerProcess
 	}
 	hintFile := ""
-	if trimmed := strings.TrimSpace(s.openSpec.RoleHint); len(trimmed) > claudeInlineRoleHintThresholdBytes {
+	if trimmed := effectiveClaudeRoleHint(s.openSpec); len(trimmed) > claudeInlineRoleHintThresholdBytes {
 		path, err := writeClaudeRoleHintFile(trimmed)
 		if err != nil {
 			return fmt.Errorf("prepare claude role_hint file: %w", err)
@@ -207,12 +207,8 @@ func (s *claudeSession) ensureReady(ctx context.Context, wantModel, wantEffort s
 		select {
 		case <-oldProc.Done():
 		case <-time.After(1500 * time.Millisecond):
-			_ = oldProc.Kill()
-			select {
-			case <-oldProc.Done():
-			case <-time.After(2 * time.Second):
-			}
 		}
+		_ = oldProc.Kill()
 	}
 	return s.spawnAndInit(ctx, resume, wantModel, wantEffort)
 }
@@ -315,6 +311,7 @@ func (a *ClaudeAdapter) ForceKill(handle ThreadHandle) error {
 	if !ok || sess == nil {
 		return nil
 	}
+	sess.openSpec.ReadOnlyMCP.release()
 	sess.mu.Lock()
 	proc := sess.proc
 	tr := sess.transport
@@ -340,6 +337,7 @@ func (a *ClaudeAdapter) CloseThread(handle ThreadHandle) error {
 	if !ok || sess == nil {
 		return nil
 	}
+	sess.openSpec.ReadOnlyMCP.release()
 	sess.mu.Lock()
 	proc := sess.proc
 	tr := sess.transport
@@ -355,10 +353,9 @@ func (a *ClaudeAdapter) CloseThread(handle ThreadHandle) error {
 	_ = proc.Stdin().Close()
 	select {
 	case <-proc.Done():
-		return nil
 	case <-time.After(1500 * time.Millisecond):
-		return proc.Kill()
 	}
+	return proc.Kill()
 }
 
 func (s *claudeSession) onProcessExit(proc workerProcess, readErr error) {

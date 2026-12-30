@@ -1,9 +1,12 @@
 package workers
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/commandtext"
 )
 
@@ -19,6 +22,7 @@ func pathsTouchHardRedlineInDir(paths []string, workspaceRoot, workdir, nodeHome
 		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
 			return true
 		}
+		relBase = resolved
 	}
 	for _, p := range paths {
 		clean := commandtext.TrimShellQuotes(p)
@@ -54,6 +58,7 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 		if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
 			return true
 		}
+		relBase = resolved
 	}
 	for _, raw := range extractCommandPaths(cmd) {
 		clean := commandtext.TrimShellQuotes(raw)
@@ -71,19 +76,27 @@ func commandTouchesHardRedlineInDir(cmd, workspaceRoot, workdir, nodeHome string
 			return true
 		}
 	}
-	for _, tok := range commandtext.SplitQuotedArgs(cmd) {
-		clean := commandtext.TrimShellQuotes(tok)
-		if clean == "" || strings.HasPrefix(clean, "-") {
+	// Bare directory names (including junctions) are valid path arguments
+	// even without a slash. Only resolve names that actually exist in the cwd.
+	for _, tok := range commandtext.SplitShellTokens(cmd) {
+		if tok.Separator {
 			continue
 		}
-		if clean == "." || clean == "./" || clean == `.\` {
-			if canonWS == "" {
-				continue
-			}
-			if isHardRedlineTarget(canonWS, "", nodeHome, canonWS) {
+		name := commandtext.TrimShellQuotes(commandtext.ExtractFlagArgValue(tok.Value))
+		if name == "." || name == "./" || name == `.\` {
+			if canonWS != "" && isHardRedlineTarget(canonWS, "", nodeHome, canonWS) {
 				return true
 			}
 			continue
+		}
+		if relBase == "" || !filepath.IsLocal(name) || strings.ContainsAny(name, "/\\:") {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(relBase, name)); err == nil {
+			resolved, rawAbs := expandCandidatePathWithRaw(name, relBase)
+			if isHardRedlineTarget(resolved, rawAbs, nodeHome, canonWS) {
+				return true
+			}
 		}
 	}
 	return false
@@ -121,159 +134,48 @@ func hasGitWriteFlag(args []string) bool {
 	return false
 }
 
-// isSafeReadOnlyAgyCommand permits common inspection commands (git read-only,
-// rg, Select-String, Get-ChildItem, ls, dir, Get-Content, findstr, etc.) in
-// read_only workers while blocking redirections, chaining, subshells, and writes.
-func isSafeReadOnlyAgyCommand(cmd string) bool {
-	cmd = strings.TrimSpace(cmd)
-	if cmd == "" || strings.ContainsAny(cmd, ";><`\r\n") || strings.Contains(cmd, "&&") || strings.Contains(cmd, "||") || strings.Contains(cmd, "$(") {
+// isAgyReadOnlyMCPSchemaPath narrowly exempts Antigravity CLI's own static lazy
+// schema cache for the single read-only command tool (~/.gemini/antigravity-cli/mcp/asterhand_ro/readonly_exec.json).
+func isAgyReadOnlyMCPSchemaPath(raw string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
 		return false
 	}
-	segments := strings.Split(cmd, "|")
-	for i, seg := range segments {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			return false
-		}
-		fields := commandtext.SplitQuotedArgs(seg)
-		if len(fields) == 0 {
-			return false
-		}
-		head := strings.ToLower(strings.TrimSuffix(fields[0], ".exe"))
-		if i > 0 && isSafeReadOnlyPipeFilter(head) {
+	clean := commandtext.TrimShellQuotes(raw)
+	if clean == "" || !filepath.IsAbs(clean) || commandtext.HasDotDotSegment(clean) {
+		return false
+	}
+	want := filepath.Join(home, ".gemini", "antigravity-cli", "mcp", ReadOnlyMCPServerName, ReadOnlyMCPToolName+".json")
+	return harnesses.SamePath(clean, want)
+}
+
+type agyReadScope struct {
+	root, workdir, nodeHome string
+}
+
+func (scope agyReadScope) checkReadOnlyPaths(paths []string) error {
+	filtered := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" || isAgyReadOnlyMCPSchemaPath(p) {
 			continue
 		}
-		if !isSafeReadOnlySegment(head, fields[1:]) {
-			return false
-		}
+		filtered = append(filtered, p)
 	}
-	return true
+	if len(filtered) > 0 && pathsTouchHardRedlineInDir(filtered, scope.root, scope.workdir, scope.nodeHome) {
+		return i18n.Err("err.worker.readonly_path")
+	}
+	return nil
 }
 
-func isSafeReadOnlyPipeFilter(head string) bool {
-	switch head {
-	case "select-object", "select", "sort-object", "sort", "where-object", "where", "?",
-		"measure-object", "measure", "format-table", "ft", "format-list", "fl",
-		"findstr", "rg", "grep", "select-string", "sls", "head", "tail", "wc", "uniq":
-		return true
+func (scope agyReadScope) checkReadOnlyExecArgs(cmd, workdir string) error {
+	if strings.TrimSpace(cmd) == "" {
+		return i18n.Err("err.worker.readonly_tool")
 	}
-	return false
-}
-
-func isSafeReadOnlySegment(head string, args []string) bool {
-	switch head {
-	case "rg", "grep", "select-string", "sls", "findstr", "get-childitem", "gci", "dir", "ls",
-		"get-content", "gc", "cat", "type", "head", "tail", "wc", "tree", "pwd", "get-location", "which", "where.exe", "where":
-		return true
-	case "git":
-		return isSafeReadOnlyGitArgs(args)
-	case "go":
-		if len(args) == 0 {
-			return false
-		}
-		switch strings.ToLower(args[0]) {
-		case "list", "version", "doc":
-			return true
-		case "env":
-			for _, a := range args[1:] {
-				la := strings.ToLower(a)
-				if la == "-w" || la == "-u" || strings.HasPrefix(la, "-w=") || strings.HasPrefix(la, "-u=") {
-					return false
-				}
-			}
-			return true
-		}
-		return false
-	case "node", "python", "python3":
-		return len(args) == 1 && (args[0] == "-v" || args[0] == "--version")
-	default:
-		return false
+	if workdir != "" && pathsTouchHardRedlineInDir([]string{workdir}, scope.root, "", scope.nodeHome) {
+		return i18n.Err("err.worker.readonly_path")
 	}
-}
-
-func isSafeReadOnlyGitArgs(args []string) bool {
-	// Skip harmless global read flags like --no-pager.
-	i := 0
-	for i < len(args) {
-		a := strings.ToLower(args[i])
-		if a == "--no-pager" {
-			i++
-			continue
-		}
-		if a == "-c" || a == "--git-dir" || a == "--work-tree" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree=") {
-			return false
-		}
-		break
+	if commandTouchesHardRedlineInDir(cmd, scope.root, workdir, scope.nodeHome) {
+		return i18n.Err("err.worker.readonly_path")
 	}
-	if i >= len(args) {
-		return false
-	}
-	sub := strings.ToLower(args[i])
-	rest := args[i+1:]
-	switch sub {
-	case "diff", "log", "show":
-		return !hasGitWriteFlag(rest)
-	case "status", "rev-parse", "ls-files", "grep", "describe", "blame", "shortlog":
-		return true
-	case "branch", "tag":
-		return isSafeReadOnlyGitBranchOrTag(sub, rest)
-	default:
-		return false
-	}
-}
-
-func isSafeReadOnlyGitBranchOrTag(sub string, rest []string) bool {
-	if len(rest) == 0 {
-		return true
-	}
-	listMode, expectRequired, allowOptional := false, false, false
-	for _, raw := range rest {
-		if expectRequired {
-			expectRequired = false
-			continue
-		}
-		la := strings.ToLower(raw)
-		if !strings.HasPrefix(la, "-") {
-			if allowOptional {
-				allowOptional = false
-				continue
-			}
-			if !listMode {
-				return false
-			}
-			continue
-		}
-		allowOptional = false
-		switch la {
-		case "-l", "--list":
-			listMode = true
-		case "--contains", "--no-contains", "--merged", "--no-merged", "--points-at":
-			allowOptional = true
-		case "--sort", "--format":
-			expectRequired = true
-		case "-i", "--ignore-case", "--color", "--no-color", "--column", "--no-column":
-		default:
-			if !isSafeReadOnlyGitListFlag(sub, la) {
-				return false
-			}
-		}
-	}
-	return !expectRequired
-}
-
-func isSafeReadOnlyGitListFlag(sub, la string) bool {
-	if sub == "branch" {
-		switch la {
-		case "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--abbrev", "--no-abbrev":
-			return true
-		}
-	} else if la == "-n" || strings.HasPrefix(la, "-n") {
-		return true
-	}
-	for _, pfx := range []string{"--contains=", "--no-contains=", "--merged=", "--no-merged=", "--points-at=", "--sort=", "--format=", "--color=", "--abbrev="} {
-		if strings.HasPrefix(la, pfx) {
-			return true
-		}
-	}
-	return false
+	return nil
 }

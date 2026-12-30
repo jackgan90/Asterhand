@@ -203,6 +203,21 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 	}
 	checkPolicy, admitResume := s.buildOpenPolicyGuards(w, policyEpoch, forReconcile)
 
+	var roMCP *ReadOnlyMCPEndpoint
+	if !forReconcile && s.readOnlyMCP != nil && harnessNeedsReadOnlyMCP(w.HarnessID, w.AccessMode) {
+		var bindErr error
+		roMCP, bindErr = s.readOnlyMCP.Bind(readOnlyMCPBindSpec{
+			WorkerID:      w.ID,
+			HarnessID:     w.HarnessID,
+			WorkspaceRoot: w.WorkspaceRoot,
+			NodeHome:      s.home,
+			CheckPolicy:   checkPolicy,
+		})
+		if bindErr != nil {
+			return ThreadHandle{}, bindErr
+		}
+	}
+
 	h, err := adapter.OpenThread(ctx, ThreadOpenSpec{
 		WorkerID:                     w.ID,
 		Executable:                   exe,
@@ -219,10 +234,12 @@ func (s *Service) acquireHandle(ctx context.Context, adapter Adapter, w Worker, 
 		NativeDefaultReasoningEffort: w.NativeDefaultReasoningEffort,
 		RoleHint:                     w.RoleHint,
 		NativeSessionID:              w.NativeSessionID,
+		ReadOnlyMCP:                  roMCP,
 		AdmitResume:                  admitResume,
 		CheckPolicy:                  checkPolicy,
 	})
 	if err != nil {
+		roMCP.release()
 		return ThreadHandle{}, err
 	}
 	s.mu.Lock()

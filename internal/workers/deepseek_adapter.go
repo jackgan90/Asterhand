@@ -41,6 +41,7 @@ func (deepseekACPDialect) clientCapabilities() map[string]any {
 
 func (deepseekACPDialect) verifyInit(*acpSession, json.RawMessage) error { return nil }
 func (deepseekACPDialect) sessionMeta(*acpSession) map[string]any        { return nil }
+func (deepseekACPDialect) sessionMCPServers(*acpSession) []any           { return []any{} }
 
 func (deepseekACPDialect) configureSession(ctx context.Context, s *acpSession, _ json.RawMessage) error {
 	return s.applyDeepSeekOverrides(ctx, "", "")
@@ -90,7 +91,8 @@ func launchDeepSeek(spawn spawnProcessFunc, spec ThreadOpenSpec) (workerProcess,
 	if spec.AccessMode == harnesses.AccessWorkspaceWrite {
 		perm = "workspace-write"
 	}
-	env := sanitizedWorkerEnvWith(map[string]string{"DSH_PERMISSION_MODE": perm})
+	env := applyReadOnlyGitEnv(spec.AccessMode, spec.WorkspaceRoot, spec.NodeHome,
+		sanitizedWorkerEnvWith(map[string]string{"DSH_PERMISSION_MODE": perm}))
 	return spawn(spec.Executable, []string{"--profile", "acp"}, spec.WorkspaceRoot, env)
 }
 

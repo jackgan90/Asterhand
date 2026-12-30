@@ -335,8 +335,102 @@ func TestAgyOpenThreadLifecycleModesAndNativeSteer(t *testing.T) {
 		return nil, errors.New("stop after capture")
 	}
 	_, _ = aRO.OpenThread(ctx, ThreadOpenSpec{WorkerID: "w-ro", Executable: "agy", WorkspaceRoot: ws, AccessMode: harnesses.AccessReadOnly})
-	if !slices.Contains(roArgs, "--agent") || !strings.Contains(roAgentBody, "read_file") || strings.Contains(roAgentBody, "edit_file") {
+	if !slices.Contains(roArgs, "--agent") || slices.Contains(roArgs, "--gemini-dir") ||
+		!strings.Contains(roAgentBody, "read_file") || strings.Contains(roAgentBody, "edit_file") || strings.Contains(roAgentBody, "run_command") {
 		t.Fatalf("unexpected read-only launch args=%v body=%q", roArgs, roAgentBody)
+	}
+}
+
+func TestAgyReadOnlySessionInjectsHTTPMCPAndReleasesOnClose(t *testing.T) {
+	a := NewAntigravityAdapter()
+	ws := t.TempDir()
+	var (
+		mu             sync.Mutex
+		capturedNew    map[string]any
+		capturedResume map[string]any
+	)
+	a.spawn = func(_ string, args []string, _ string, _ []string) (workerProcess, error) {
+		if slices.Contains(args, "--gemini-dir") {
+			t.Errorf("read_only AGY must not isolate --gemini-dir: %v", args)
+		}
+		fp := newPipeFakeProc()
+		go func() {
+			defer fp.finish()
+			enc := json.NewEncoder(fp.outW)
+			sc := bufio.NewScanner(fp.inR)
+			for sc.Scan() {
+				var msg struct {
+					ID     int            `json:"id"`
+					Method string         `json:"method"`
+					Params map[string]any `json:"params"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					return
+				}
+				switch msg.Method {
+				case "initialize":
+					_ = enc.Encode(map[string]any{"id": msg.ID, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					mu.Lock()
+					capturedNew = msg.Params
+					mu.Unlock()
+					_ = enc.Encode(map[string]any{"id": msg.ID, "result": map[string]any{"sessionId": "sid-mcp"}})
+				case "session/resume":
+					mu.Lock()
+					capturedResume = msg.Params
+					mu.Unlock()
+					_ = enc.Encode(map[string]any{"id": msg.ID, "result": map[string]any{"sessionId": "sid-mcp"}})
+				case "session/close":
+					_ = enc.Encode(map[string]any{"id": msg.ID, "result": map[string]any{}})
+				}
+			}
+		}()
+		return fp, nil
+	}
+
+	var released atomic.Int32
+	ep := &ReadOnlyMCPEndpoint{
+		URL:         "http://127.0.0.1:43210/mcp",
+		BearerToken: "tok-secret-1",
+		ServerName:  ReadOnlyMCPServerName,
+		ToolName:    ReadOnlyMCPToolName,
+		Release:     func() { released.Add(1) },
+	}
+	h, err := a.OpenThread(context.Background(), ThreadOpenSpec{
+		WorkerID: "w-mcp", Executable: "agy", WorkspaceRoot: ws,
+		AccessMode: harnesses.AccessReadOnly, ReadOnlyMCP: ep,
+	})
+	if err != nil {
+		t.Fatalf("OpenThread(new): %v", err)
+	}
+	if err := a.CloseThread(h); err != nil {
+		t.Fatalf("CloseThread: %v", err)
+	}
+	if released.Load() != 1 {
+		t.Fatalf("expected ReadOnlyMCP released once on CloseThread, got %d", released.Load())
+	}
+
+	ep2 := &ReadOnlyMCPEndpoint{
+		URL:         "http://127.0.0.1:43211/mcp",
+		BearerToken: "tok-secret-2",
+		ServerName:  ReadOnlyMCPServerName,
+		ToolName:    ReadOnlyMCPToolName,
+	}
+	h2, err := a.OpenThread(context.Background(), ThreadOpenSpec{
+		WorkerID: "w-mcp", Executable: "agy", WorkspaceRoot: ws,
+		AccessMode: harnesses.AccessReadOnly, NativeSessionID: "sid-mcp", ReadOnlyMCP: ep2,
+	})
+	if err != nil {
+		t.Fatalf("OpenThread(resume): %v", err)
+	}
+	_ = a.CloseThread(h2)
+
+	for label, payload := range map[string]map[string]any{"session/new": capturedNew, "session/resume": capturedResume} {
+		raw, _ := json.Marshal(payload["mcpServers"])
+		s := string(raw)
+		if !strings.Contains(s, `"type":"http"`) || !strings.Contains(s, `"name":"asterhand_ro"`) || !strings.Contains(s, "Bearer tok-secret-") {
+			t.Fatalf("%s missing HTTP MCP server config: %s", label, s)
+		}
 	}
 }
 

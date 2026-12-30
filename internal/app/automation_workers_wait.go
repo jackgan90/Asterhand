@@ -248,6 +248,9 @@ func workerWaitNextStepFormatted(t workers.Turn, truncated bool, nextCursor stri
 			return fmt.Sprintf("Turn completed without a candidate final answer; inspect %s.", h.LogsCall(t.ID, "", false))
 		}
 	case workers.TurnBlockedApproval, workers.TurnBlockedUserInput:
+		if t.ErrorCode == "read_only_permission_denied" {
+			return appendWaitPartialAndChangedFilesNote(fmt.Sprintf("The read-only policy denied a tool and the worker returned no final answer. Check error_message and match the call ID in %s. No approval is pending.", h.LogsCall(t.ID, "", true)), t, expired, h)
+		}
 		return appendWaitPartialAndChangedFilesNote("Worker requested an unsupported interactive approval or user question and stopped cleanly; report the reason to the user.", t, expired, h)
 	case workers.TurnInterrupted, workers.TurnCancelled, workers.TurnCancelledRevoked, workers.TurnFailed:
 		return appendWaitPartialAndChangedFilesNote(fmt.Sprintf("Turn ended with non-success state %q; inspect %s.", t.State, h.LogsCall(t.ID, "", false)), t, expired, h)

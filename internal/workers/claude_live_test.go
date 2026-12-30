@@ -76,7 +76,7 @@ func TestClaudeAdapterLive(t *testing.T) {
 		t.Fatalf("Create read_only: %v", err)
 	}
 	if roW.ProtectionLevel != harnesses.ProtectionHarnessRestrict {
-		t.Fatalf("expected harness_tool_restricted, got %s", roW.ProtectionLevel)
+		t.Fatalf("expected %s without ReadOnlyCommandRunner, got %s", harnesses.ProtectionHarnessRestrict, roW.ProtectionLevel)
 	}
 
 	t1, err := svc.Send(context.Background(), SendInput{

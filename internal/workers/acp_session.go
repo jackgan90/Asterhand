@@ -200,9 +200,13 @@ func (s *acpSession) acpInitParams() map[string]any {
 }
 
 func (s *acpSession) acpSessionParams(resume bool) map[string]any {
+	mcpServers := s.dialect().sessionMCPServers(s)
+	if mcpServers == nil {
+		mcpServers = []any{}
+	}
 	params := map[string]any{
 		"cwd":        s.openSpec.WorkspaceRoot,
-		"mcpServers": []any{},
+		"mcpServers": mcpServers,
 	}
 	if resume {
 		params["sessionId"] = s.sessionID
@@ -218,6 +222,7 @@ func (a *acpWorkerAdapter) ForceKill(handle ThreadHandle) error {
 	if !ok || sess == nil {
 		return nil
 	}
+	sess.openSpec.ReadOnlyMCP.release()
 	sess.mu.Lock()
 	proc := sess.proc
 	tr := sess.transport
@@ -242,6 +247,7 @@ func (a *acpWorkerAdapter) CloseThread(handle ThreadHandle) error {
 	if !ok || sess == nil {
 		return nil
 	}
+	sess.openSpec.ReadOnlyMCP.release()
 	sess.mu.Lock()
 	proc := sess.proc
 	sid := sess.sessionID

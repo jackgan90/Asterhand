@@ -1,5 +1,18 @@
 # 桌面协作面板前端交互体验优化计划
 
+## 协作者应用图标
+
+依据 [R10](../../../overview/requirements.md) 和 [WEB-HARNESS-09](../../../web/requirements.md)，在[共享面板标题](../../../../web/desktop-panel.html)按当前协作者选择图标。Codex Desktop 中的 AGY 使用 Antigravity 图标，Antigravity App 中的 Codex 使用 Codex 图标。保留通用星形作为默认图标。仅影响面板内部，沿用[自动化读取方式](../../../automation/coverage.md)。
+
+图形来自 [@lobehub/icons-static-svg 1.107.0](https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz)，[MIT 许可](https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/LICENSE)随模板内嵌，商标归各品牌所有。核对原始文件的 SHA-256 后使用其图形和滤镜，保留原始视框，移除重复标题，由面板控制显示尺寸和可见性。
+
+| 包内文件 | SHA-256 |
+|---|---|
+| `icons/codex-color.svg` | `4a2f43ce46b5b6e3722c95088f88d26ef91e6a8c2e598e70642a1c54367386e4` |
+| `icons/antigravity-color.svg` | `652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca` |
+
+按[桌面面板测试说明](../../../../tests/README.md#codex-desktop-协作面板)配置 Edge，运行 `go test -count=1 ./web`。核对两种宿主的打包页面、切换协作者时图标与文字同步、未知类型和空列表恢复默认图标。在深浅主题和窄面板下检查图形完整、刷新按钮与下拉框仍可用。
+
 ## 基本信息
 
 - **功能名称**：`desktop-panel-ux-polish`（桌面协作面板前端交互体验优化：工具调用默认折叠、处理中动效、下拉选择无残留外框与自适应流式吐字）
@@ -81,7 +94,7 @@
 ## 规模与拆分评估
 
 - **全部手写生产代码均低于 800 物理行提醒值**：[web/desktop-panel-stream.mjs](../../../../web/desktop-panel-stream.mjs)（`246` 行）、[web/desktop-panel-turn.mjs](../../../../web/desktop-panel-turn.mjs)（`668` 行）、[web/desktop-panel-app.mjs](../../../../web/desktop-panel-app.mjs)（`699` 行）、[web/desktop-panel.css](../../../../web/desktop-panel.css)（`190` 行）；新增测试文件 [tests/desktop-panel-stream.test.mjs](../../../../tests/desktop-panel-stream.test.mjs)（`213` 行）、[tests/desktop-panel-turn-ui.test.mjs](../../../../tests/desktop-panel-turn-ui.test.mjs)（`447` 行）、[tests/desktop-panel-ux-browser.mjs](../../../../tests/desktop-panel-ux-browser.mjs)（`161` 行）与 [web/panel_bundle_test.go](../../../../web/panel_bundle_test.go)（`325` 行）均低于 800 行。
-- **800–1000 行提醒文件评估**：既有 [tests/workers-desktop-panel-browser.mjs](../../../../tests/workers-desktop-panel-browser.mjs) 变更后为 `929` 行（原 `920` 行，低于 1000 行软上限），本次将新增的 4 项浏览器回归独立拆入 [tests/desktop-panel-ux-browser.mjs](../../../../tests/desktop-panel-ux-browser.mjs) 以避免继续膨胀，无需触发超限拆分审批。
+- **800–1000 行提醒文件评估**。约 950 行的[面板浏览器测试入口](../../../../tests/workers-desktop-panel-browser.mjs)负责挂载测试宿主和调度各场景，只增加图标用例的导入与调用。图标切换和其他交互断言集中在[面板交互测试](../../../../tests/desktop-panel-ux-browser.mjs)，共用现有的协作者夹具和页面清理逻辑。
 - **函数规模评估**：本次全部新增函数（`createAdaptiveTextStreamer` `98` 行、`panelLiveView` `79` 行、`createToolGroup` `61` 行、`summarizeToolGroup` `54` 行、`bindWorkersKeyboardFocus` `46` 行、`prependEventBlocks` `40` 行、`appendEventBlocks` `29` 行、`mergeAdjacentToolGroups` `14` 行、`snapCodePointBoundary` `10` 行、`computeNextStreamRate` `9` 行、`nextArrivalRate` `6` 行、`isToolGroupEntry` `4` 行）均控制在 100 物理行以内；既有闭包组件工厂 `panelEvents`（`108` 行）、`createPanelTurn`（由 `131` 行收口至 `118` 行）、`panelTimeline`（`195` 行）与 `mountDesktopPanel`（`227` 行）各自封装单一视图生命周期闭包，拆散会暴露内部私有状态并增加跨函数参数传递，评估后保持内聚。
 - 词表 JSON 与自动生成的 `web/i18n-catalog.mjs` 按[代码风格规范](../../code-style.md)排除。
 

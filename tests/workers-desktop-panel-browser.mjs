@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {checkPanelReload} from "./desktop-panel-reload-browser.mjs";
-import {checkPanelUXPolish, checkInlineRestore} from "./desktop-panel-ux-browser.mjs";
+import {checkPanelBrand, checkPanelUXPolish, checkInlineRestore} from "./desktop-panel-ux-browser.mjs";
 
 // Invoked by TestDesktopPanelBrowser. The real, assembled MCP resource runs in
 // a sandboxed iframe. Each check builds an isolated fixture with zero shared
@@ -922,6 +922,7 @@ try {
   await checkPanelReload(browser, html);
   for (const check of [
     checkStaleDispatch,
+    page => checkPanelBrand(page, mountHost, createPanelFixture()),
     page => checkInlineRestore(page, mountHost, createPanelFixture()),
     checkDispatchPaginationAndVisibility,
     checkNextTurnScrollAndLogDrain,

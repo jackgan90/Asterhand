@@ -37,6 +37,7 @@ main { padding: 0 16px; overflow: auto; height: 100%; }
 #latest svg { color: var(--accent); }
 .row, .brand { display: flex; align-items: center; gap: 8px; }
 .brand { font-size: 15px; }
+.brand svg { flex: none; }
 .brand svg, .commentary small, .live small, #message { color: var(--accent); }
 p, h4, pre { margin: 5px 0; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }

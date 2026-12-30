@@ -1,5 +1,42 @@
 import assert from "node:assert/strict";
 
+export async function checkPanelBrand(page, mountHost, fx) {
+  // Keep the host fixed while changing the selected worker and the directory.
+  let workers = [fx.worker("a"), fx.worker("b", {harness_id: "codex"})];
+  const {view, errors} = await mountHost(page, {
+    call(params) {
+      if (params.arguments.action === "workers") return {data: {host: fx.state.host, workers}};
+      return fx.call(params);
+    },
+  });
+  const select = view.locator("#workers");
+  async function checkIcon(label, id) {
+    await view.locator(".brand").getByText(label, {exact: true}).waitFor();
+    const icon = view.locator(".brand svg:visible");
+    assert.equal(await icon.count(), 1);
+    assert.equal(await icon.getAttribute("data-harness"), id);
+    assert.equal(await icon.getAttribute("aria-hidden"), "true");
+    const {width, height} = await icon.boundingBox();
+    assert.ok(width >= 18 && width === height);
+  }
+
+  await checkIcon("AGY", "antigravity");
+  await select.selectOption("b");
+  await checkIcon("Codex", "codex");
+  await page.evaluate(() => window.notify({theme: "dark", locale: "en-US"}));
+  await view.locator('html[lang="en-US"]').waitFor();
+  await checkIcon("Codex", "codex");
+  await select.selectOption("a");
+  await checkIcon("AGY", "antigravity");
+  workers = [fx.worker("a", {harness_id: "deepseek-harness"})];
+  await page.evaluate(() => window.notify());
+  await checkIcon("DeepSeek", null);
+  workers = [];
+  await page.evaluate(() => window.notify());
+  await checkIcon("Asterhand", null);
+  assert.deepEqual(errors, []);
+}
+
 export async function checkInlineRestore(page, mountHost, fx) {
   const {view, errors} = await mountHost(page, {call: fx.call, displayMode: "inline"});
   const change = displayMode => page.evaluate(mode => window.notify({displayMode: mode}), displayMode);

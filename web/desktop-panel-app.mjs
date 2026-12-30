@@ -96,7 +96,7 @@ export function desktopPanelElements(doc = document) {
   const byID = id => /** @type {HTMLElement} */ (doc.getElementById(id));
   const button = id => /** @type {HTMLButtonElement} */ (byID(id));
   return {
-    brandName: byID("brand-name"),
+    brandName: byID("brand-name"), brandIcons: Array.from(doc.querySelectorAll(".brand svg")),
     project: byID("project"), model: byID("model"), worker: byID("worker"), meta: byID("meta"),
     stats: byID("stats"), state: byID("state"), elapsed: byID("elapsed"), pending: byID("pending"),
     questions: byID("questions"), questionsSecret: byID("questions-secret"), questionsMore: byID("questions-more"),
@@ -509,7 +509,12 @@ export function mountDesktopPanel({
   }
 
   function renderBrand(entry) {
-    const harness = harnessDisplayName(entry?.worker?.harness_id);
+    const harnessID = entry?.worker?.harness_id;
+    const harness = harnessDisplayName(harnessID);
+    const match = dom.brandIcons.find(icon => icon.getAttribute("data-harness") === harnessID);
+    for (const icon of dom.brandIcons) {
+      icon.toggleAttribute("hidden", match ? icon !== match : icon.hasAttribute("data-harness"));
+    }
     dom.brandName.textContent = harness || t("web.desktop_panel.brand");
     doc.title = harness ? t("web.desktop_panel.title_target", {harness}) : t("web.desktop_panel.title");
   }

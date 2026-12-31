@@ -223,7 +223,9 @@ func TestRecordNativeUI(t *testing.T) {
 	}
 	webviewtest.Evaluate(t, s, `document.querySelector('[data-action=record]').click()`)
 	waitRecordUI(t, s, `!document.getElementById('record-settings').hidden`)
-	webviewtest.Evaluate(t, s, `document.querySelector('[data-toggle=countdown]').click()`)
+	if webviewtest.Evaluate(t, s, `document.querySelector('[data-toggle=countdown]').getAttribute('aria-pressed')`) != "false" {
+		t.Fatal("expected recording countdown disabled by default")
+	}
 	for _, format := range []string{"mp4", "gif"} {
 		webviewtest.Evaluate(t, s, `document.querySelector('[data-format=`+format+`]').click();document.querySelector('[data-rec=start]').click()`)
 		waitRecordUI(t, s, `document.querySelector('#record-bar').dataset.state==='recording'`)

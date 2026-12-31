@@ -125,8 +125,8 @@ async function controls(page) {
   await setup(page, 'chat');
   assert.equal(await page.textContent('#dimensions'), '742 × 344 px');
   assert.equal(await page.textContent('#record-bounds'), '742 × 344 px');
+  assert.equal(await page.getAttribute('[data-toggle=countdown]', 'aria-pressed'), 'false');
   await toggle(page, 'highlight');
-  await toggle(page, 'countdown');
   await toggle(page, 'mic');
   await toggle(page, 'system');
   await page.selectOption('#record-mic', '1');
@@ -192,7 +192,6 @@ async function animated(page) {
   await toggle(page, 'mic');
   await toggle(page, 'highlight');
   await toggle(page, 'cursor');
-  await toggle(page, 'countdown');
   await page.click('[data-format="gif"]');
   await page.click('[data-fps="20"]');
   await shot(page, 'options-gif');
@@ -233,7 +232,6 @@ async function recover(page) {
   await page.mouse.move(600, 350, {steps: 3});
   await page.mouse.up();
   assert.ok(await page.isEnabled('[data-rec="start"]'));
-  await toggle(page, 'countdown');
   await page.keyboard.press('Enter');
   assert.equal((await last(page)).action, 'start');
   await page.setViewportSize(bar);
@@ -270,6 +268,8 @@ async function recover(page) {
 async function countdown(page) {
   await page.clock.install();
   await setup(page, 'screen');
+  assert.equal(await page.getAttribute('[data-toggle=countdown]', 'aria-pressed'), 'false');
+  await toggle(page, 'countdown');
   await click(page, 'start');
   await page.setViewportSize(bar);
   await reply(page, 'starting');
@@ -302,7 +302,6 @@ async function countdown(page) {
 async function delayedStart(page) {
   await page.clock.install();
   await setup(page, 'screen');
-  await toggle(page, 'countdown');
   await click(page, 'start');
   await page.setViewportSize(bar);
   await reply(page, 'starting');
@@ -320,7 +319,6 @@ async function delayedStart(page) {
 
 async function previewDialog(page) {
   await setup(page, 'screen');
-  await toggle(page, 'countdown');
   await page.click('[data-format="gif"]');
   await begin(page);
   await click(page, 'stop');
@@ -359,7 +357,6 @@ async function previewDialog(page) {
 
 async function sendRecording(page) {
   await setup(page, 'chat');
-  await toggle(page, 'countdown');
   await page.click('[data-format="gif"]');
   await begin(page);
   await click(page, 'stop');
@@ -425,7 +422,6 @@ async function sendRecording(page) {
 
 async function movie(page) {
   await setup(page, 'screen');
-  await toggle(page, 'countdown');
   await begin(page);
   await click(page, 'stop');
   await page.setViewportSize(preview);

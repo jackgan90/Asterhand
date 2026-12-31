@@ -82,7 +82,7 @@ export class Recorder {
     this.player = new Playback(signal);
     this.format = 'mp4';
     this.rates = {mp4: 30, gif: 15};
-    this.flags = {cursor: true, highlight: false, system: false, mic: false, countdown: true};
+    this.flags = {cursor: true, highlight: false, system: false, mic: false, countdown: false};
     this.state = 'idle';
     this.elapsed = 0;
     this.since = 0;

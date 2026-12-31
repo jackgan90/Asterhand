@@ -590,9 +590,10 @@ export function createPanelTurn(item, hooks) {
     title.dataset.tone = stateTone(summary.state || "");
     stamp.textContent = [
       turnStateLabel(summary.state || ""),
+      summary.service_tier,
       formatDuration(summary.elapsed_seconds),
       formatTurnTime(summary.started_at),
-    ].join(" · ");
+    ].filter(Boolean).join(" · ");
     if (!summary.prompt_preview) {
       preview.textContent = t("web.workers.turn_no_prompt_preview");
       preview.title = preview.textContent || "";
@@ -619,7 +620,7 @@ export function createPanelTurn(item, hooks) {
       const terminal = TERMINAL_STATES.has(turn.state);
       if (!opened) logs.area.open = !terminal;
       opened = true;
-      update({...item, state: turn.state, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
+      update({...item, state: turn.state, service_tier: turn.service_tier ?? item.service_tier, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
       hooks.onDetail(id, next);
       logs.setTerminal(terminal);
       logs.syncAnswerItemIDs(turn.answer_item_ids);

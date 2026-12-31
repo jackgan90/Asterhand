@@ -612,3 +612,169 @@ test("mountDesktopPanel clears pointer focus ring on #workers switch while prese
     globalThis.document = prevDoc;
   }
 });
+
+test("createPanelTurn displays per-turn service_tier override when present", () => {
+  const {doc} = createFakeDOM();
+  const prevDoc = globalThis.document;
+  globalThis.document = /** @type {any} */ (doc);
+  try {
+    setLocale("en-US");
+    const win = {
+      performance: {now: () => 0},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      matchMedia: () => ({matches: false}),
+    };
+    const hooks = {
+      win,
+      read: async () => ({}),
+      scrolling: {nearEnd: () => false, jump() {}},
+      disposed: () => false,
+      copyOptions: {},
+      harnessID: () => "codex",
+      error() {},
+      onDetail() {},
+    };
+    const withTier = createPanelTurn({turn_id: "t1", turn_seq: 1, state: "completed", service_tier: "standard", elapsed_seconds: 5}, hooks);
+    try {
+      const stampText = withTier.root.children[0].children[2].textContent;
+      assert.match(stampText, /\bstandard\b/);
+      withTier.update({turn_id: "t1", turn_seq: 1, state: "completed", elapsed_seconds: 5});
+      assert.doesNotMatch(withTier.root.children[0].children[2].textContent, /\bstandard\b/);
+    } finally {
+      withTier.dispose();
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("mountDesktopPanel keeps latest turn service_tier while detail loads, when detail omits it, and clears on worker switch", async () => {
+  const prevDoc = globalThis.document;
+  const {doc} = createFakeDOM();
+  globalThis.document = /** @type {any} */ (doc);
+  setLocale("en-US");
+
+  /** @type {(v: any) => void} */
+  let resolveDetail = () => {};
+  const detailPromise = new Promise(resolve => { resolveDetail = resolve; });
+  /** @type {() => void} */
+  let markW1DetailRequested = () => {};
+  const w1DetailRequested = new Promise(resolve => { markW1DetailRequested = resolve; });
+  /** @type {() => void} */
+  let markW1ResultRead = () => {};
+  const w1ResultRead = new Promise(resolve => { markW1ResultRead = resolve; });
+  /** @type {() => void} */
+  let markW2ResultRead = () => {};
+  const w2ResultRead = new Promise(resolve => { markW2ResultRead = resolve; });
+  /**
+   * @param {Promise<unknown>} promise
+   * @param {string} label
+   * @param {number} [ms]
+   */
+  const awaitSignal = (promise, label, ms = 1000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms);
+    promise.then(
+      () => { clearTimeout(timer); resolve(undefined); },
+      err => { clearTimeout(timer); reject(err); },
+    );
+  });
+
+  const w1Entry = {
+    worker: {
+      worker_id: "w1", alias: "codex-fast", harness_id: "codex",
+      workspace_root: "F:/Asterhand", access_mode: "read_only",
+      model: "gpt-6.3-astra", reasoning_effort: "xhigh", service_tier: "fast", state: "running",
+    },
+    summary: {turn_count: 1, turns_seconds: 5, wall_seconds: 5, attention_count: 0},
+    latest: {turn_id: "w1-t1", turn_seq: 1, state: "running", service_tier: "standard", elapsed_seconds: 5, prompt_preview: "review"},
+  };
+  const w2Entry = {
+    worker: {
+      worker_id: "w2", alias: "codex-plain", harness_id: "codex",
+      workspace_root: "F:/Asterhand", access_mode: "read_only",
+      model: "gpt-6.3-astra", state: "idle",
+    },
+    summary: {turn_count: 1, turns_seconds: 2, wall_seconds: 2, attention_count: 0},
+    latest: {turn_id: "w2-t1", turn_seq: 1, state: "completed", elapsed_seconds: 2, prompt_preview: "plain"},
+  };
+
+  const panel = mountDesktopPanel({
+    doc: /** @type {any} */ (doc),
+    win: /** @type {any} */ ({
+      navigator: {language: "en-US"},
+      performance: {now: () => 0},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      matchMedia: () => ({matches: false}),
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout,
+      clearTimeout,
+    }),
+    dom: desktopPanelElements(/** @type {any} */ (doc)),
+    createTransport: ({onContext}) => ({
+      async connect() { onContext({locale: "en-US"}); },
+      dispose() {},
+      async read(args) {
+        if (args.action === "workers") {
+          return {host: {id: "antigravity", name: "Antigravity", review_available: false}, workers: [w1Entry, w2Entry]};
+        }
+        if (args.action === "turns") {
+          return {turns: [args.worker_id === "w1" ? w1Entry.latest : w2Entry.latest], has_more: false};
+        }
+        if (args.action === "detail") {
+          if (args.turn_id === "w1-t1") {
+            markW1DetailRequested();
+            return detailPromise;
+          }
+          return {turn: {turn_id: "w2-t1", worker_id: "w2", harness_id: "codex", state: "completed", elapsed_seconds: 2}, activity: {commentaries: []}};
+        }
+        if (args.action === "logs") return {entries: [], earlier_before_seq: 0, has_more: false};
+        if (args.action === "result") {
+          if (args.turn_id === "w1-t1" && args.part === "answer") markW1ResultRead();
+          if (args.turn_id === "w2-t1" && args.part === "answer") markW2ResultRead();
+          return {text: "done", complete: true};
+        }
+        return {};
+      },
+      async write() { return {}; },
+      async review() { return {status: "pending"}; },
+    }),
+  });
+
+  try {
+    await awaitSignal(w1DetailRequested, "w1 detail request");
+    const modelEl = /** @type {any} */ (doc.getElementById("model"));
+    const stateEl = /** @type {any} */ (doc.getElementById("state"));
+    const elapsedEl = /** @type {any} */ (doc.getElementById("elapsed"));
+    const faultEl = /** @type {any} */ (doc.getElementById("fault"));
+
+    // While detail is still in flight, header must reflect latest turn override ("standard"), not worker default ("fast").
+    assert.equal(modelEl.textContent, "gpt-6.3-astra · xhigh · standard");
+    assert.equal(faultEl.hidden, true);
+
+    // Degraded detail omits service_tier but updates state/elapsed; verify detail actually applied without errors.
+    resolveDetail({
+      turn: {turn_id: "w1-t1", worker_id: "w1", harness_id: "codex", state: "completed", elapsed_seconds: 12},
+      activity: {commentaries: []},
+    });
+    await awaitSignal(w1ResultRead, "w1 answer result after degraded detail");
+    await Promise.resolve();
+    assert.equal(faultEl.hidden, true);
+    assert.equal(stateEl.textContent, "Completed");
+    assert.equal(elapsedEl.textContent, "12s");
+    assert.equal(modelEl.textContent, "gpt-6.3-astra · xhigh · standard");
+
+    // Switching to w2 (no tier) must clear previous tier immediately.
+    const select = /** @type {any} */ (doc.getElementById("workers"));
+    select.value = "w2";
+    select.onchange();
+    await awaitSignal(w2ResultRead, "w2 answer result after worker switch");
+    assert.equal(faultEl.hidden, true);
+    assert.equal(modelEl.textContent, "gpt-6.3-astra");
+  } finally {
+    panel.close();
+    globalThis.document = prevDoc;
+  }
+});

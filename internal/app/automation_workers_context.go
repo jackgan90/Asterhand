@@ -159,6 +159,9 @@ func buildWorkerCreateReceiptSummary(w workers.Worker, ctxSum *workers.CreateCon
 		"effective_approval_mode": w.EffectiveApprovalMode,
 		"memory_mode":             w.MemoryMode,
 	}
+	if w.ServiceTier != "" {
+		out["service_tier"] = w.ServiceTier
+	}
 	if ctxSum != nil {
 		cp := *ctxSum
 		out["context_snapshot"] = &cp

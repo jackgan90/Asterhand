@@ -187,13 +187,18 @@ type codexModelListPage struct {
 }
 
 type codexModelEntry struct {
-	ID                        string `json:"id"`
-	Model                     string `json:"model"`
-	DisplayName               string `json:"displayName"`
-	Description               string `json:"description"`
-	Hidden                    bool   `json:"hidden"`
-	IsDefault                 bool   `json:"isDefault"`
-	DefaultReasoningEffort    string `json:"defaultReasoningEffort"`
+	ID                     string `json:"id"`
+	Model                  string `json:"model"`
+	DisplayName            string `json:"displayName"`
+	Description            string `json:"description"`
+	Hidden                 bool   `json:"hidden"`
+	IsDefault              bool   `json:"isDefault"`
+	DefaultReasoningEffort string `json:"defaultReasoningEffort"`
+	ServiceTiers           []struct {
+		ID string `json:"id"`
+	} `json:"serviceTiers"`
+	AdditionalSpeedTiers      []string `json:"additionalSpeedTiers"`
+	DefaultServiceTier        string   `json:"defaultServiceTier"`
 	SupportedReasoningEfforts []struct {
 		ReasoningEffort string `json:"reasoningEffort"`
 	} `json:"supportedReasoningEfforts"`
@@ -218,8 +223,11 @@ func mapCodexModelInfo(entry codexModelEntry) (HarnessModelInfo, error) {
 			efforts = append(efforts, v)
 		}
 	}
+	supported := codexModelServiceTiers(entry)
 	return HarnessModelInfo{
 		ID:                        primary,
+		SupportedServiceTiers:     supported,
+		DefaultServiceTier:        normalizeCodexNativeServiceTier(entry.DefaultServiceTier),
 		DisplayName:               strings.TrimSpace(entry.DisplayName),
 		Description:               truncateModelCatalogText(entry.Description, maxModelDescBytes),
 		IsDefault:                 entry.IsDefault,
@@ -228,6 +236,41 @@ func mapCodexModelInfo(entry codexModelEntry) (HarnessModelInfo, error) {
 		DefaultReasoningEffort:    strings.ToLower(strings.TrimSpace(entry.DefaultReasoningEffort)),
 		SupportedReasoningEfforts: efforts,
 	}, nil
+}
+
+func normalizeCodexNativeServiceTier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "default", ServiceTierStandard:
+		return ServiceTierStandard
+	case "priority", ServiceTierFast:
+		return ServiceTierFast
+	default:
+		return ""
+	}
+}
+
+func codexModelServiceTiers(entry codexModelEntry) []string {
+	// A missing list on older CLIs is different from an explicit empty list.
+	if entry.ServiceTiers == nil && entry.AdditionalSpeedTiers == nil {
+		return nil
+	}
+	supported := []string{ServiceTierStandard}
+	seen := map[string]bool{ServiceTierStandard: true}
+	add := func(rawID string) {
+		tier := normalizeCodexNativeServiceTier(rawID)
+		if tier == "" || seen[tier] {
+			return
+		}
+		seen[tier] = true
+		supported = append(supported, tier)
+	}
+	for _, tier := range entry.ServiceTiers {
+		add(tier.ID)
+	}
+	for _, id := range entry.AdditionalSpeedTiers {
+		add(id)
+	}
+	return supported
 }
 
 func parseCodexInitializeResponse(raw json.RawMessage) (string, error) {

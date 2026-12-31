@@ -366,7 +366,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     info.append(
       titleRow,
       node("small", w.workspace_root, "harness-path"),
-      node("small", [w.harness_id, w.model, w.reasoning_effort].filter(Boolean).join(" · "), "worker-meta-line"),
+      node("small", [w.harness_id, w.model, w.reasoning_effort, w.service_tier].filter(Boolean).join(" · "), "worker-meta-line"),
     );
     const ctxMeta = contextMetaNode(w.context_snapshot);
     if (ctxMeta) info.append(ctxMeta);
@@ -393,7 +393,7 @@ export function workersPanel({api, post, listen, session, notice, confirm = () =
     return JSON.stringify([
       w.worker_id, w.alias, w.state, w.access_mode, w.approval_mode,
       w.effective_approval_mode, w.memory_mode, Boolean(w.session_auto_approve),
-      w.workspace_root, w.harness_id, w.model, w.reasoning_effort,
+      w.workspace_root, w.harness_id, w.model, w.reasoning_effort, w.service_tier,
       contextSnapshotSignature(w.context_snapshot),
       busyAction, localeRev, t("web.workers.close_worker"),
     ]);

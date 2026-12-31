@@ -1,5 +1,7 @@
 # 文档导航
 
+[Codex 协作者速度档位](development/features/codex-worker-service-tiers/plan.md)通过 `capabilities.service_tiers`、`harnesses_models` 与 `workers_create`/`workers_send` 的 `service_tier` 支持 Worker 默认速度与单轮临时覆盖。
+
 [Codex 侧栏显示模式](development/features/codex-panel-fullscreen/plan.md)说明侧栏关闭、重开与旧对话的验证方法。
 
 [桌面协作侧栏流式 Markdown](development/features/desktop-panel-streaming-markdown/plan.md)说明生成中的表格、代码块、行内格式、自适应吐字与终答切换。

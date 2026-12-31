@@ -110,6 +110,9 @@ func cloneModelCatalog(in HarnessModelCatalog) HarnessModelCatalog {
 		out.Models = make([]HarnessModelInfo, len(in.Models))
 		for i, m := range in.Models {
 			out.Models[i] = m
+			if m.SupportedServiceTiers != nil {
+				out.Models[i].SupportedServiceTiers = append([]string(nil), m.SupportedServiceTiers...)
+			}
 			if m.Aliases != nil {
 				out.Models[i].Aliases = append([]string(nil), m.Aliases...)
 			}

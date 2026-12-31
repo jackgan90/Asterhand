@@ -260,3 +260,27 @@ test('only command status cursors use the larger byte cap', () => {
   assert.throws(() => normalizePlatformArgs(tool, {...args, cursor: args.cursor + 'a'}), {code: 'invalid_request'});
   assert.throws(() => normalizePlatformArgs('local_commands_list', {cursor: args.cursor}), {code: 'invalid_request'});
 });
+
+test('coding worker service_tier normalization accepts valid values and rejects invalid values or steer/reply', () => {
+  for (const [tool, base] of [
+    ['coding_worker_create', {harness_id: 'codex', workspace_root: 'C:/repo'}],
+    ['coding_worker_send', {action: 'send', worker_id: 'w1', prompt: 'review'}],
+  ]) {
+    const digests = new Set();
+    for (const tier of [undefined, 'inherit', 'standard', 'fast']) {
+      const args = tier === undefined ? {...base} : {...base, service_tier: tier};
+      const res = normalizePlatformArgs(tool, args);
+      assert.equal(digests.has(res.digest), false, `${tool} tier=${tier} must produce a distinct digest`);
+      digests.add(res.digest);
+    }
+    for (const bad of [null, '', 'FAST', 'fast ', 'priority', 'turbo', true, 1]) {
+      assert.throws(() => normalizePlatformArgs(tool, {...base, service_tier: bad}), {code: 'invalid_request'});
+    }
+  }
+  assert.throws(() => normalizePlatformArgs('coding_worker_send', {
+    action: 'steer', turn_id: 't1', text: 'more', service_tier: 'fast',
+  }), {code: 'invalid_request'});
+  assert.throws(() => normalizePlatformArgs('coding_worker_send', {
+    action: 'reply', turn_id: 't1', text: 'yes', service_tier: 'standard',
+  }), {code: 'invalid_request'});
+});

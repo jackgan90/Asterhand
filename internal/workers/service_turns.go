@@ -26,6 +26,7 @@ type TurnListItem struct {
 	TurnSeq                int        `json:"turn_seq"`
 	TurnSeqDerived         bool       `json:"turn_seq_derived,omitempty" description:"True when turn_seq was derived from start-time order because the turn predates stored sequence numbers"`
 	State                  string     `json:"state"`
+	ServiceTier            string     `json:"service_tier,omitempty" description:"Explicit per-turn service_tier override when specified; omitted when inheriting the worker or native default"`
 	PromptPreview          string     `json:"prompt_preview,omitempty"`
 	PromptBytes            int        `json:"prompt_bytes,omitempty"`
 	StartedAt              time.Time  `json:"started_at"`
@@ -172,6 +173,7 @@ func NewTurnListItem(t Turn, now time.Time) TurnListItem {
 		TurnSeq:                t.TurnSeq,
 		TurnSeqDerived:         t.TurnSeqDerived,
 		State:                  t.State,
+		ServiceTier:            t.ServiceTier,
 		PromptPreview:          preview,
 		PromptBytes:            t.PromptBytes,
 		StartedAt:              t.StartedAt,

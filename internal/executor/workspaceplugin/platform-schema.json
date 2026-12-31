@@ -92,7 +92,7 @@
     "coding_worker_create": {
       "subsystem": "workers",
       "description": "Create a coding worker for an absolute local workspace using its configured harness policy.",
-      "fields": "harness_id workspace_root alias access_mode approval_mode role_hint model reasoning_effort",
+      "fields": "harness_id workspace_root alias access_mode approval_mode role_hint model reasoning_effort service_tier",
       "required": "harness_id workspace_root",
       "defaults": {
         "access_mode": "read_only"
@@ -106,7 +106,7 @@
       "defaults": {},
       "actions": {
         "send": {
-          "fields": "worker_id workspace_id prompt model reasoning_effort artifact_paths git_ref diff_base output_contract wall_clock_seconds",
+          "fields": "worker_id workspace_id prompt model reasoning_effort service_tier artifact_paths git_ref diff_base output_contract wall_clock_seconds",
           "required": "worker_id prompt"
         },
         "steer": {
@@ -236,6 +236,15 @@
     "reasoning_effort": {
       "type": "string",
       "maxLength": 512
+    },
+    "service_tier": {
+      "type": "string",
+      "description": "Optional speed tier for harnesses declaring capabilities.service_tiers. Omit or use inherit to keep defaults; fast may increase usage.",
+      "enum": [
+        "inherit",
+        "standard",
+        "fast"
+      ]
     },
     "role_hint": {
       "type": "string",

@@ -65,6 +65,7 @@ type ThreadOpenSpec struct {
 	SessionAutoApprove           bool
 	Model                        string
 	ReasoningEffort              string
+	ServiceTier                  string
 	NativeDefaultsCaptured       bool
 	NativeDefaultModel           string
 	NativeDefaultReasoningEffort string
@@ -86,6 +87,7 @@ type TurnStartSpec struct {
 	AttemptTurnID       string
 	Model               string
 	ReasoningEffort     string
+	ServiceTier         string
 	MaxWireFrameBytes   int
 	BeforeWriteFrame    func() error
 	OnInteraction       InteractionHandler

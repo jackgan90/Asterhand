@@ -79,6 +79,15 @@ func buildCodexAppServerArgs(spec ThreadOpenSpec) []string {
 	return args
 }
 
+func setCodexServiceTier(params map[string]any, field, tier string) {
+	switch tier {
+	case ServiceTierStandard:
+		params[field] = "default"
+	case ServiceTierFast:
+		params[field] = "priority"
+	}
+}
+
 func buildCodexThreadOpenRequest(spec ThreadOpenSpec, sandbox, approvalPolicy, reviewer string) (string, map[string]any, bool) {
 	freshThread := spec.NativeSessionID == ""
 	params := map[string]any{
@@ -87,6 +96,7 @@ func buildCodexThreadOpenRequest(spec ThreadOpenSpec, sandbox, approvalPolicy, r
 		"approvalPolicy":    approvalPolicy,
 		"approvalsReviewer": reviewer,
 	}
+	setCodexServiceTier(params, "serviceTier", spec.ServiceTier)
 	if spec.Model != "" {
 		params["model"] = spec.Model
 	}
@@ -161,6 +171,8 @@ func buildCodexTurnStartParams(threadID string, spec TurnStartSpec, plan codexTu
 			{"type": "text", "text": spec.Prompt},
 		},
 	}
+	// serviceTier on turn/start would also change every subsequent turn.
+	setCodexServiceTier(params, "serviceTierForTurn", spec.ServiceTier)
 	if plan.useCollabReset {
 		// In codex-cli 0.171.0, omitting or sending effort:null preserves the
 		// previous turn's effort override. CollaborationMode resets

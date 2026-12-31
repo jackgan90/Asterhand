@@ -175,6 +175,7 @@ func buildCodexWireEstimateFrame(in TurnWireEstimateInput) any {
 		Prompt:             in.Prompt,
 		Model:              in.Model,
 		ReasoningEffort:    in.ReasoningEffort,
+		ServiceTier:        in.ServiceTier,
 	}
 	plan := codexTurnConfigPlan{
 		wantModel:  strings.TrimSpace(in.Model),

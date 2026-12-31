@@ -6,6 +6,7 @@ export type WorkerState = "idle" | "running" | "reconciliation_required" | "clos
 export type WorkerAccessMode = "read_only" | "workspace_write" | string;
 export type WorkerApprovalMode = "auto" | "ask_human" | "strict_deny" | string;
 export type WorkerMemoryMode = "default" | "disabled" | string;
+export type WorkerServiceTier = "standard" | "fast" | string;
 
 export interface WorkerContextSnapshot {
   status?: "pending" | "dispatched" | "delivered" | "delivery_uncertain" | "expired" | string;
@@ -48,6 +49,7 @@ export interface WorkerInfo {
   role_hint?: string;
   model?: string;
   reasoning_effort?: string;
+  service_tier?: WorkerServiceTier;
   state: WorkerState;
   session_epoch?: number;
   native_session_id?: string;
@@ -79,6 +81,7 @@ export interface WorkerSummary {
 
 export interface WorkerTurnListItem {
   turn_id: string;
+  service_tier?: WorkerServiceTier;
   worker_id?: string;
   turn_seq?: number;
   turn_seq_derived?: boolean;
@@ -289,6 +292,7 @@ export interface PanelWorkerView {
   role_hint?: string;
   model?: string;
   reasoning_effort?: string;
+  service_tier?: WorkerServiceTier;
   state: WorkerState;
   last_turn_seq?: number;
   active_turn_id?: string;
@@ -327,6 +331,7 @@ export interface PanelTurnView {
   state: string;
   model?: string;
   reasoning_effort?: string;
+  service_tier?: WorkerServiceTier;
   elapsed_seconds?: number;
   started_at?: string;
   finished_at?: string | null;

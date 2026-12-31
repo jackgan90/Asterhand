@@ -315,6 +315,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	in.ServiceTier, err = normalizeServiceTier(in.HarnessID, in.ServiceTier, in.ServiceTierSet)
+	if err != nil {
+		return Worker{}, err
+	}
 	memoryMode, err := NormalizeMemoryMode(in.MemoryMode, in.MemoryModeSet)
 	if err != nil {
 		return Worker{}, err

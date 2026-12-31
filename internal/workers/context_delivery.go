@@ -82,7 +82,7 @@ func (s *Service) validatePendingSendLocked(in SendInput, w Worker, effectiveMod
 	if in.CallerID != "" && w.ActorID != "" && in.ActorID != w.ActorID {
 		return true, "", core.Fail("forbidden", "Only the worker creator or a local operator may send the first turn for a pending context snapshot")
 	}
-	_, err = validateSendSnapshotBudget(w, effectiveModel, turnEffort, rec.Body, composedPrompt)
+	_, err = validateSendSnapshotBudget(w, effectiveModel, turnEffort, in.ServiceTier, rec.Body, composedPrompt)
 	return true, "", err
 }
 
@@ -152,7 +152,7 @@ func (s *Service) prepareContextDeliveryForTurn(rt *runningTurn, w *Worker, t *T
 		return "", false, true
 	}
 
-	combinedPrompt, bErr := validateSendSnapshotBudget(*w, t.Model, t.ReasoningEffort, snap.Body, prompt)
+	combinedPrompt, bErr := validateSendSnapshotBudget(*w, t.Model, t.ReasoningEffort, t.ServiceTier, snap.Body, prompt)
 	if bErr != nil {
 		s.evictResidentByHandle(handle)
 		killErr := adapter.ForceKill(handle)

@@ -3,6 +3,8 @@ package workers
 import (
 	"errors"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 var errTurnStateStale = errors.New("turn_state_stale")
@@ -41,6 +43,12 @@ const (
 	MemoryModeDisabled = "disabled"
 )
 
+const (
+	ServiceTierInherit  = harnesses.ServiceTierInherit
+	ServiceTierStandard = harnesses.ServiceTierStandard
+	ServiceTierFast     = harnesses.ServiceTierFast
+)
+
 func IsTurnTerminal(state string) bool {
 	switch state {
 	case TurnCompleted, TurnInterrupted, TurnCancelled, TurnCancelledRevoked,
@@ -67,6 +75,7 @@ type Worker struct {
 	RoleHint                     string                `json:"role_hint,omitempty"`
 	Model                        string                `json:"model,omitempty"`
 	ReasoningEffort              string                `json:"reasoning_effort,omitempty"`
+	ServiceTier                  string                `json:"service_tier,omitempty"`
 	State                        string                `json:"state"`
 	SessionEpoch                 int                   `json:"session_epoch"`
 	NativeSessionID              string                `json:"native_session_id,omitempty"`
@@ -141,6 +150,7 @@ type Turn struct {
 	AccessMode          string           `json:"access_mode"`
 	Model               string           `json:"model,omitempty"`
 	ReasoningEffort     string           `json:"reasoning_effort,omitempty"`
+	ServiceTier         string           `json:"service_tier,omitempty"`
 	State               string           `json:"state"`
 	RevocationRequested bool             `json:"revocation_requested,omitempty"`
 	RevocationReason    string           `json:"revocation_reason,omitempty"`

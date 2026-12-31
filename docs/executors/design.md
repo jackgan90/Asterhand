@@ -171,6 +171,12 @@ Antigravity 适配器将拒绝原因与工具调用 ID 写入 `permission_denied
 
 [流式更新](../../internal/workers/acp_updates.go)在会话锁内核对身份并记录正文、工具信息和中间文本，解锁后通知调用方。DeepSeek 允许接收未附会话 ID 的更新，但这类更新不触发接纳。Antigravity 还要求会话 ID 匹配、提示词已发出且轮次未中断。[结果处理](../../internal/workers/acp_result.go)根据有效的停止原因补发尚未发送的接纳事件，优先处理策略阻止和通信错误，保留中断前的部分输出。
 
+### 协作者速度档位
+
+[速度档位](../development/features/codex-worker-service-tiers/plan.md)在 `harnesses.Capabilities.service_tiers` 声明各 Harness 支持的显式档位（当前 Codex 为 `standard` / `fast`），服务层据此统一校验而不在公共路径按 Harness ID 硬编码。Codex 通过 `model/list` 读取 `serviceTiers`、`defaultServiceTier` 并兼容旧版 `additionalSpeedTiers`，统一映射为可下发的 `supported_service_tiers` 与 `default_service_tier`，缓存深拷贝档位列表。模型目录默认值和用户自己的速度设置分别由模型目录和原生线程管理。查询不读取个人配置，创建和派发不额外探测模型。
+
+Codex Worker 在首次打开和恢复时通过 `thread/start`、`thread/resume` 的 `serviceTier` 设置线程默认档位。只有明确给单轮指定速度时，才在 `turn/start` 发送 `serviceTierForTurn`，不修改线程默认值。`standard` 和 `fast` 分别编码为 `default` 和 `priority`。原生继承省略字段，旧记录与未指定档位的请求保持原样。含上下文快照的派发按实际单轮字段估算帧大小。
+
 ### 模型目录查询与探测
 
 [`workers.Service.ListHarnessModels`](../../internal/workers/model_catalog.go) 检查适配器能力与 Worker 授权。它在服务锁外解析可执行文件和文件指纹，重新加锁后复核授权版本与手动路径。如果解析期间配置变化，最多重新解析一次。Codex 支持分别查询含隐藏模型和不含隐藏模型的列表。

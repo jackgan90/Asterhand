@@ -55,6 +55,10 @@ AUTO-NTF-01：`commands.create/get/list/validate/patch/clone` 与命令草稿支
 | AUTO-24 | 新增/变更功能同时维护覆盖清单、公共操作、两种 agent 入口及等价行为测试；全部本期清单完成前不得声称日常能力已全覆盖 |
 | AUTO-25 | 外部 agent 可直接读、改并提交打开窗口内未保存的普通草稿；按目标和修订定位，在途状态和敏感字段不被误提交。 |
 
+## 协作者速度档位
+
+AUTO-HARNESS-11  `harnesses_list`/`harnesses_get` 在能力画像中声明各 Harness 支持的 `service_tiers`；CLI、MCP 与聊天工具可经模型目录查询按模型声明的速度档位，并在创建 Worker 和发送新任务时指定 `service_tier`。省略或 `inherit` 保持继承，显式值按目标 Harness 能力校验（当前 Codex 支持 `standard` 和 `fast`）。参数错误应在创建或接纳轮次前返回。Worker 和轮次可分别读取其设置。
+
 ## 多 Coding Harness 托管与动态工具集（Milestone 1—2 已交付并通过本机用户验收，Milestone 3—4 规划中）
 
 以下需求对应[多 Coding Harness 中介计划](../development/features/multi-harness-broker/plan.md)与 [ADR-005](adr/005-harness-mcp-lifecycle-and-dynamic-toolsets.md)：Milestone 1—2 的工具集裁剪、全仓下划线规范名、`harnesses_list/get`、稳定 `asterhand-mcp.exe`、守护进程升级零断连热同步及 Antigravity/Codex/Claude 托管对账均已实现并通过本机用户验收：

@@ -846,6 +846,7 @@
   "err.store.unchanged": "记录已处于目标状态",
   "err.store.schema_newer": "数据库版本 {schema} 高于当前支持版本 {supported}，请使用较新的 Asterhand",
   "err.worker.readonly_tool": "只读协作者不支持此工具、空命令或提权请求。",
+  "err.worker.service_tier": "当前编程智能体不支持该 service_tier。请省略、填写 inherit，或使用能力声明中列出的速度档位。",
   "err.worker.readonly_path": "只读协作者拒绝访问受保护的目录或凭据。请检查命令、工作目录及文件路径。",
   "err.textcodec.invalid_cursor": "无效的日志读取游标",
   "err.textcodec.invalid_encoding": "不支持的文本编码",

@@ -129,6 +129,11 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 		s.mu.Unlock()
 		return Turn{}, err
 	}
+	in.ServiceTier, err = normalizeServiceTier(w.HarnessID, in.ServiceTier, in.ServiceTierSet)
+	if err != nil {
+		s.mu.Unlock()
+		return Turn{}, err
+	}
 	effectiveModel, turnEffort := resolveTurnSettings(w, in.Model, turnEffort)
 	now := s.now().UTC()
 	prompt := composePrompt(in.Prompt, resolvedArtifacts, strings.TrimSpace(in.GitRef), strings.TrimSpace(in.DiffBase), in.OutputContract)
@@ -161,6 +166,7 @@ func (s *Service) admitSend(ctx context.Context, in SendInput, turnEffort string
 		AccessMode:          w.AccessMode,
 		Model:               effectiveModel,
 		ReasoningEffort:     turnEffort,
+		ServiceTier:         in.ServiceTier,
 		State:               TurnPrepared,
 		GitRef:              strings.TrimSpace(in.GitRef),
 		DiffBase:            strings.TrimSpace(in.DiffBase),

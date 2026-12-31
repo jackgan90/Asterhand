@@ -1,5 +1,11 @@
 # 自动化公共操作设计
 
+## Worker 速度档位
+
+`harnesses_list` 与 `harnesses_get` 在 `capabilities.service_tiers` 中声明各 Harness 支持的显式速度档位（当前 Codex 为 `["standard","fast"]`，其余省略）。`harnesses_models` 的模型条目用 `supported_service_tiers` 列出可指定的档位，用可选的 `default_service_tier` 表示映射到同一词汇表的目录默认档位（未知原生档位省略）。已知目录包含 `standard`，Codex 原生 `priority` 或旧版 `fast` 映射为 `fast`。未提供档位信息时省略列表，避免把未知能力当成不支持。
+
+`workers_create` 和 `workers_send` 共用可选枚举 `service_tier`。省略和 `inherit` 分别继承原生线程或 Worker，保存为未指定。显式值按目标 Harness 的 `capabilities.service_tiers` 校验，非法值或不支持的目标返回 `invalid_parameters`。Worker 返回线程设置，轮次仅返回本轮显式覆盖（继承时省略）。目录仅供选择，模型权限及实际处理速度取决于底层 Harness。见[使用示例](usage.md#为-codex-worker-选择速度)。
+
 聊天文件传输使用受调用者和目标约束的 ID 及字节偏移。每次调用只接收或返回有界数据，调用者自行选择输入输出位置。最终发送沿用会话操作 ID 和送达核对规则。提取副本由接收方的助手按本轮角色、会话和执行授权决定。自动化调用者可直接分块下载原件，无法通过发送操作指定接收方本地路径。
 
 [本地录屏](coverage.md#本地录屏)绑定交互桌面上的单次选区授权，控制和预览仅在本机采集宿主中提供。公共操作不传递临时路径、设备句柄和录制数据。

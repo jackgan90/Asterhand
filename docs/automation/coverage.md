@@ -173,6 +173,8 @@ AUTO-PEER-01 设备列表、远端对话创建、发送、补读和停止由本�
 
 ## 多 Coding Harness 发现、托管接入与协作
 
+[协作者速度档位](../development/features/codex-worker-service-tiers/plan.md)由 CLI 和 MCP 的 `harnesses_list`、`harnesses_get`、`harnesses_models`、`workers_create`、`workers_send` 提供。聊天工具通过 `coding_harnesses_list`、`coding_worker_create` 和 `coding_worker_send` 的 send 动作复用同一能力。Worker 与轮次的显式设置可经 `workers_get`、`workers_turns` 读取。
+
 [统一只读协作者](../development/features/unified-readonly-workers/plan.md)共用 Web、CLI 和 MCP 的 `workers_create`、`workers_send`、`workers_wait`、`workers_get` 和 `workers_logs`。四家主进程在只读与可写下均以普通令牌运行并复用各自原生用户目录；AGY 与 Claude Code 只读通过会话级本机 HTTP MCP 复用 Windows 写受限令牌命令执行器，支持组合查询、管道与跨仓读取并由内核拦截写入。宿主拒绝敏感请求或第三方写工具时记录调用 ID，空答返回受阻状态和原因，无提权待办。
 
 AGY 多选题在 Web、桌面浮窗和 Codex 协作面板共用同一组选项。CLI 和 MCP 通过 `workers_reply` 的 `answers` 按题目 ID 提交字符串数组，每个选中的标签和自定义答案各占一项。由 AGY 适配器转换原生选项编号，调用方无需拼接文本。

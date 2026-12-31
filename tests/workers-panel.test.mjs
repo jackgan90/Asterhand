@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 
 import {installFakeDOM} from "./workers-fixture.mjs";
 
-test("switching to a newly created worker clears previous worker turn and logs", async () => {
+test("switching to a newly created worker clears previous worker turn and logs", async t => {
   const byId = installFakeDOM();
   const {workersPanel} = await import("../web/workers-panel.mjs");
 
-  const wOld = {worker_id: "w_old", alias: "old-reviewer", harness_id: "codex", access_mode: "read_only", state: "idle", workspace_root: "F:\\projA"};
+  const wOld = {worker_id: "w_old", alias: "old-reviewer", harness_id: "codex", access_mode: "read_only", state: "idle", workspace_root: "F:\\projA", service_tier: "fast"};
   const wNew = {worker_id: "w_new", alias: "new-worker", harness_id: "codex", access_mode: "read_only", state: "idle", workspace_root: "F:\\projB"};
-  const tOld = {turn_id: "turn_old", worker_id: "w_old", state: "completed", answer_available: true};
+  const tOld = {turn_id: "turn_old", worker_id: "w_old", state: "completed", answer_available: true, service_tier: "standard"};
 
   let workerList = [wOld];
   const api = async (url) => {
@@ -34,10 +34,13 @@ test("switching to a newly created worker clears previous worker turn and logs",
     notice: () => {},
   });
 
+  t.after(() => panel.stop());
   await panel.open();
   const detailEl = byId.get("workers-detail");
   assert.match(detailEl.textContent, /OLD_ANSWER_TEXT/);
   assert.match(detailEl.textContent, /OLD_LOG_LINE/);
+  assert.match(detailEl.textContent, /codex · fast/);
+  assert.match(detailEl.textContent, /standard/);
 
   // New worker created (0 turns yet) -> user switches to w_new.
   workerList = [wNew, wOld];
@@ -52,7 +55,8 @@ test("switching to a newly created worker clears previous worker turn and logs",
   assert.doesNotMatch(detailEl.textContent, /OLD_ANSWER_TEXT/);
   assert.doesNotMatch(detailEl.textContent, /OLD_LOG_LINE/);
   assert.doesNotMatch(detailEl.textContent, /turn_old/);
-  panel.stop();
+  assert.doesNotMatch(detailEl.textContent, /standard/);
+  assert.doesNotMatch(detailEl.textContent, /codex · fast/);
 });
 
 test("live polling appends log entries in-place without jumping scrollTop back to top", async () => {

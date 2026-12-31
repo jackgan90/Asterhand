@@ -74,6 +74,7 @@ func sendAndWaitDefaultsTurn(t *testing.T, s *Service, w Worker, opID, prompt, m
 // codexDefaultsPeer models stateful codex-cli app-server thread defaults and
 // optional collaborationMode resets across turns and thread/resume.
 type codexDefaultsPeer struct {
+	observeRequest           func(string, map[string]any)
 	mu                       sync.Mutex
 	threadID                 string
 	initialEffort            string
@@ -130,6 +131,9 @@ func (c *codexDefaultsPeer) handleLine(p *pipeFakeProc, line []byte) {
 	}
 	if json.Unmarshal(line, &msg) != nil {
 		return
+	}
+	if c.observeRequest != nil {
+		c.observeRequest(msg.Method, msg.Params)
 	}
 	switch msg.Method {
 	case "initialize":

@@ -66,6 +66,7 @@ func (s *Service) awaitTurnStart(rt *runningTurn, w *Worker, t *Turn, adapter Ad
 			AttemptTurnID:       t.ID,
 			Model:               t.Model,
 			ReasoningEffort:     t.ReasoningEffort,
+			ServiceTier:         t.ServiceTier,
 			MaxWireFrameBytes:   maxWire,
 			BeforeWriteFrame:    beforeWrite,
 			OnInteraction:       onInteraction,

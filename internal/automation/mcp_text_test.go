@@ -221,3 +221,50 @@ func TestNextStepHintWorkersSendFallsBackToReceiptContextNotice(t *testing.T) {
 		t.Fatalf("expected nextStepHint to fall back to receipt context_notice, got %q", hint)
 	}
 }
+
+func TestMCPTextHarnessesModelsOverBudgetPreservesDefaultServiceTier(t *testing.T) {
+	models := make([]map[string]any, 0, 256)
+	for i := range 256 {
+		models = append(models, map[string]any{
+			"id":                      "gpt-6.3-model-" + strings.Repeat("x", 80) + "-" + string(rune('a'+(i%26))),
+			"hidden":                  true,
+			"is_default":              i == 0,
+			"supported_service_tiers": []string{"standard", "fast"},
+			"default_service_tier":    "fast",
+		})
+	}
+	resp := Response{
+		Version: APIVersion,
+		Data: map[string]any{
+			"harness_id":    "codex",
+			"status":        "ready",
+			"default_model": models[0]["id"],
+			"total_models":  len(models),
+			"models":        models,
+		},
+	}
+	text := FormatMCPText("harnesses_models", resp)
+	if len(text) > maxMCPTextBytes {
+		t.Fatalf("MCP text exceeded budget: %d > %d", len(text), maxMCPTextBytes)
+	}
+	var payload struct {
+		Data struct {
+			Truncated bool             `json:"truncated"`
+			Models    []map[string]any `json:"models"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatalf("unmarshal compact MCP text: %v raw=%s", err, text)
+	}
+	if !payload.Data.Truncated || len(payload.Data.Models) == 0 {
+		t.Fatalf("expected truncated non-empty compact model list, got truncated=%v len=%d", payload.Data.Truncated, len(payload.Data.Models))
+	}
+	first := payload.Data.Models[0]
+	if first["default_service_tier"] != "fast" {
+		t.Fatalf("expected default_service_tier=fast in compact MCP text, got %#v", first)
+	}
+	tiers, _ := first["supported_service_tiers"].([]any)
+	if len(tiers) != 2 || tiers[0] != "standard" || tiers[1] != "fast" {
+		t.Fatalf("expected supported_service_tiers=[standard fast], got %#v", first["supported_service_tiers"])
+	}
+}

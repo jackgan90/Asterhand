@@ -102,6 +102,7 @@ function bodyContent(item, id, d, actions) {
   const tone = stateTone(trn.state);
   if (tone) badge.dataset.tone = tone;
   meta.append(badge, node("small", trn.turn_id, "worker-meta-line worker-turn-id"));
+  if (trn.service_tier) meta.append(node("small", trn.service_tier, "worker-meta-line"));
   const btns = node("div", null, "actions");
   const action = (key, cls, payload) => {
     const b = node("button", t(key), cls);
@@ -150,7 +151,7 @@ function bodyContent(item, id, d, actions) {
 
 function bodySignature(item, d, langKey, isBusy) {
   const trn = d.turn || item;
-  return `${d.bodyRev}|${isBusy() ? 1 : 0}|${trn.state}|${item.prompt_bytes || 0}|${d.prompt ? "" : (item.prompt_preview || "")}|${langKey}`;
+  return `${d.bodyRev}|${isBusy() ? 1 : 0}|${trn.state}|${trn.service_tier || ""}|${item.prompt_bytes || 0}|${d.prompt ? "" : (item.prompt_preview || "")}|${langKey}`;
 }
 
 // Keep row nodes stable when only the expanded log or the elapsed time changes.

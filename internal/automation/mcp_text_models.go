@@ -74,6 +74,27 @@ func compactHarnessesModelsBase(dataMap map[string]any) map[string]any {
 	return compact
 }
 
+func compactModelSummaryItem(m map[string]any) map[string]any {
+	item := map[string]any{}
+	if id, _ := m["id"].(string); id != "" {
+		item["id"] = id
+	}
+	if tiers, ok := m["supported_service_tiers"]; ok {
+		item["supported_service_tiers"] = tiers
+	}
+	if defTier, _ := m["default_service_tier"].(string); defTier != "" {
+		item["default_service_tier"] = defTier
+	}
+	if def, _ := m["is_default"].(bool); def {
+		item["is_default"] = true
+	}
+	if hid, _ := m["hidden"].(bool); hid {
+		item["hidden"] = true
+		item["tag"] = "[hidden]"
+	}
+	return item
+}
+
 func compactHarnessesModelsOverBudget(dataMap map[string]any) map[string]any {
 	compact := compactHarnessesModelsBase(dataMap)
 	if def, _ := compact["default_model"].(string); len(def) > 2048 {
@@ -91,17 +112,7 @@ func compactHarnessesModelsOverBudget(dataMap map[string]any) map[string]any {
 			if i >= 32 {
 				break
 			}
-			item := map[string]any{}
-			if id, _ := m["id"].(string); id != "" {
-				item["id"] = id
-			}
-			if def, _ := m["is_default"].(bool); def {
-				item["is_default"] = true
-			}
-			if hid, _ := m["hidden"].(bool); hid {
-				item["hidden"] = true
-				item["tag"] = "[hidden]"
-			}
+			item := compactModelSummaryItem(m)
 			if len(item) > 0 {
 				preview = append(preview, item)
 			}
@@ -141,17 +152,7 @@ func fitHarnessesModelsOverBudgetJSON(payload, dataMap map[string]any) ([]byte, 
 
 	preview := make([]map[string]any, 0, len(rawModels))
 	for _, m := range rawModels {
-		item := map[string]any{}
-		if id, _ := m["id"].(string); id != "" {
-			item["id"] = id
-		}
-		if def, _ := m["is_default"].(bool); def {
-			item["is_default"] = true
-		}
-		if hid, _ := m["hidden"].(bool); hid {
-			item["hidden"] = true
-			item["tag"] = "[hidden]"
-		}
+		item := compactModelSummaryItem(m)
 		if len(item) == 0 {
 			continue
 		}

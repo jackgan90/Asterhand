@@ -1,5 +1,7 @@
 # 开发路线图
 
+[Codex 协作者速度档位](features/codex-worker-service-tiers/plan.md)在能力画像中声明 `service_tiers`，统一模型目录的可下发速度档位，支持创建期默认与单轮临时覆盖。
+
 [Codex 侧栏显示模式](features/codex-panel-fullscreen/plan.md)统一资源和页面的显示声明，仅提供 `fullscreen`。
 
 [桌面协作侧栏流式 Markdown](features/desktop-panel-streaming-markdown/plan.md)让 Codex Desktop 和 Antigravity App 在生成期间显示表格、代码与段落格式，保留自适应逐字显示。两端宿主的实际使用体验待本机验收。

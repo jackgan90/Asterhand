@@ -153,6 +153,21 @@ $stopID = (& $cli automation new-id | ConvertFrom-Json).operation_id
 
 在「设置 → 编程智能体」为 Antigravity 开启被调用权限，并在本机官方 `agy` 完成登录。创建时选择 `harness_id="antigravity"`、绝对 `workspace_root` 与 `access_mode`（`read_only` / `workspace_write`），可写档位支持与 Claude Code 一致的 `approval_mode`（默认 `auto` 自动审批、`ask_human` 放行编辑与只读 git 其余进人工队列、`strict_deny` 遇审批立即中止）。若发起方已启用协作，还可传 `context_source={"mode":"caller_session"}`。保存返回的 `worker_id`，随后用 `workers_send` 派发任务、用 `workers_wait` 等待，再用 `workers_result` 读取答案；原生业务提问通过 `elicitation/create` 接入 `workers_reply` 与人工队列；在同一个 Worker 再次发送即可继续前一轮。`harnesses_models` 返回的模型 ID 含原生变体，省略 `model` 即沿用会话默认值；`memory_mode` 仅支持 `default`。进行中的任务可用 `workers_steer` 发送原生同轮补充说明（返回 `delivery_mode="native_rpc"`；若当前轮正阻塞在权限或提问等待中会返回错误而不中断原轮）。受管会话直接在真实工作区使用原生工具并默认继承宿主 `~/.gemini` 的第三方 MCP 与 skills（仅屏蔽递归回调 `asterhand`）。详见[Antigravity Worker](../development/features/antigravity-worker/plan.md)。
 
+### 为 Codex Worker 选择速度
+
+先调用 `harnesses_models`，参数为 `{"harness_id":"codex","refresh":true}`。每个模型的 `supported_service_tiers` 列出可指定的速度。若缺少该列表，说明当前 CLI 没有报告可用档位。使用支持 `serviceTierForTurn` 的 Codex CLI，例如 0.177.4。
+
+以下为 CLI 和 MCP 共用的参数示例。用本机项目的绝对路径和创建返回的 Worker ID 替换占位值。
+
+| 操作 | 参数 |
+|---|---|
+| `workers_create` | `{"harness_id":"codex","workspace_root":"<项目绝对路径>","service_tier":"fast"}` |
+| `workers_send` | `{"worker_id":"<Worker ID>","prompt":"检查改动","service_tier":"standard"}` |
+| `workers_wait` | `{"turn_id":"<第一轮 Turn ID>"}` |
+| `workers_send` | `{"worker_id":"<Worker ID>","prompt":"复查测试"}` |
+
+第一轮使用标准速度；待第一轮完成后再发第二轮，第二轮恢复 Worker 的 Fast。Fast 可能消耗更多额度。创建时省略或填写 `inherit` 沿用 Codex 的设置，发送时省略或填写 `inherit` 沿用 Worker 设置。显式选择 `standard` 可以覆盖个人配置里的 Fast。速度和 `reasoning_effort` 可分别设置。
+
 ## 发送与下载普通文件
 
 CLI 与 MCP 使用相同的操作和参数。大块数据可通过 CLI 的 `--input -` 传 JSON，避免命令行长度限制。每次写操作使用独立操作 ID，同一次写的结果不明时只按原 ID 核对。

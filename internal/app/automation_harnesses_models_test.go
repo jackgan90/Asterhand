@@ -338,7 +338,8 @@ func TestHarnessesModelsRealCLIAndMCPEndToEnd(t *testing.T) {
 			DefaultModelSource: "catalog_default",
 			TotalModels:        2,
 			Models: []workers.HarnessModelInfo{
-				{ID: "gpt-real-cli-00", IsDefault: true, ReasoningEffortsKnown: true, DefaultReasoningEffort: "high", SupportedReasoningEfforts: []string{"low", "high"}},
+				{ID: "gpt-real-cli-00", IsDefault: true, ReasoningEffortsKnown: true, DefaultReasoningEffort: "high", SupportedReasoningEfforts: []string{"low", "high"},
+					SupportedServiceTiers: []string{"standard", "fast"}, DefaultServiceTier: "fast"},
 				{ID: "gpt-real-cli-hid", Hidden: true, ReasoningEffortsKnown: true, SupportedReasoningEfforts: []string{"low"}},
 			},
 			NextStep: "Use listed model ids.",
@@ -371,6 +372,10 @@ func TestHarnessesModelsRealCLIAndMCPEndToEnd(t *testing.T) {
 	if cliEnv.Data.DefaultModel != "gpt-real-cli-00" || len(cliEnv.Data.Models) != 2 {
 		t.Fatalf("unexpected CLI catalog: %+v", cliEnv.Data)
 	}
+	if !reflect.DeepEqual(cliEnv.Data.Models[0].SupportedServiceTiers, []string{"standard", "fast"}) ||
+		cliEnv.Data.Models[0].DefaultServiceTier != "fast" {
+		t.Fatalf("missing CLI service tiers: %+v", cliEnv.Data.Models[0])
+	}
 
 	// Real RunCLI vs MCPHost full-catalog deep equality on an over-budget (>44 KiB) fixture!
 	bigModels := make([]workers.HarnessModelInfo, 0, 80)
@@ -381,6 +386,7 @@ func TestHarnessesModelsRealCLIAndMCPEndToEnd(t *testing.T) {
 			DisplayName:               longD,
 			ReasoningEffortsKnown:     true,
 			SupportedReasoningEfforts: []string{"low", "high"},
+			SupportedServiceTiers:     []string{"standard", "fast"},
 		}
 		if i == 0 {
 			item.IsDefault = true

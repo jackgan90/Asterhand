@@ -56,7 +56,8 @@ function renderWorker(dom, entry, actual) {
   dom.project.textContent = workspaceFolderName(w.workspace_root);
   dom.project.title = w.workspace_root;
   const model = actual?.model ? actual : w;
-  dom.model.textContent = [model.model, model.reasoning_effort].filter(Boolean).join(" · ");
+  const tier = actual?.service_tier || latest?.service_tier || w.service_tier;
+  dom.model.textContent = [model.model, model.reasoning_effort, tier].filter(Boolean).join(" · ");
   const modes = {
     auto: "web.workers.approval_auto",
     ask_human: "web.workers.approval_ask_human",

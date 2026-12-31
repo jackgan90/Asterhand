@@ -22,6 +22,7 @@ type panelWorkerView struct {
 	RoleHint              string                       `json:"role_hint,omitempty"`
 	Model                 string                       `json:"model,omitempty"`
 	ReasoningEffort       string                       `json:"reasoning_effort,omitempty"`
+	ServiceTier           string                       `json:"service_tier,omitempty"`
 	State                 string                       `json:"state"`
 	LastTurnSeq           int                          `json:"last_turn_seq,omitempty"`
 	ActiveTurnID          string                       `json:"active_turn_id,omitempty"`
@@ -44,6 +45,7 @@ type panelTurnView struct {
 	State               string               `json:"state"`
 	Model               string               `json:"model,omitempty"`
 	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
+	ServiceTier         string               `json:"service_tier,omitempty"`
 	ElapsedSeconds      int                  `json:"elapsed_seconds,omitempty"`
 	StartedAt           time.Time            `json:"started_at"`
 	FinishedAt          *time.Time           `json:"finished_at,omitempty"`
@@ -95,6 +97,7 @@ func projectPanelWorker(w workers.Worker, supportsSteer bool) panelWorkerView {
 		RoleHint:              w.RoleHint,
 		Model:                 w.Model,
 		ReasoningEffort:       w.ReasoningEffort,
+		ServiceTier:           w.ServiceTier,
 		State:                 w.State,
 		LastTurnSeq:           w.LastTurnSeq,
 		ActiveTurnID:          w.ActiveTurnID,
@@ -137,6 +140,7 @@ func projectPanelTurn(t workers.Turn, maxBytes int) panelTurnView {
 		State:               t.State,
 		Model:               t.Model,
 		ReasoningEffort:     t.ReasoningEffort,
+		ServiceTier:         t.ServiceTier,
 		ElapsedSeconds:      t.ElapsedSeconds,
 		StartedAt:           t.StartedAt,
 		FinishedAt:          t.FinishedAt,
@@ -164,6 +168,7 @@ func projectPanelTurn(t workers.Turn, maxBytes int) panelTurnView {
 		HarnessID:           t.HarnessID,
 		TurnSeq:             t.TurnSeq,
 		State:               t.State,
+		ServiceTier:         t.ServiceTier,
 		ElapsedSeconds:      t.ElapsedSeconds,
 		StartedAt:           t.StartedAt,
 		FinishedAt:          t.FinishedAt,

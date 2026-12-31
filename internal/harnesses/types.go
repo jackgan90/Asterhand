@@ -18,6 +18,12 @@ const (
 )
 
 const (
+	ServiceTierInherit  = "inherit"
+	ServiceTierStandard = "standard"
+	ServiceTierFast     = "fast"
+)
+
+const (
 	ProtectionOSSandbox       = "os_sandbox_enforced"
 	ProtectionHarnessRestrict = "harness_tool_restricted"
 	ProtectionUnsupported     = "unsupported"
@@ -40,6 +46,7 @@ type Capabilities struct {
 	SupportsDesktopPanel       bool     `json:"-"`
 	SupportsDesktopPanelReview bool     `json:"-"`
 	ReasoningEfforts           []string `json:"reasoning_efforts,omitempty"`
+	ServiceTiers               []string `json:"service_tiers,omitempty" description:"Supported explicit worker service_tier values for this harness (omit or inherit always keeps native/worker defaults)"`
 	WorkerNoticeKey            string   `json:"worker_notice_key,omitempty"`
 }
 
@@ -87,6 +94,7 @@ func StaticCapabilities(harnessID string) (Capabilities, bool) {
 			SupportsDesktopPanel:       true,
 			SupportsDesktopPanelReview: true,
 			ReasoningEfforts:           []string{"low", "medium", "high", "xhigh"},
+			ServiceTiers:               []string{ServiceTierStandard, ServiceTierFast},
 		}, true
 	case HarnessClaudeCode:
 		readOnly := ProtectionHarnessRestrict

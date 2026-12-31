@@ -65,3 +65,57 @@ func TestPlatformCommandLogCursorByteLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlatformWorkerServiceTierNormalization(t *testing.T) {
+	marshal := func(v map[string]any) []byte {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, tc := range []struct {
+		tool string
+		base map[string]any
+	}{
+		{"coding_worker_create", map[string]any{"harness_id": "codex", "workspace_root": "C:/repo"}},
+		{"coding_worker_send", map[string]any{"action": "send", "worker_id": "w1", "prompt": "review"}},
+	} {
+		digests := map[string]bool{}
+		for _, tier := range []string{"", "inherit", "standard", "fast"} {
+			args := map[string]any{}
+			for k, v := range tc.base {
+				args[k] = v
+			}
+			if tier != "" {
+				args["service_tier"] = tier
+			}
+			_, _, digest, _, err := NormalizeArgs(tc.tool, marshal(args))
+			if err != nil {
+				t.Fatalf("%s tier=%q failed: %v", tc.tool, tier, err)
+			}
+			if digests[digest] {
+				t.Fatalf("%s tier=%q collided with an earlier digest", tc.tool, tier)
+			}
+			digests[digest] = true
+		}
+		for _, bad := range []any{nil, "", "FAST", "fast ", "priority", "turbo", true, 1} {
+			args := map[string]any{"service_tier": bad}
+			for k, v := range tc.base {
+				args[k] = v
+			}
+			if _, _, _, _, err := NormalizeArgs(tc.tool, marshal(args)); contract.Code(err) != "invalid_request" {
+				t.Fatalf("%s bad tier=%#v: got %v, want invalid_request", tc.tool, bad, err)
+			}
+		}
+	}
+	for _, disallowed := range []map[string]any{
+		{"action": "steer", "turn_id": "t1", "text": "more", "service_tier": "fast"},
+		{"action": "reply", "turn_id": "t1", "text": "yes", "service_tier": "standard"},
+	} {
+		if _, _, _, _, err := NormalizeArgs("coding_worker_send", marshal(disallowed)); contract.Code(err) != "invalid_request" {
+			t.Fatalf("coding_worker_send %v: got %v, want invalid_request", disallowed["action"], err)
+		}
+	}
+}

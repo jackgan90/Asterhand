@@ -29,6 +29,8 @@ type HarnessModelInfo struct {
 	ReasoningEffortsKnown     bool     `json:"reasoning_efforts_known,omitempty"`
 	DefaultReasoningEffort    string   `json:"default_reasoning_effort,omitempty"`
 	SupportedReasoningEfforts []string `json:"supported_reasoning_efforts,omitempty"`
+	SupportedServiceTiers     []string `json:"supported_service_tiers,omitempty"`
+	DefaultServiceTier        string   `json:"default_service_tier,omitempty"`
 }
 
 type HarnessModelCatalog struct {

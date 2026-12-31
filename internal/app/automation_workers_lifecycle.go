@@ -17,20 +17,22 @@ type workerCreateInput struct {
 	RoleHint        string                    `json:"role_hint,omitempty" description:"Optional role instructions passed to the worker (e.g. reviewer persona)"`
 	Model           string                    `json:"model,omitempty" description:"Optional default model name for this worker"`
 	ReasoningEffort string                    `json:"reasoning_effort,omitempty" description:"Optional default reasoning effort / thinking level (e.g. off, low, medium, high, xhigh, max)"`
+	ServiceTier     automation.OptionalString `json:"service_tier,omitempty,omitzero" enum:"inherit,standard,fast" description:"Optional worker default speed tier. Omit or use inherit to keep the harness default. Check harnesses_list capabilities.service_tiers and harnesses_models supported_service_tiers. Fast may increase usage."`
 	ContextSource   workerContextSourceInput  `json:"context_source,omitempty,omitzero" description:"Optional point-in-time read-only context snapshot frozen at worker creation and delivered once with the first workers_send turn"`
 }
 
 type workerSendInput struct {
-	WorkerID         string                 `json:"worker_id" description:"Target worker identifier returned by workers_create or workers_list"`
-	WorkspaceID      string                 `json:"workspace_id,omitempty" description:"Optional expected workspace_id to guard against cross-project mismatch"`
-	Prompt           string                 `json:"prompt" description:"Task instruction or review prompt for this turn"`
-	Model            string                 `json:"model,omitempty" description:"Optional per-turn model override (defaults to worker model)"`
-	ReasoningEffort  string                 `json:"reasoning_effort,omitempty" description:"Optional per-turn reasoning effort / thinking level override (e.g. off, low, medium, high, xhigh, max)"`
-	ArtifactPaths    []string               `json:"artifact_paths,omitempty" description:"Optional list of project-relative or absolute file paths within the project to highlight"`
-	GitRef           string                 `json:"git_ref,omitempty" description:"Optional git commit/branch reference for context"`
-	DiffBase         string                 `json:"diff_base,omitempty" description:"Optional git diff base reference for review context"`
-	OutputContract   string                 `json:"output_contract,omitempty" description:"Optional expected output structure or format constraint"`
-	WallClockSeconds automation.OptionalInt `json:"wall_clock_seconds,omitempty,omitzero" description:"Optional per-turn wall-clock timeout in seconds (30..3600, default 1800)"`
+	WorkerID         string                    `json:"worker_id" description:"Target worker identifier returned by workers_create or workers_list"`
+	WorkspaceID      string                    `json:"workspace_id,omitempty" description:"Optional expected workspace_id to guard against cross-project mismatch"`
+	Prompt           string                    `json:"prompt" description:"Task instruction or review prompt for this turn"`
+	Model            string                    `json:"model,omitempty" description:"Optional per-turn model override (defaults to worker model)"`
+	ReasoningEffort  string                    `json:"reasoning_effort,omitempty" description:"Optional per-turn reasoning effort / thinking level override (e.g. off, low, medium, high, xhigh, max)"`
+	ServiceTier      automation.OptionalString `json:"service_tier,omitempty,omitzero" enum:"inherit,standard,fast" description:"Optional per-turn speed tier override (this turn only). Omit or use inherit to keep the worker default. Fast may increase usage."`
+	ArtifactPaths    []string                  `json:"artifact_paths,omitempty" description:"Optional list of project-relative or absolute file paths within the project to highlight"`
+	GitRef           string                    `json:"git_ref,omitempty" description:"Optional git commit/branch reference for context"`
+	DiffBase         string                    `json:"diff_base,omitempty" description:"Optional git diff base reference for review context"`
+	OutputContract   string                    `json:"output_contract,omitempty" description:"Optional expected output structure or format constraint"`
+	WallClockSeconds automation.OptionalInt    `json:"wall_clock_seconds,omitempty,omitzero" description:"Optional per-turn wall-clock timeout in seconds (30..3600, default 1800)"`
 }
 
 type workerCancelInput struct {
@@ -51,7 +53,7 @@ type workerResolveInput struct {
 func (a *App) registerWorkerCreate(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
 		Name:          "workers_create",
-		Description:   "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort (e.g. low, medium, high, xhigh), memory_mode (default or disabled), and context_source (none, caller_session, or worker)",
+		Description:   "Create a persistent coding harness worker bound to a project directory and stable alias (e.g. codex-reviewer); optional model, reasoning_effort, service_tier, memory_mode (default or disabled), and context_source (none, caller_session, or worker)",
 		Role:          "execute",
 		Toolset:       automation.ToolsetCollab,
 		Write:         true,
@@ -88,6 +90,8 @@ func (a *App) registerWorkerCreate(r *automation.Registry) {
 				RoleHint:          v.RoleHint,
 				Model:             v.Model,
 				ReasoningEffort:   v.ReasoningEffort,
+				ServiceTier:       v.ServiceTier.Value,
+				ServiceTierSet:    v.ServiceTier.Set,
 				ContextSource:     ctxSpec,
 			})
 			if err != nil {
@@ -104,7 +108,7 @@ func (a *App) registerWorkerCreate(r *automation.Registry) {
 func (a *App) registerWorkerSend(r *automation.Registry) {
 	automation.Register(r, automation.Definition{
 		Name:          "workers_send",
-		Description:   "Dispatch a new turn to an existing worker (optional per-turn model and reasoning_effort override) and return turn_id immediately; follow up with workers_wait(turn_id). At most one active workspace_write turn is allowed per physical worktree (concurrent writes return worktree_busy); read_only turns may run concurrently",
+		Description:   "Dispatch a new turn to an existing worker (optional per-turn model, reasoning_effort, and service_tier overrides) and return turn_id immediately; follow up with workers_wait(turn_id). At most one active workspace_write turn is allowed per physical worktree (concurrent writes return worktree_busy); read_only turns may run concurrently",
 		Role:          "execute",
 		Toolset:       automation.ToolsetCollab,
 		Write:         true,
@@ -137,6 +141,8 @@ func (a *App) registerWorkerSend(r *automation.Registry) {
 				Prompt:              v.Prompt,
 				Model:               v.Model,
 				ReasoningEffort:     v.ReasoningEffort,
+				ServiceTier:         v.ServiceTier.Value,
+				ServiceTierSet:      v.ServiceTier.Set,
 				ArtifactPaths:       v.ArtifactPaths,
 				GitRef:              v.GitRef,
 				DiffBase:            v.DiffBase,
@@ -149,6 +155,9 @@ func (a *App) registerWorkerSend(r *automation.Registry) {
 			summary := map[string]any{"worker_id": t.WorkerID, "turn_id": t.ID, "workspace_id": t.WorkspaceID, "state": t.State}
 			if t.ContextNotice != "" {
 				summary["context_notice"] = t.ContextNotice
+			}
+			if t.ServiceTier != "" {
+				summary["service_tier"] = t.ServiceTier
 			}
 			return automation.Outcome{
 				Accepted:  true,

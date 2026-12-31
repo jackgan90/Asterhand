@@ -27,6 +27,7 @@ type TurnWireEstimateInput struct {
 	FirstTurn          bool
 	Model              string
 	ReasoningEffort    string
+	ServiceTier        string
 	Prompt             string
 }
 
@@ -98,7 +99,7 @@ func validateCreateSnapshotBudget(harnessID, accessMode, approvalMode, workspace
 	return nil
 }
 
-func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, snapshotXML, composedPrompt string) (string, error) {
+func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, serviceTier, snapshotXML, composedPrompt string) (string, error) {
 	firstTurn := w.NativeSessionID == ""
 	combined := prependContextSnapshot(snapshotXML, composedPrompt)
 	prefix := acpRolePrefix(w.HarnessID, w.RoleHint, firstTurn)
@@ -115,6 +116,7 @@ func validateSendSnapshotBudget(w Worker, effectiveModel, turnEffort, snapshotXM
 		FirstTurn:          firstTurn,
 		Model:              effectiveModel,
 		ReasoningEffort:    turnEffort,
+		ServiceTier:        serviceTier,
 		Prompt:             combined,
 	})
 	if err != nil {

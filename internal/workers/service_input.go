@@ -1,9 +1,11 @@
 package workers
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation/core"
+	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
 type CreateInput struct {
@@ -22,6 +24,8 @@ type CreateInput struct {
 	RoleHint          string
 	Model             string
 	ReasoningEffort   string
+	ServiceTier       string
+	ServiceTierSet    bool
 	ContextSource     *ContextSourceSpec
 }
 
@@ -37,11 +41,28 @@ type SendInput struct {
 	Prompt              string
 	Model               string
 	ReasoningEffort     string
+	ServiceTier         string
+	ServiceTierSet      bool
 	ArtifactPaths       []string
 	GitRef              string
 	DiffBase            string
 	OutputContract      string
 	WallClockSeconds    int
+}
+
+// An absent or inherited tier must stay absent on the wire so native/worker defaults remain intact.
+func normalizeServiceTier(harnessID, tier string, explicit bool) (string, error) {
+	if tier == ServiceTierInherit || (tier == "" && !explicit) {
+		return "", nil
+	}
+	if caps, ok := harnesses.StaticCapabilities(harnessID); ok && slices.Contains(caps.ServiceTiers, tier) {
+		return tier, nil
+	}
+	return "", &core.Error{
+		Code: core.CodeInvalidParameters, Field: "service_tier",
+		MessageKey: "err.worker.service_tier",
+		Message:    "Invalid or unsupported service_tier for this harness. Omit it, use inherit, or choose a tier listed in harness capabilities.",
+	}
 }
 
 func validateReasoningEffort(raw string) (string, error) {

@@ -91,7 +91,7 @@ func (a *App) registerAutomationHarnesses(r *automation.Registry) {
 
 	automation.Register(r, automation.Definition{
 		Name:          "harnesses_models",
-		Description:   "Discover native models, defaults, and supported reasoning_effort levels for a supported worker harness using read-only, non-credential probing",
+		Description:   "Discover native models, defaults, reasoning efforts, and supported_service_tiers for a supported worker harness using read-only, non-credential probing",
 		Role:          "read",
 		Toolset:       automation.ToolsetCollab,
 		ScopeFamily:   automation.ScopeWorkers,

@@ -100,6 +100,7 @@ func (s *Service) createWorkerWithOptionalContext(
 		RoleHint:              strings.TrimSpace(in.RoleHint),
 		Model:                 strings.TrimSpace(in.Model),
 		ReasoningEffort:       effort,
+		ServiceTier:           in.ServiceTier,
 		State:                 WorkerIdle,
 		SessionEpoch:          1,
 		OperationID:           in.OperationID,

@@ -28,7 +28,7 @@ func (a *App) chatWorker(ctx context.Context, req workspace.PlatformRequest) (an
 }
 
 func chatWorkerView(w workers.Worker) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"worker_id": w.ID, "workspace_id": w.WorkspaceID, "workspace_root": w.WorkspaceRoot,
 		"alias": w.Alias, "harness_id": w.HarnessID, "access_mode": w.AccessMode, "approval_mode": w.ApprovalMode,
 		"effective_approval_mode": w.EffectiveApprovalMode, "protection_level": w.ProtectionLevel,
@@ -36,6 +36,10 @@ func chatWorkerView(w workers.Worker) map[string]any {
 		"model": platformPreview(w.Model, 512), "reasoning_effort": w.ReasoningEffort,
 		"created_at": w.CreatedAt, "updated_at": w.UpdatedAt,
 	}
+	if w.ServiceTier != "" {
+		out["service_tier"] = w.ServiceTier
+	}
+	return out
 }
 
 func (a *App) chatWorkerList(args workspace.PlatformArgs) (any, error) {
@@ -88,6 +92,7 @@ func (a *App) chatWorkerCreate(ctx context.Context, req workspace.PlatformReques
 		HarnessID: v.String("harness_id"), WorkspaceRoot: root, Alias: v.String("alias"),
 		AccessMode: v.String("access_mode"), ApprovalMode: v.String("approval_mode"),
 		RoleHint: v.String("role_hint"), Model: v.String("model"), ReasoningEffort: v.String("reasoning_effort"),
+		ServiceTier: v.String("service_tier"), ServiceTierSet: v.Has("service_tier"),
 	})
 	if err != nil {
 		return nil, err
@@ -120,6 +125,7 @@ func (a *App) chatWorkerSend(ctx context.Context, req workspace.PlatformRequest)
 			OperationID: req.OperationID, OperationKey: req.OperationID, ActorID: chatPlatformActor,
 			WorkerID: workerID, ExpectedWorkspaceID: v.String("workspace_id"), Prompt: v.String("prompt"),
 			Model: v.String("model"), ReasoningEffort: v.String("reasoning_effort"), ArtifactPaths: v.Strings("artifact_paths"),
+			ServiceTier: v.String("service_tier"), ServiceTierSet: v.Has("service_tier"),
 			GitRef: v.String("git_ref"), DiffBase: v.String("diff_base"), OutputContract: v.String("output_contract"),
 			WallClockSeconds: v.Int("wall_clock_seconds"),
 		})
@@ -158,9 +164,13 @@ func (a *App) chatWorkerSend(ctx context.Context, req workspace.PlatformRequest)
 }
 
 func chatTurnView(t workers.Turn) map[string]any {
-	return map[string]any{"turn_id": t.ID, "worker_id": t.WorkerID, "workspace_id": t.WorkspaceID, "state": t.State,
+	out := map[string]any{"turn_id": t.ID, "worker_id": t.WorkerID, "workspace_id": t.WorkspaceID, "state": t.State,
 		"answer_available": t.AnswerAvailable, "started_at": t.StartedAt, "error_code": t.ErrorCode,
 		"next_step": "Use coding_worker_wait with the turn ID to observe the turn."}
+	if t.ServiceTier != "" {
+		out["service_tier"] = t.ServiceTier
+	}
+	return out
 }
 
 func (a *App) chatWorkerWait(ctx context.Context, req workspace.PlatformRequest) (any, error) {

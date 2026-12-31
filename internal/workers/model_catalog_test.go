@@ -176,6 +176,8 @@ func TestCodexProbeModelsIsolationPaginationAndLastPageTruncation(t *testing.T) 
 								"supportedReasoningEfforts": []map[string]any{{"reasoningEffort": "low"}, {"reasoningEffort": "high"}},
 							})
 						}
+						// Keep the page-count boundary independent of the response byte limit.
+						items[0]["serviceTiers"] = []map[string]any{{"id": "priority", "name": "Fast"}}
 						b, _ := json.Marshal(map[string]any{"id": *req.ID, "result": map[string]any{"data": items, "nextCursor": "p2"}})
 						_, _ = proc.outW.Write(append(b, '\n'))
 					} else {
@@ -225,6 +227,9 @@ func TestCodexProbeModelsIsolationPaginationAndLastPageTruncation(t *testing.T) 
 			cat.UpstreamTruncated, cat.MayBeIncomplete, cat.TotalModels, len(cat.Models))
 	}
 	// Native id != model must NOT be injected into aliases blindly.
+	if got := cat.Models[0].SupportedServiceTiers; len(got) != 2 || got[0] != "standard" || got[1] != "fast" {
+		t.Fatalf("unexpected speed options: %v", got)
+	}
 	if len(cat.Models[0].Aliases) != 0 {
 		t.Fatalf("expected unconfirmed native id not in aliases, got %v", cat.Models[0].Aliases)
 	}

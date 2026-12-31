@@ -168,6 +168,7 @@ func (s *Service) openReconcileProbeHandle(
 		SessionAutoApprove:           probeWorker.SessionAutoApprove,
 		Model:                        probeWorker.Model,
 		ReasoningEffort:              probeWorker.ReasoningEffort,
+		ServiceTier:                  probeWorker.ServiceTier,
 		NativeDefaultsCaptured:       probeWorker.NativeDefaultsCaptured,
 		NativeDefaultModel:           probeWorker.NativeDefaultModel,
 		NativeDefaultReasoningEffort: probeWorker.NativeDefaultReasoningEffort,

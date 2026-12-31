@@ -47,6 +47,11 @@ export class Overlay {
     this.handles = get('handles');
     this.dots = Array.from({length: 8}, () => document.createElement('i'));
     this.handles.replaceChildren(...this.dots);
+    this.markSelectionRoot = get('mark-selection');
+    this.markBox = get('mark-box');
+    this.markHandlesRoot = get('mark-handles');
+    this.markDots = Array.from({length: 8}, () => document.createElement('i'));
+    this.markHandlesRoot.replaceChildren(...this.markDots);
     this.dimensions = get('dimensions');
     this.lens = get('lens');
     this.sample = get('sample').getContext('2d', {willReadFrequently: true});
@@ -106,6 +111,25 @@ export class Overlay {
     place(badge, {
       x: clamp(rect.x, m.x, right(m) - badge.offsetWidth),
       y: clamp(top >= m.y ? top : rect.y + 15, m.y, bottom(m) - h),
+    });
+  }
+
+  /**
+   * Render the DOM overlay for the currently selected editable mark.
+   * @param {{box: {x: number, y: number, width: number, height: number} | null, handles: {id: string, x: number, y: number}[]} | null} view
+   * @param {{dragging?: boolean}} [options]
+   */
+  markSelection(view, {dragging = false} = {}) {
+    this.markSelectionRoot.hidden = !view;
+    if (!view) return;
+    this.markBox.hidden = !view.box;
+    if (view.box) place(this.markBox, view.box);
+    this.markHandlesRoot.hidden = dragging;
+    if (dragging) return;
+    this.markDots.forEach((dot, i) => {
+      const handle = view.handles[i];
+      dot.hidden = !handle;
+      if (handle) place(dot, handle);
     });
   }
 

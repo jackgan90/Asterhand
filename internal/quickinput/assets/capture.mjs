@@ -2,8 +2,13 @@ import {
   between, boundary, clamp, contains, desktopPointer, display, exceedsDrag, hitHandle, mapRect, move, pan, pixel,
   resize, sourcePoint, turnPoint, viewport, windowAt, zoom,
 } from './capture-geometry.mjs';
-import {addSample, CapacityError, colors, EditDocument, tools, validGesture} from './capture-document.mjs';
-import {lineHeight, RenderError, textAt} from './capture-render.mjs';
+import {
+  addSample, CapacityError, colors, EditDocument, isEditableMark, isEditableTool, sameMark, tools, validGesture,
+} from './capture-document.mjs';
+import {lineHeight, RenderError} from './capture-render.mjs';
+import {
+  hitEditableMark, hitMarkHandle, MARK_DRAG_DEADZONE_PX, markHandleCursor, markOverlay, moveMark, resizeMark,
+} from './capture-marks.mjs';
 import {Overlay} from './capture-overlay.mjs';
 import {Toolbar} from './capture-toolbar.mjs';
 import {Recorder, recordBounds} from './capture-record.mjs';
@@ -33,6 +38,7 @@ class Editor {
     this.busy = false;
     this.gesture = null;
     this.text = null;
+    this.selectedMarkIndex = -1;
     this.error = null;
     this.clip = null;
     this.frame = 0;
@@ -129,10 +135,14 @@ class Editor {
       this.refresh();
     });
     on(surface, 'dblclick', e => {
-      if (!this.ready || this.recorder?.opened || this.clip || this.gesture || this.text || this.doc.tool || !this.doc.crop) return;
-      const p = this.point(mouse(e));
-      const index = textAt(this.overlay.painter.ctx, this.doc.marks, p);
-      if (index >= 0 && contains(this.rect, mouse(e))) this.beginText(p, index);
+      if (!this.ready || this.gesture || !this.canSelectMarks()) return;
+      const p = mouse(e);
+      if (!this.rect || !contains(this.rect, p)) return;
+      const index = hitEditableMark(this.doc.marks, p, this.markSpace());
+      if (index >= 0 && this.doc.marks[index].tool === 'text') {
+        this.selectedMarkIndex = -1;
+        this.beginText(this.point(p), index);
+      }
     });
   }
 
@@ -155,8 +165,78 @@ class Editor {
     this.overlay.text(this.v, this.source, this.doc.turns, this.text?.mark);
   }
 
+  markSpace() {
+    return {v: this.v, source: this.source || this.doc.frame, turns: this.doc.turns, ctx: this.overlay.painter.ctx};
+  }
+
+  canSelectMarks() {
+    return Boolean(this.doc.crop && !this.clip && !this.text && !this.recorder?.opened &&
+      (!this.doc.tool || isEditableTool(this.doc.tool)));
+  }
+
+  selectedMark() {
+    const mark = this.selectedMarkIndex >= 0 ? this.doc.marks[this.selectedMarkIndex] : null;
+    return isEditableMark(mark) ? mark : null;
+  }
+
+  activeMarkOverlay() {
+    if (this.busy || !this.canSelectMarks()) return null;
+    const mark = this.gesture?.type === 'markMove' || this.gesture?.type === 'markResize'
+      ? this.gesture.mark : this.selectedMark();
+    return mark ? markOverlay(mark, this.markSpace()) : null;
+  }
+
+  startMarkGesture(p) {
+    if (!this.canSelectMarks()) return null;
+    const space = this.markSpace();
+    const active = this.selectedMark();
+    if (active) {
+      const handle = hitMarkHandle(active, p, space);
+      if (handle) {
+        return {type: 'markResize', index: this.selectedMarkIndex, handle, base: active, mark: active};
+      }
+    }
+    if (this.handleAt(p)) return null;
+    if (this.rect && contains(this.rect, p)) {
+      const index = hitEditableMark(this.doc.marks, p, space);
+      if (index >= 0) {
+        this.selectedMarkIndex = index;
+        const base = this.doc.marks[index];
+        return {type: 'markMove', index, base, mark: base, moved: false};
+      }
+    }
+    return null;
+  }
+
+  deleteSelectedMark() {
+    if (!this.selectedMark()) return;
+    try {
+      this.doc.replace(undefined, this.selectedMarkIndex);
+      this.selectedMarkIndex = -1;
+    } catch (e) {
+      this.report(e);
+    }
+    this.refresh();
+  }
+
+  syncSelectionAfterHistory(step, previousMark) {
+    if (!step) return;
+    if (step.field === 'marks' && typeof step.index === 'number' && isEditableMark(step.value)) {
+      const wasSelected = previousMark != null && (previousMark === step.before || previousMark === step.after);
+      const isTransformOrRestore = (step.before != null && step.after != null) ||
+        (step.value === step.before && step.after == null);
+      if (wasSelected || isTransformOrRestore) {
+        this.selectedMarkIndex = step.index;
+        return;
+      }
+    }
+    const index = previousMark ? this.doc.marks.indexOf(previousMark) : -1;
+    this.selectedMarkIndex = isEditableMark(this.doc.marks[index]) ? index : -1;
+  }
+
   beginText(p, index) {
     const {doc, overlay} = this;
+    this.selectedMarkIndex = -1;
     doc.tool = 'text';
     const original = doc.marks[index];
     const mark = original ? {...original} : {
@@ -208,17 +288,29 @@ class Editor {
 
   cursor() {
     const {doc, pointer, gesture, overlay} = this;
-    const handle = pointer && this.handleAt(pointer);
+    const active = this.selectedMark();
+    const selectable = this.canSelectMarks();
+    const markHandle = !gesture && pointer && active && selectable
+      ? hitMarkHandle(active, pointer, this.markSpace()) : null;
+    const cropHandle = !markHandle && pointer && this.handleAt(pointer);
     const inside = pointer && this.rect && contains(this.rect, pointer);
+    const hitMark = !gesture && !markHandle && !cropHandle && inside && selectable &&
+      hitEditableMark(doc.marks, pointer, this.markSpace()) >= 0;
     let cursor = 'crosshair';
-    if (handle) cursor = handle + '-resize';
+    if (gesture?.type === 'markResize') cursor = markHandleCursor(gesture.handle, true);
+    else if (gesture?.type === 'markMove') cursor = 'move';
+    else if (markHandle) cursor = markHandleCursor(markHandle, false);
+    else if (cropHandle) cursor = cropHandle + '-resize';
+    else if (hitMark) cursor = 'move';
     else if (inside && !doc.tool) cursor = this.edit && !this.clip ? 'grab' : 'move';
     else if (inside && doc.tool === 'text') cursor = 'text';
     if (gesture?.type === 'pan') cursor = 'grabbing';
     if (this.busy) cursor = 'progress';
     overlay.surface.style.cursor = cursor;
-    const lens = !this.edit && (!doc.crop || handle || ['select', 'resize', 'move'].includes(gesture?.type));
-    const brush = inside && !handle && ['mosaic', 'pen'].includes(doc.tool) && doc.style.size;
+    const lens = !this.edit && (!doc.crop || Boolean(cropHandle) ||
+      ['select', 'resize', 'move'].includes(gesture?.type));
+    const brush = inside && !cropHandle && !markHandle && !hitMark &&
+      ['mosaic', 'pen'].includes(doc.tool) && doc.style.size;
     overlay.cursor(this.v, pointer, lens, brush);
   }
 
@@ -242,13 +334,17 @@ class Editor {
   refresh() {
     if (this.recorder?.active) return;
     const {overlay, doc, bar, gesture} = this;
-    const dragging = ['move', 'resize', 'select', 'pan', 'paint', 'textMove'].includes(gesture?.type);
+    const transforming = gesture?.type === 'markResize' || (gesture?.type === 'markMove' && gesture.moved);
+    const dragging = ['move', 'resize', 'select', 'pan', 'paint', 'textMove'].includes(gesture?.type) || transforming;
     if (!doc.crop && (!gesture || gesture.window)) this.previewWindow(true);
     else overlay.selection(this.selection, this.rect, {active: !this.edit || this.clip, dragging});
+    overlay.markSelection(this.activeMarkOverlay(), {dragging});
     this.positionText();
     try {
+      const draft = gesture?.type === 'paint' || transforming ? gesture.mark : null;
+      const editing = this.text?.index ?? (transforming ? gesture.index : -1);
       if (this.recorder?.opened) overlay.canvas.hidden = true; // The recording captures the live desktop.
-      else overlay.draw(doc, this.v, this.rect, gesture?.mark, this.text?.index);
+      else overlay.draw(doc, this.v, this.rect, draft, editing);
     } catch (e) {
       this.report(e);
     }
@@ -299,30 +395,35 @@ class Editor {
         gesture.window = target;
         gesture.monitor = monitor;
       }
-    } else if (this.handleAt(p)) {
-      gesture.type = 'resize';
-      gesture.handle = this.handleAt(p);
-      gesture.base = this.selection;
-    } else if (this.clip && (this.clip === v.bounds || !contains(this.rect, p))) {
-      gesture.type = 'select';
-    } else if (contains(this.rect, p) && doc.tool) {
-      const source = this.point(p);
-      if (doc.tool === 'text') {
-        const index = textAt(this.overlay.painter.ctx, doc.marks, source);
-        return this.beginText(source, index >= 0 ? index : undefined);
-      }
-      gesture.type = 'paint';
-      gesture.mark = {tool: doc.tool, ...source, end: source, ...doc.style};
-      if (['pen', 'mosaic'].includes(doc.tool)) gesture.mark.points = [source];
-    } else if (this.edit && !this.clip) {
-      gesture.type = 'pan';
-      gesture.view = v;
-    } else if (contains(this.rect, p)) {
-      gesture.type = 'move';
-      gesture.base = this.selection;
     } else {
-      this.refresh();
-      return;
+      const markGesture = this.startMarkGesture(p);
+      if (markGesture) {
+        Object.assign(gesture, markGesture);
+      } else {
+        this.selectedMarkIndex = -1;
+        if (this.handleAt(p)) {
+          gesture.type = 'resize';
+          gesture.handle = this.handleAt(p);
+          gesture.base = this.selection;
+        } else if (this.clip && (this.clip === v.bounds || !contains(this.rect, p))) {
+          gesture.type = 'select';
+        } else if (contains(this.rect, p) && doc.tool) {
+          const source = this.point(p);
+          if (doc.tool === 'text') return this.beginText(source, undefined);
+          gesture.type = 'paint';
+          gesture.mark = {tool: doc.tool, ...source, end: source, ...doc.style};
+          if (['pen', 'mosaic'].includes(doc.tool)) gesture.mark.points = [source];
+        } else if (this.edit && !this.clip) {
+          gesture.type = 'pan';
+          gesture.view = v;
+        } else if (contains(this.rect, p)) {
+          gesture.type = 'move';
+          gesture.base = this.selection;
+        } else {
+          this.refresh();
+          return;
+        }
+      }
     }
     gesture.target.setPointerCapture(gesture.id);
     this.gesture = gesture;
@@ -387,14 +488,17 @@ class Editor {
       case 'dock':
         bar.manual = {x: g.pos.x + x, y: g.pos.y + y};
         break;
-      case 'textMove': {
-        const at = turnPoint(g.pos, this.source, this.doc.turns);
-        const to = sourcePoint({
-          x: clamp(at.x + dx, 0, v.bounds.width - 1), y: clamp(at.y + dy, 0, v.bounds.height - 1),
-        }, this.source, this.doc.turns);
-        if (this.text) Object.assign(this.text.mark, to);
+      case 'textMove':
+        if (this.text) this.text.mark = moveMark(g.pos, {x, y}, this.markSpace());
         break;
-      }
+      case 'markMove':
+        if (!g.moved && Math.hypot(x, y) < MARK_DRAG_DEADZONE_PX) break;
+        g.moved = true;
+        g.mark = moveMark(g.base, {x, y}, this.markSpace());
+        break;
+      case 'markResize':
+        g.mark = resizeMark(g.base, g.handle, {x, y}, this.markSpace());
+        break;
       case 'paint':
         if (g.mark.points) {
           for (const e of event.getCoalescedEvents?.() || []) addSample(g.mark, this.point(mouse(e)));
@@ -417,7 +521,11 @@ class Editor {
         if (this.clip) this.clip = rect;
         else this.doc.select(rect);
       }
-      if (g.mark && validGesture(g.mark)) this.doc.replace(g.mark);
+      if (g.type === 'markMove' || g.type === 'markResize') {
+        if (g.mark && !sameMark(g.base, g.mark)) this.doc.replace(g.mark, g.index);
+      } else if (g.mark && validGesture(g.mark)) {
+        this.doc.replace(g.mark);
+      }
     } catch (e) {
       this.report(e);
     }
@@ -442,6 +550,7 @@ class Editor {
     if (this.bar.menu) this.bar.menu = false;
     else if (this.text) this.closeText();
     else if (this.clip) this.clip = null;
+    else if (this.selectedMarkIndex >= 0) this.selectedMarkIndex = -1;
     else return this.cancel();
     this.overlay.surface.focus({preventScroll: true});
     this.refresh();
@@ -472,6 +581,7 @@ class Editor {
         this.error = {messageKey: 'quickinput.record.error.unavailable'};
         return this.refresh();
       }
+      this.selectedMarkIndex = -1;
       doc.tool = '';
       this.recorder ??= new Recorder(this, this.controller.signal);
       return this.recorder.open();
@@ -483,8 +593,10 @@ class Editor {
       }
       if (key === 'confirm' || key === 'discard') this.clip = null;
     } else if (tools.includes(key)) {
+      this.selectedMarkIndex = -1;
       doc.tool = doc.tool === key ? '' : key;
     } else if (key === 'crop') {
+      this.selectedMarkIndex = -1;
       doc.tool = '';
       this.fit();
       this.clip = this.v.bounds;
@@ -495,7 +607,9 @@ class Editor {
       this.fit();
     } else if (key === 'undo' || key === 'redo') {
       const {crop, turns} = doc;
-      doc[key]();
+      const previousMark = this.selectedMark();
+      const step = doc[key]();
+      this.syncSelectionAfterHistory(step, previousMark);
       if (this.edit && (crop !== doc.crop || turns !== doc.turns)) this.fit();
     } else if (['done', 'forward', 'copy', 'pin', 'append', 'choose', 'save'].includes(key)) {
       const action = {done: 'copy', forward: 'choose'}[key] || key;
@@ -575,6 +689,10 @@ class Editor {
     if (key === 'Enter') {
       event.preventDefault();
       if (!event.repeat) this.action(this.clip ? 'confirm' : this.bar.primary);
+    } else if ((key === 'Delete' || key === 'Backspace') && !target.closest?.('input, textarea, select') &&
+        !this.clip && !this.recorder?.opened && this.selectedMark()) {
+      event.preventDefault();
+      if (!event.repeat) this.deleteSelectedMark();
     } else if (target === this.overlay.surface && !this.doc.tool && this.selection && offsets[key]) {
       event.preventDefault();
       const [x, y] = offsets[key];
@@ -598,5 +716,6 @@ class Editor {
     this.bar.dock.hidden = true;
     this.doc = /** @type {any} */ (null);
     this.text = this.gesture = null;
+    this.selectedMarkIndex = -1;
   }
 }

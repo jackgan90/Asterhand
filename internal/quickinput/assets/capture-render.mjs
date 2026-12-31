@@ -12,6 +12,20 @@ export function textSize(ctx, mark) {
   return {width: Math.ceil(width), height: lineHeight(mark) * lines.length};
 }
 
+export function textLocalPoint(mark, lx, ly) {
+  switch (mark.turns) {
+    case 1: return {x: mark.x + ly, y: mark.y - lx};
+    case 2: return {x: mark.x - lx, y: mark.y - ly};
+    case 3: return {x: mark.x - ly, y: mark.y + lx};
+    default: return {x: mark.x + lx, y: mark.y + ly};
+  }
+}
+
+export function textBounds(ctx, mark) {
+  const {width, height} = textSize(ctx, mark);
+  return between(textLocalPoint(mark, 0, 0), textLocalPoint(mark, width, height));
+}
+
 export function textAt(ctx, marks, point) {
   for (let i = marks.length - 1; i >= 0; i--) {
     const mark = marks[i];
@@ -21,6 +35,14 @@ export function textAt(ctx, marks, point) {
     if (contains(r, local)) return i;
   }
   return -1;
+}
+
+export function arrowGeometry(mark) {
+  const dx = mark.end.x - mark.x;
+  const dy = mark.end.y - mark.y;
+  const length = Math.hypot(dx, dy);
+  const tip = Math.min(8 + mark.size * 3, length * 0.63);
+  return {dx, dy, length, tip};
 }
 
 function drawText(ctx, mark) {
@@ -33,10 +55,7 @@ function drawText(ctx, mark) {
 }
 
 function arrow(ctx, mark) {
-  const dx = mark.end.x - mark.x;
-  const dy = mark.end.y - mark.y;
-  const length = Math.hypot(dx, dy);
-  const tip = Math.min(8 + mark.size * 3, length * 0.63);
+  const {dx, dy, length, tip} = arrowGeometry(mark);
   ctx.translate(mark.x, mark.y);
   ctx.rotate(Math.atan2(dy, dx));
   ctx.beginPath();
@@ -190,6 +209,7 @@ export class Painter {
 
   invalidate() {
     this.revision = -1;
+    this.editing = -1;
     /** @type {any} */
     this.pending = null;
     this.samples = new Map();
@@ -204,18 +224,24 @@ export class Painter {
    */
   render(doc, pending = null, editing = -1, force = false) {
     const {crop, turns, revision} = doc;
+    const replaceInPlace = editing >= 0 && pending != null;
     if (force || this.revision !== revision || editing !== this.editing ||
-        (this.pending && (this.pending !== pending || !pending?.points))) {
+        (this.pending && (this.pending !== pending || !pending?.points)) ||
+        (replaceInPlace && this.pending !== pending)) {
       this.invalidate();
       this.paintBase(crop, turns);
       doc.marks.forEach((mark, i) => {
-        if (i !== editing) drawMark(this.ctx, mark, crop, turns);
+        if (i === editing) {
+          if (replaceInPlace) drawMark(this.ctx, pending, crop, turns);
+        } else {
+          drawMark(this.ctx, mark, crop, turns);
+        }
       });
       this.revision = revision;
       this.editing = editing;
     }
     this.pending = pending;
-    if (pending && (!pending.points || this.count < pending.points.length)) {
+    if (pending && !replaceInPlace && (!pending.points || this.count < pending.points.length)) {
       drawMark(this.ctx, pending, crop, turns, this.count, this.samples);
       this.count = pending.points?.length || 0;
     }

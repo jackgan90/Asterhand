@@ -149,7 +149,7 @@ func (c *captureSurface) resource(method, uri, epoch string) ([]byte, string, in
 			mime = "text/html; charset=utf-8"
 		case "capture.css", "capture-record.css":
 			mime = "text/css; charset=utf-8"
-		case "capture-bridge.mjs", "capture.mjs", "capture-document.mjs", "capture-geometry.mjs", "capture-render.mjs", "capture-toolbar.mjs", "capture-overlay.mjs", "capture-record.mjs", "capture-playback.mjs", "i18n.mjs", "i18n-catalog.mjs", "webview2-bridge.mjs":
+		case "capture-bridge.mjs", "capture.mjs", "capture-document.mjs", "capture-geometry.mjs", "capture-marks.mjs", "capture-render.mjs", "capture-toolbar.mjs", "capture-overlay.mjs", "capture-record.mjs", "capture-playback.mjs", "i18n.mjs", "i18n-catalog.mjs", "webview2-bridge.mjs":
 			mime = "application/javascript; charset=utf-8"
 		case "web/i18n-runtime.mjs":
 			if data, err := web.Files.ReadFile("i18n-runtime.mjs"); err == nil {

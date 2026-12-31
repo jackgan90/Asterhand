@@ -453,6 +453,146 @@ async function edit(page) {
   assert.deepEqual(await result(page, 3), {action: 'copy', x: 0, y: 0, width: 200, height: 300});
 }
 
+async function markTransformScreen(page) {
+  await setup(page, 'screen', true);
+  await drag(page, [120, 80], [760, 480]);
+
+  // Draw rectangle; handles stay hidden until selected, hollow interior does not select.
+  await click(page, 'rectangle');
+  await drag(page, [220, 160], [340, 240]);
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+  await page.mouse.click(280, 200);
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+
+  // Click rectangle border -> 8 handles appear; drag border (away from n midpoint handle) to move.
+  await page.mouse.click(250, 160);
+  assert.equal(await page.locator('#mark-selection').isVisible(), true);
+  assert.equal(await page.locator('#mark-box').isVisible(), true);
+  assert.equal(await page.locator('#mark-handles i:visible').count(), 8);
+  await drag(page, [250, 160], [310, 190]);
+  const boxMoved = await page.locator('#mark-box').boundingBox();
+  assert.ok(Math.abs(boxMoved.x - 280) <= 2 && Math.abs(boxMoved.y - 190) <= 2);
+  // Resize east handle wider (+40) and south handle shorter (-30).
+  await drag(page, [boxMoved.x + boxMoved.width, boxMoved.y + boxMoved.height / 2],
+    [boxMoved.x + boxMoved.width + 40, boxMoved.y + boxMoved.height / 2]);
+  await drag(page, [boxMoved.x + (boxMoved.width + 40) / 2, boxMoved.y + boxMoved.height],
+    [boxMoved.x + (boxMoved.width + 40) / 2, boxMoved.y + boxMoved.height - 30]);
+  const boxResized = await page.locator('#mark-box').boundingBox();
+  assert.ok(Math.abs(boxResized.width - 160) <= 2 && Math.abs(boxResized.height - 50) <= 2);
+
+  // Drag rectangle partially outside left crop border (infinite plane): clipped in PNG, restored on crop expand.
+  await drag(page, [boxResized.x + 30, boxResized.y], [80, boxResized.y]);
+  await page.keyboard.press('Control+c');
+  assert.deepEqual(await result(page), {action: 'copy', x: 120, y: 80, width: 640, height: 400});
+  // Visible segment inside crop is red, no handles leak into exported PNG.
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(10, 110)), [255, 65, 65, 255]);
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(10, 135)), [23, 48, 72, 255]);
+  // Expand crop leftward -> previously clipped part of rectangle becomes visible in exported PNG.
+  await drag(page, [120, 280], [60, 280]);
+  await page.keyboard.press('Control+c');
+  assert.deepEqual(await result(page, 2), {action: 'copy', x: 60, y: 80, width: 700, height: 400});
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(20, 110)), [255, 65, 65, 255]);
+  // Undo crop expand, then undo move-out -> back inside crop.
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  const boxUndone = await page.locator('#mark-box').boundingBox();
+  assert.ok(Math.abs(boxUndone.x - 280) <= 2);
+  await page.keyboard.press('Control+Shift+z');
+  const boxRedone = await page.locator('#mark-box').boundingBox();
+  assert.ok(boxRedone.x < 120);
+
+  // Esc clears mark selection without cancelling editor; Delete/Backspace deletes with undo/redo.
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+  assert.equal(await page.evaluate(() => window.cancels), 0);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.locator('#mark-selection').isVisible(), true);
+  await page.keyboard.press('Delete');
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.locator('#mark-selection').isVisible(), true);
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+
+  // Ellipse: draw, select (8 handles), stretch height.
+  await click(page, 'ellipse');
+  await drag(page, [220, 160], [340, 240]);
+  await page.mouse.click(280, 160);
+  assert.equal(await page.locator('#mark-handles i:visible').count(), 8);
+  await drag(page, [280, 160], [280, 130]);
+  const ellipseBox = await page.locator('#mark-box').boundingBox();
+  assert.ok(Math.abs(ellipseBox.height - 110) <= 2);
+
+  // Arrow: draw, select (no box, 2 endpoint handles), move shaft and adjust end handle.
+  await click(page, 'arrow');
+  await drag(page, [420, 200], [540, 200]);
+  await page.mouse.click(480, 200);
+  assert.equal(await page.locator('#mark-box').isHidden(), true);
+  assert.equal(await page.locator('#mark-handles i:visible').count(), 2);
+  await drag(page, [480, 200], [480, 260]);
+  await drag(page, [540, 260], [640, 260]);
+  await page.keyboard.press('Control+c');
+  assert.equal((await result(page, 3)).action, 'copy');
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(510, 180)), [255, 65, 65, 255]);
+
+  // Text: insert, commit, move, corner-resize font, double-click re-edit shows scaled font.
+  await click(page, 'text');
+  await page.mouse.click(200, 320);
+  const input = page.locator('textarea');
+  await input.fill('ScaleMe');
+  await page.mouse.click(680, 420);
+  await page.mouse.click(220, 330);
+  assert.equal(await page.locator('#mark-handles i:visible').count(), 4);
+  const textBox1 = await page.locator('#mark-box').boundingBox();
+  await drag(page, [textBox1.x + textBox1.width / 2, textBox1.y + textBox1.height / 2],
+    [textBox1.x + textBox1.width / 2 + 40, textBox1.y + textBox1.height / 2 + 20]);
+  const textBox2 = await page.locator('#mark-box').boundingBox();
+  assert.ok(textBox2.x > textBox1.x + 30);
+  await drag(page, [textBox2.x + textBox2.width, textBox2.y + textBox2.height],
+    [textBox2.x + textBox2.width * 2, textBox2.y + textBox2.height * 2]);
+  const textBox3 = await page.locator('#mark-box').boundingBox();
+  assert.ok(textBox3.height > textBox2.height + 10);
+  await page.mouse.dblclick(textBox3.x + 15, textBox3.y + 15);
+  assert.equal(await input.isVisible(), true);
+  assert.ok(parseInt(await input.evaluate(n => n.style.fontSize), 10) > 20);
+  await page.keyboard.press('Escape');
+
+  // Pen and mosaic still paint over existing shapes without hijacking selection.
+  await click(page, 'pen');
+  await page.mouse.click(280, 130);
+  assert.equal(await page.locator('#mark-selection').isHidden(), true);
+}
+
+async function markTransformEditRotated(page) {
+  await setup(page, 'edit');
+  await click(page, 'rectangle');
+  const frame = await page.locator('#drawing').boundingBox();
+  await drag(page, [frame.x + 40, frame.y + 40], [frame.x + 120, frame.y + 90]);
+  await click(page, 'rotate');
+  // Click on the rotated rectangle border and stretch its visual north edge upward.
+  const rotCanvas = await page.locator('#drawing').boundingBox();
+  // After 90 deg CW rotation of 300x200 -> 200x300, source [40..120]x[40..90] sits at [110..160]x[40..120].
+  const sx = rotCanvas.width / 200;
+  const sy = rotCanvas.height / 300;
+  const northX = rotCanvas.x + 135 * sx;
+  const northY = rotCanvas.y + 40 * sy;
+  await page.mouse.click(northX, northY);
+  assert.equal(await page.locator('#mark-selection').isVisible(), true);
+  assert.equal(await page.locator('#mark-handles i:visible').count(), 8);
+  const before = await page.locator('#mark-box').boundingBox();
+  await drag(page, [before.x + before.width / 2, before.y], [before.x + before.width / 2, before.y - 20 * sy]);
+  const after = await page.locator('#mark-box').boundingBox();
+  assert.ok(after.height > before.height + 10);
+  await page.keyboard.press('Control+c');
+  assert.deepEqual(await result(page), {action: 'copy', x: 0, y: 0, width: 200, height: 300});
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(135, 20)), [255, 65, 65, 255]);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+c');
+  assert.equal((await result(page, 2)).action, 'copy');
+  // In the 90 deg CW rotated synthetic fixture, y in [0..100] is the #83c1a0 band.
+  assert.deepEqual(await page.evaluate(() => window.pixelAt(135, 20)), [131, 193, 160, 255]);
+}
+
 test('capture UI renders and exports synthetic pixels under the editor CSP', {
   skip: (!modulePath || !executablePath) && 'Set ASTERHAND_PLAYWRIGHT_MODULE and ASTERHAND_BROWSER_EXECUTABLE',
 }, async t => {
@@ -460,7 +600,8 @@ test('capture UI renders and exports synthetic pixels under the editor CSP', {
   const browser = await chromium.launch({executablePath, headless: true, chromiumSandbox: true});
   try {
     const cases = [screen, screenCanvas, chat, edit, edge, windowClick, windowChat, windowDrag, preciseDrag,
-      fractionalClick, taskbarScreens, taskbarDrag, rightClickCancel, rightClickChat];
+      fractionalClick, taskbarScreens, taskbarDrag, rightClickCancel, rightClickChat,
+      markTransformScreen, markTransformEditRotated];
     for (const run of cases) await t.test(run.name, async () => {
       const page = await browser.newPage(run === fractionalClick
         ? {viewport: {width: 1707, height: 960}, deviceScaleFactor: 1.5}

@@ -38,7 +38,7 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   outline: none;
 }
 #surface { overflow: hidden; cursor: crosshair; }
-#surface > *, #handles > *, #dock, #writing {
+#surface > *, #handles > *, #mark-selection > *, #mark-handles > *, #dock, #writing {
   position: absolute;
   transform-origin: 0 0;
 }
@@ -61,6 +61,20 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   height: 9px;
   border: 1px solid #005b83;
   border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: white;
+  box-shadow: 0 1px 4px #0006;
+}
+#mark-selection, #mark-handles { inset: 0; }
+#mark-box {
+  outline: 1px dashed var(--rim);
+  box-shadow: 0 0 0 1px #0006;
+}
+#mark-handles i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #005b83;
+  border-radius: 1.5px;
   transform: translate(-50%, -50%);
   background: white;
   box-shadow: 0 1px 4px #0006;
@@ -250,7 +264,7 @@ label output { width: 46px; font-variant-numeric: tabular-nums; color: var(--fg)
 #warning { padding: 2px 0; }
 @media (forced-colors: active) {
   #palette button, #sample, #surface > canvas, #readout i { forced-color-adjust: none; }
-  #handles i, #frame { outline: 2px solid Highlight; }
+  #handles i, #frame, #mark-handles i, #mark-box { outline: 2px solid Highlight; }
   #palette button[aria-pressed=true], button[aria-expanded=true], button[aria-pressed=true] { outline: 2px solid Highlight; }
   button, #writing, .panel { border: 1px solid CanvasText; }
 }

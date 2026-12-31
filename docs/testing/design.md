@@ -14,6 +14,8 @@
 
 按 [Windows CI 复测步骤](../development/features/windows-ci-portability/plan.md#验收)，在同一 PowerShell 进程中将 `TEMP`、`TMP`、`GOTMPDIR` 一起设为同一目录的长名或短名，分别运行 `go test -count=1 ./...`。Go 1.27 的 `t.TempDir()` 优先使用 `GOTMPDIR`。卷上没有实际短名时，标明该场景未验证，另选支持的 NTFS 卷复测。
 
+[只读 Worker 的 Git 信任测试](../../internal/workers/readonly_git_test.go)沿用 [Worker 创建时的工作区校验](../../internal/harnesses/service_admit.go)，用 `ValidateWorkspacePath` 返回的规范路径构造仓库和子目录。单独验证 `literalGitDir` 拒绝带 `~` 的原始路径，避免把临时目录的短名直接当作 Git 信任配置。
+
 ## 附件与桌面测试
 
 [聊天文件附件](../development/features/chat-file-attachments/plan.md)用可重复生成的分块字节验证发送方、接收方和下载结果的长度与摘要。通过配对回环实例模拟响应丢失与撤权。原生网关连接隔离的本机模型夹具，分别核对文件元数据、图片像素和用户正文，验证历史恢复不泄漏传输标记。用本机模型夹具通过多角色网关按 ID 提取合成 ZIP，再经受限命令解压，逐字节核对压缩包和解出内容，改写副本后从会话读回原件。另以无头浏览器验证文件控件及取消后的草稿。

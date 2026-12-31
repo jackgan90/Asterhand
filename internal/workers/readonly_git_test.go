@@ -46,7 +46,7 @@ func TestReadOnlyGitEnvPreservesExistingAndHandlesMalformedCount(t *testing.T) {
 }
 
 func TestLiteralGitDirAndTrustedRoot(t *testing.T) {
-	for _, bad := range []string{"", " F:/repo", "F:/repo/../other", "F:/repo/*", "F:/repo;cmd", `\\server\share`} {
+	for _, bad := range []string{"", " F:/repo", "F:/repo/../other", "F:/repo/*", "F:/repo;cmd", `F:\PROJEC~1\repo`, `\\server\share`} {
 		if literalGitDir(bad) {
 			t.Errorf("expected literalGitDir(%q) = false", bad)
 		}
@@ -58,8 +58,13 @@ func TestLiteralGitDirAndTrustedRoot(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	root := t.TempDir()
+	rawRoot := t.TempDir()
 	nodeHome := t.TempDir()
+	// Match worker admission: the runner's temp directory may use an 8.3 alias.
+	root, err := harnesses.ValidateWorkspacePath(rawRoot, nodeHome)
+	if err != nil {
+		t.Fatalf("validate workspace %q: %v", rawRoot, err)
+	}
 	gitDir := filepath.Join(root, ".git")
 	if err := os.MkdirAll(gitDir, 0755); err != nil {
 		t.Fatal(err)

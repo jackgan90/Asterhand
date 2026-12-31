@@ -46,4 +46,6 @@ $env:CGO_ENABLED = '0'
 go test -count=1 ./...
 ```
 
+在上述两种路径下可单独运行 `go test -count=1 -run '^TestLiteralGitDirAndTrustedRoot$' ./internal/workers`。确认[只读 Git 信任测试](../../../../internal/workers/readonly_git_test.go)从仓库根和子目录得到同一个规范根目录，遇到 linked worktree 的 `.git` 文件时仍停止查找。
+
 关键回归覆盖[目录别名与联接](../../../../internal/platform/winfs/winfs_windows_test.go)、[受保护目录与授权](../../../../internal/platform/sandbox/short_path_windows_test.go)、[新建父目录与短名拒绝](../../../../internal/workspace/short_path_windows_test.go)和[中文快捷方式](../../../../internal/launch/unicode_windows_test.go)。在不支持生成短名的位置，需到启用 8.3 名的 NTFS 卷另行运行别名测试。

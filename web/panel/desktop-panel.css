@@ -69,9 +69,9 @@ summary { cursor: pointer; padding-block: 5px; }
 #filter label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 input { accent-color: var(--accent); }
 #state::before { content: ""; display: inline-block; background: currentColor; border-radius: 100%; width: 7px; height: 7px; margin-right: 6px; }
-[data-tone=ok] { color: var(--ok); }
-[data-tone=warn], #pending, #questions strong { color: var(--warn); }
-[data-tone=error], .issue, #fault, #stop { color: var(--danger); }
+:not(.tool-group)[data-tone=ok] { color: var(--ok); }
+:not(.tool-group)[data-tone=warn], #pending, #questions strong { color: var(--warn); }
+:not(.tool-group)[data-tone=error], .issue, #fault, #stop { color: var(--danger); }
 #fault, #message, #questions { font-size: 13px; }
 #empty { margin: 16px auto; color: var(--muted); }
 #earlier { display: block; margin: 10px auto; }
@@ -140,7 +140,7 @@ input { accent-color: var(--accent); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tool-group-body { padding: 4px 8px 6px; }
+.tool-group-body { padding: 4px 8px 6px; color: var(--fg); }
 .tool-group-body > .event:first-child { margin-top: 2px; }
 .tool-group-body > .event:last-child { margin-bottom: 2px; }
 .commentary, .live { padding: 5px 0; border: none; font-size: 14px; }

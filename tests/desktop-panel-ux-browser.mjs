@@ -197,6 +197,66 @@ async function checkStreamingMarkdown(page, view, append) {
   await checkPanelCopy(view, view.locator(".result"));
 }
 
+async function checkToolGroupToneIsolation(page, group) {
+  assert.equal(await group.getAttribute("data-tone"), "error");
+  const iframeHandle = await page.locator("iframe").elementHandle();
+  try {
+    const contentFrame = await iframeHandle?.contentFrame();
+    assert.ok(contentFrame, "panel iframe contentFrame missing");
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(next => window.notify({theme: next}), theme);
+      await contentFrame.waitForFunction(expected => document.documentElement.style.colorScheme === expected, theme);
+      const colors = await group.evaluate(el => {
+        const probe = colorExpr => {
+          const tmp = document.createElement("span");
+          tmp.style.color = colorExpr;
+          document.body.append(tmp);
+          const resolved = getComputedStyle(tmp).color;
+          tmp.remove();
+          return resolved;
+        };
+        const rowColor = seq => {
+          const row = el.querySelector(`.event[data-seq="${seq}"]`);
+          return {
+            row: getComputedStyle(row).color,
+            code: getComputedStyle(row.querySelector("code")).color,
+            pre: getComputedStyle(row.querySelector("pre")).color,
+            time: getComputedStyle(row.querySelector("time")).color,
+          };
+        };
+        return {
+          fg: probe("var(--fg)"),
+          muted: probe("var(--muted)"),
+          ok: probe("var(--ok)"),
+          warn: probe("var(--warn)"),
+          danger: probe("var(--danger)"),
+          summary: getComputedStyle(el.querySelector(".tool-group-summary")).color,
+          runningRow: rowColor(2),
+          reviewRow: rowColor(3),
+          okRow: rowColor(4),
+          approvedRow: rowColor(6),
+          failedRow: rowColor(7),
+        };
+      });
+      assert.notEqual(colors.fg, colors.danger, `${theme}: foreground and danger colors must be distinct`);
+      assert.equal(colors.summary, colors.danger, `${theme}: failed tool-group summary must stay red`);
+      assert.equal(colors.failedRow.row, colors.danger, `${theme}: failed command row must stay red`);
+      assert.equal(colors.failedRow.code, colors.danger, `${theme}: failed command tag must stay red`);
+      assert.equal(colors.failedRow.pre, colors.danger, `${theme}: failed command summary must stay red`);
+      assert.equal(colors.okRow.row, colors.ok, `${theme}: completed command row must stay green`);
+      assert.equal(colors.runningRow.row, colors.warn, `${theme}: running command row must stay warn color`);
+      for (const [label, sample] of [["reviewing", colors.reviewRow], ["approved", colors.approvedRow]]) {
+        assert.equal(sample.row, colors.fg, `${theme}: approval_auto (${label}) must inherit default foreground`);
+        assert.equal(sample.code, colors.fg, `${theme}: approval_auto (${label}) tag must inherit default foreground`);
+        assert.equal(sample.pre, colors.fg, `${theme}: approval_auto (${label}) summary must inherit default foreground`);
+        assert.equal(sample.time, colors.muted, `${theme}: approval_auto (${label}) time must stay muted`);
+      }
+    }
+  } finally {
+    await iframeHandle?.dispose();
+  }
+}
+
 /**
  * Browser E2E checks for the side-panel UX optimizations:
  * 1) Default-collapsed consecutive tool-call groups with click-to-expand chevron;
@@ -310,6 +370,17 @@ export async function checkPanelUXPolish(page, mountHost) {
   await page.evaluate(() => window.notify());
   await group.locator(".tool-group-label").getByText("工具调用 · 4 条 · 运行中").waitFor();
   assert.equal(await group.evaluate(el => el.open), true, "poll append must preserve expanded state");
+
+  // Failed tool calls mark the group summary and the failed row red without
+  // leaking var(--danger) to sibling approval_auto rows or successful rows.
+  logs = [
+    ...logs,
+    {seq: 6, kind: "approval_auto", summary: "Automatic approval review approved (risk: low): Auto-review returned a low-risk allow decision."},
+    {seq: 7, item_id: "cmd-2", kind: "command", summary: "npm run typecheck (120ms)", tool_status: "failed", exit_code: 1},
+  ];
+  await page.evaluate(() => window.notify());
+  await group.locator(".tool-group-label").getByText("工具调用 · 6 条 · 1 项失败").waitFor();
+  await checkToolGroupToneIsolation(page, group);
 
   // 2. Working indicator shows animated 3-dot element and keeps the same DOM node across progress polls.
   const dots = view.locator(".live .live-dots");

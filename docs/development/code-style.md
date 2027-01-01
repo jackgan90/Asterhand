@@ -58,6 +58,15 @@
 
 可复用的例子见[故障注入](../testing/design.md#故障注入)和 [Windows 环境与进程验证](../testing/design.md#windows-环境与进程验证)。
 
+## Windows 路径测试
+
+写测试和评审时先确认接口对路径的约定。Windows 的 `t.TempDir()` 可能包含 NTFS 8.3 短名，系统对话框和文件句柄可能返回长名或不同的大小写。`filepath.Clean` 和 `strings.EqualFold` 都无法展开短名。
+
+- 只要求选中同一文件或目录时，用 `os.Stat` 和 `os.SameFile` 核对身份，另查路径格式、数量与顺序。
+- 要求返回规范路径时，在夹具创建后独立解析期望路径，例如用 `filepath.EvalSymlinks`。保留原输入，直接检查实际返回值。若要求原样保留或拒绝某种拼写，按原始字符串断言。
+- 测试受保护目录时沿用正式入口构造根目录集合，保留原路径、别名和解析目标的拒绝断言。
+- 修改涉及上述路径转换的测试时，按 [Windows 复测步骤](features/windows-ci-portability/plan.md#验收)用同一目录的长名和真实短名分别运行相关用例。专测别名可用 [NTFS 夹具](../../internal/testutil/ntfsfixture/alias_windows.go)，无短名时仍须执行基础用例。
+
 ## 运行期文案与国际化规范
 
 运行期面向用户的界面、桌面提示与公开错误禁止硬编码具体语言文本，统一通过词表键、结构化错误与原位 `relocalize()` 维护。新增词条与生成流程、HTML/JS/Go 参数化写法、保留业务错误类型的封装、持久化 `key/args`、守卫出口/豁免登记，以及明确不翻译范围与静态守卫盲区见 [国际化开发指南](i18n-guide.md)。

@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	ipc "github.com/jackgan90/Asterhand/internal/managementipc"
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
+	"github.com/jackgan90/Asterhand/internal/testutil/ntfsfixture"
 	"golang.org/x/sys/windows"
 )
 
@@ -50,7 +52,7 @@ func TestManagementDropInspectionOffSTA(t *testing.T) {
 		{"protected", []string{path, root}, false},
 		{"late", []string{path}, true},
 	} {
-		r := &role{files: selections{roots: []string{root}}}
+		r := &role{files: selections{roots: privatedirs.SelectionRoots(root)}}
 		d := &inspectionDispatcher{queued: make(chan func(), 1)}
 		m := ipc.Message{Type: ipc.NativeDrag, ID: "drop"}
 		var replied bool
@@ -85,6 +87,18 @@ func TestManagementDropInspectionOffSTA(t *testing.T) {
 		}
 		if r.inspecting || replied == tc.closing || (tc.name != "metadata" && len(r.files.pending) != 0) {
 			t.Fatalf("%s: reply=%t, pending=%d", tc.name, replied, len(r.files.pending))
+		}
+	}
+}
+
+func TestManagementDropRootAliases(t *testing.T) {
+	long, short := ntfsfixture.Directory(t, t.TempDir())
+	for _, tc := range []struct{ root, dropped string }{{short, long}, {long, short}} {
+		s := selections{roots: privatedirs.SelectionRoots(tc.root)}
+		m, err := s.inspectAndStage(ipc.NativeDrag, "drop", []string{tc.dropped}, false, time.Now())
+		key, _, _ := i18n.ErrorDetails(err)
+		if key != "err.management.protected" || m.Payload != nil || len(s.pending) != 0 {
+			t.Fatalf("protected root %q, dropped %q: %+v, %v", tc.root, tc.dropped, m, err)
 		}
 	}
 }

@@ -79,6 +79,13 @@ func TestManagementAppShutdown(t *testing.T) {
 		if err := os.WriteFile(tc.path, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
+		var wantPath string
+		if tc.key == "" {
+			wantPath, err = filepath.EvalSymlinks(tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		req := ipc.Message{Type: ipc.FilePick, ID: "picker", Payload: ipc.Body(ipc.Selection{Path: tc.path, Script: true})}
 		if err := host.Send(req); err != nil {
 			t.Fatal(err)
@@ -86,8 +93,8 @@ func TestManagementAppShutdown(t *testing.T) {
 		m, err := readManagementHost(host)
 		var reply ipc.Selection
 		if err != nil || m.Type != ipc.Response || m.Op != "commands.pick_script" || json.Unmarshal(m.Payload, &reply) != nil ||
-			m.Failed != (tc.key != "") || reply.ErrorKey != tc.key || (tc.key == "" && reply.Path != tc.path) || (tc.key != "" && reply.Path != "") {
-			t.Fatalf("unexpected script picker reply: %s, %v", m.Payload, err)
+			m.Failed != (tc.key != "") || reply.ErrorKey != tc.key || reply.Path != wantPath {
+			t.Fatalf("want path %q and error %q, got %s, %v", wantPath, tc.key, m.Payload, err)
 		}
 	}
 	if err := host.SendAndWait(context.Background(), ipc.Message{Type: ipc.CloseRequest}); err != nil {

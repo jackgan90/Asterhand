@@ -14,6 +14,8 @@
 
 按 [Windows CI 复测步骤](../development/features/windows-ci-portability/plan.md#验收)，在同一 PowerShell 进程中将 `TEMP`、`TMP`、`GOTMPDIR` 一起设为同一目录的长名或短名，分别运行 `go test -count=1 ./...`。Go 1.27 的 `t.TempDir()` 优先使用 `GOTMPDIR`。卷上没有实际短名时，标明该场景未验证，另选支持的 NTFS 卷复测。
 
+按 [Windows 路径测试规范](../development/code-style.md#windows-路径测试)区分文件身份、规范路径与原始输入。[文件对话框](../../internal/platform/filedialog/dialog_windows_test.go)逐项核对选择对象及顺序。[脚本选择 API](../../internal/app/commands_picker_test.go)、[桌面管理窗口](../../internal/app/management_windows_test.go)和[宿主引用](../../internal/managementhost/selection_test.go)使用独立解析的期望路径，取消或拒绝时仍检查空路径。[拖放检查](../../internal/managementhost/files_windows_test.go)沿用管理控制器的 `privatedirs.SelectionRoots`，同时验证保护根与拖入项使用不同长短名时的拒绝行为。
+
 [只读 Worker 的 Git 信任测试](../../internal/workers/readonly_git_test.go)沿用 [Worker 创建时的工作区校验](../../internal/harnesses/service_admit.go)，用 `ValidateWorkspacePath` 返回的规范路径构造仓库和子目录。单独验证 `literalGitDir` 拒绝带 `~` 的原始路径，避免把临时目录的短名直接当作 Git 信任配置。
 
 ## 附件与桌面测试

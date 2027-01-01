@@ -9,6 +9,7 @@
 - [工作流依赖](../../design.md)使用原生 Node 24 的官方 Actions，保持只读权限、触发事件、工具链和超时不变。按[测试设计](../../../testing/design.md)单独运行启动器测试，在两台独立运行器上分组执行应用包并核对实际用例，其余包动态发现。
 
 - 同一目录的 8.3 名和长名应得到一致的安装识别、目录归属和策略判定。仅展开已有目录的名字，保留联接路径检查、工作区内部别名拒绝及逐级句柄验证。
+- 按 [WEB-MGMT-03、WEB-MGMT-08](../../../web/requirements.md) 和 [Windows 路径测试规范](../../code-style.md#windows-路径测试)验证原生文件选择、管理宿主拖放与本地引用、浏览器和桌面脚本选择。保留短名输入，分别检查所选对象、规范路径及保护目录拒绝结果。
 - 新建私有镜像时明确指定当前用户为所有者。打开旧目录仍按实际所有者和重解析点检查，拒绝异主目录。
 - 发现测试控制候选设备来源，写锁测试固定假适配器对应的可执行文件。保留真实监听、HTTP、数据库、跨重启互斥、快捷方式互操作和中文路径读写测试。
 - 工作区故障注入前检查每个准备步骤，在失败或断言中止时也要解除锁和恢复注入状态。
@@ -45,6 +46,8 @@ $env:ASTERHAND_CHAT_NODE = (Get-Command node).Source
 $env:CGO_ENABLED = '0'
 go test -count=1 ./...
 ```
+
+在上述两种路径下运行 `go test -count=1 -v -run '^Test(FileDialogPaths|ManagementDropInspectionOffSTA|ManagementDropRootAliases|ManagementProtectedRootsCoverScriptsFilesAndDrops|ManagementNativeReferencesStayLocalAndExpire|ScriptPickerAPISelectionCancellationAndAuthentication|ManagementAppShutdown)$' ./internal/platform/filedialog ./internal/managementhost ./internal/app`。检查四种对话框模式、保护目录拒绝、引用过期和两种脚本选择入口，并确认真实短名用例已执行。
 
 在上述两种路径下可单独运行 `go test -count=1 -run '^TestLiteralGitDirAndTrustedRoot$' ./internal/workers`。确认[只读 Git 信任测试](../../../../internal/workers/readonly_git_test.go)从仓库根和子目录得到同一个规范根目录，遇到 linked worktree 的 `.git` 文件时仍停止查找。
 

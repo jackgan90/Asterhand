@@ -3,9 +3,9 @@
 package filedialog
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"testing"
 	"unsafe"
 
@@ -115,8 +115,18 @@ func TestFileDialogPaths(t *testing.T) {
 		if mode == OpenMultiple {
 			want = paths
 		}
-		if !slices.EqualFunc(selected, want, func(a, b string) bool { return filepath.Clean(a) == filepath.Clean(b) }) {
+		if len(selected) != len(want) {
 			t.Fatalf("mode %d: got %q, want %q", mode, selected, want)
+		}
+		for i, path := range want {
+			expected, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.Stat(selected[i])
+			if err != nil || !filepath.IsAbs(selected[i]) || !os.SameFile(got, expected) {
+				t.Fatalf("mode %d item %d: got %q, want %q, err=%v", mode, i, selected[i], path, err)
+			}
 		}
 	}
 	if !released {

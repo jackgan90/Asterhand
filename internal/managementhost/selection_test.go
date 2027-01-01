@@ -62,10 +62,14 @@ func TestManagementProtectedRootsCoverScriptsFilesAndDrops(t *testing.T) {
 		}
 	}
 	path := filepath.Join(public, "run.ps1")
+	wantPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	m, err := s.inspectAndStage(ipc.FilePick, "allowed", []string{path}, true, now)
 	var v ipc.Selection
-	if err != nil || json.Unmarshal(m.Payload, &v) != nil || !strings.EqualFold(v.Path, path) || !v.Script {
-		t.Fatalf("valid script: %+v, %v", v, err)
+	if err != nil || json.Unmarshal(m.Payload, &v) != nil || !strings.EqualFold(v.Path, wantPath) || !v.Script {
+		t.Fatalf("want script %q, got %+v, %v", wantPath, v, err)
 	}
 }
 
@@ -75,7 +79,11 @@ func TestManagementNativeReferencesStayLocalAndExpire(t *testing.T) {
 	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := selections{roots: []string{t.TempDir()}}
+	wantPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := selections{roots: privatedirs.SelectionRoots(t.TempDir())}
 	now := time.Unix(100, 0)
 	for _, kind := range []string{ipc.NativeDrag, ipc.FilePick} {
 		m, err := s.inspectAndStage(kind, kind, []string{dir, path}, false, now)
@@ -96,8 +104,8 @@ func TestManagementNativeReferencesStayLocalAndExpire(t *testing.T) {
 		if _, err = s.bind(m, now); err != nil {
 			t.Fatal(err)
 		}
-		if got := s.refs["two"].paths; len(got) != 1 || !strings.EqualFold(got[0], path) {
-			t.Fatal("file ref lost")
+		if got := s.refs["two"].paths; len(got) != 1 || !strings.EqualFold(got[0], wantPath) {
+			t.Fatalf("want file reference to %q, got %q", wantPath, got)
 		}
 		if _, err = s.bind(m, now); err == nil {
 			t.Fatal("duplicate grant accepted")

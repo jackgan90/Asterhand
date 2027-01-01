@@ -56,6 +56,10 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 	if err := os.WriteFile(chosen, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	wantPath, err := filepath.EvalSymlinks(chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	a.picker.SetPicker(func(context.Context) (string, error) { calls++; return chosen, nil })
 	for _, check := range []struct {
@@ -74,15 +78,15 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("unauthorized or malformed request opened picker")
 	}
-	for _, path := range []string{chosen, ""} {
-		chosen = path
+	for _, tc := range []struct{ input, want string }{{chosen, wantPath}, {"", ""}} {
+		chosen = tc.input
 		out := call(ctx, "POST", "{}", true, csrf)
 		var result struct {
 			Path      string
 			Cancelled bool
 		}
-		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || result.Path != path || result.Cancelled != (path == "") {
-			t.Fatal(out.Code, out.Body.String())
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || result.Path != tc.want || result.Cancelled != (tc.input == "") {
+			t.Fatalf("want path %q, got %d %s", tc.want, out.Code, out.Body.String())
 		}
 	}
 	chosen = filepath.Join(t.TempDir(), "unsupported.exe")

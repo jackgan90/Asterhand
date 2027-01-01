@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -30,6 +31,10 @@ func (a *App) enrichRoleView(v RoleView) webRoleDetail {
 }
 
 func (a *App) sendRoleError(w http.ResponseWriter, r *http.Request, err error) {
+	status, payload := roleFailure(a.requestLocale(r), err)
+	send(w, status, payload)
+}
+func roleFailure(locale string, err error) (int, map[string]any) {
 	status := http.StatusBadRequest
 	var busy *RoleBusyError
 	var busyRoles []string
@@ -55,12 +60,12 @@ func (a *App) sendRoleError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusConflict
 		}
 	}
-	payload := errorPayload(a.requestLocale(r), err)
+	payload := errorPayload(locale, err)
 	payload["code"] = pub.Code
 	if len(busyRoles) > 0 {
 		payload["busy_roles"] = busyRoles
 	}
-	send(w, status, payload)
+	return status, payload
 }
 
 func (a *App) rolesAPI(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +142,10 @@ func (a *App) rolesAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleRolesList(w http.ResponseWriter, r *http.Request) {
-	includeArchived := r.URL.Query().Get("include_archived") == "1"
+	send(w, http.StatusOK, a.rolesSnapshot(r.URL.Query().Get("include_archived") == "1"))
+}
+
+func (a *App) rolesSnapshot(includeArchived bool) any {
 	roles := a.ListRoles(includeArchived)
 	items := make([]webRoleDetail, 0, len(roles))
 	for _, role := range roles {
@@ -160,7 +168,7 @@ func (a *App) handleRolesList(w http.ResponseWriter, r *http.Request) {
 			toolsSupported = ws.Status().Supported
 		}
 	}
-	send(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"items":           items,
 		"provider":        c.LLM.Provider,
 		"default_model":   c.LLM.Model,
@@ -169,22 +177,33 @@ func (a *App) handleRolesList(w http.ResponseWriter, r *http.Request) {
 		"tools_supported": toolsSupported,
 		"max_active":      config.MaxActiveRoles,
 		"max_total":       config.MaxTotalRoles,
-	})
+	}
 }
 
 func (a *App) handleRolesCreate(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name          string `json:"name"`
-		Description   string `json:"description,omitempty"`
-		Persona       string `json:"persona,omitempty"`
-		ModelOverride string `json:"model_override,omitempty"`
-		ToolsEnabled  *bool  `json:"tools_enabled,omitempty"`
-	}
+	var input humanRolesCreateInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	view, err := a.CreateRole(r.Context(), CreateRoleInput{
+	result, err := a.humanRolesCreate(r.Context(), input)
+	if err != nil {
+		a.sendRoleError(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, result)
+}
+
+type humanRolesCreateInput struct {
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Persona       string `json:"persona,omitempty"`
+	ModelOverride string `json:"model_override,omitempty"`
+	ToolsEnabled  *bool  `json:"tools_enabled,omitempty"`
+}
+
+func (a *App) humanRolesCreate(ctx context.Context, input humanRolesCreateInput) (any, error) {
+	view, err := a.CreateRole(ctx, CreateRoleInput{
 		Name:           input.Name,
 		Description:    input.Description,
 		Persona:        input.Persona,
@@ -193,25 +212,35 @@ func (a *App) handleRolesCreate(w http.ResponseWriter, r *http.Request) {
 		FromAutomation: false,
 	})
 	if err != nil {
-		a.sendRoleError(w, r, err)
-		return
+		return nil, err
 	}
-	send(w, http.StatusOK, a.enrichRoleView(view))
+	return a.enrichRoleView(view), nil
 }
 
 func (a *App) handleRolesPatch(w http.ResponseWriter, r *http.Request, roleID string) {
-	var input struct {
-		ExpectedRevision string  `json:"expected_revision"`
-		Name             *string `json:"name,omitempty"`
-		Description      *string `json:"description,omitempty"`
-		Persona          *string `json:"persona,omitempty"`
-		ModelOverride    *string `json:"model_override,omitempty"`
-	}
+	var input humanRolesPatchInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	view, err := a.PatchRole(r.Context(), PatchRoleInput{
+	result, err := a.humanRolesPatch(r.Context(), roleID, input)
+	if err != nil {
+		a.sendRoleError(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, result)
+}
+
+type humanRolesPatchInput struct {
+	ExpectedRevision string  `json:"expected_revision"`
+	Name             *string `json:"name,omitempty"`
+	Description      *string `json:"description,omitempty"`
+	Persona          *string `json:"persona,omitempty"`
+	ModelOverride    *string `json:"model_override,omitempty"`
+}
+
+func (a *App) humanRolesPatch(ctx context.Context, roleID string, input humanRolesPatchInput) (any, error) {
+	view, err := a.PatchRole(ctx, PatchRoleInput{
 		RoleID:           roleID,
 		ExpectedRevision: input.ExpectedRevision,
 		Name:             input.Name,
@@ -222,118 +251,152 @@ func (a *App) handleRolesPatch(w http.ResponseWriter, r *http.Request, roleID st
 		HasExecuteGrant:  true,
 	})
 	if err != nil {
-		a.sendRoleError(w, r, err)
-		return
+		return nil, err
 	}
-	send(w, http.StatusOK, a.enrichRoleView(view))
+	return a.enrichRoleView(view), nil
 }
 
 func (a *App) handleRolesArchive(w http.ResponseWriter, r *http.Request, roleID string, archived bool) {
-	var input struct {
-		ExpectedRevision string `json:"expected_revision"`
-	}
+	var input humanRolesArchiveInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	view, err := a.SetRoleArchived(r.Context(), roleID, archived, input.ExpectedRevision, false)
+	result, err := a.humanRolesArchive(r.Context(), roleID, archived, input)
 	if err != nil {
 		a.sendRoleError(w, r, err)
 		return
 	}
-	send(w, http.StatusOK, a.enrichRoleView(view))
+	send(w, http.StatusOK, result)
+}
+
+type humanRolesArchiveInput struct {
+	ExpectedRevision string `json:"expected_revision"`
+}
+
+func (a *App) humanRolesArchive(ctx context.Context, roleID string, archived bool, input humanRolesArchiveInput) (any, error) {
+	view, err := a.SetRoleArchived(ctx, roleID, archived, input.ExpectedRevision, false)
+	if err != nil {
+		return nil, err
+	}
+	return a.enrichRoleView(view), nil
 }
 
 func (a *App) handleRolesDelete(w http.ResponseWriter, r *http.Request, roleID string) {
-	var input struct {
-		ExpectedRevision string `json:"expected_revision"`
-		ConfirmName      string `json:"confirm_name"`
-	}
+	var input humanRolesDeleteInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	role, ok := a.Config.Get().Role(roleID)
-	if !ok {
-		a.sendRoleError(w, r, conversation.FailKey("not_found", "err.conv.wrong_node_target"))
-		return
-	}
-	expectedName := strings.TrimSpace(config.EffectiveRoleDisplayName(role, a.requestLocale(r)))
-	if strings.TrimSpace(input.ConfirmName) == "" || strings.TrimSpace(input.ConfirmName) != expectedName {
-		a.sendRoleError(w, r, conversation.FailKey("invalid_request", "err.role.delete_confirm_mismatch"))
-		return
-	}
-	if err := a.DeleteRole(r.Context(), roleID, input.ExpectedRevision); err != nil {
+	result, err := a.humanRolesDelete(r.Context(), roleID, a.requestLocale(r), input)
+	if err != nil {
 		a.sendRoleError(w, r, err)
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"deleted": true, "role_id": roleID})
+	send(w, http.StatusOK, result)
+}
+
+type humanRolesDeleteInput struct {
+	ExpectedRevision string `json:"expected_revision"`
+	ConfirmName      string `json:"confirm_name"`
+}
+
+func (a *App) humanRolesDelete(ctx context.Context, roleID string, locale string, input humanRolesDeleteInput) (any, error) {
+	role, ok := a.Config.Get().Role(roleID)
+	if !ok {
+		return nil, conversation.FailKey("not_found", "err.conv.wrong_node_target")
+	}
+	expectedName := strings.TrimSpace(config.EffectiveRoleDisplayName(role, locale))
+	if strings.TrimSpace(input.ConfirmName) == "" || strings.TrimSpace(input.ConfirmName) != expectedName {
+		return nil, conversation.FailKey("invalid_request", "err.role.delete_confirm_mismatch")
+	}
+	if err := a.DeleteRole(ctx, roleID, input.ExpectedRevision); err != nil {
+		return nil, err
+	}
+	return map[string]any{"deleted": true, "role_id": roleID}, nil
 }
 
 func (a *App) handleRoleWorkspacePermission(w http.ResponseWriter, r *http.Request, roleID string) {
-	var input struct {
-		Enabled       *bool  `json:"enabled,omitempty"`
-		Revision      string `json:"expected_revision,omitempty"`
-		ExecutionMode string `json:"execution_mode,omitempty"`
-		RemoveRuleID  string `json:"remove_rule_id,omitempty"`
-	}
+	var input humanRoleWorkspacePermissionInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	if a.chatRuntime == nil {
-		a.sendRoleError(w, r, conversation.FailKey("unsupported", "err.workspace.unsupported"))
+	result, err := a.humanRoleWorkspacePermission(r.Context(), roleID, input)
+	if err != nil {
+		a.sendRoleError(w, r, err)
 		return
+	}
+	send(w, http.StatusOK, result)
+}
+
+type humanRoleWorkspacePermissionInput struct {
+	Enabled       *bool  `json:"enabled,omitempty"`
+	Revision      string `json:"expected_revision,omitempty"`
+	ExecutionMode string `json:"execution_mode,omitempty"`
+	RemoveRuleID  string `json:"remove_rule_id,omitempty"`
+}
+
+func (a *App) humanRoleWorkspacePermission(ctx context.Context, roleID string, input humanRoleWorkspacePermissionInput) (any, error) {
+	if a.chatRuntime == nil {
+		return nil, conversation.FailKey("unsupported", "err.workspace.unsupported")
 	}
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	if del, ok := a.getRoleDeleteRecord(roleID); ok && del.State != "" {
-		a.sendRoleError(w, r, conversation.FailKey("role_deleted", "err.conv.wrong_node_target"))
-		return
+		return nil, conversation.FailKey("role_deleted", "err.conv.wrong_node_target")
 	}
 	if input.Enabled == nil && (input.ExecutionMode != "" || input.RemoveRuleID != "") {
-		st, err := a.chatRuntime.SetRoleWorkspaceTrustPolicy(r.Context(), roleID, input.ExecutionMode, input.RemoveRuleID)
+		st, err := a.chatRuntime.SetRoleWorkspaceTrustPolicy(ctx, roleID, input.ExecutionMode, input.RemoveRuleID)
 		if err != nil {
-			a.sendRoleError(w, r, err)
-			return
+			return nil, err
 		}
-		view, _ := a.GetRole(r.Context(), roleID, false)
-		send(w, http.StatusOK, map[string]any{"workspace_status": st, "role": a.enrichRoleView(view)})
-		return
+		a.notifyRefresh("roles", "settings")
+		view, _ := a.GetRole(ctx, roleID, false)
+		return map[string]any{"workspace_status": st, "role": a.enrichRoleView(view)}, nil
 	}
 	if input.Enabled == nil {
-		a.fail(w, r, http.StatusBadRequest, conversation.FailKey("invalid_request", "err.conv.wire.extra_fields"))
-		return
+		return nil, conversation.FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
 	releaseChat, busyRoles, err := a.Chat.BeginConfigurationWithBusyRoles()
 	if err != nil {
-		a.sendRoleError(w, r, &RoleBusyError{BusyRoles: busyRoles, Err: err})
-		return
+		return nil, &RoleBusyError{BusyRoles: busyRoles, Err: err}
 	}
 	defer releaseChat()
-	st, err := a.chatRuntime.SetRoleWorkspacePolicy(r.Context(), roleID, *input.Enabled, input.Revision)
+	st, err := a.chatRuntime.SetRoleWorkspacePolicy(ctx, roleID, *input.Enabled, input.Revision)
 	if err != nil {
-		a.sendRoleError(w, r, err)
-		return
+		return nil, err
 	}
 	if a.Input != nil {
 		a.Input.ChatChanged("")
 	}
-	view, _ := a.GetRole(r.Context(), roleID, false)
-	send(w, http.StatusOK, map[string]any{"workspace_status": st, "role": a.enrichRoleView(view)})
+	a.notifyRefresh("roles", "settings")
+	view, _ := a.GetRole(ctx, roleID, false)
+	return map[string]any{"workspace_status": st, "role": a.enrichRoleView(view)}, nil
 }
 
 func (a *App) handleRoleMetadataSyncResolve(w http.ResponseWriter, r *http.Request, roleID string) {
-	var input struct {
-		Action               string `json:"action"`
-		ExpectedRoleRevision string `json:"expected_role_revision"`
-		ExpectedSourceHash   string `json:"expected_source_hash"`
-		ExpectedSyncRevision string `json:"expected_sync_revision"`
-	}
+	var input humanRoleMetadataSyncResolveInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
+	result, err := a.humanRoleMetadataSyncResolve(r.Context(), roleID, input)
+	if err != nil {
+		a.sendRoleError(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, result)
+}
+
+type humanRoleMetadataSyncResolveInput struct {
+	Action               string `json:"action"`
+	ExpectedRoleRevision string `json:"expected_role_revision"`
+	ExpectedSourceHash   string `json:"expected_source_hash"`
+	ExpectedSyncRevision string `json:"expected_sync_revision"`
+}
+
+func (a *App) humanRoleMetadataSyncResolve(ctx context.Context, roleID string, input humanRoleMetadataSyncResolveInput) (any, error) {
 	var op executor.ReconcileOp
 	switch input.Action {
 	case "adopt_backend":
@@ -341,10 +404,9 @@ func (a *App) handleRoleMetadataSyncResolve(w http.ResponseWriter, r *http.Reque
 	case "keep_host":
 		op = executor.ReconcileKeepHost
 	default:
-		a.sendRoleError(w, r, conversation.FailKey("invalid_request", "err.conv.wire.extra_fields"))
-		return
+		return nil, conversation.FailKey("invalid_request", "err.conv.wire.extra_fields")
 	}
-	rec, view, err := a.ResolveRoleMetadataDrift(r.Context(), executor.ReconcileRequest{
+	rec, view, err := a.ResolveRoleMetadataDrift(ctx, executor.ReconcileRequest{
 		RoleID:               roleID,
 		Op:                   op,
 		ExpectedRoleRevision: input.ExpectedRoleRevision,
@@ -352,10 +414,9 @@ func (a *App) handleRoleMetadataSyncResolve(w http.ResponseWriter, r *http.Reque
 		ExpectedSyncRevision: input.ExpectedSyncRevision,
 	})
 	if err != nil {
-		a.sendRoleError(w, r, err)
-		return
+		return nil, err
 	}
-	send(w, http.StatusOK, map[string]any{"metadata_sync": rec, "role": a.enrichRoleView(view)})
+	return map[string]any{"metadata_sync": rec, "role": a.enrichRoleView(view)}, nil
 }
 
 func (a *App) uiPrefLastLocalRoleAPI(w http.ResponseWriter, r *http.Request) {

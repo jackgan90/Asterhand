@@ -1,6 +1,6 @@
 import {domFixture} from './web-fixture.mjs';
 import {rolesSettings} from '../web/roles-settings.mjs';
-import {setLocale} from '../web/i18n.mjs';
+import {setLocale} from '../web/sharedweb/i18n.mjs';
 
 export function setupRolesUI(t, {initialRoles, models = ['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro'], defaultModel = 'deepseek/deepseek-flash', onCall} = {}) {
   setLocale('zh-CN');

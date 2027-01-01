@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
@@ -23,7 +25,7 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		a.sendHarnessStatus(w, a.Harnesses.Status())
+		send(w, http.StatusOK, a.harnessStatus(a.Harnesses.Status()))
 	case "/api/harnesses/policy":
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -35,6 +37,13 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st, err := a.Harnesses.UpdatePolicy(in)
+		var rejection *automation.Error
+		if errors.As(err, &rejection) && rejection.Code == "revision_conflict" {
+			payload := errorPayload(a.requestLocale(r), i18n.Err(rejection.MessageKey))
+			payload["code"] = rejection.Code
+			send(w, http.StatusConflict, payload)
+			return
+		}
 		var confirmation *harnesses.WorkerConfirmation
 		if errors.As(err, &confirmation) {
 			payload := errorPayload(a.requestLocale(r), err)
@@ -47,50 +56,60 @@ func (a *App) harnessesAPI(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		a.sendHarnessStatus(w, st)
+		a.notifyRefresh("harnesses")
+		send(w, http.StatusOK, a.harnessStatus(st))
 	case "/api/harnesses/turn-action":
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		var in struct {
-			Action string `json:"action"` // cancel | reconcile | resolve
-			TurnID string `json:"turn_id"`
-			Reason string `json:"reason,omitempty"`
-		}
+		var in harnessTurnInput
 		if err := read(w, r, &in); err != nil {
 			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		var (
-			turn workers.Turn
-			err  error
-		)
-		switch in.Action {
-		case "cancel":
-			turn, err = a.Workers.Cancel(r.Context(), in.TurnID, "")
-		case "reconcile":
-			turn, err = a.Workers.ReconcileTurn(r.Context(), in.TurnID)
-		case "resolve":
-			if in.Reason == "" {
-				in.Reason = "Closed by local human operator"
-			}
-			turn, err = a.Workers.ResolveTurn(in.TurnID, "human:web", in.Reason)
-		default:
-			a.fail(w, r, http.StatusBadRequest, automation.Fail("invalid_parameters", "action must be cancel, reconcile, or resolve"))
-			return
-		}
+		result, err := a.harnessTurnAction(r.Context(), in, automation.WebActor)
 		if err != nil {
 			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		send(w, http.StatusOK, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		send(w, http.StatusOK, result)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) {
+type harnessTurnInput struct {
+	Action string `json:"action"` // cancel | reconcile | resolve
+	TurnID string `json:"turn_id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func (a *App) harnessTurnAction(ctx context.Context, in harnessTurnInput, actor string) (any, error) {
+	var (
+		turn workers.Turn
+		err  error
+	)
+	switch in.Action {
+	case "cancel":
+		turn, err = a.Workers.Cancel(ctx, in.TurnID, "")
+	case "reconcile":
+		turn, err = a.Workers.ReconcileTurn(ctx, in.TurnID)
+	case "resolve":
+		if in.Reason == "" {
+			in.Reason = i18n.T(a.requestLocale(nil), "err.management.worker_resolved")
+		}
+		turn, err = a.Workers.ResolveTurn(in.TurnID, actor, in.Reason)
+	default:
+		return nil, i18n.Err("err.management.worker_invalid")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()}, nil
+}
+
+func (a *App) harnessStatus(st harnesses.StatusView) map[string]any {
 	// Keep Web-only settings out of the shared harnesses_get/list contract.
 	type settingsView struct {
 		harnesses.HarnessView
@@ -115,5 +134,5 @@ func (a *App) sendHarnessStatus(w http.ResponseWriter, st harnesses.StatusView) 
 	if _, dev := devnodes.Current(); dev {
 		payload["development"] = true
 	}
-	send(w, http.StatusOK, payload)
+	return payload
 }

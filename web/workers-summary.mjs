@@ -1,6 +1,6 @@
-import {node, removeChildNode} from "./ui.mjs";
-import {t} from "./i18n.mjs";
-import {formatDuration} from "./workers-timeline-format.mjs";
+import {node, removeChildNode} from "./sharedweb/ui.mjs";
+import {t} from "./sharedweb/i18n.mjs";
+import {formatDuration} from "./sharedweb/workers-timeline-format.mjs";
 
 /**
  * @typedef {import("../types/workers.d.ts").WorkerInfo} WorkerInfo

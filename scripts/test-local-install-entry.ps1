@@ -113,6 +113,10 @@ $root=Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 Copy-Item (Join-Path $root 'current-source.txt') (Join-Path $OutputDirectory 'source.txt')
 @{version='1.0.0';source_sha256=$SourceDigest} | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'input-host.json')
+$hostBinary = Join-Path $OutputDirectory 'AsterhandManagementHost.exe'
+Set-Content -LiteralPath $hostBinary -Value 'Management fixture'
+@{schema=1;version='1.0.0';source_sha256=$SourceDigest;sha256=(Get-FileHash -LiteralPath $hostBinary).Hash.ToLowerInvariant()} |
+    ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'management-host.json')
 Add-Content (Join-Path $root 'application-calls.txt') 'built'
 '@
 $entry = Join-Path $fixture 'scripts\install-local.ps1'
@@ -159,9 +163,9 @@ try {
     $customHome = Join-Path $OutputDirectory 'panel custom home'
     Copy-Item -LiteralPath $fixture -Destination $panelA -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'panel-live-source.ps1') -Destination (Join-Path $panelA 'scripts')
-    [IO.Directory]::CreateDirectory((Join-Path $panelA 'web')) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $panelA 'web/panel')) | Out-Null
     foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs','desktop-panel-codex-entry.mjs') {
-        Set-Content -LiteralPath (Join-Path $panelA "web/$file") -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $panelA "web/panel/$file") -Value 'fixture'
     }
     Set-Content -LiteralPath (Join-Path $panelA 'install.ps1') -Value @'
 param($Repository,$PackagePath,$InstallDir,$DataDir,$DesktopShortcut,[switch]$StopRunning,[switch]$StartAfterInstall,
@@ -284,7 +288,7 @@ function Start-LocalInstalledNode {
         }
     }
     Invoke-PanelInstallFixture $panelA installer '' $defaultHome -Reuse
-    $entryB = Join-Path $webB 'desktop-panel-mcp-entry.mjs'
+    $entryB = Join-Path $webB panel 'desktop-panel-mcp-entry.mjs'
     Remove-Item -LiteralPath $entryB
     try {
         Expect-Failure { Invoke-PanelInstallFixture $panelB direct $webB $defaultHome } 'Missing desktop-panel-mcp-entry'
@@ -351,6 +355,35 @@ function Start-LocalInstalledNode {
     Assert ($fast.application -and $fast.content -eq 'source requiring a failed rebuild') 'Default Fast entry did not activate the current directory candidate.'
     & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -SkipTailscale
     Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq 1) 'Fast repeat did not reuse the application.'
+    $receiptPath = Join-Path $fast.application 'local-build.json'
+    $indexPath = Join-Path $sharedCache 'applications-index.json'
+    $binaryPath = Join-Path $fast.application 'AsterhandManagementHost.exe'
+    $identityPath = Join-Path $fast.application 'management-host.json'
+    foreach ($fault in 'legacy','wrong-hash') {
+        # Model a valid cache inventory and index, including an application built before the new host existed.
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+        if ($fault -eq 'legacy') {
+            Remove-Item -LiteralPath $binaryPath,$identityPath
+            $receipt.files = @($receipt.files | Where-Object path -NotIn @('AsterhandManagementHost.exe','management-host.json'))
+        } else {
+            $identity = Get-Content -LiteralPath $identityPath -Raw | ConvertFrom-Json
+            $identity.sha256 = '0' * 64
+            $identity | ConvertTo-Json | Set-Content -LiteralPath $identityPath
+            $file = $receipt.files | Where-Object path -eq 'management-host.json'
+            $file.size = (Get-Item -LiteralPath $identityPath).Length
+            $file.sha256 = (Get-FileHash -LiteralPath $identityPath).Hash
+        }
+        $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receiptPath
+        $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json -AsHashtable
+        $index.entries[(Split-Path $fast.application -Leaf)].sha256 = (Get-FileHash -LiteralPath $receiptPath).Hash
+        $index | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $indexPath
+        $buildCount = @(Get-Content (Join-Path $fixture 'application-calls.txt')).Count
+        & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip -SkipTailscale
+        Assert (@(Get-Content (Join-Path $fixture 'application-calls.txt')).Count -eq ($buildCount+1)) "Did not rebuild $fault host."
+        $fixed = Get-Content -LiteralPath $identityPath -Raw | ConvertFrom-Json
+        Assert ($fixed.sha256 -eq (Get-FileHash -LiteralPath $binaryPath).Hash) "Management host still invalid after $fault."
+    }
+    $checks.Add('fast-rebuilds-legacy-and-wrong-management-hash-with-consistent-inventory')
     $beforeCalls = @(Get-Content (Join-Path $fixture 'install-calls.txt')).Count
     Write-Fixture 'change-before-activation' 'change'
     Expect-Failure { & $entry -Go $compiler -InstallDir $target -CacheDir $sharedCache -LaunchMode Direct -Firewall Skip } 'Source changed before activation'

@@ -1,8 +1,18 @@
-main {display:flex;flex-direction:column;border-radius:0;min-width:360px}
-header {app-region:no-drag;padding:16px 22px 12px;gap:12px;flex:none}
-.log-title {min-width:0;flex:1;display:flex;gap:12px;align-items:center}
-#log-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
-#log-elapsed {color:var(--muted);font-size:12px;white-space:nowrap}
+:root {--icon-more:url(icons/more.svg);--icon-down:url(icons/down.svg)}
+* {box-sizing:border-box}
+body {margin:0;background:var(--bg);color:var(--fg)}
+main {display:flex;flex-direction:column;height:100vh;overflow:hidden}
+#log-titlebar {position:relative;z-index:3;gap:8px;font-size:13px}
+.log-title {min-width:0;display:flex;gap:10px;align-items:center;padding-inline-start:14px}
+#log-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+#log-elapsed {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#log-drag {flex:1 0 36px;height:100%}
+#log-controls {position:relative;margin-inline-start:0}
+#log-controls::before {content:"";position:absolute;inset:9px auto 9px 0;width:1px;background:var(--line)}
+#log-controls svg {width:12px;height:12px;stroke:currentColor;fill:none}
+:root:not([data-maximized="true"]) #log-controls .restore,
+:root[data-maximized="true"] #log-controls .maximize {display:none}
+:root[data-controls-position="native-left"] #log-menu {margin-inline-end:10px}
 button,select,summary {font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
 button,summary {cursor:pointer}
 button:hover,summary:hover {border-color:var(--accent)}
@@ -29,15 +39,15 @@ button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visi
 #log-state::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 #log-state[data-state=running]::before,#log-state[data-state=starting]::before {animation:log-pulse 1.6s ease-in-out infinite}
 @keyframes log-pulse {50% {opacity:.25}}
-.log-stop {flex:none;color:var(--log-failed);border-color:color-mix(in srgb,var(--log-failed) 50%,transparent)}
+.log-stop {flex:none;padding:3px 10px;font-size:12px;color:var(--log-failed);border-color:color-mix(in srgb,var(--log-failed) 50%,transparent)}
 
 /* Overflow menu for rarely used settings such as output encoding. */
-.log-menu {position:relative;flex:none}
-.log-menu > summary {list-style:none;display:grid;place-items:center;width:32px;height:30px;padding:0}
+.log-menu {position:relative;flex:none;-webkit-app-region:no-drag;app-region:no-drag}
+.log-menu > summary {list-style:none;display:grid;place-items:center;width:32px;height:26px;padding:0}
 .log-menu > summary::-webkit-details-marker {display:none}
 .log-menu > summary::before {content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--icon-more) center / contain no-repeat}
-.log-menu-panel {position:absolute;right:0;top:calc(100% + 6px);z-index:5;min-width:220px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px #0005}
-.log-menu-panel label {display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px}
+.log-menu-panel {position:absolute;right:0;top:calc(100% + 6px);z-index:5;min-width:240px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px #0005}
+.log-menu-panel label {display:flex;white-space:nowrap;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px}
 
 #log-warning {margin:0;padding:6px 22px 10px;color:var(--log-failed);font-size:12px}
 #log-graph {flex:none;padding:10px 22px;border-block:1px solid var(--line);position:relative;z-index:2}
@@ -69,7 +79,7 @@ button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visi
 .log-pane-notice {margin:0;padding:10px 12px;color:var(--muted);font-size:12px;flex:none}
 .log-pane-notice[data-error=true] {color:var(--log-failed)}
 .log-pane-body {position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.log-pane-output {flex:1;min-height:0;padding:12px;overflow:auto;overscroll-behavior:contain;position:relative;font:13px/1.6 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.log-pane-output {flex:1;min-height:0;padding:12px;overflow:auto;overscroll-behavior:contain;position:relative;font:13px/1.6 var(--font-mono);user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 .log-pane-output span[data-stream=stderr] {color:var(--log-failed)}
 .log-pane-earlier,.log-pane-later {flex:none;margin:0;border:0;border-radius:0;padding:5px 12px;font-size:11px;color:var(--muted);background:color-mix(in srgb,var(--fg) 4%,transparent)}
 .log-pane-earlier {border-bottom:1px solid var(--line)}
@@ -78,5 +88,12 @@ button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visi
 .log-pane-latest {position:absolute;right:14px;bottom:14px;display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:5px 12px;border-radius:999px;color:var(--bg);background:var(--accent);border-color:var(--accent);box-shadow:0 6px 18px #0004}
 .log-pane-later:not([hidden]) ~ .log-pane-latest {bottom:42px}
 .log-pane-latest::before {content:"";width:12px;height:12px;background:currentColor;-webkit-mask:var(--icon-down) center / contain no-repeat}
-@media(max-width:520px) {header,#log-graph,#log-warning {padding-left:12px;padding-right:12px}.log-title {gap:8px}#log-nodes {max-height:78px}}
+@media (max-width:640px) {
+  #log-titlebar {gap:4px}
+  .log-title {gap:6px;padding-inline-start:10px}
+  #log-drag {flex-basis:24px}
+  #log-state,.log-stop {padding-inline:6px}
+  #log-graph,#log-warning {padding-inline:12px}
+  #log-nodes {max-height:78px}
+}
 @media (prefers-reduced-motion: reduce) {#log-state::before,.log-chip::before {animation:none}}

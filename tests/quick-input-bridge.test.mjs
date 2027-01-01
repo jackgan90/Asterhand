@@ -113,3 +113,56 @@ test('native height confirmation is isolated by editor generation and current re
   receive({kind:'layout_applied',generation:'current',id:current.id,height:180}); dom.flushFrames();
   assert.equal(dom.input.style.overflowY, 'auto');
 });
+
+async function escapeFixture(t) {
+  const dom = composerFixture(), host = new EventTarget(), hides = [];
+  host.postMessage = message => { if (message.kind === 'hide') hides.push(message); };
+  globalThis.document = dom.document;
+  globalThis.window = Object.assign(dom.view, {chrome:{webview:host}});
+  t.after(() => {
+    dom.view.dispatchEvent(new Event('pagehide'));
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  dom.select('#capture-menu').hidden = true;
+  await import('../internal/quickinput/assets/input.js?' + encodeURIComponent(t.name));
+  const receive = data => host.dispatchEvent(Object.assign(new Event('message'), {data}));
+  receive({kind:'init', generation:'current', revision:0, text:'', theme:'star'});
+  receive({kind:'focus'});
+  function escape(repeat = false) {
+    return dom.view.dispatchEvent(Object.assign(new Event('keydown', {cancelable:true}), {key:'Escape', repeat}));
+  }
+  return {...dom, hides, receive, escape};
+}
+
+test('the first Escape after reopening hides quick input even when WebView2 marks it as a repeat', async t => {
+  const {escape, receive, hides} = await escapeFixture(t);
+  escape();
+  assert.equal(hides.length, 1);
+  // The previous foreground window receives keyup after the host hides.
+  receive({kind:'visibility', visible:false});
+  receive({kind:'focus'});
+  escape(true);
+  assert.equal(hides.length, 2);
+});
+
+for (const [id, release] of [['image-viewer', 'keyup'], ['capture-picker', 'blur'], ['capture-menu', 'visibility']]) {
+  test(`holding Escape after closing ${id} cannot hide quick input until ${release}`, async t => {
+    const {escape, select, view, hides, receive} = await escapeFixture(t);
+    const overlay = select('#' + id);
+    if (id === 'capture-menu') overlay.hidden = false;
+    else overlay.showModal();
+    assert.equal(escape(), true, 'let the overlay handle the original Escape');
+    if (id === 'capture-menu') overlay.hidden = true;
+    else overlay.close();
+    view.dispatchEvent(Object.assign(new Event('keyup'), {key:'Shift'}));
+    assert.equal(escape(true), false);
+    escape(true);
+    assert.equal(hides.length, 0);
+    if (release === 'keyup') view.dispatchEvent(Object.assign(new Event('keyup'), {key:'Escape'}));
+    if (release === 'blur') view.dispatchEvent(new Event('blur'));
+    if (release === 'visibility') receive({kind:'visibility', visible:true});
+    escape(true);
+    assert.equal(hides.length, 1);
+  });
+}

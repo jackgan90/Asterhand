@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {workersPanel} from "../web/workers-panel.mjs";
 import {domFixture, deferred, tick} from "./web-fixture.mjs";
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 
 function installBatchWorkersDOM(t) {
   const dom = domFixture();

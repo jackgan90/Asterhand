@@ -43,7 +43,7 @@ CA-07 只接受提交表单时明确选择的结果。宿主可能自行返回�
 
 按[原型方案](preflight.md)确认真实 Codex Desktop 支持本地 UI、当前线程关联、无需模型参与的刷新和交互。先用模拟工具排除宿主限制，再接真实 AGY。工具注册成功、后端能读资源、视图在桌面显示、按钮实际生效要分别取证。
 
-**接入路径**　在现有受管 `asterhand-mcp.exe --caller codex` 上提供[视图资源和回调](../../../../internal/automation/mcp_panel.go)，保留普通工具的文本及结构化结果。HTML、样式和脚本由[节点内嵌模块打包器](../../../../web/panel_bundle.go)直接提供，沿用原来的安装和更新流程。无独立的插件、市场或另一套 Worker 服务。
+**接入路径**　在现有受管 `asterhand-mcp.exe --caller codex` 上提供[视图资源和回调](../../../../internal/automation/mcp_panel.go)，保留普通工具的文本及结构化结果。HTML、样式和脚本由[节点内嵌模块打包器](../../../../web/panel/panel_bundle.go)直接提供，沿用原来的安装和更新流程。无独立的插件、市场或另一套 Worker 服务。
 
 保留用户级受管注册中的 `panel_open` 手动入口。即使菜单查询没有声明 UI 能力，也应能发现已启用的入口。实际读取仍要求支持 UI 的连接和当前线程线索。自动展示只在本线程第一次接纳 AGY 派发的 `workers_send` 结果上声明 `ui.resourceUri`，工具定义不绑定资源。后续派发由原面板自行刷新，不抢占标签或输入焦点。用户关闭后从侧栏手动重开。
 
@@ -105,18 +105,18 @@ CA-07 只接受提交表单时明确选择的结果。宿主可能自行返回�
 | 0 · 宿主验证 | 执行[原型 P1 至 P6](preflight.md)，确定分发、视图回调、线程绑定、人工操作和 CLI 隔离方案 | 在真实桌面看见视图，非阻塞刷新，关联可靠。记录需手动打开、重启或转人工的项目 |
 | 1 · 开关与安装 | `internal/harnesses` 负责状态与归属，安装脚本交付本地资源，[Web 设置](../../../../web/harnesses-settings.mjs)显示生效状态，复用[现有托管逻辑](../../../../internal/harnesses/service_mcp.go)。原通用 MCP 注册条件不变 | 全新安装和升级可用，关闭后原线程无法继续访问面板操作，CLI 无变化 |
 | 2 · 归属与读取 | `internal/automation` 处理宿主消息，`internal/app` 按主体和范围组装视图，`internal/workers` 保存轮次关联和活动文字。必要的存储字段有旧数据兼容测试 | 同项目双线程隔离，未开启上下文共享也能关联。通过 P7 真实 AGY 读取 |
-| 3 · 面板与交互 | 复用[时间线](../../../../web/workers-timeline.mjs)、[日志](../../../../web/workers-turn-logs.mjs)、[渲染](../../../../web/workers-markdown.mjs)及[交互模型](../../../../web/worker-interaction-model.mjs)中不依赖整页的逻辑。单独实现紧凑布局和宿主桥。中文、英文、明暗色、高对比度、键盘、中文输入法和焦点一起验证 | CA-01 至 10 逐项比对 Web、浮窗和主控。受限项有可用的原入口，不能用一条模拟成功标记整组通过 |
+| 3 · 面板与交互 | 复用[时间线](../../../../web/workers-timeline.mjs)、[日志](../../../../web/workers-turn-logs.mjs)、[渲染](../../../../web/sharedweb/workers-markdown.mjs)及[交互模型](../../../../web/sharedassets/worker-interaction-model.mjs)中不依赖整页的逻辑。单独实现紧凑布局和宿主桥。中文、英文、明暗色、高对比度、键盘、中文输入法和焦点一起验证 | CA-01 至 10 逐项比对 Web、浮窗和主控。受限项有可用的原入口，不能用一条模拟成功标记整组通过 |
 | 4 · 回归与独立审查 | 同步使用指南、测试入口和能力表。完成真实链路后安排无开发对话上下文的独立增量审查，复核并修复正常路径的问题，针对性回归 | 交付实现、验证和限制供用户验收。审查、用户验收和提交分开 |
 
 在各步骤编写产品代码前，把已确认的契约分别写入执行器、自动化、Web、安装领域的 requirements 和 design，更新决策状态。涉及协议、配置、安装资源、保留期、错误或提示词的变更必须与测试同步。按[国际化规范](../../i18n-guide.md)使用词表和结构化错误。
 
 ### 规模与结构
 
-面板前后端已完成[架构收口与解耦重构](../desktop-panel-architecture-refactor/plan.md)：滚动位置判断、浮动按钮、尺寸监听与时间线协调拆分在[宿主无关面板应用](../../../../web/desktop-panel-app.mjs)与[纯状态模块](../../../../web/desktop-panel-state.mjs)，单轮展示与输入表单分别位于[轮次视图](../../../../web/desktop-panel-turn.mjs)和[输入表单视图](../../../../web/desktop-panel-input.mjs)，传输协议独立于[MCP 宿主桥](../../../../web/desktop-panel-bridge-mcp.mjs)。由[面板浏览器测试](../../../../tests/workers-desktop-panel-browser.mjs)按独立夹具分别控制日志和上一轮结果的返回顺序，验证用户在等待期间改变阅读位置后的行为。
+面板前后端已完成[架构收口与解耦重构](../desktop-panel-architecture-refactor/plan.md)：滚动位置判断、浮动按钮、尺寸监听与时间线协调拆分在[宿主无关面板应用](../../../../web/panel/desktop-panel-app.mjs)与[纯状态模块](../../../../web/panel/desktop-panel-state.mjs)，单轮展示与输入表单分别位于[轮次视图](../../../../web/panel/desktop-panel-turn.mjs)和[输入表单视图](../../../../web/panel/desktop-panel-input.mjs)，传输协议独立于[MCP 宿主桥](../../../../web/panel/desktop-panel-bridge-mcp.mjs)。由[面板浏览器测试](../../../../tests/workers-desktop-panel-browser.mjs)按独立夹具分别控制日志和上一轮结果的返回顺序，验证用户在等待期间改变阅读位置后的行为。
 
-[MCPHost](../../../../internal/automation/mcp.go)保留编目与调用职责。[面板协议](../../../../internal/automation/mcp_panel.go)、[节点侧投影](../../../../internal/app/automation_panel_view.go)、[轮次查询](../../../../internal/workers/service_panel.go)、[活动预览](../../../../internal/workers/service_panel_activity.go)及[前端状态与视图](../../../../web/desktop-panel-state.mjs)分别测试。沿用现有 Markdown、上下文、文本分页与题目校验模块。
+[MCPHost](../../../../internal/automation/mcp.go)保留编目与调用职责。[面板协议](../../../../internal/automation/mcp_panel.go)、[节点侧投影](../../../../internal/app/automation_panel_view.go)、[轮次查询](../../../../internal/workers/service_panel.go)、[活动预览](../../../../internal/workers/service_panel_activity.go)及[前端状态与视图](../../../../web/panel/desktop-panel-state.mjs)分别测试。沿用现有 Markdown、上下文、文本分页与题目校验模块。
 
-按[代码规模约定](../../code-style.md)，本次涉及的手写文件均在 800 行以内。现有超百行函数保留各自的结构。`run` 只为 MCP 分支提供资源，`dispatchAuthorized` 仅在查找定义时接入私有视图，仍在同一条授权和回执路径中。`openStoreWithHook` 增加建表、索引和清理触发器，与其他表在一次初始化 SQL 中执行。`harnessesSettings` 延续现有闭包管理设置控件和监听器，开关只加入原有创建及刷新分支。此次不拆分上述入口。`web/i18n-catalog.mjs` 由脚本生成，按生成代码处理。
+按[代码规模约定](../../code-style.md)，本次涉及的手写文件均在 800 行以内。现有超百行函数保留各自的结构。`run` 只为 MCP 分支提供资源，`dispatchAuthorized` 仅在查找定义时接入私有视图，仍在同一条授权和回执路径中。`openStoreWithHook` 增加建表、索引和清理触发器，与其他表在一次初始化 SQL 中执行。`harnessesSettings` 延续现有闭包管理设置控件和监听器，开关只加入原有创建及刷新分支。此次不拆分上述入口。`web/sharedweb/i18n-catalog.mjs` 由脚本生成，按生成代码处理。
 
 ## 验证与验收
 
@@ -125,7 +125,7 @@ CA-07 只接受提交表单时明确选择的结果。宿主可能自行返回�
 从仓库根目录运行。新增测试接入现有发现机制。前端测试使用可控的宿主桥和输入事件，Go 测试用受控时钟及明确同步点固定执行顺序，不用固定休眠作为成功条件。
 
 ```powershell
-go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web
+go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web/panel
 node --test (Get-ChildItem tests -Filter 'workers-*.test.mjs').FullName tests/worker-interaction-model.test.mjs tests/web-dev-harnesses.test.mjs
 npm run typecheck
 pwsh -NoProfile -File ./scripts/check-i18n.ps1

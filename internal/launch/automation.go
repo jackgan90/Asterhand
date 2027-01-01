@@ -71,13 +71,11 @@ func StartOperation(ctx context.Context, path, home string, identity operations.
 	if err = check(); err != nil {
 		return operations.Receipt{}, err
 	}
-	var cfg struct {
-		Node string `json:"node_id"`
-	}
-	if err = readJSON(filepath.Join(home, "config.json"), &cfg); err != nil {
+	nodeID, err := readNodeID(home)
+	if err != nil {
 		return operations.Receipt{}, err
 	}
-	if cfg.Node != identity.Node {
+	if nodeID != identity.Node {
 		return operations.Receipt{}, operations.ErrConflict
 	}
 	book, err := readStartReceipts(home)
@@ -101,7 +99,7 @@ func StartOperation(ctx context.Context, path, home string, identity operations.
 		}
 		probe, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
-		if _, err = existingURL(probe, home); err != nil {
+		if _, err = existingNode(probe, home); err != nil {
 			return receipt, nil
 		}
 		return completeStart(home, book, index)

@@ -84,38 +84,7 @@ func TestWindowsManagedProbeAdmitDenyAndBlockedPipeKill(t *testing.T) {
 		t.Fatalf("spawnManagedProcessWithAdmit resume failed: %v", err)
 	}
 
-	readDone := make(chan string, 1)
-	go func() {
-		sc := bufio.NewScanner(proc.Stdout())
-		var lines []string
-		for sc.Scan() {
-			lines = append(lines, sc.Text())
-		}
-		readDone <- strings.Join(lines, "|")
-	}()
-	errDone := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, proc.Stderr())
-		close(errDone)
-	}()
-
-	time.Sleep(150 * time.Millisecond)
-	if kErr := proc.Kill(); kErr != nil {
-		t.Fatalf("Kill failed on managed child process: %v", kErr)
-	}
-	select {
-	case out := <-readDone:
-		if !strings.Contains(out, "HELPER_RESUMED") {
-			t.Fatalf("expected HELPER_RESUMED output from real child before Kill, got %q", out)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("stdout reader did not unblock after Kill")
-	}
-	select {
-	case <-errDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("stderr reader did not unblock after Kill")
-	}
+	verifyResumedProbeKill(t, proc)
 
 	// Subcase C: Service.Close propagates ErrProcessStopUnconfirmed from async shutdown probe Kill,
 	// and a completed clean Kill still returns nil even if awaitKill's ctx is already expired!
@@ -331,5 +300,53 @@ func TestWindowsManagedProbeAdmitDenyAndBlockedPipeKill(t *testing.T) {
 	defer cancelCloseG()
 	if closeErrG := svcG.Close(closeCtxG); !errors.Is(closeErrG, ErrProcessStopUnconfirmed) {
 		t.Fatalf("expected Service.Close to preserve adapter synchronous ErrProcessStopUnconfirmed, got %v", closeErrG)
+	}
+}
+
+func verifyResumedProbeKill(t *testing.T, proc workerProcess) {
+	t.Helper()
+	t.Cleanup(func() { _ = proc.Kill() })
+	resumed := make(chan struct{})
+	readDone := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(proc.Stdout())
+		var lines []string
+		for sc.Scan() {
+			lines = append(lines, sc.Text())
+			if sc.Text() == "HELPER_RESUMED" {
+				close(resumed)
+			}
+		}
+		readDone <- strings.Join(lines, "|")
+	}()
+	errDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, proc.Stderr())
+		close(errDone)
+	}()
+
+	// Wait for the actual child, not a guess about Windows process startup.
+	select {
+	case <-resumed:
+	case out := <-readDone:
+		t.Fatalf("child exited before Kill: %q", out)
+	case <-time.After(3 * time.Second):
+		t.Fatal("child did not report HELPER_RESUMED")
+	}
+	if kErr := proc.Kill(); kErr != nil {
+		t.Fatalf("Kill failed on managed child process: %v", kErr)
+	}
+	select {
+	case out := <-readDone:
+		if !strings.Contains(out, "HELPER_RESUMED") {
+			t.Fatalf("expected HELPER_RESUMED output from real child before Kill, got %q", out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stdout reader did not unblock after Kill")
+	}
+	select {
+	case <-errDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stderr reader did not unblock after Kill")
 	}
 }

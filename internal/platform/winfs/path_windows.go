@@ -14,6 +14,22 @@ import (
 
 const maxFinalPathUTF16 = 32768
 
+// PathIdentity maps junctions and DOS aliases to the same case-insensitive
+// name for process and window identifiers. It is not an authorization check.
+func PathIdentity(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	real, err := ResolveExistingPath(abs)
+	if IsNotExist(err) {
+		real = abs
+	} else if err != nil {
+		return "", err
+	}
+	return strings.ToLower(ExpandShortPath(real)), nil
+}
+
 // ExpandShortPath expands existing DOS aliases on a local drive without
 // replacing junctions by their targets. Keep missing suffixes verbatim.
 // This is a spelling adjustment, never proof of identity or authorization.

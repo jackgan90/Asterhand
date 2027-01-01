@@ -8,7 +8,7 @@ import {summarizeToolCall, validateToolDisplaySpec} from '../internal/executor/c
 import {formatGroupSummary} from '../internal/quickinput/assets/chat-tool-group.mjs';
 import {setLocale as setChatLocale} from '../internal/quickinput/assets/i18n.mjs';
 import {toolSettings} from '../web/tool-settings.mjs';
-import {setLocale as setWebLocale} from '../web/i18n.mjs';
+import {setLocale as setWebLocale} from '../web/sharedweb/i18n.mjs';
 import {domFixture, tick} from './web-fixture.mjs';
 
 test('Web defaults, aliases and validation are identical at the local scope and digest boundaries', () => {
@@ -104,6 +104,10 @@ test('human settings switch providers, clear and discard secrets, reload conflic
   let search = {provider: 'builtin', revision: 'r1', configured: true};
   const endpoint = '/api/workspace/web-search';
   const controller = toolSettings({
+    confirm: async message => {
+      assert.match(message, /Tavily/);
+      return true;
+    },
     api: async path => path === endpoint ? search : permission,
     post: async (path, payload) => {
       if (path !== endpoint) return permission = off;

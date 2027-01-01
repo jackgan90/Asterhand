@@ -1,11 +1,11 @@
-import {localizeError, t} from "./i18n.mjs";
-import {$, dialog, node} from "./ui.mjs";
+import {localizeError, t} from "./sharedweb/i18n.mjs";
+import {$, dialog, node} from "./sharedweb/ui.mjs";
 
 const btn = s => /** @type {HTMLButtonElement} */ ($(s));
 const el = s => /** @type {HTMLElement} */ ($(s));
 const inp = s => /** @type {HTMLInputElement} */ ($(s));
 
-function groupWizard({modal, post, submit, listen, guarded}) {
+function groupWizard({shown, modal, post, submit, listen, guarded}) {
   /** @type {any[]} */
   let candidates = [];
   let epoch = 0, loading = false, error;
@@ -36,7 +36,7 @@ function groupWizard({modal, post, submit, listen, guarded}) {
     paint();
     try {
       const rows = await post("/api/group/discover", {});
-      if (run !== epoch || !modal.open) return;
+      if (run !== epoch || !shown()) return;
       candidates = rows.map(candidate);
       el("#group-candidates").replaceChildren(...candidates.map(entry => entry.row));
     } catch (e) {
@@ -88,11 +88,13 @@ function pending(item, decide) {
   }};
 }
 
-function paintCard(view, online, busy) {
+function paintCard(view, online, busy, inline) {
   const grouped = view.state === "grouped", waiting = view.state === "joining";
-  btn("#group-open").hidden = grouped;
-  btn("#group-open").disabled = Boolean(busy) || !online;
-  btn("#group-open").textContent = t(waiting ? "web.group.progress" : "web.group.open");
+  if (!inline) {
+    btn("#group-open").hidden = grouped;
+    btn("#group-open").disabled = Boolean(busy) || !online;
+    btn("#group-open").textContent = t(waiting ? "web.group.progress" : "web.group.open");
+  }
   el("#group-edit").hidden = !grouped;
   btn("#group-cancel").hidden = !waiting;
   btn("#group-cancel").disabled = Boolean(busy) && busy !== "/api/group/join";
@@ -106,8 +108,8 @@ function paintCard(view, online, busy) {
   el("#group-status").textContent = el("#group-wait-text").textContent = text;
 }
 
-export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
-  const modal = /** @type {HTMLDialogElement} */ ($("#group-dialog"));
+export function nodeGroup({post, session, listen, guarded, actions, refresh, inline = false}) {
+  const modal = /** @type {HTMLDialogElement} */ ($(inline ? "#group-inline" : "#group-dialog"));
   const name = inp("#group-name");
   /** @type {any} */
   let view = {};
@@ -117,7 +119,8 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
   /** @type {any[]} */
   let requests = [];
   let dirty = false, operation = 0;
-  const wizard = groupWizard({modal, post, submit, listen, guarded});
+  const shown = () => inline ? !modal.hidden : modal.open;
+  const wizard = groupWizard({shown, modal, post, submit, listen, guarded});
   const decide = (request_id, reject) => guarded(() => submit("/api/group/join/decision", {request_id, reject}));
 
   function bind(selector, run) {
@@ -139,7 +142,7 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
       if (path === "/api/group/create") inp("#group-new-name").value = "";
     } catch (e) {
       if (!scope.active || run !== operation) return;
-      if (modal.open) wizard.showError(e);
+      if (shown()) wizard.showError(e);
       else throw e;
     } finally {
       if (scope.active && run === operation) {
@@ -151,7 +154,8 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
   }
 
   function paint() {
-    paintCard(view, online, busy);
+    paintCard(view, online, busy, inline);
+    if (inline) modal.hidden = view.state === "grouped";
     wizard.paint(Boolean(busy) || !online || view.state !== "ungrouped");
     for (const entry of requests) entry.paint(Boolean(busy) || !online);
   }
@@ -160,13 +164,15 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
     if (!next?.state) return;
     if (next.group_id !== view.group_id) dirty = false;
     const rejected = next.rejected && (!view.rejected || busy === "/api/group/join");
+    const discover = inline && next.state === "ungrouped" && listening && (!online || view.state !== next.state);
     view = next;
     online = listening;
+    if (inline && (view.state !== "ungrouped" || !online)) wizard.reset();
     if (busy === "/api/group/join" && (view.state === "grouped" || rejected)) {
       busy = false;
       operation++;
     }
-    if (modal.open && (view.state === "grouped" || rejected)) modal.close();
+    if (!inline && modal.open && (view.state === "grouped" || rejected)) modal.close();
     if (view.state === "grouped") {
       if (!dirty && document.activeElement !== name) name.value = view.name;
     }
@@ -177,9 +183,10 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
     }
     el("#group-requests").hidden = !requests.length;
     paint();
+    if (discover) void guarded(wizard.discover);
   }
 
-  bind("#group-open", () => {
+  if (!inline) bind("#group-open", () => {
     dialog("#group-dialog");
     if (view.state === "ungrouped") return wizard.discover();
   });
@@ -187,16 +194,18 @@ export function nodeGroup({post, session, listen, guarded, actions, refresh}) {
   bind("#group-refresh", wizard.discover);
   bind("#group-create", () => submit("/api/group/create", {name:inp("#group-new-name").value.trim()}));
   bind("#group-rename", () => submit("/api/group/rename", {name:name.value.trim(), group_id:view.group_id}));
-  bind("#group-leave", () => {
-    if (actions.confirm(t("web.group.leave_confirm", {name:view.name}))) {
-      return submit("/api/group/leave", {group_id:view.group_id});
+  bind("#group-leave", async () => {
+    const {group_id, name} = view, scope = session();
+    if (await actions.confirm(t("web.group.leave_confirm", {name})) &&
+        scope?.active && group_id === view.group_id && name === view.name && view.state === "grouped") {
+      return submit("/api/group/leave", {group_id});
     }
   });
   for (const id of ["#group-cancel", "#group-withdraw"]) {
     bind(id, () => submit("/api/group/join/cancel"));
   }
   return {
-    update, id:() => view.group_id,
+    update, id:() => view.group_id, requests:() => requests.length,
     resume:paint, relocalize:paint,
     stop() {
       wizard.reset();

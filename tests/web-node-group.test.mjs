@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {page} from "./web-page-fixture.mjs";
 import {deferred, descendants, tick} from "./web-fixture.mjs";
-import {t as translate} from "../web/i18n.mjs";
+import {t as translate} from "../web/sharedweb/i18n.mjs";
 
 const local = {node_id:"local", name:"A", version:"test", development:true, peer_listen_state:"listening"};
 const target = {name:"B", endpoint:"https://127.0.0.1:27435", online:true};
@@ -179,14 +179,13 @@ test("access changes and revocation use the peer revision and never expand permi
   const control = ui.select("#peer-access");
   control.value = "execute";
   control.fire("change");
+  ui.choose("cancel");
   await tick();
   assert.equal(requests("/api/peers").length, 0);
   assert.equal(control.value, "chat");
-  const original = globalThis.confirm;
-  t.after(() => { globalThis.confirm = original; });
-  globalThis.confirm = () => true;
   control.value = "execute";
   control.fire("change");
+  ui.choose("confirm");
   await tick();
   assert.deepEqual(requests("/api/peers")[0].body, {id:"other", revision:"before", allow_chat:true, allow_execute:true, allow_approve:true});
   assert.equal(control.value, "execute");
@@ -198,6 +197,7 @@ test("access changes and revocation use the peer revision and never expand permi
   assert.deepEqual(requests("/api/peers")[1].body, {id:"other", revision:"after", allow_chat:false, allow_execute:false, allow_approve:false});
   assert.equal(ui.select("#peer-approval-row").hidden, true);
   ui.select("#peer-revoke").fire("click");
+  ui.choose("confirm");
   await tick();
   assert.deepEqual(requests("/api/group/remove")[0].body, {group_id:group.group_id, id:"other", revision:"after"});
   assert.equal(ui.select("#nodes").children.length, 1);
@@ -293,4 +293,30 @@ test("stale live probe never reverts cross-tab permission downgrade, revoke, or 
   assert.ok(liveProbes.length > staleIdx + 1, "new pair discovered via SSE must trigger a follow-up probe");
   liveProbes.at(-1).resolve([{...freshPeer, online:true}]);
   await tick();
+});
+
+test("peer access and leave confirmations reject a superseded member or group", async t => {
+  const peer = {...target, id:"other", revision:"before", allow_chat:true, allow_execute:false};
+  const {ui, state, requests} = await groupFixture(t, {peers:[peer]});
+  ui.select("#nodes").children[1].fire("click");
+  const access = ui.select("#peer-access");
+  access.value = "execute";
+  access.fire("change");
+  assert.equal(requests("/api/peers").length, 0);
+  state.peers = [{...peer, revision:"after"}];
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  await tick();
+  ui.choose("confirm");
+  await tick();
+  assert.equal(requests("/api/peers").length, 0);
+  assert.equal(access.value, "chat");
+
+  ui.select("#nodes").children[0].fire("click");
+  ui.select("#group-leave").fire("click");
+  state.view = {...group, group_id:"another-group", name:"Team"};
+  ui.streams[0].dispatchEvent(new Event("refresh"));
+  await tick();
+  ui.choose("confirm");
+  await tick();
+  assert.equal(requests("/api/group/leave").length, 0);
 });

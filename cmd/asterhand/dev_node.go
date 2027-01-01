@@ -11,6 +11,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/executor"
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
@@ -62,7 +63,7 @@ func runDevelopmentNode(args []string) error {
 	if err := c.Save(cfg); err != nil {
 		return err
 	}
-	return runNode(c, false)
+	return runNode(c, launch.Silent)
 }
 
 // Do not adopt an existing home (including a normal, non-development node).

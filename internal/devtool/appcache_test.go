@@ -1,6 +1,7 @@
 package devtool
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -8,13 +9,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 )
+
+func writeManagementHost(t *testing.T, dir, source string) {
+	t.Helper()
+	const body = "management host fixture"
+	writeTestFile(t, filepath.Join(dir, bundleverify.ManagementHostExecutable), body)
+	identity := bundleverify.Identity{
+		Schema: 1, Version: "1.0.0", Source: source,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
+	}
+	if err := WriteRecord(identity, filepath.Join(dir, bundleverify.ManagementHostManifest)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func buildTestApp(t *testing.T, workspace, src, depKey string, maxEntries int) string {
 	t.Helper()
 	dir := filepath.Join(workspace, "applications", src+"-"+depKey)
 	writeTestFile(t, filepath.Join(dir, "app.bin"), src)
 	writeTestFile(t, filepath.Join(dir, "input-host.json"), `{"schema":1,"version":"1.0.0","source_sha256":"`+src+`"}`)
+	writeManagementHost(t, dir, src)
 	if _, err := NewAppReceipt(dir, src, depKey); err != nil {
 		t.Fatalf("NewAppReceipt failed: %v", err)
 	}
@@ -38,11 +55,12 @@ func TestAppReceiptFindTamperAndLegacyFallback(t *testing.T) {
 	}
 
 	writeTestFile(t, filepath.Join(appDir, "input-host.json"), `{"schema":1,"version":"1.0.0","source_sha256":"`+src+`"}`)
+	writeManagementHost(t, appDir, src)
 	receipt, err := NewAppReceipt(appDir, src, dep)
 	if err != nil {
 		t.Fatalf("NewAppReceipt failed: %v", err)
 	}
-	if receipt.Schema != 1 || receipt.Kind != "local-application" || len(receipt.Files) != 2 {
+	if receipt.Schema != 1 || receipt.Kind != "local-application" || len(receipt.Files) != 4 {
 		t.Fatalf("unexpected receipt: %+v", receipt)
 	}
 
@@ -90,6 +108,82 @@ func TestAppReceiptFindTamperAndLegacyFallback(t *testing.T) {
 	tampered, err := FindApp(ws, src, dep)
 	if err != nil || tampered.Found || !strings.Contains(tampered.RejectedReason, "checksum mismatch") {
 		t.Fatalf("expected checksum mismatch rejection, got %+v err=%v", tampered, err)
+	}
+}
+
+// Simulate an older builder that inventoried every file but did not require
+// a working management host. Its receipt and all file hashes are consistent.
+func writeOldAppReceipt(t *testing.T, dir, source, dep string) {
+	t.Helper()
+	files, err := ListAppFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := AppReceipt{
+		Schema: 1, Kind: "local-application", Version: "1.0.0",
+		SourceSHA256: source, DependencyKey: dep,
+	}
+	for _, file := range files {
+		d, err := ComputeFileDigest(dir, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt.Files = append(receipt.Files, d)
+	}
+	if err := WriteRecord(receipt, filepath.Join(dir, "local-build.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAppCacheRequiresVerifiedManagementHost(t *testing.T) {
+	src, dep := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, fault := range []string{"old-build", "missing-manifest", "missing-exe", "corrupt", "wrong-source", "wrong-version"} {
+		t.Run(fault, func(t *testing.T) {
+			ws := t.TempDir()
+			dir := filepath.Join(ws, "applications", src+"-"+dep)
+			writeTestFile(t, filepath.Join(dir, "app.bin"), src)
+			writeTestFile(t, filepath.Join(dir, "input-host.json"), `{"schema":1,"version":"1.0.0","source_sha256":"`+src+`"}`)
+			if fault != "old-build" {
+				writeManagementHost(t, dir, src)
+			}
+			switch fault {
+			case "missing-manifest", "missing-exe":
+				name := bundleverify.ManagementHostManifest
+				if fault == "missing-exe" {
+					name = bundleverify.ManagementHostExecutable
+				}
+				if err := os.Remove(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			case "corrupt":
+				writeTestFile(t, filepath.Join(dir, bundleverify.ManagementHostExecutable), "corrupt")
+			case "wrong-source":
+				writeManagementHost(t, dir, strings.Repeat("c", 64))
+			case "wrong-version":
+				path := filepath.Join(dir, bundleverify.ManagementHostManifest)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, path, strings.Replace(string(data), "1.0.0", "2.0.0", 1))
+			}
+			if _, err := NewAppReceipt(dir, src, dep); err == nil {
+				t.Fatal("created receipt for invalid build")
+			}
+			writeOldAppReceipt(t, dir, src, dep)
+			if _, err := SaveApp(ws, dir, 5); err == nil {
+				t.Fatal("published invalid build")
+			}
+			miss, err := FindApp(ws, src, dep)
+			if err != nil || miss.Found || miss.RejectedReason == "" {
+				t.Fatalf("must rebuild a stale cache: %+v, err=%v", miss, err)
+			}
+			rebuilt := buildTestApp(t, ws, src, dep, 5)
+			hit, err := FindApp(ws, src, dep)
+			if err != nil || !hit.Found || !PathEqual(hit.Directory, rebuilt) {
+				t.Fatalf("repaired cache: %+v, err=%v", hit, err)
+			}
+		})
 	}
 }
 

@@ -176,8 +176,7 @@ func (a *App) automationSettingsPatch(ctx context.Context, call automation.Call,
 		Identity:          &call.Identity,
 	})
 	if published {
-		a.requestPeerSync()
-		a.notifyRefresh()
+		a.notifyNodeSettings(before.LLM, current.LLM)
 	}
 	return automation.Outcome{Data: nodeSettingsView(current), Summary: map[string]string{"revision": current.Revision}, Accepted: published, Unknown: published && err != nil}, err
 }
@@ -209,7 +208,7 @@ func (a *App) automationDesktopPatch(ctx context.Context, call automation.Call, 
 	}
 	published := st.Desired.Publication != nil && st.Desired.Publication.Identity == call.Identity
 	if err == nil || published {
-		a.notifyRefresh()
+		a.notifyRefresh("settings")
 		a.updateDesktopAppearance(st)
 	}
 	return automation.Outcome{Data: desktopView(st), Summary: map[string]string{"revision": st.Desired.Revision}, Accepted: published || err == nil, Unknown: published && err != nil}, desktopError(err)
@@ -236,6 +235,9 @@ func (a *App) automationDesktopShortcut(ctx context.Context, r *automation.Regis
 		state.Complete = true
 		state.Updated = r.Now().UnixMilli()
 		_ = a.Store.SaveAutomationState(state)
+	}
+	if err == nil {
+		a.notifyRefresh("settings")
 	}
 	st = st.Localize(i18n.Effective())
 	return automation.Outcome{
@@ -315,6 +317,9 @@ func (a *App) automationAutoStart(ctx context.Context, r *automation.Registry, c
 	state.Updated = r.Now().UnixMilli()
 	state.Data = compactResult(data)
 	_ = a.Store.SaveAutomationState(state)
+	if err == nil {
+		a.notifyRefresh("settings")
+	}
 	st = st.Localize(i18n.Effective())
 	return automation.Outcome{
 		Data:     st,

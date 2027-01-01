@@ -1,9 +1,9 @@
 import {credentialSettings} from "./credential-settings.mjs";
-import {hasKey, t, localizeError} from "./i18n.mjs";
-import {editorOperation, newOperationID} from "./live-editors.mjs";
-import {createRequestGuard, createSerialQueue, isRevisionConflict} from "./settings-async.mjs";
+import {hasKey, t, localizeError} from "./sharedweb/i18n.mjs";
+import {editorOperation, newOperationID} from "./sharedassets/live-editors.mjs";
+import {createRequestGuard, createSerialQueue, isRevisionConflict, settingsAttached} from "./settings-async.mjs";
 import {clearSavedFlash, flashSaved, setText, setTone} from "./settings-feedback.mjs";
-import {$, dialog, node} from "./ui.mjs";
+import {$, dialog, node} from "./sharedweb/ui.mjs";
 
 function settingsErrorText(error) {
   if (error?.messageKey && hasKey(error.messageKey)) {
@@ -32,6 +32,7 @@ export function nodeSettings({
   confirm,
 }) {
   const settingsDialog = /** @type {HTMLDialogElement} */ ($("#settings"));
+  const embedded = settingsDialog.tagName === "SECTION";
   const closeBtn = /** @type {HTMLButtonElement | null} */ ($("#settings-close"));
   const nameInput = /** @type {HTMLInputElement | null} */ ($("#settings-name"));
   const nameSavedEl = $("#settings-name-saved");
@@ -152,6 +153,11 @@ export function nodeSettings({
     const seq = readGuard.next();
     const data = await api("/api/settings");
     if (!openGuard.isAlive(scope, generation) || startEpoch !== stateEpoch || !readGuard.isAlive(scope, seq)) return;
+    const probeStale = loadedData && (loadedData.has_key !== data.has_key ||
+      loadedData.credential_revision !== data.credential_revision ||
+      loadedData.config.llm.provider !== data.config.llm.provider ||
+      loadedData.config.llm.model !== data.config.llm.model ||
+      loadedData.config.agent_runtime !== data.config.agent_runtime);
     loadedData = data;
     const editedDuringRead = nameEditSeq !== nameSeqAtStart && !nameRevertedByEscape;
     if (!preserveNameInput && !editedDuringRead) {
@@ -162,7 +168,7 @@ export function nodeSettings({
     paintProvider();
     renderModels();
     paintAbout();
-    credential.sync();
+    credential.sync({probeStale});
   }
 
   const credential = credentialSettings({
@@ -176,7 +182,7 @@ export function nodeSettings({
     markCommitted: () => { stateEpoch++; },
     enqueue,
     reloadBaseline,
-    isDialogOpen: () => Boolean(settingsDialog?.open),
+    isDialogOpen: () => settingsAttached(settingsDialog),
     onCredentialChange: () => {
       if (modelStatusEl?.dataset?.tone === "error") {
         setText(modelStatusEl, "");
@@ -234,7 +240,7 @@ export function nodeSettings({
         stateEpoch++;
         if (generation !== openGuard.current()) {
           staleSuccess = true;
-          if (settingsDialog?.open) await reloadBaseline().catch(() => {});
+          if (settingsAttached(settingsDialog)) await reloadBaseline().catch(() => {});
           return;
         }
         loadedData.revision = result.revision || loadedData.revision;
@@ -250,7 +256,7 @@ export function nodeSettings({
           nameDirty = nameInput.value !== baselineNameDisplay();
         }
       });
-      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && openGuard.isAlive(scope, generation))) {
+      if ((staleSuccess && scope?.active && settingsAttached(settingsDialog)) || (succeeded && openGuard.isAlive(scope, generation))) {
         void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
       }
     } catch (error) {
@@ -310,7 +316,7 @@ export function nodeSettings({
         stateEpoch++;
         if (generation !== openGuard.current()) {
           staleSuccess = true;
-          if (settingsDialog?.open) await reloadBaseline().catch(() => {});
+          if (settingsAttached(settingsDialog)) await reloadBaseline().catch(() => {});
           return;
         }
         loadedData.revision = result.revision || loadedData.revision;
@@ -318,7 +324,7 @@ export function nodeSettings({
         succeeded = true;
         paintModelSelection();
       });
-      if ((staleSuccess && scope?.active && settingsDialog?.open) || (succeeded && openGuard.isAlive(scope, generation))) {
+      if ((staleSuccess && scope?.active && settingsAttached(settingsDialog)) || (succeeded && openGuard.isAlive(scope, generation))) {
         void credential.refreshProbe().catch(() => {});
         void Promise.resolve(refreshPeers({waitPeers: false})).catch(() => {});
       }
@@ -375,13 +381,15 @@ export function nodeSettings({
     const scope = session();
     const generation = openGuard.next();
     const seq = readGuard.next();
-    void desktop.open();
-    void capture?.open();
-    void shortcut?.open?.();
-    void autostart?.open?.();
-    void tools?.open?.();
-    void roles?.open?.();
-    void harnesses?.open?.();
+    if (!embedded) {
+      void desktop.open();
+      void capture?.open();
+      void shortcut?.open?.();
+      void autostart?.open?.();
+      void tools?.open?.();
+      void roles?.open?.();
+      void harnesses?.open?.();
+    }
     let data = null;
     let needTrailingReload = false;
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -411,13 +419,15 @@ export function nodeSettings({
     renderModels();
     paintAbout();
     const probePromise = credential.open();
-    dialog("#settings");
-    settingsDialog.scrollTop = 0;
+    if (!embedded) {
+      dialog("#settings");
+      settingsDialog.scrollTop = 0;
+    }
     if (needTrailingReload) void reloadBaseline().catch(() => {});
     await Promise.allSettled([probePromise]);
   }
 
-  listen($("#settings-open"), "click", () => guarded(openSettings));
+  if (!embedded) listen($("#settings-open"), "click", () => guarded(openSettings));
 
   function relocalize() {
     if (loadedData?.config?.name_default && !nameDirty && nameInput && nameInput.value === renderedDefaultName) {
@@ -443,6 +453,19 @@ export function nodeSettings({
     harnesses?.stop?.();
   }
 
-  listen(settingsDialog, "close", stop);
-  return {open: openSettings, relocalize, stop, resume: () => settingsDialog.open ? openSettings() : undefined};
+  if (!embedded) listen(settingsDialog, "close", stop);
+  return {
+    open: openSettings, relocalize, stop,
+    resume: () => settingsDialog.open ? openSettings() : undefined,
+    refresh: () => reloadBaseline({preserveNameInput: nameDirty}),
+    setVisible: credential.setVisible,
+    closeState() {
+      const secret = credential.closeState();
+      return {
+        dirty: nameDirty, sensitive: secret.sensitive,
+        pending: Boolean(nameSaving || modelSaving || secret.pending),
+        revision: [nameEditSeq, loadedData?.revision, secret.revision].join("/"),
+      };
+    },
+  };
 }

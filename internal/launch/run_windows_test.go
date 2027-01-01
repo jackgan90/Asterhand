@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/activation"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"golang.org/x/sys/windows"
@@ -49,7 +50,13 @@ func TestConcurrentLaunchesStartOneNode(t *testing.T) {
 	process := currentProcess(t)
 	var starts, opens atomic.Int32
 	r := runner{timeout: 2 * time.Second, poll: 5 * time.Millisecond}
-	r.open = func(string) error { opens.Add(1); return nil }
+	r.activate = func(home string, target activation.Target) error {
+		if !samePath(home, installation.Data) || target != (activation.Target{}) {
+			t.Errorf("wrong node or route: %q %+v", home, target)
+		}
+		opens.Add(1)
+		return nil
+	}
 	r.start = func(Installation) (processRecord, <-chan error, error) {
 		starts.Add(1)
 		// The node takes time to become ready, so concurrent entry points must
@@ -61,7 +68,7 @@ func TestConcurrentLaunchesStartOneNode(t *testing.T) {
 	errors := make(chan error, 4)
 	for range 4 {
 		wg.Add(1)
-		go func() { defer wg.Done(); errors <- r.run(path, false) }()
+		go func() { defer wg.Done(); errors <- r.run(path, ManagementWindow) }()
 	}
 	wg.Wait()
 	close(errors)
@@ -87,8 +94,9 @@ func TestHealthyExistingNodeSkipsStartAndNoBrowser(t *testing.T) {
 		t.Fatal("started duplicate node")
 		return processRecord{}, nil, nil
 	}
-	r.open = func(string) error { t.Fatal("opened browser with no-browser"); return nil }
-	if err := r.run(path, true); err != nil {
+	r.browser = func(string) error { t.Fatal("opened browser with no-browser"); return nil }
+	r.activate = func(string, activation.Target) error { t.Fatal("opened management window with no-browser"); return nil }
+	if err := r.run(path, Silent); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -100,7 +108,7 @@ func TestTimeoutPreservesEarlyChildAndPreventsSecondLaunch(t *testing.T) {
 	r := runner{timeout: 75 * time.Millisecond, poll: 5 * time.Millisecond}
 	r.start = func(Installation) (processRecord, <-chan error, error) { starts.Add(1); return process, nil, nil }
 	for range 2 {
-		if err := r.run(path, true); err == nil || !strings.Contains(err.Error(), "超时") {
+		if err := r.run(path, Silent); err == nil || !strings.Contains(err.Error(), "超时") {
 			t.Fatalf("expected retained-process timeout: %v", err)
 		}
 	}
@@ -127,7 +135,7 @@ func TestBusyServiceLockPreventsLaunchWithoutHealthyHTTP(t *testing.T) {
 		t.Fatal("started despite held service lock")
 		return processRecord{}, nil, nil
 	}
-	if err := r.run(path, true); err == nil || !strings.Contains(err.Error(), "超时") {
+	if err := r.run(path, Silent); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatalf("expected timeout: %v", err)
 	}
 }

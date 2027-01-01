@@ -1,0 +1,100 @@
+.desktop-titlebar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: var(--titlebar-height, 40px);
+  color: var(--fg);
+  background: var(--surface-strong);
+  box-shadow: inset 0 -1px var(--line-soft);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.desktop-titlebar[data-height="compact"] { --titlebar-height: 36px; }
+.desktop-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.desktop-titlebar :is(button, input, select, a, summary, [role="button"]),
+.desktop-controls, .desktop-splitter, .desktop-resize-grips > * {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* The native maximize hit test uses three adjoining 46 DIP slots. */
+.desktop-controls {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  margin-inline-start: auto;
+}
+.desktop-controls > button {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 46px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: inherit;
+  background: transparent;
+  filter: none;
+}
+.desktop-controls > button:hover { background: var(--hover); }
+.desktop-controls > button[data-action="close"]:hover { color: white; background: #c42b1c; }
+.desktop-controls > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+:root[data-controls-position="native-left"] .desktop-controls { display: none; }
+:root[data-controls-position="native-left"] .desktop-titlebar {
+  padding-inline-start: max(76px, var(--titlebar-inset-left, 76px));
+}
+
+.desktop-resize-grips {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+:root[data-maximized="true"] .desktop-resize-grips { display: none; }
+.desktop-resize-grips > * {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.desktop-resize-grips > .grip-w { inset: 10px auto 10px 0; width: 5px; cursor: w-resize; }
+.desktop-resize-grips > .grip-e { inset: 10px 0 10px auto; width: 5px; cursor: e-resize; }
+.desktop-resize-grips > .grip-n { inset: 0 10px auto; height: 5px; cursor: n-resize; }
+.desktop-resize-grips > .grip-s { inset: auto 10px 0; height: 5px; cursor: s-resize; }
+.desktop-resize-grips > :is(.grip-nw, .grip-ne, .grip-sw, .grip-se) { width: 10px; height: 10px; }
+.desktop-resize-grips > .grip-nw { top: 0; left: 0; cursor: nw-resize; }
+.desktop-resize-grips > .grip-ne { top: 0; right: 0; cursor: ne-resize; }
+.desktop-resize-grips > .grip-sw { bottom: 0; left: 0; cursor: sw-resize; }
+.desktop-resize-grips > .grip-se { bottom: 0; right: 0; cursor: se-resize; }
+
+.desktop-splitter {
+  flex: none;
+  align-self: stretch;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(var(--line-soft) 0 0) center / 1px 100% no-repeat;
+}
+.desktop-splitter[aria-orientation="horizontal"] {
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
+  background-size: 100% 1px;
+}
+.desktop-splitter:is(:hover, :active, :focus-visible) { background: var(--accent); }
+@media (forced-colors: active) {
+  .desktop-titlebar { border-bottom: 1px solid ButtonText; }
+  .desktop-splitter { outline: 1px solid ButtonText; outline-offset: -2px; }
+  .desktop-controls > button:hover { outline: 2px solid Highlight; outline-offset: -2px; }
+}

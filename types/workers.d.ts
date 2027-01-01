@@ -228,16 +228,6 @@ export interface WorkerInteractionDecision {
   [key: string]: any;
 }
 
-export interface WorkerListEntry {
-  row: HTMLDivElement;
-  checkbox: HTMLInputElement;
-  btn: HTMLButtonElement;
-  titleEl: HTMLElement;
-  badgeEl: HTMLSpanElement;
-  workspaceEl: HTMLSpanElement;
-  metaEl: HTMLSpanElement;
-}
-
 export interface WorkerTimelineQueryToken {
   epoch: number;
   filter: string;
@@ -262,12 +252,20 @@ export interface WorkersPanelOptions {
   listen: (target: EventTarget, event: string, handler: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => void;
   session: SessionProvider;
   notice?: (message: string) => void;
-  confirm?: (message: string) => boolean;
+  confirm?: (message: string) => Promise<boolean>;
+  desktop?: {
+    list(includeClosed: boolean, active: () => boolean): Promise<WorkerInfo[]>;
+    interactions(active: () => boolean): Promise<WorkerInteraction[]>;
+    setCount(count: number): void;
+  };
   copy?: (text: string) => Promise<void> | void;
   now?: () => number;
 }
 
 export interface WorkersPanelHandle {
+  closeState(): import("./window-state.d.ts").CloseState;
+  setVisible(visible: boolean): void;
+  deactivate(): void;
   open(): Promise<void>;
   stop(): void;
   refreshIfOpen(): Promise<void>;

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
@@ -435,15 +436,24 @@ func StartInstalledNode(opts StartOptions) (StartResult, error) {
 	}
 	var rec struct {
 		Schema     int    `json:"schema"`
+		Version    string `json:"version"`
 		Data       string `json:"data"`
 		Executable string `json:"executable"`
 	}
 	if err := json.Unmarshal(stripUTF8BOM(recRaw), &rec); err != nil {
 		return StartResult{}, errors.New("Invalid installation.json record.")
 	}
-	if rec.Schema != 1 || !filepath.IsAbs(rec.Data) || !filepath.IsAbs(rec.Executable) {
+	if rec.Schema != 1 || rec.Version == "" || !filepath.IsAbs(rec.Data) || !filepath.IsAbs(rec.Executable) {
 		return StartResult{}, errors.New("Invalid installation.json record.")
 	}
+
+	// A silent start can still open the management window later. Validate
+	// the installed helper before either launch path can start a process.
+	host, err := bundleverify.VerifyManagementHost(filepath.Dir(rec.Executable), rec.Version, opts.ExpectedSourceDigest)
+	if err != nil {
+		return StartResult{}, err
+	}
+	defer host.Close()
 
 	logSnap := snapshotLogs([]string{
 		filepath.Join(rec.Data, "launcher.log"),

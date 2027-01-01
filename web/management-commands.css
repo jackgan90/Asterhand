@@ -1,0 +1,162 @@
+/* The desktop workspace, its command list and the inspector scroll independently. */
+#local-commands.commands-workspace {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.commands-workspace .commands-management {
+  position: relative;
+  grid-template-columns: clamp(194px, var(--commands-width, 246px), 360px) minmax(0, 1fr);
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+}
+.commands-workspace .commands-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 12px 12px;
+  border-inline-end: 1px solid var(--line-soft);
+  background: var(--field);
+}
+.commands-workspace .commands-sidebar h2 {
+  margin: 0;
+  line-height: 48px;
+  font-size: 15px;
+}
+.commands-workspace .commands-search-row input { height: 34px; padding: 6px 10px; }
+.commands-workspace .commands-search-row .icon-btn { width: 34px; flex-basis: 34px; }
+.commands-workspace .commands-sidebar .actions { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.commands-workspace .commands-sidebar button:not(.registered-command) { padding: 5px 9px; font-size: 12px; }
+.commands-workspace .commands-sidebar .commands-pager button { font-size: 18px; }
+.commands-workspace #registered-commands {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  margin-top: 10px;
+  scrollbar-gutter: stable;
+}
+.commands-workspace #commands-delete-results { max-height: 22%; }
+.commands-workspace .registered-command { padding: 9px 10px; border-radius: 8px; margin-bottom: 5px; }
+.commands-workspace .registered-command strong { font-size: 13px; }
+
+.commands-workspace .command-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 0 14px 10px;
+  container-type: inline-size;
+}
+.commands-topbar {
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-block-end: 1px solid var(--line-soft);
+}
+.commands-topbar > h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.commands-topbar .spacer { flex: 1; }
+.commands-topbar button {
+  flex: none;
+  min-height: 30px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#commands-properties { gap: 4px; }
+#commands-properties .icon { width: 14px; height: 14px; }
+#commands-properties[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
+#commands-properties[aria-expanded="true"] .icon { transform: rotate(180deg); }
+#commands-metadata {
+  position: absolute;
+  z-index: 10;
+  top: 48px;
+  inset-inline-start: 14px;
+  width: min(620px, 100% - 28px);
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 18px 18px;
+  background: color-mix(in srgb, var(--surface-strong) 92%, transparent);
+  backdrop-filter: blur(22px) saturate(125%);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+#commands-metadata .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#commands-metadata .field { min-width: 0; margin-top: 12px; }
+#commands-metadata textarea { min-height: 36px; resize: vertical; }
+#commands-metadata .toggle-row { margin-top: 12px; }
+.commands-workspace .command-run-bar {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+.commands-workspace .graph-editor {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+}
+.commands-workspace .graph-toolbar { flex: none; gap: 4px; margin: 8px 0; }
+.commands-workspace .graph-toolbar button { padding: 6px 8px; }
+.commands-workspace .graph-toolbar .graph-icon { font-size: 16px; }
+.commands-workspace .graph-toolbar .graph-fullscreen[aria-pressed="true"] { background: var(--hover); color: var(--accent); }
+.commands-workspace .graph-body {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  grid-template-columns: minmax(0, 1fr) clamp(208px, 30%, 280px);
+  gap: 10px;
+}
+.commands-workspace .graph-viewport { height: auto; }
+.commands-workspace .graph-inspector { padding-inline: 12px; overscroll-behavior: contain; }
+.commands-workspace .graph-inspector .field { min-width: 0; }
+.commands-workspace .graph-properties input { min-width: 0; }
+.commands-workspace .graph-error,
+.commands-workspace #commands-status {
+  max-height: 60px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.commands-workspace #commands-status:empty { display: none; }
+.commands-workspace[data-focus-mode="true"] .commands-management,
+.commands-workspace[data-focus-mode="true"] .graph-body { grid-template-columns: minmax(0, 1fr); }
+.commands-workspace[data-focus-mode="true"] .commands-sidebar,
+.commands-workspace[data-focus-mode="true"] .graph-inspector,
+.commands-workspace[data-focus-mode="true"] [role="separator"],
+.commands-workspace[data-focus-mode="true"] .graph-hint { display: none; }
+
+@container (max-width: 640px) {
+  .commands-workspace .graph-hint { display: none; }
+  .commands-workspace .graph-toolbar button { font-size: 12px; padding: 5px; }
+  .commands-workspace .graph-inspector { padding-inline: 9px; }
+  .commands-topbar { gap: 5px; }
+  .commands-topbar button { padding-inline: 8px; }
+}
+@container (max-width: 475px) {
+  .commands-topbar > h3 { display: none; }
+  .commands-workspace .graph-body { grid-template-columns: minmax(0, 1fr) 185px; }
+  #commands-metadata .field-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

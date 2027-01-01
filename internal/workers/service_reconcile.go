@@ -13,6 +13,14 @@ import (
 // Never guesses by prompt equality; if revocation_requested was persisted, late
 // native completion only appends audit facts and never promotes to completed.
 func (s *Service) ReconcileTurn(ctx context.Context, turnID string) (Turn, error) {
+	turn, err := s.reconcileTurn(ctx, turnID)
+	if err == nil {
+		s.notifyActiveTurnsChanged()
+	}
+	return turn, err
+}
+
+func (s *Service) reconcileTurn(ctx context.Context, turnID string) (Turn, error) {
 	s.mu.Lock()
 	activeRT, stillActive := s.activeTurns[turnID]
 	var waitDoneCh <-chan struct{}
@@ -212,7 +220,11 @@ func (s *Service) ResolveTurn(turnID, actor, reason string) (Turn, error) {
 	if t.State != TurnReconcile {
 		return Turn{}, core.Fail("conflict", "Only reconciliation_required turns can be manually resolved")
 	}
-	return s.resolveTurnWithContext(turnID, t.WorkerID, actor, reason)
+	turn, err := s.resolveTurnWithContext(turnID, t.WorkerID, actor, reason)
+	if err == nil {
+		s.notifyActiveTurnsChanged()
+	}
+	return turn, err
 }
 
 // OperationLookup supports reconcileAutomationOperation when a crash occurred

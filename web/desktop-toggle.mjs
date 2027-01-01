@@ -1,7 +1,8 @@
-import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {newUUID} from "./sharedassets/crypto-fallback.mjs";
+import {localizeError, localizeMessage, t} from "./sharedweb/i18n.mjs";
 import {createRequestGuard} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
-import {$} from "./ui.mjs";
+import {$} from "./sharedweb/ui.mjs";
 
 /**
  * @param {{
@@ -140,7 +141,7 @@ export function createDesktopToggleController({
     }
     if (!pending || pending.enabled !== desired) {
       pending = {
-        id: crypto.randomUUID(),
+        id: newUUID(),
         enabled: desired,
         baselineOp: current?.last_operation || "",
       };
@@ -242,5 +243,8 @@ export function createDesktopToggleController({
     });
   }
 
-  return {open, relocalize, stop};
+  return {
+    open, relocalize, stop,
+    closeState: () => ({pending: Boolean(inflight || pending), revision: pending?.id}),
+  };
 }

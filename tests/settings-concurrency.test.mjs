@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {domFixture, tick, descendants, deferred} from "./web-fixture.mjs";
 import {nodeSettings} from "../web/node-settings.mjs";
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 
 setLocale("zh-CN");
 

@@ -10,6 +10,47 @@ type SurfaceRole interface {
 	HandleMessage(s *Surface, raw string)
 }
 
+// ProfileConfigurator overrides the default private, per-input-host profile.
+type ProfileConfigurator interface {
+	ProfileName() string
+	InPrivate() bool
+}
+
+// WindowClassConfigurator supplies the complete registered Win32 class name.
+type WindowClassConfigurator interface {
+	WindowClass() string
+}
+
+// InitialBoundsConfigurator supplies the initial outer bounds in screen pixels.
+type InitialBoundsConfigurator interface {
+	InitialBounds() WindowBounds
+}
+
+// AppUserModelIDProvider requests an explicit per-window taskbar group.
+type AppUserModelIDProvider interface {
+	AppUserModelID() string
+}
+
+// AdditionalObjectsHandler opts into external drops. Only native File objects
+// are resolved. The role must still validate the message and vet every path.
+type AdditionalObjectsHandler interface {
+	HandleAdditionalObjects(s *Surface, raw string, paths []string, err error)
+}
+
+// MessageLimitConfigurator sets the incoming WebMessage JSON limit in UTF-8 bytes.
+type MessageLimitConfigurator interface {
+	MessageLimit() int
+}
+
+// FramelessConfig describes a maximizable custom title bar in DIPs.
+type FramelessConfig struct {
+	TitlebarHeight, MinWidth, MinHeight int32
+}
+
+type FramelessWindowConfigurator interface {
+	FramelessWindow() FramelessConfig
+}
+
 // FrameConfigurator opts a role into DWM rounded corners/themed border color
 // or a transparent WebView2 default background before initial navigation.
 type FrameConfigurator interface {
@@ -56,8 +97,7 @@ type ResourceInterceptor interface {
 	InterceptResource(s *Surface, req, args *ComRef, method, uri string) bool
 }
 
-// ResourceServer replaces the default quick-input asset allowlist with a
-// role-specific origin allowlist (such as screen capture's separate origin).
+// ResourceServer serves only the role's allowlisted origin and resources.
 type ResourceServer interface {
 	ServeResource(s *Surface, method, uri string) (body []byte, mime string, status int)
 }

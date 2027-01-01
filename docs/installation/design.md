@@ -26,7 +26,7 @@
 
 ### 桌面协作面板（Codex Desktop 与 Antigravity App）
 
-[INST-41](requirements.md) 的面板随节点内嵌交付。[同源打包器](../../web/panel_bundle.go)也支持本地 Fast 从工作树实时读取。原有 `asterhand-mcp.exe --caller <harness>` 启动的 MCP 进程按需向当前节点请求页面（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
+[INST-41](requirements.md) 的面板随节点内嵌交付。[同源打包器](../../web/panel/panel_bundle.go)也支持本地 Fast 从工作树实时读取。原有 `asterhand-mcp.exe --caller <harness>` 启动的 MCP 进程按需向当前节点请求页面（支持 `codex` 资源 `ui://asterhand/codex/panel-v1.html` 与 `antigravity` 资源 `ui://asterhand/antigravity/panel-v1.html`，复用 `~/.gemini/config/mcp_config.json` 既有受管注册）。侧栏菜单可能先在没有项目上下文的连接上查询工具，因此保留用户级的受管注册，手动入口不依赖项目配置或首次派发。安装、升级与卸载无需维护独立的插件目录或市场项。安装包不包含第三方 Harness，调用受管协作者仍需本机已安装、已登录的官方 CLI。
 
 [Codex 引导页](../development/features/codex-panel-bridge-reload/plan.md)、桥和精简词表随应用构建，首次升级若宿主仍运行无引导的旧页面，需再开一次或重载 MCP。兼容引导生效后，Fast 仅从所选目录打包业务布局、样式、模块和业务词表，关闭页签再打开一次即可加载最新内容。Full 和 Release 始终使用内嵌资源。
 
@@ -66,7 +66,9 @@ Gateway 按首次历史访问或发送需求启动，节点生命周期内复用
 
 ## 快捷输入宿主
 
-按节点在数据目录的 quick-input-layout.json 保存共享宽度、小窗基础高度、聊天高度（均为 DIP）与分栏比例。缺省宽度 680，聊天高度 760，小窗取内容高度和基础高度的较大值。仅拖动结束或复位时保存，屏幕工作区裁切不改写偏好。快捷键仅显隐和激活；托盘指定打开快捷输入时才请求切换小窗。
+按节点在数据目录的 quick-input-layout.json 保存共享宽度、小窗基础高度、聊天高度（均为 DIP）与分栏比例。缺省宽度 680，聊天高度 760，小窗取内容高度和基础高度的较大值。仅拖动结束或复位时保存，屏幕工作区裁切不改写偏好。全局快捷键和任务栏恢复都保留原视图。
+
+管理窗「打开聊天」和托盘的快捷输入入口请求 `OpenQuickInput`。若展开的聊天窗已隐藏、最小化或在后台，[输入宿主](../../internal/inputhost/surface_windows.go)先让页面切换草稿并测量紧凑高度，收到本次 `input_ready` 后再定位和激活。可见的后台页面无需唤醒。对最小化窗口，宿主用 `SetWindowPlacement` 一次还原到目标工作区内的紧凑矩形，避免旧的大窗先闪现。
 
 快捷输入和聊天保留 `WS_THICKFRAME` 以支持四边和四角缩放，WebView2 铺满客户区。非最小化时，[窗口消息处理](../../internal/inputhost/surface_windows.go)把 [WM_NCACTIVATE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-ncactivate) 的 `lParam` 设为 `-1` 再交给系统，保留激活行为，避免 WebView2 首帧到达前绘制默认缩放边框。最小化时原样交给系统。主题细边和圆角仍由原来的窗口样式控制。
 
@@ -137,17 +139,19 @@ scripts/release.ps1 是维护者发布入口，要求 Windows PowerShell 7、Git
 
 [安装器与启动器的互斥验证](../../internal/launch/mutex_windows_test.go)在两种 PowerShell 宿主中加载安装脚本的实际函数。每个宿主只解析和编译一次，逐个用新目录验证 ASCII、中文空格、Unicode 大小写与目录联接。每个用例都要等安装器确认持锁，验证启动器报告锁忙，再等释放确认后重新获取。标准输入以 Base64 传递 UTF-8 路径，避免控制台编码影响锁名。
 
-固定安装根目录提供 AsterhandLauncher.exe，读取 installation.json 中当前版本 executable 和 data，以无控制台方式启动节点并等待健康检查。`cmd/asterhand-launcher` 与 `internal/launch` 通过无状态基础包 `internal/platform/shellopen`（`Open` / `Error`）打开本机 Web 与展示原生错误对话框，不依赖托盘包 `internal/desktop`、快捷输入宿主 `internal/quickinput` 或任何 Web/WebView2 资源。可执行文件必须位于该安装的 versions 目录，程序与数据目录独立，路径检查解析实际目录别名。已有节点复用；读取本机登录 token 前先核对 loopback health 的节点 ID 和进程身份，禁止 HTTP 重定向。CLI 的 status/open 使用相同只读探测，不初始化数据或争抢运行中节点的服务锁。
+固定安装根目录提供 AsterhandLauncher.exe，读取 installation.json 中当前版本 executable 和 data，以无控制台方式启动节点并等待健康检查。`cmd/asterhand-launcher` 与 `internal/launch` 通过零业务依赖包 `internal/activation` 默认激活运行中节点的唯一桌面管理窗口，并在显式 `--browser` 或展示原生错误对话框时复用 `internal/platform/shellopen`（`Open` / `Error`），不依赖托盘包 `internal/desktop`、快捷输入宿主 `internal/quickinput`、管理宿主 `internal/managementhost` 或任何 Web/WebView2 资源。可执行文件必须位于该安装的 versions 目录，程序与数据目录独立，路径检查解析实际目录别名。已有节点复用；显式构造浏览器登录入口读取本机登录 token 前先核对 loopback health 的节点 ID 和进程身份，禁止 HTTP 重定向。CLI 的 status/open 使用相同只读探测，不初始化数据或争抢运行中节点的服务锁。
 
-启动阶段按规范化数据目录使用命名互斥量串行化，等待锁与等待节点就绪各最多 20 秒。安装器与启动器先解析实际目录，再统一调用 Windows LCMapStringEx 的 invariant locale + LCMAP_LOWERCASE，以 UTF-8 编码求 SHA-256；不使用各语言运行时的大小写表，确保 Unicode 路径与目录别名使用同一锁。launch-state.json 保存早期子进程 PID、创建时间和程序路径，覆盖尚未创建服务锁的启动窗口；超时、未知身份或服务锁占用时保留现场并提示日志位置，不强杀或追加实例。节点 stdout/stderr 分别追加到数据目录的 startup.log/error.log，启动器错误追加到 launcher.log；无法安全使用数据目录时写入安装目录。标准输出不包含带登录 token 的地址。start.ps1 转调启动器并保留 -NoBrowser，原生入口支持 --no-browser，CLI 仍支持直接启动与诊断。
+Windows 激活管道与管理窗 AUMID 使用[同一目录标识](../../internal/platform/winfs/path_windows.go)，展开短路径并解析已有目录的联接目标。经不同别名打开同一数据目录会聚焦原窗口。[读取节点身份](../../internal/launch/installation.go)时允许包含多角色人设的 `config.json` 达到 1 MiB，`installation.json`、`runtime.json` 和 `launch-state.json` 仍限 64 KiB。
 
-节点进程在 Windows 当前用户交互桌面拥有原生托盘；图标与桌面快捷方式选择独立。`internal/desktop` 保持窄 OS 边界，仅依赖 `internal/hotkey`、`internal/i18n` 与 `internal/platform/shellopen`，通过 `desktop.InputHost` 接口与 `desktop.InputStatus` 值快照解耦具体快捷输入控制器（由装配层 `cmd/asterhand/node.go` 的 `desktopInputAdapter` 桥接 `*quickinput.Controller`）；敏感私密目录清单 `internal/platform/privatedirs` 与受限进程辅助 `internal/platform/userprocess` 同样不反依业务域包或 `internal/devnodes`（开发节点受保护目录由调用方显式注入）。双击打开本机 Web，菜单显示节点名称及助手就绪/待配置/正在退出状态，提供打开 Web、打开日志目录和退出。Explorer 重建后重注册图标，DPI 变化时加载相应尺寸；Windows 可将托盘折叠到隐藏区域。托盘保留到服务收尾完成，关闭浏览器与锁屏不退出节点。
+启动阶段按规范化数据目录使用命名互斥量串行化，等待锁与等待节点就绪各最多 20 秒。安装器与启动器先解析实际目录，再统一调用 Windows LCMapStringEx 的 invariant locale + LCMAP_LOWERCASE，以 UTF-8 编码求 SHA-256；不使用各语言运行时的大小写表，确保 Unicode 路径与目录别名使用同一锁。launch-state.json 保存早期子进程 PID、创建时间和程序路径，覆盖尚未创建服务锁的启动窗口；超时、未知身份或服务锁占用时保留现场并提示日志位置，不强杀或追加实例。节点 stdout/stderr 分别追加到数据目录的 startup.log/error.log，启动器错误追加到 launcher.log；无法安全使用数据目录时写入安装目录。标准输出不包含带登录 token 的地址。start.ps1 转调启动器并保留 -NoBrowser，原生入口支持 --no-browser（及语义别名 --no-window）与显式 --browser，CLI 仍支持直接启动与诊断。
+
+节点进程在 Windows 当前用户交互桌面拥有原生托盘；图标与桌面快捷方式选择独立。`internal/desktop` 保持窄 OS 边界，仅依赖 `internal/hotkey`、`internal/i18n` 与 `internal/platform/shellopen`，通过 `desktop.InputHost` 接口与 `desktop.InputStatus` 值快照解耦具体快捷输入控制器（由装配层 `cmd/asterhand/node.go` 的 `desktopInputAdapter` 桥接 `*quickinput.Controller`）；敏感私密目录清单 `internal/platform/privatedirs` 与受限进程辅助 `internal/platform/userprocess` 同样不反依业务域包或 `internal/devnodes`（开发节点受保护目录由调用方显式注入）。双击与菜单默认唤醒并聚焦本节点唯一桌面管理窗口，菜单显示节点名称及助手就绪/待配置/正在退出状态，提供打开管理中心、打开日志目录和退出。Explorer 重建后重注册图标，DPI 变化时加载相应尺寸；Windows 可将托盘折叠到隐藏区域。托盘保留到服务收尾完成，关闭管理窗口、浏览器与锁屏不退出节点。
 
 安装参数 -DesktopShortcut 接受 Auto、Create、Skip、Keep。Auto 首次交互安装询问并默认创建，非交互首次安装跳过；升级 Auto 与 Keep 按本安装实际存在的桌面快捷方式保留，用户手动删除后不会复活。Create 显式创建，Skip 只移除属于本安装的快捷方式。同名外部快捷方式保留；需要创建却遇到冲突时明确报错。快捷方式位于当前用户桌面 Known Folder，兼容重定向和 Unicode，目标为稳定启动器。
 
 运行期桌面快捷方式管理由 `internal/launch` 提供：`ShortcutManager` 通过 `FindInstallation(executable, home)` 与同目录 `AsterhandLauncher.exe` 判定正式安装态（开发直接运行或缺少启动器返回 `not_installed`），非 Windows 构建返回 `supported: false`。Windows 端采用纯 Go（`CGO_ENABLED=0`）Win32 COM（`IShellLinkW` + `IPersistFile`）检查并读写 `FOLDERID_Desktop\Asterhand.lnk`，与 `install.ps1` 的 `Test-OwnedShortcut` / `Set-InstallShortcut` 保持一致（同时识别 `AsterhandLauncher.exe` 与兼容 `start.ps1 -NoBrowser` 快捷方式）。写入前按数据目录获取启动互斥锁（`acquireLaunchLock`），创建、更新或删除后通过 `SHChangeNotify` 通知 Explorer；存在外部同名文件、目录或重解析点时不覆盖、不删除，并在开启请求时返回冲突。运行期切换以实际磁盘快捷方式为唯一事实源，不改写 `installation.json` 且不向 `desktop-settings.json` 写入缓存布尔值，后续安装升级（`Auto`/`Keep`）自动沿用实际图标状态。
 
--LoginAtStartup 独立启用当前用户 Startup 快捷方式，升级保留已启用的入口；启动参数 --no-browser 避免登录时弹浏览器。桌面选择不改变登录后启动。移除对应 Startup 快捷方式即可关闭。所选旧包没有原生启动器时继续使用兼容 start.ps1，拒绝 DesktopShortcut Create，不生成不存在的启动器目标。安装默认不启动节点，不修改 Tailscale 登录或防火墙。
+-LoginAtStartup 独立启用当前用户 Startup 快捷方式，升级保留已启用的入口；启动参数 `--no-browser` 与 `--no-window` 等价，登录后只启动节点。桌面选择不改变登录后启动。移除对应 Startup 快捷方式即可关闭。所选旧包没有原生启动器时继续使用兼容 start.ps1，拒绝 DesktopShortcut Create，不生成不存在的启动器目标。安装默认不启动节点，不修改 Tailscale 登录或防火墙。
 
 运行期登录后自动启动由 `internal/launch` 的 `AutoStartManager` 与平台抽象接口 `AutoStartBackend`（`Supported`、`Mechanism`、`Inspect`、`Apply(ctx, enabled, authorize)`）协调；不向 `desktop-settings.json` 缓存布尔状态，也不改写 `installation.json`。Windows 后端（`autostart_windows.go`，机制 `windows_startup_folder`）在 `acquireLaunchLock` 与共享用户启动目录锁（`acquireStartupLock` -> `Local\AsterhandStartup-<sha256>`）双重互斥锁保护下读取当前快捷方式归属，并在首次修改前通过 `authorize` 复核调用方授权与节点退出状态，随后读写 `FOLDERID_Startup\Asterhand.lnk`（目标 `AsterhandLauncher.exe --no-browser`，同时识别历史 `start.ps1 -NoBrowser` 入口并通过 `SHChangeNotify` 刷新资源管理器），对同名外部文件/目录及共享占用删除拒绝保持非部分提交保护；同时检查当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder` 中的禁用状态（首字节奇数识别为 `disabled_by_os: true`、`enabled: false`），在应用内显式开启时写回规范快捷方式并清除该覆盖值（新建 `.lnk` 后清理失败回滚删除，已存在 `.lnk` 时保留非终态 `unknown` 收据供恢复对账），在显式关闭且确认归属本安装时删除 `.lnk` 并尽最大努力清理覆盖值。`install.ps1` 保持新装默认关闭且不新增交互询问，在单一持续 `Local\AsterhandStartup-<sha256>` 持锁区间内完成预检（快捷方式冲突与 `-LoginAtStartup` 注册表写权限）、入口发布、快捷方式更新与 `installation.json` 提交（首次安装若更新失败回滚已发布入口与新建快捷方式）；升级沿用既有启动项而不擅自覆盖系统禁用状态，仅在显式传入 `-LoginAtStartup` 时清理系统禁用覆盖。非 Windows 平台由 `autostart_other.go` 返回 `supported: false`（`unsupported`），后续 macOS（`autostart_darwin.go` 用户 `LaunchAgent`）与 Linux（`autostart_linux.go` XDG autostart / `systemd --user`）实现 `AutoStartBackend` 并随对应安装器一并泛化 `installation.go` 入口解析；决策见 [ADR-011](adr/011-runtime-login-autostart.md)。
 
@@ -252,3 +256,16 @@ LocalTools 缺失或没有策略修订时按默认开启处理，并补齐稳定
 - `cmd/asterhand-cli`（产出 `asterhand-cli.exe`）：对 `automation` 与 `wait` 先经 `workerblock.CheckWorkerCLI` 执行零凭据前置拦截，随后采用相同的安装记录校验与 `workerblock.HasHomeFlag` / `--home <Installation.Data>` 自动注入机制（其中 `automation <op>` 在操作名之后插入 `--home`，`automation help/schema/new-id` 与 `version` 保持离线语义不注入 `--home`），仅允许转发 `wait`、`automation`、`status`、`version` 四类安全 CLI 子命令并拒绝 `start`/`setup`/`repair`/`mcp`，不改动用户全局 `PATH`。
 
 `scripts/build-application.ps1`、`install.ps1` 与 `scripts/test-fast-local-install.ps1` 将上述稳定入口一并纳入应用构建、安装校验与激活清单。
+
+## 桌面管理中心宿主与单实例激活
+
+节点[创建管理控制器](../../internal/app/management.go)并在桌面模式监听当前用户的激活管道。首次打开时，[启动器](../../internal/management/launcher_windows.go)校验宿主清单、创建受 Job 管理的普通用户进程，用继承的匿名管道建立一次会话。激活管道只接收打开意图，业务消息仅走宿主会话。启动期间的并发请求共享同一结果，后到的明确目标覆盖旧目标，普通聚焦保留已选目标。销毁期间的新请求等待原进程退出。
+
+用户关窗经页面决定，节点停机先停止接收激活请求，再通知宿主退出，无需页面批准。窗口位置按节点写入 `ui/management/window-placement.json`，恢复时根据显示器工作区与 DPI 换算。WebView2 使用同一节点下单独的 `ui/management/profile` 和 InPrivate 配置。开发验证可用[管理宿主集成测试](../../internal/management/native_windows_test.go)在临时目录构建程序和清单，默认启动入口和正式安装包的切换在 M5 完成。
+
+对应 [INST-42](requirements.md)、[桌面管理中心计划](../development/features/desktop-management-center/plan.md)与 [ADR-017](adr/017-management-host-process-and-activation.md)：
+
+- **独立配套程序与完整性校验**：Windows 应用构建产出独立非提权 GUI 宿主 `AsterhandManagementHost.exe` 与 schema-1 清单 `management-host.json`（与 `AsterhandInputHost.exe`、`AsterhandRecorder.exe`、`AsterhandMediaDecoder.exe` 同目录，均经 `internal/platform/bundleverify` 执行归属路径、版本/源码摘要核对与创建期读锁守卫，并纳入 `internal/environment/bundle.go` `CheckBundle`、本地构建缓存 `internal/devtool/appcache.go` 与 `scripts/dev-nodes.ps1` 缓存组合校验）。`internal/webviewhost` 清零静态资源依赖，新建无父包依赖的 `internal/inputassets` 承接输入/日志/通知/截图资源服务，并拆分 `web/sharedassets`、`web/sharedweb`、`web/panel` 与根包 `web`；`internal/archcheck`（含 `forbiddenExact: ["web"]`）永久隔离 `AsterhandManagementHost.exe` 与 `AsterhandInputHost.exe`，亦禁止管理宿主依赖 `internal/devnodes` 或父级业务包（受保护目录由节点主进程经 `initialize` 消息注入并在脚本选择、文件选择与拖放中统一核查）。
+- **构建与缓存**　[管理宿主构建脚本](../../scripts/build-management-host.ps1)在嵌入应用图标后计算摘要。快速安装写入、查找及保存本地构建收据时都核对管理宿主，旧清单即使完整地覆盖旧产物也必须重建。安装器在激活前核对管理宿主及清单，开发启动工具再根据安装版本和预期源码检查当前版本目录。交互开发节点需要十个构建文件，旧桌面缓存仍按原文件组合、摘要及归属识别，仅用于清理。无界面开发节点只需主程序、媒体解码器与各自校验记录。
+- **进程隔离、虚拟源与单实例激活**：节点侧 `internal/management` 维护每节点单实例状态机，经 `userprocess.OrdinaryToken()` 降权为 Medium IL、绑定独立 kill-on-close Job Object 与独立 WebView2 `UserDataFolder`（`<home>/ui/management/profile`，独立 `ProfileName` 与 `IsInPrivateModeEnabled=1`），并在窗口创建期经 `SHGetPropertyStoreForWindow` 写入节点专属 `PKEY_AppUserModel_ID` 隔离 `dev-nodes` 任务栏分组；通过 `internal/activation` 窄接口（Windows 当前用户 DACL 受限 Named Pipe，Unix 预留 `0600` Domain Socket 骨架）承接 `AsterhandLauncher.exe` 与 `asterhand open` 的跨进程聚焦与白名单路由，配合 `AllowSetForegroundWindow` 完成前台移交。
+- **生命周期与退出锁清理**：最小化保活暂停非必要轮询；用户主动关闭在通过前端脏草稿确认后直接销毁宿主进程并等待 `BrowserProcessExited` 释放 Profile 句柄，节点核心与后台任务不受影响；`App.Close()` 停机前先停止接受新激活请求、关闭 `editors.Broker` 并强制有序回收管理宿主与排空 Job Object（不阻塞于确认弹窗），避免覆盖安装发布遇到文件锁冲突。`<home>/web-login.token`、Loopback HTTP、显式 `--browser` 与 `--no-browser`（兼容 `--no-window`）参数继续保留兼容；非 Windows 构建由 `*_other.go` 返回受控 `unsupported` / `desktop_unavailable`。

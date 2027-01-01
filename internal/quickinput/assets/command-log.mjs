@@ -7,7 +7,7 @@ import {logGraphView} from './log-graph.mjs';
 import {logPane} from './log-pane.mjs';
 import {logReadQueue} from './log-reader.mjs';
 
-const bridge = webview2Bridge(), byID = id => document.getElementById(id);
+const bridge = webview2Bridge(), byID = id => /** @type {HTMLElement} */ (document.getElementById(id));
 const stop = /** @type {HTMLButtonElement | null} */ (byID('log-stop'));
 const encoding = /** @type {HTMLSelectElement | null} */ (byID('log-encoding'));
 let epoch = '', commandID = '', record = null, stopping = false, refreshing = false;
@@ -19,28 +19,84 @@ const client = commandClient(bridge, post), read = logReadQueue(client.call);
 const graphView = logGraphView({byID, changed: () => void refresh(), createPane: (nodeID, next) =>
   logPane({read, commandID, record: next, nodeID, encoding: encoding?.value ?? '', stop: stopRun})});
 
+// Window actions stay on the log surface's own versioned, generation-bound bridge.
+const root = document.documentElement;
+const titlebar = byID('log-titlebar'), controls = byID('log-controls');
+const minimize = byID('log-minimize'), maximize = byID('log-maximize'), close = byID('log-close');
+const grips = byID('log-resize-grips');
+
+/** @param {import('../../../types/window-state.d.ts').WindowAction} action */
+function windowAction(action) {
+  if (epoch && !disposed) post('window_action', {action});
+}
+
+function renderWindowLabels() {
+  const maximized = root.dataset.maximized === 'true';
+  function label(button, text) {
+    button.title = text;
+    button.setAttribute('aria-label', text);
+  }
+  label(minimize, t('common.window.minimize'));
+  label(maximize, maximized ? t('common.window.restore') : t('common.window.maximize'));
+  label(close, t('common.window.close'));
+}
+
+function windowState(state) {
+  const maximized = state === 'maximized';
+  root.dataset.maximized = String(maximized);
+  grips.hidden = maximized;
+  renderWindowLabels();
+}
+
+/** @param {import('../../../types/ipc.d.ts').CommandLogHostMessage} message */
+function configureWindow({platform, chrome, window_state}) {
+  const native = chrome?.controls_position === 'native-left';
+  root.dataset.platform = platform || 'windows';
+  root.dataset.controlsPosition = native ? 'native-left' : 'right';
+  controls.hidden = native;
+  if (native) root.style.setProperty('--titlebar-inset-left', Math.max(76, chrome.titlebar_inset_left || 0) + 'px');
+  windowState(window_state);
+}
+
+minimize.onclick = () => windowAction('minimize');
+maximize.onclick = () => windowAction('maximize_toggle');
+close.onclick = () => windowAction('close');
+const draggable = event => event.button === 0 && !event.target.closest('button, details, .desktop-controls');
+titlebar.ondblclick = event => {
+  if (draggable(event)) windowAction('maximize_toggle');
+};
+titlebar.onmousedown = event => {
+  // WebView2 forwards the CSS drag region to the Windows non-client handler.
+  if (root.dataset.platform !== 'windows' && draggable(event)) windowAction('start_drag');
+};
+
 // The header shows name, status and duration; times move to the tooltip and
 // exit details appear only when the run did not succeed.
 function renderMetadata() {
   const nameEl = byID('log-name');
-  if (nameEl) nameEl.textContent = record?.command?.name || t('brand.log_window_title');
+  const name = record?.command?.name || t('brand.log_window_title');
+  if (nameEl && nameEl.textContent !== name) nameEl.textContent = name;
   const state = byID('log-state');
   if (state) {
-    state.textContent = runLabel(record);
+    const label = runLabel(record);
+    if (state.textContent !== label) state.textContent = label;
     state.dataset.state = record ? nodeState(record) : '';
   }
   const elapsedEl = byID('log-elapsed');
-  if (elapsedEl) elapsedEl.textContent = record ? t('common.command.elapsed', {seconds: record.elapsed_seconds.toFixed(1)}) : '';
+  const elapsed = record ? t('common.command.elapsed', {seconds: record.elapsed_seconds.toFixed(1)}) : '';
+  if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
   const stoppable = runs.runs.some(runStoppable);
   if (stop) {
-    stop.hidden = !stoppable && !stopping;
-    stop.disabled = stopping || !stoppable;
+    const hidden = !stoppable && !stopping, disabled = stopping || !stoppable;
+    if (stop.hidden !== hidden) stop.hidden = hidden;
+    if (stop.disabled !== disabled) stop.disabled = disabled;
   }
   const times = [];
   if (record?.started_at) times.push(t('common.command.started', {time: formatDateTime(record.started_at)}));
   if (record?.ended_at) times.push(t('common.command.ended', {time: formatDateTime(record.ended_at)}));
   if (record?.command?.timeout_seconds) times.push(t('common.command.timeout_value', {seconds: record.command.timeout_seconds}));
-  if (nameEl) nameEl.title = times.join('\n');
+  const tooltip = [name, ...times].join('\n');
+  if (nameEl && nameEl.title !== tooltip) nameEl.title = tooltip;
   const failed = record?.phase === 'finished' && record.result && record.result !== 'succeeded';
   const failedNode = record?.nodes?.find(node => node.node_id === record.failed_node_id);
   const warnings = [error && localizeError(error),
@@ -122,15 +178,19 @@ const unsubscribe = bridge.subscribe(message => {
   if (message.kind === 'init') {
     if (commandID !== message.command_id || epoch !== message.generation) { record = null; runs = {runs: []}; graphView.metadata(null); }
     epoch = message.generation; commandID = message.command_id; setLocale(message.locale);
+    configureWindow(message);
     const targetRun = message.run_id || ''; selectionVersion++;
     if (targetRun) graphView.target(targetRun);
-    document.documentElement.dataset.theme = message.theme; applyI18n(); post('initialized'); void refresh();
+    root.dataset.theme = message.theme; applyI18n(); post('initialized'); void refresh();
   }
   if (message.kind === 'select_run') {
     selectionVersion++; graphView.target(message.run_id); void refresh();
   }
-  if (message.kind === 'theme') document.documentElement.dataset.theme = message.theme;
-  if (message.kind === 'locale') { setLocale(message.locale); applyI18n(); renderMetadata(); graphView.relocalize(); }
+  if (message.kind === 'window_state' && (!message.generation || message.generation === epoch)) windowState(message.window_state);
+  if (message.kind === 'theme') root.dataset.theme = message.theme;
+  if (message.kind === 'locale') {
+    setLocale(message.locale); applyI18n(); renderWindowLabels(); renderMetadata(); graphView.relocalize();
+  }
   if (message.kind === 'visibility') {
     visible = message.visible; graphView.setVisible(visible);
     if (visible) void refresh(); else { clearTimeout(timer); timer = null; }
@@ -149,6 +209,8 @@ function dispose() {
   menu?.removeEventListener?.('keydown', onMenuKeyDown);
   if (encoding) encoding.onchange = null;
   if (stop) stop.onclick = null;
+  minimize.onclick = maximize.onclick = close.onclick = null;
+  titlebar.onmousedown = titlebar.ondblclick = null;
   globalThis.window?.removeEventListener?.('pagehide', dispose);
 }
 globalThis.window?.addEventListener?.('pagehide', dispose, {once: true});

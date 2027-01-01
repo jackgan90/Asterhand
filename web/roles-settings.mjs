@@ -1,4 +1,5 @@
-import {$} from "./ui.mjs";
+import {$} from "./sharedweb/ui.mjs";
+import {t} from "./sharedweb/i18n.mjs";
 import {createRequestGuard} from "./settings-async.mjs";
 import {createRolesView, hideSavedMark} from "./roles-view.mjs";
 import {createRolesActions} from "./roles-actions.mjs";
@@ -54,7 +55,8 @@ function collectRoleElements() {
   };
 }
 
-export function rolesSettings({api, post, patch, del, listen, session, refreshPeers}) {
+/** @param {any} options */
+export function rolesSettings({api, post, patch, del, listen, session, refreshPeers, confirm}) {
   const pane = $("#roles-settings");
   if (!pane) return {open() {}, stop() {}, relocalize() {}};
 
@@ -121,30 +123,73 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
     else state.items.push(updated);
   };
 
-  let actions;
+  let actions, advancedEdits = 0;
+  function closeState() {
+    const role = currentRole();
+    const pending = Boolean(state.nameSaving || state.pendingName || state.advancedSaving ||
+      state.lifecycleBusy || state.toolsBusy);
+    const unsavedName = state.formBaseline && ui.nameInput?.value !== state.formBaseline.raw_name;
+    const advanced = isAdvancedDirty();
+    const creation = state.creating && (ui.nameInput?.value || ui.descInput?.value || ui.personaInput?.value ||
+      ui.modelSelect?.value || ui.createToolsCheck?.checked === false);
+    const dirty = Boolean(advanced || unsavedName || creation);
+    const revision = [state.selectedId, role?.revision, state.nameEditSeq, state.modelChangeSeq, advancedEdits].join("/");
+    const save = advanced && !unsavedName && role && !role.archived ? async () => {
+      await actions.commitAdvanced();
+      return state.selectedId === role.role_id && !isAdvancedDirty() && !feedback.advanced.msg;
+    } : undefined;
+    const onSaveFailed = () => {
+      if (ui.advancedDetails) ui.advancedDetails.open = true;
+      const field = (ui.descInput?.value || "").trim() !== state.formBaseline?.description ? ui.descInput : ui.personaInput;
+      field?.focus();
+      return feedback.advanced.msg || t("web.settings.save_failed");
+    };
+    return {dirty, revision, pending, save, onSaveFailed};
+  }
+
+  function hasIdleUnsavedName() {
+    return !state.creating && !state.nameSaving && !state.pendingName &&
+      state.formBaseline?.role_id === state.selectedId && ui.nameInput?.value !== state.formBaseline.raw_name;
+  }
+  const hasRoleDraft = () => isAdvancedDirty() || hasIdleUnsavedName();
+
+  async function archive() {
+    if (!hasRoleDraft()) return actions.setArchived(true);
+    const scope = session(), generation = readGuard.current(), revision = closeState().revision;
+    if (!await confirm(t("web.roles.discard_draft"))) return;
+    if (!readGuard.isAlive(scope, generation) || revision !== closeState().revision || !hasRoleDraft()) return;
+    await actions.setArchived(true, revision);
+  }
+
+  async function selectRole(next) {
+    if (!state.creating && next?.role_id === state.selectedId) return;
+    if (confirm && (hasRoleDraft() || (state.creating && closeState().dirty))) {
+      const revision = closeState().revision;
+      const scope = session(), generation = readGuard.current();
+      if (!await confirm(t("web.roles.discard_draft"))) return;
+      if (!readGuard.isAlive(scope, generation) || revision !== closeState().revision) return;
+      if (next && !state.items.some(role => role.role_id === next.role_id && role.revision === next.revision)) return;
+    }
+    state.creating = !next;
+    if (next) state.selectedId = next.role_id;
+    resetTransientEdits();
+    view.paint();
+    if (next) void actions.refreshRoleDetail(next.role_id, true);
+    else ui.nameInput?.focus?.();
+  }
+
   const view = createRolesView({
     ui, state, feedback, currentRole, isAdvancedDirty, clearDeleteConfirm,
-    onSelectRole: (role) => {
-      state.creating = false;
-      state.selectedId = role.role_id;
-      resetTransientEdits();
-      view.paint();
-      void actions.refreshRoleDetail(role.role_id, true);
-    },
+    onSelectRole: role => void selectRole(role),
     onRemoveToolRule: (roleID, ruleID) => void actions.updateRoleWorkspace(roleID, {remove_rule_id: ruleID}),
   });
   actions = createRolesActions({
     api, post, patch, del, session, refreshPeers, ui, state, view,
-    readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
+    readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole, closeState,
   });
 
   const on = (el, ev, fn) => { if (el) listen(el, ev, fn); };
-  on(ui.newBtn, "click", () => {
-    state.creating = true;
-    resetTransientEdits();
-    view.paint();
-    ui.nameInput?.focus?.();
-  });
+  on(ui.newBtn, "click", () => { if (!state.creating) void selectRole(null); });
   on(ui.createCancelBtn, "click", () => {
     if (!state.creating || state.lifecycleBusy) return;
     state.creating = false;
@@ -180,6 +225,7 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
   on(ui.modelSelect, "change", () => { if (!state.creating) void actions.commitModelOverride(); });
   for (const field of [ui.descInput, ui.personaInput]) {
     on(field, "input", () => {
+      advancedEdits++;
       if (feedback.advanced.msg) { setMsg("advanced"); view.paintMessages(); }
       if (!state.creating) view.syncAdvancedActions();
     });
@@ -202,7 +248,7 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
     const role = currentRole();
     if (role && ui.toolsModeTurbo?.checked) void actions.updateRoleWorkspace(role.role_id, {execution_mode: "turbo"});
   });
-  on(ui.archiveBtn, "click", () => void actions.setArchived(true));
+  on(ui.archiveBtn, "click", () => void archive());
   on(ui.unarchiveBtn, "click", () => void actions.setArchived(false));
   on(ui.deleteConfirmInput, "input", () => {
     const role = currentRole();
@@ -214,6 +260,8 @@ export function rolesSettings({api, post, patch, del, listen, session, refreshPe
 
   return {
     open: actions.open,
+    closeState,
+    refresh: actions.refresh,
     stop: resetSession,
     relocalize() { view.paint({preserveForm: true}); },
   };

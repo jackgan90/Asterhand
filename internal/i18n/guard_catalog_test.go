@@ -329,9 +329,9 @@ func TestG1CatalogSymmetryAndGeneratedModules(t *testing.T) {
 		rel             string
 		prefixes, exact []string
 	}{
-		{"web/i18n-catalog.mjs", manifestData.WebPrefixes, nil},
+		{"web/sharedweb/i18n-catalog.mjs", manifestData.WebPrefixes, nil},
 		{"internal/quickinput/assets/i18n-catalog.mjs", manifestData.QuickInputPrefixes, nil},
-		{"web/desktop-panel-bootstrap-catalog.mjs", nil, manifestData.DesktopPanelBootstrapKeys},
+		{"web/panel/desktop-panel-bootstrap-catalog.mjs", nil, manifestData.DesktopPanelBootstrapKeys},
 	}
 	for _, target := range targets {
 		expected, err := renderExpectedJSModule(manifestData, catalogData, target.prefixes, target.exact)

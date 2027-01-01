@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {domFixture,tick,deferred} from './web-fixture.mjs';
 import {toolSettings} from '../web/tool-settings.mjs';
-import {setLocale} from '../web/i18n.mjs';
+import {setLocale} from '../web/sharedweb/i18n.mjs';
 setLocale('en-US');
 
 function fixture(t,{read,write}={}){

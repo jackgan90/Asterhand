@@ -35,6 +35,28 @@ func awaitWindowsRunOutput(t *testing.T, manager *RunManager, commandID, runID, 
 	}
 }
 
+// The script is a synthetic fixture. Include its output and actual process
+// exit code when a round fails, even after the manager has been reopened.
+func requireWindowsRoundSuccess(t *testing.T, m *RunManager, commandID, id string) *RunRecord {
+	t.Helper()
+	result := finishedInstance(t, m, commandID, id)
+	if result.Result == "succeeded" {
+		return result
+	}
+	var code any
+	if exit := result.Nodes[1].Exit.Code; exit != nil {
+		code = *exit
+	}
+	page, err := m.Read(commandID, id, 0)
+	var out strings.Builder
+	for _, chunk := range page.Chunks {
+		out.Write(chunk.Data)
+	}
+	t.Fatalf("round=%s result=%s reason=%s exit=%v output=%q readErr=%v",
+		result.RoundID, result.Result, result.Nodes[1].Reason, code, out.String(), err)
+	return nil
+}
+
 func TestWindowsConcurrentRunsStopAndRetainIndependently(t *testing.T) {
 	command := testCommand(t, "concurrent_windows")
 	command.ID = model.ID()
@@ -79,10 +101,7 @@ func TestWindowsConcurrentRunsStopAndRetainIndependently(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(workspace, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	completed := finishedInstance(t, manager, command.ID, second.ID)
-	if completed.Result != "succeeded" {
-		t.Fatal(completed)
-	}
+	completed := requireWindowsRoundSuccess(t, manager, command.ID, second.ID)
 	secondOutput := awaitWindowsRunOutput(t, manager, command.ID, second.ID, "finished:")
 	if strings.Contains(secondOutput, strings.TrimPrefix(a, "started:")) || !strings.Contains(secondOutput, "finished:"+strings.TrimPrefix(b, "started:")) {
 		t.Fatal("cross-instance output contamination", secondOutput)
@@ -111,7 +130,5 @@ func TestWindowsConcurrentRunsStopAndRetainIndependently(t *testing.T) {
 	if _, err = manager.Read(command.ID, first.ID, 0); err != nil {
 		t.Fatal("previous round history unreadable", err)
 	}
-	if result := finishedInstance(t, manager, command.ID, third.ID); result.Result != "succeeded" {
-		t.Fatal(result)
-	}
+	requireWindowsRoundSuccess(t, manager, command.ID, third.ID)
 }

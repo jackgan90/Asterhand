@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/activation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
@@ -21,20 +22,24 @@ type processRecord struct {
 }
 
 type runner struct {
-	timeout time.Duration
-	poll    time.Duration
-	open    func(string) error
-	start   func(Installation) (processRecord, <-chan error, error)
+	timeout  time.Duration
+	poll     time.Duration
+	browser  func(string) error
+	activate func(string, activation.Target) error
+	start    func(Installation) (processRecord, <-chan error, error)
 }
 
 // Run serializes launching by canonical data directory, including the first
 // launch before a configuration exists. A timeout preserves a live child.
-func Run(installationPath string, noBrowser bool) error {
-	r := runner{timeout: 20 * time.Second, poll: 200 * time.Millisecond, open: shellopen.Open, start: startNode}
-	return r.run(installationPath, noBrowser)
+func Run(installationPath string, mode WindowMode) error {
+	return defaultRunner().run(installationPath, mode)
 }
 
-func (r runner) run(path string, noBrowser bool) error {
+func defaultRunner() runner {
+	return runner{timeout: 20 * time.Second, poll: 200 * time.Millisecond, browser: shellopen.Open, activate: activation.Activate, start: startNode}
+}
+
+func (r runner) run(path string, mode WindowMode) error {
 	installation, err := ReadInstallation(path)
 	if err != nil {
 		return err
@@ -46,86 +51,81 @@ func (r runner) run(path string, noBrowser bool) error {
 	if err != nil {
 		return err
 	}
-	address, err := r.launchLocked(path, installation)
+	node, err := r.launchLocked(path, installation)
 	unlock()
 	if err != nil {
 		return i18n.Wrap("err.launch.with_log_dir", map[string]string{"err": err.Error(), "dir": installation.Data}, err)
 	}
-	if !noBrowser {
-		if err := r.open(address); err != nil {
-			return i18n.Wrap("err.launch.browser_open_failed", nil, err)
-		}
-	}
-	return nil
+	return r.present(installation.Data, node, mode)
 }
 
-func (r runner) launchLocked(path string, initial Installation) (string, error) {
+func (r runner) launchLocked(path string, initial Installation) (runningNode, error) {
 	installation, err := ReadInstallation(path)
 	if err != nil {
-		return "", err
+		return runningNode{}, err
 	}
 	if !samePath(installation.Data, initial.Data) {
-		return "", i18n.Err("err.launch.data_dir_changed")
+		return runningNode{}, i18n.Err("err.launch.data_dir_changed")
 	}
 	if err = prepareHome(installation.Data); err != nil {
-		return "", err
+		return runningNode{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 	probeCtx, stopProbe := context.WithTimeout(ctx, 500*time.Millisecond)
-	address, probeErr := existingURL(probeCtx, installation.Data)
+	node, probeErr := existingNode(probeCtx, installation.Data)
 	stopProbe()
 	if probeErr == nil {
-		return address, nil
+		return node, nil
 	}
 	busy, err := serviceBusy(installation.Data)
 	if err != nil {
-		return "", err
+		return runningNode{}, err
 	}
 	pending, err := pendingProcess(installation.Data)
 	if err != nil {
-		return "", err
+		return runningNode{}, err
 	}
 	if busy || pending {
 		return r.waitReady(ctx, installation.Data, nil)
 	}
 	if ctx.Err() != nil {
-		return "", i18n.Err("err.launch.start_check_timeout")
+		return runningNode{}, i18n.Err("err.launch.start_check_timeout")
 	}
 	process, exited, err := r.start(installation)
 	if err != nil {
-		return "", err
+		return runningNode{}, err
 	}
 	if err := saveProcess(installation.Data, process); err != nil {
-		return "", i18n.Wrap("err.launch.save_state_failed", nil, err)
+		return runningNode{}, i18n.Wrap("err.launch.save_state_failed", nil, err)
 	}
-	address, err = r.waitReady(ctx, installation.Data, exited)
+	node, err = r.waitReady(ctx, installation.Data, exited)
 	if err == nil {
 		if removeErr := os.Remove(filepath.Join(installation.Data, "launch-state.json")); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return "", i18n.Wrap("err.launch.remove_state_failed", nil, removeErr)
+			return runningNode{}, i18n.Wrap("err.launch.remove_state_failed", nil, removeErr)
 		}
 	}
-	return address, err
+	return node, err
 }
 
-func (r runner) waitReady(ctx context.Context, home string, exited <-chan error) (string, error) {
+func (r runner) waitReady(ctx context.Context, home string, exited <-chan error) (runningNode, error) {
 	for {
 		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		address, err := existingURL(probeCtx, home)
+		node, err := existingNode(probeCtx, home)
 		cancel()
 		if err == nil {
-			return address, nil
+			return node, nil
 		}
 		select {
 		case <-exited:
 			// A direct CLI start may have won the service lock. Give that
 			// instance one last health check instead of reporting a duplicate.
-			if address, err := existingURL(ctx, home); err == nil {
-				return address, nil
+			if node, err := existingNode(ctx, home); err == nil {
+				return node, nil
 			}
-			return "", i18n.Err("err.launch.exited_during_start")
+			return runningNode{}, i18n.Err("err.launch.exited_during_start")
 		case <-ctx.Done():
-			return "", i18n.Err("err.launch.health_timeout")
+			return runningNode{}, i18n.Err("err.launch.health_timeout")
 		case <-time.After(r.poll):
 		}
 	}

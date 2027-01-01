@@ -3,11 +3,31 @@ package app
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
+	"github.com/jackgan90/Asterhand/internal/platform/privatedirs"
+	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
+
+func (a *App) validatePickedScript(path string) (string, error) {
+	roots := privatedirs.SelectionRoots(a.Config.Home, devnodes.ProtectedRoots()...)
+	path = winfs.ExpandShortPath(filepath.Clean(winfs.StripExtendedPrefix(path)))
+	if privatedirs.Overlaps(path, roots) {
+		return "", i18n.Err("err.management.protected")
+	}
+	real, err := winfs.ResolveExistingPath(path)
+	if err != nil {
+		return "", i18n.Wrap("err.management.selection", nil, err)
+	}
+	if privatedirs.Overlaps(real, roots) {
+		return "", i18n.Err("err.management.protected")
+	}
+	return localcommands.ScriptPath(real)
+}
 
 func (a *App) browseCommandScript(w http.ResponseWriter, r *http.Request) {
 	var input struct{}
@@ -33,7 +53,7 @@ func (a *App) browseCommandScript(w http.ResponseWriter, r *http.Request) {
 	}
 	path, err := choose(ctx)
 	if err == nil && path != "" {
-		path, err = localcommands.ScriptPath(path)
+		path, err = a.validatePickedScript(path)
 	}
 	if err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)

@@ -57,6 +57,7 @@ func (s *Surface) ShowContent(visible bool) {
 	if visible {
 		s.Resume()
 		_ = s.controller.Call(Wv2ControllerPutIsVisible, 1)
+		s.layoutHitWindow()
 		_ = s.PostJSON(map[string]any{"kind": "visibility", "visible": true})
 	} else {
 		_ = s.PostJSON(map[string]any{"kind": "visibility", "visible": false})

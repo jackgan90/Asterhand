@@ -4,6 +4,7 @@ package localcommands
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,49 @@ import (
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/model"
+	"github.com/jackgan90/Asterhand/internal/platform/userprocess"
+	"golang.org/x/sys/windows"
 )
+
+func TestWindowsManagedWaitRequiresSignaledProcess(t *testing.T) {
+	// Hold the two observations apart: the job is empty, but the process
+	// handle is guaranteed to stay unsignaled throughout this call.
+	job, err := userprocess.NewKillOnCloseJob("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	execution := windowsExecution{job: job, process: windows.CurrentProcess()}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ev, err := execution.Wait(ctx)
+	if ev.Code != nil {
+		t.Fatalf("recorded exit %d before the process signaled", *ev.Code)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait for a live process: %v", err)
+	}
+}
+
+func TestWindowsManagedExplicitExit259(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "exit.cmd")
+	if err := os.WriteFile(script, []byte("@exit /b 259\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	execution, err := NewPlatformBackend().Start(ScriptSpec{Script: script}, model.ID())
+	if execution != nil {
+		defer execution.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ev, err := execution.Wait(ctx)
+	if err != nil || ev.Kind != "exited" || ev.Code == nil || *ev.Code != 259 {
+		t.Fatalf("explicit exit code not preserved: %+v, %v", ev, err)
+	}
+}
 
 func TestWindowsManagedOutputAndDescendantStop(t *testing.T) {
 	dir := t.TempDir()

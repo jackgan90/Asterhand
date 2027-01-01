@@ -1,4 +1,5 @@
-import {t} from "./i18n.mjs";
+import {createListReconciler} from "./sharedassets/list-reconciler.mjs";
+import {t} from "./sharedweb/i18n.mjs";
 import {clearSavedFlash, setText, setTone} from "./settings-feedback.mjs";
 import {
   archivedDisplayName,
@@ -14,6 +15,47 @@ export function hideSavedMark(el) {
   clearSavedFlash(el);
 }
 
+// Preserve the focused sidebar button while a locale or role detail changes.
+// Clicks use the latest object for the row, including its current revision.
+function roleRows(list, state, onSelectRole) {
+  const buttons = new WeakMap();
+  return createListReconciler(list, {
+    key: role => role.role_id,
+    create() {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "roles-list-btn";
+      const name = document.createElement("span");
+      name.className = "roles-list-name";
+      const badges = document.createElement("span");
+      badges.className = "roles-badges";
+      const primary = document.createElement("span");
+      primary.className = "roles-badge";
+      const drift = document.createElement("span");
+      drift.className = "roles-drift-dot";
+      badges.append(primary, drift);
+      button.append(name, badges);
+      li.append(button);
+      const row = {button, name, primary, drift, role: null};
+      buttons.set(li, row);
+      button.addEventListener("click", () => onSelectRole(row.role));
+      return li;
+    },
+    update(li, role) {
+      const row = buttons.get(li);
+      row.role = role;
+      row.button.dataset.roleId = role.role_id;
+      row.button.setAttribute("aria-current", String(!state.creating && role.role_id === state.selectedId));
+      setText(row.name, role.archived ? archivedDisplayName(state.items, role) : (role.name || role.role_id));
+      row.primary.hidden = !role.default;
+      setText(row.primary, role.default ? t("web.roles.badge_default") : "");
+      row.drift.hidden = !isDriftStatus(role.metadata_sync);
+      row.drift.title = t("web.roles.sync_drift_badge");
+    },
+  });
+}
+
 export function createRolesView({
   ui, state, feedback, currentRole, isAdvancedDirty, clearDeleteConfirm,
   onSelectRole, onRemoveToolRule,
@@ -25,43 +67,15 @@ export function createRolesView({
     setText(ui.advancedStatus, feedback.advanced.msg); setTone(ui.advancedStatus, feedback.advanced.tone);
   }
 
+  const activeRows = roleRows(ui.activeList, state, onSelectRole);
+  const archivedRows = roleRows(ui.archivedList, state, onSelectRole);
+
   function renderSidebar() {
     if (!ui.activeList || !ui.archivedList) return;
     const active = state.items.filter((r) => !r.archived);
     const archived = state.items.filter((r) => r.archived);
-    const buildRows = (list, target) => {
-      target.replaceChildren(...list.map((role) => {
-        const li = document.createElement("li");
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "roles-list-btn";
-        btn.dataset.roleId = role.role_id;
-        btn.setAttribute("aria-current", String(!state.creating && role.role_id === state.selectedId));
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "roles-list-name";
-        nameSpan.textContent = role.archived ? archivedDisplayName(state.items, role) : (role.name || role.role_id);
-        const badges = document.createElement("span");
-        badges.className = "roles-badges";
-        if (role.default) {
-          const b = document.createElement("span");
-          b.className = "roles-badge";
-          b.textContent = t("web.roles.badge_default");
-          badges.append(b);
-        }
-        if (isDriftStatus(role.metadata_sync)) {
-          const dot = document.createElement("span");
-          dot.className = "roles-drift-dot";
-          dot.title = t("web.roles.sync_drift_badge");
-          badges.append(dot);
-        }
-        btn.append(nameSpan, badges);
-        btn.addEventListener("click", () => onSelectRole(role));
-        li.append(btn);
-        return li;
-      }));
-    };
-    buildRows(active, ui.activeList);
-    buildRows(archived, ui.archivedList);
+    activeRows(active);
+    archivedRows(archived);
     if (ui.archivedDetails) ui.archivedDetails.hidden = archived.length === 0;
     if (ui.archivedSummary) setText(ui.archivedSummary, t("web.roles.archived_count", {count: String(archived.length)}));
   }

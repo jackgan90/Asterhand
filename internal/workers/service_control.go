@@ -13,7 +13,13 @@ import (
 
 type CancelOptions struct{ RejectWaitingApproval bool }
 
-func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string, options ...CancelOptions) (Turn, error) {
+func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string, options ...CancelOptions) (result Turn, err error) {
+	released := false
+	defer func() {
+		if err == nil && !released {
+			s.notifyActiveTurnsChanged()
+		}
+	}()
 	t, err := s.GetTurn(turnID, expectedWorkspaceID)
 	if err != nil {
 		return Turn{}, err
@@ -46,6 +52,7 @@ func (s *Service) Cancel(ctx context.Context, turnID, expectedWorkspaceID string
 		rt.signalCancel()
 		select {
 		case <-rt.doneCh:
+			released = true // releaseTurnLocks already sent the change.
 		case <-ctx.Done():
 		case <-time.After(3 * time.Second):
 		}

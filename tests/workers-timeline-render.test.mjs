@@ -70,7 +70,7 @@ test("P2 perf: 500 loaded turns and 20 expanded large turns avoid O(N^2) ID scan
 
 test("R6, R7 & R8: closed-dialog relocalize updates timeline, wall_seconds tick preserves close button, and 0-turn worker auto-expands first completed turn", async () => {
   const byId = installFakeDOM();
-  const {setLocale} = await import("../web/i18n.mjs");
+  const {setLocale} = await import("../web/sharedweb/i18n.mjs");
   const {workersPanel} = await import("../web/workers-panel.mjs");
 
   const w1 = {worker_id: "w1", alias: "ux-worker", harness_id: "codex", access_mode: "read_only", state: "idle", workspace_root: "F:\\proj", role_hint: "Line1\nLine2\nLine3"};

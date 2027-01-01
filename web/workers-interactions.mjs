@@ -1,5 +1,5 @@
-import {node} from "./ui.mjs";
-import {t} from "./i18n.mjs";
+import {node} from "./sharedweb/ui.mjs";
+import {t} from "./sharedweb/i18n.mjs";
 import {
   INTERACTION_SWITCH_GUARD_MS,
   classifyInteractionRisk,
@@ -15,7 +15,7 @@ import {
   shouldWrapCommand,
   validateAnswers,
   workspaceFolderName,
-} from "./worker-interaction-model.mjs";
+} from "./sharedassets/worker-interaction-model.mjs";
 
 const RISK_LABEL_KEYS = {
   critical: "common.worker_action.risk_critical",
@@ -33,11 +33,15 @@ const RISK_TONES = {
 export function createWorkersInteractionsController({
   interactionsEl,
   dialog,
+  isVisible = () => Boolean(dialog?.open),
+  desktop = false,
   now = () => Date.now(),
   getBusyAction,
   onDecide,
+  onDraftChange = () => {},
 }) {
   let interactions = [];
+  let collapsed = false;
   let activeInteractionID = "";
   let interactionCmdExpanded = false;
   let lastInteractionsSig = null;
@@ -58,7 +62,19 @@ export function createWorkersInteractionsController({
   let secretActionButtons = [];
   let secretControlInputs = [];
 
+  function hasSecretDraft() {
+    for (const input of secretInputs.values()) if (input.value) return true;
+    for (const selected of secretSelected.values()) if (selected.size) return true;
+    return false;
+  }
+
+  function hasAnswer(draft) {
+    return Boolean(draft.text || Object.values(draft.answers).some(Boolean) ||
+      Object.values(draft.selected).some(options => options.size));
+  }
+
   function clearSecretState() {
+    if (hasSecretDraft()) onDraftChange();
     for (const input of secretInputs.values()) {
       input.value = "";
     }
@@ -87,7 +103,7 @@ export function createWorkersInteractionsController({
     interactionGuardUntil = now() + INTERACTION_SWITCH_GUARD_MS;
     interactionGuardTimer = setTimeout(() => {
       interactionGuardTimer = null;
-      if (dialog?.open && interactions.length) render(true);
+      if (isVisible() && interactions.length) render(true);
     }, INTERACTION_SWITCH_GUARD_MS);
   }
 
@@ -116,7 +132,7 @@ export function createWorkersInteractionsController({
     paintCountdown();
     const tick = () => {
       countdownTimer = null;
-      if (!dialog?.open || !countdownEl || !countdownMeta) {
+      if (!isVisible() || !countdownEl || !countdownMeta) {
         clearCountdown();
         return;
       }
@@ -130,6 +146,16 @@ export function createWorkersInteractionsController({
     }
   }
 
+  function setVisible(visible) {
+    if (!visible) {
+      if (countdownTimer !== null) clearTimeout(countdownTimer);
+      countdownTimer = null;
+      return;
+    }
+    const active = interactions.find(item => item.request_id === activeInteractionID);
+    if (countdownEl && active?.escalate_at) armCountdown(countdownEl, active);
+  }
+
   function getInteractionDraft(reqID) {
     if (!interactionDrafts.has(reqID)) {
       interactionDrafts.set(reqID, {text: "", answers: {}, selected: {}});
@@ -139,6 +165,14 @@ export function createWorkersInteractionsController({
 
   function setItems(nextItems) {
     interactions = Array.isArray(nextItems) ? nextItems : [];
+    // A reply may finish while the view is hidden and render() is paused.
+    const live = new Set(interactions.map(item => item.request_id));
+    for (const [id, draft] of interactionDrafts) {
+      if (live.has(id)) continue;
+      if (hasAnswer(draft)) onDraftChange();
+      interactionDrafts.delete(id);
+    }
+    if (renderedSecretReqID && !live.has(renderedSecretReqID)) clearSecretState();
   }
 
   function hasItems() {
@@ -161,6 +195,36 @@ export function createWorkersInteractionsController({
       interactionsEl.hidden = true;
       interactionsEl.replaceChildren();
     }
+  }
+
+  function toggleQueue() {
+    collapsed = !collapsed;
+    clearSecretState();
+    clearCountdown();
+    lastInteractionsSig = null;
+    render(true);
+    interactionsEl.querySelectorAll(".workers-int-toggle")[0]?.focus({preventScroll: true});
+  }
+
+  function queueToggle() {
+    const text = collapsed ? t("web.workers.queue_show") : t("web.workers.queue_hide");
+    const button = node("button", text, "secondary workers-int-toggle");
+    button.type = "button";
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.addEventListener("click", toggleQueue);
+    return button;
+  }
+
+  function renderReminder() {
+    const count = interactions.length;
+    const approvals = interactions.filter(item => item.kind === "approval").length;
+    const label = t("common.worker_action.queue_breakdown", {approvals, inputs: count - approvals});
+    const signature = JSON.stringify([label, count]);
+    if (signature === lastInteractionsSig) return;
+    lastInteractionsSig = signature;
+    interactionsEl.hidden = false;
+    interactionsEl.replaceChildren(node("strong", t("web.workers.pending_count", {count})),
+      node("span", label, "worker-meta-line"), queueToggle());
   }
 
   function buildHead(item, idx) {
@@ -203,20 +267,18 @@ export function createWorkersInteractionsController({
       );
       head.append(pager);
     }
+    if (desktop) head.append(queueToggle());
     return head;
   }
 
-  function render(force = false) {
-    if (!interactionsEl) return;
+  function activeItem() {
     const liveIDs = new Set(interactions.map(x => x.request_id));
-    for (const k of interactionDrafts.keys()) {
-      if (!liveIDs.has(k)) interactionDrafts.delete(k);
-    }
     if (!interactions.length) {
       clearSecretState();
       interactionsEl.hidden = true;
       interactionsEl.replaceChildren();
       activeInteractionID = "";
+      collapsed = false;
       lastInteractionsSig = "";
       clearInteractionGuard();
       clearCountdown();
@@ -235,6 +297,15 @@ export function createWorkersInteractionsController({
       armInteractionGuard();
     }
 
+    return activeInteractionID;
+  }
+
+  function render(force = false) {
+    if (!interactionsEl || (desktop && !isVisible()) || !activeItem()) return;
+    if (desktop) {
+      interactionsEl.dataset.collapsed = String(collapsed);
+      if (collapsed) return renderReminder();
+    }
     const idx = Math.max(0, interactions.findIndex(x => x.request_id === activeInteractionID));
     const item = interactions[idx];
     const busyAction = Boolean(getBusyAction?.());
@@ -293,22 +364,24 @@ export function createWorkersInteractionsController({
 
     const head = buildHead(item, idx);
     interactionsEl.append(head);
+    const body = desktop ? node("div", null, "workers-int-body") : interactionsEl;
+    if (desktop) interactionsEl.append(body);
 
     if (item.kind === "approval") {
-      renderApprovalBody(item, actionDisabled);
+      renderApprovalBody(body, item, actionDisabled);
     } else {
-      renderInputBody(item, qs, draft, busyAction, actionDisabled, isSecretCard ? head : null);
+      renderInputBody(body, item, qs, draft, busyAction, actionDisabled, isSecretCard ? head : null);
     }
   }
 
-  function renderApprovalBody(item, actionDisabled) {
+  function renderApprovalBody(body, item, actionDisabled) {
     const meta = node("div", null, "workers-int-actions");
     if (item.tool_name) meta.append(node("span", item.tool_name, "badge"));
     const risk = classifyInteractionRisk(item);
     const riskBadge = node("span", t(RISK_LABEL_KEYS[risk.tier]), "badge");
     if (RISK_TONES[risk.tier]) riskBadge.dataset.tone = RISK_TONES[risk.tier];
     meta.append(riskBadge);
-    interactionsEl.append(meta);
+    body.append(meta);
 
     const detailsScroll = node("div", null, "workers-int-scroll");
     const summary = distinctApprovalSummary(item);
@@ -329,7 +402,7 @@ export function createWorkersInteractionsController({
         detailsScroll.append(toggle);
       }
     }
-    if (detailsScroll.children.length > 0) interactionsEl.append(detailsScroll);
+    if (detailsScroll.children.length > 0) body.append(detailsScroll);
     const actions = node("div", null, "workers-int-actions");
     const bOnce = node("button", t("common.worker_action.allow_once"));
     bOnce.type = "button";
@@ -359,15 +432,152 @@ export function createWorkersInteractionsController({
     interactionsEl.append(actions);
   }
 
-  function renderInputBody(item, qs, draft, busyAction, actionDisabled, headEl) {
+  function addQuestionOptions(body, q, qID, draft, controls) {
+    const {questionChips, questionInputs, hasSecret, perQuestion, busyAction} = controls;
+    let sel;
+    if (q.is_secret) {
+      if (!secretSelected.has(qID)) secretSelected.set(qID, new Set());
+      sel = secretSelected.get(qID);
+    } else {
+      if (!draft.selected[qID]) draft.selected[qID] = new Set();
+      sel = draft.selected[qID];
+    }
+    const optRow = node("div", null, "workers-int-opts");
+    const chips = [];
+    for (const opt of q.options) {
+      const chip = node("button", opt.description ? `${opt.label} — ${opt.description}` : opt.label, "workers-int-opt");
+      chip.type = "button";
+      chip.dataset.optionLabel = opt.label;
+      chip.setAttribute("aria-pressed", sel.has(opt.label) ? "true" : "false");
+      chip.disabled = busyAction;
+      chip.addEventListener("click", () => {
+        onDraftChange();
+        if (q.multi_select) {
+          if (sel.has(opt.label)) sel.delete(opt.label); else sel.add(opt.label);
+        } else {
+          const had = sel.has(opt.label);
+          sel.clear();
+          if (!had) {
+            sel.add(opt.label);
+            if (!q.is_secret) {
+              draft.answers[qID] = "";
+              const qi = questionInputs.get(qID);
+              if (qi) qi.value = "";
+              if (!perQuestion) draft.text = "";
+            }
+          }
+        }
+        if (hasSecret) {
+          for (const c of chips) {
+            c.setAttribute("aria-pressed", sel.has(c.dataset.optionLabel) ? "true" : "false");
+          }
+        } else {
+          render(true);
+        }
+      });
+      chips.push(chip);
+      if (hasSecret) secretControlInputs.push(chip);
+      optRow.append(chip);
+    }
+    questionChips.set(qID, chips);
+    body.append(optRow);
+  }
+
+  function addTextarea(body, item, draft, singleQ, {questionChips, busyAction}) {
+    const textarea = node("textarea", null, "workers-int-input");
+    textarea.placeholder = t("common.worker_action.answer_placeholder");
+    textarea.value = draft.text || "";
+    textarea.disabled = busyAction;
+    let composing = false;
+    const syncSingleTextarea = () => {
+      onDraftChange();
+      draft.text = textarea.value;
+      if (singleQ && !singleQ.multi_select && textarea.value.trim()) {
+        const qID = singleQ.id || "q1";
+        if (draft.selected[qID]?.size) {
+          draft.selected[qID].clear();
+          for (const c of questionChips.get(qID) || []) {
+            c.setAttribute("aria-pressed", "false");
+          }
+        }
+      }
+    };
+    textarea.addEventListener("compositionstart", () => { composing = true; });
+    textarea.addEventListener("compositionend", () => { composing = false; syncSingleTextarea(); });
+    textarea.addEventListener("input", syncSingleTextarea);
+    const submitAns = () => {
+      const collected = collectAnswers({item, draft});
+      const validation = validateAnswers(item, collected);
+      if (!validation.valid) {
+        textarea.focus?.();
+        return;
+      }
+      void onDecide({
+        request_id: item.request_id,
+        decision: "answer",
+        text: collected.text,
+        answers: collected.answers,
+      });
+    };
+    textarea.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !ev.shiftKey && !composing && !ev.isComposing) {
+        ev.preventDefault();
+        submitAns();
+      }
+    });
+    body.append(textarea);
+    return submitAns;
+  }
+
+  function addQuestionInput(body, q, qID, draft, controls, submit) {
+    const {questionChips, questionInputs, hasSecret, busyAction} = controls;
+    if (!q.is_secret && q.options?.length && !q.is_other) return null;
+    const input = node("input", null, q.is_secret ? "workers-int-secret" : "workers-int-input");
+    input.type = q.is_secret ? "password" : "text";
+    input.placeholder = t("common.worker_action.answer_placeholder");
+    input.dataset.questionId = qID;
+    input.disabled = busyAction;
+    let composing = false;
+    if (q.is_secret) {
+      input.autocomplete = "new-password";
+      input.spellcheck = false;
+      secretInputs.set(qID, input);
+    } else {
+      input.value = draft.answers[qID] || "";
+      questionInputs.set(qID, input);
+      const sync = () => {
+        draft.answers[qID] = input.value;
+        if (!q.multi_select && input.value.trim() && draft.selected[qID]?.size) {
+          draft.selected[qID].clear();
+          for (const chip of questionChips.get(qID) || []) chip.setAttribute("aria-pressed", "false");
+        }
+      };
+      input.addEventListener("compositionend", sync);
+      input.addEventListener("input", sync);
+    }
+    input.addEventListener("input", () => onDraftChange());
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => { composing = false; onDraftChange(); });
+    input.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !composing && !ev.isComposing) {
+        ev.preventDefault();
+        submit();
+      }
+    });
+    if (hasSecret) secretControlInputs.push(input);
+    body.append(input);
+    return input;
+  }
+
+  function renderInputBody(body, item, qs, draft, busyAction, actionDisabled, headEl) {
     if (!item.visible_to_human && item.escalate_at) {
       const waitBadge = node("span", "", "badge");
       waitBadge.dataset.tone = "warn";
       armCountdown(waitBadge, item);
-      interactionsEl.append(waitBadge);
+      body.append(waitBadge);
     }
     if (item.escalation_note) {
-      interactionsEl.append(node("p", t("common.worker_action.escalation_note", {note: item.escalation_note}), "worker-meta-line"));
+      body.append(node("p", t("common.worker_action.escalation_note", {note: item.escalation_note}), "worker-meta-line"));
     }
     const hasSecret = hasSecretQuestions(qs);
     const perQuestion = isPerQuestionMode(qs);
@@ -376,107 +586,16 @@ export function createWorkersInteractionsController({
     let focusTarget = null;
     let submitAns = () => {};
 
+    const controls = {questionChips, questionInputs, hasSecret, perQuestion, busyAction};
     for (const q of qs) {
       const qID = q.id || "q1";
-      interactionsEl.append(node("p", q.question || item.summary || "", "worker-meta-line"));
+      body.append(node("p", q.question || item.summary || "", "worker-meta-line"));
       if (Array.isArray(q.options) && q.options.length) {
-        let sel;
-        if (q.is_secret) {
-          if (!secretSelected.has(qID)) secretSelected.set(qID, new Set());
-          sel = secretSelected.get(qID);
-        } else {
-          if (!draft.selected[qID]) draft.selected[qID] = new Set();
-          sel = draft.selected[qID];
-        }
-        const optRow = node("div", null, "workers-int-opts");
-        const chips = [];
-        for (const opt of q.options) {
-          const chip = node("button", opt.description ? `${opt.label} — ${opt.description}` : opt.label, "workers-int-opt");
-          chip.type = "button";
-          chip.dataset.optionLabel = opt.label;
-          chip.setAttribute("aria-pressed", sel.has(opt.label) ? "true" : "false");
-          chip.disabled = busyAction;
-          chip.addEventListener("click", () => {
-            if (q.multi_select) {
-              if (sel.has(opt.label)) sel.delete(opt.label); else sel.add(opt.label);
-            } else {
-              const had = sel.has(opt.label);
-              sel.clear();
-              if (!had) {
-                sel.add(opt.label);
-                if (!q.is_secret) {
-                  draft.answers[qID] = "";
-                  const qi = questionInputs.get(qID);
-                  if (qi) qi.value = "";
-                  if (!perQuestion) draft.text = "";
-                }
-              }
-            }
-            if (hasSecret) {
-              for (const c of chips) {
-                c.setAttribute("aria-pressed", sel.has(c.dataset.optionLabel) ? "true" : "false");
-              }
-            } else {
-              render(true);
-            }
-          });
-          chips.push(chip);
-          if (hasSecret) secretControlInputs.push(chip);
-          optRow.append(chip);
-        }
-        questionChips.set(qID, chips);
-        interactionsEl.append(optRow);
+        addQuestionOptions(body, q, qID, draft, controls);
       }
       if (perQuestion) {
-        if (q.is_secret) {
-          const input = node("input", null, "workers-int-secret");
-          input.type = "password";
-          input.autocomplete = "new-password";
-          input.spellcheck = false;
-          input.placeholder = t("common.worker_action.answer_placeholder");
-          input.dataset.questionId = qID;
-          input.disabled = busyAction;
-          input.addEventListener("keydown", ev => {
-            if (ev.key === "Enter" && !ev.isComposing) {
-              ev.preventDefault();
-              submitAns();
-            }
-          });
-          secretInputs.set(qID, input);
-          secretControlInputs.push(input);
-          if (!focusTarget) focusTarget = input;
-          interactionsEl.append(input);
-        } else if (!Array.isArray(q.options) || !q.options.length || q.is_other) {
-          const input = node("input", null, "workers-int-input");
-          input.type = "text";
-          input.placeholder = t("common.worker_action.answer_placeholder");
-          input.dataset.questionId = qID;
-          input.value = draft.answers[qID] || "";
-          input.disabled = busyAction;
-          let composing = false;
-          const syncSingleChoice = () => {
-            draft.answers[qID] = input.value;
-            if (!q.multi_select && input.value.trim() && draft.selected[qID]?.size) {
-              draft.selected[qID].clear();
-              for (const c of questionChips.get(qID) || []) {
-                c.setAttribute("aria-pressed", "false");
-              }
-            }
-          };
-          input.addEventListener("compositionstart", () => { composing = true; });
-          input.addEventListener("compositionend", () => { composing = false; syncSingleChoice(); });
-          input.addEventListener("input", syncSingleChoice);
-          input.addEventListener("keydown", ev => {
-            if (ev.key === "Enter" && !composing && !ev.isComposing) {
-              ev.preventDefault();
-              submitAns();
-            }
-          });
-          questionInputs.set(qID, input);
-          if (hasSecret) secretControlInputs.push(input);
-          if (!focusTarget) focusTarget = input;
-          interactionsEl.append(input);
-        }
+        const input = addQuestionInput(body, q, qID, draft, controls, () => submitAns());
+        if (!focusTarget) focusTarget = input;
       }
     }
 
@@ -486,6 +605,7 @@ export function createWorkersInteractionsController({
         secretHeadEl = headEl;
       }
       submitAns = () => {
+        if (isGuarded() || getBusyAction?.()) return;
         const secretValues = new Map();
         for (const [qID, input] of secretInputs.entries()) {
           secretValues.set(qID, input.value || "");
@@ -507,48 +627,7 @@ export function createWorkersInteractionsController({
         void onDecide({request_id: item.request_id, decision: "answer", answers: collected.answers});
       };
     } else {
-      const textarea = node("textarea", null, "workers-int-input");
-      textarea.placeholder = t("common.worker_action.answer_placeholder");
-      textarea.value = draft.text || "";
-      textarea.disabled = busyAction;
-      let composing = false;
-      const singleQ = qs.length === 1 ? qs[0] : null;
-      const syncSingleTextarea = () => {
-        draft.text = textarea.value;
-        if (singleQ && !singleQ.multi_select && textarea.value.trim()) {
-          const qID = singleQ.id || "q1";
-          if (draft.selected[qID]?.size) {
-            draft.selected[qID].clear();
-            for (const c of questionChips.get(qID) || []) {
-              c.setAttribute("aria-pressed", "false");
-            }
-          }
-        }
-      };
-      textarea.addEventListener("compositionstart", () => { composing = true; });
-      textarea.addEventListener("compositionend", () => { composing = false; syncSingleTextarea(); });
-      textarea.addEventListener("input", syncSingleTextarea);
-      submitAns = () => {
-        const collected = collectAnswers({item, draft});
-        const validation = validateAnswers(item, collected);
-        if (!validation.valid) {
-          textarea.focus?.();
-          return;
-        }
-        void onDecide({
-          request_id: item.request_id,
-          decision: "answer",
-          text: collected.text,
-          answers: collected.answers,
-        });
-      };
-      textarea.addEventListener("keydown", ev => {
-        if (ev.key === "Enter" && !ev.shiftKey && !composing && !ev.isComposing) {
-          ev.preventDefault();
-          submitAns();
-        }
-      });
-      interactionsEl.append(textarea);
+      submitAns = addTextarea(body, item, draft, qs.length === 1 ? qs[0] : null, controls);
     }
 
     const actions = node("div", null, "workers-int-actions");
@@ -571,7 +650,12 @@ export function createWorkersInteractionsController({
   }
 
   return {
+    closeState: () => ({
+      dirty: [...interactionDrafts.values()].some(hasAnswer),
+      sensitive: hasSecretDraft(),
+    }),
     setItems,
+    setVisible,
     hasItems,
     isGuarded,
     render,

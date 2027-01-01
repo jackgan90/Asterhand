@@ -33,8 +33,8 @@ function installMiniDOM() {
 
 test("workers-context renders all five persistent states cleanly in zh-CN and en-US without raw body", async () => {
   installMiniDOM();
-  const {setLocale} = await import("../web/i18n.mjs");
-  const {contextBadgeNode, contextMetaNode, contextSnapshotSignature} = await import("../web/workers-context.mjs");
+  const {setLocale} = await import("../web/sharedweb/i18n.mjs");
+  const {contextBadgeNode, contextMetaNode, contextSnapshotSignature} = await import("../web/sharedweb/workers-context.mjs");
 
   const cases = [
     {status: "pending", zh: "上下文已冻结 · 待投递", en: "Context frozen · pending", tone: undefined},

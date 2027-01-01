@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 import {tick, descendants, deferred} from "./web-fixture.mjs";
 import {page} from "./web-page-fixture.mjs";
 

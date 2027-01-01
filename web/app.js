@@ -1,9 +1,11 @@
 import {apiClient} from "./api-client.mjs";
+import {browserRequest} from "./platform/admin-transport.mjs";
+import {viewClient} from "./platform/view-client.mjs";
 import {appLifecycle} from "./app-lifecycle.mjs";
 import {browserActions} from "./browser-actions.mjs";
-import {t} from "./i18n.mjs";
+import {t} from "./sharedweb/i18n.mjs";
 import {localeController} from "./locale-controller.mjs";
-import {$, localizeError, noticeView, applyTheme, restoreTheme, settingsTabs, trapDialogWheel} from "./ui.mjs";
+import {$, localizeError, noticeView, applyTheme, restoreTheme, settingsTabs, trapDialogWheel} from "./sharedweb/ui.mjs";
 import {desktopSettings} from "./desktop-settings.mjs";
 import {captureSettings} from "./capture-settings.mjs";
 import {desktopShortcut} from "./desktop-shortcut.mjs";
@@ -11,7 +13,7 @@ import {desktopAutoStart} from "./desktop-autostart.mjs";
 import {displayNodeName, nodeController} from "./node-controller.mjs";
 import {nodeSettings} from "./node-settings.mjs";
 import {localCommands} from "./local-commands.mjs";
-import {liveEditors} from "./live-editors.mjs";
+import {liveEditors} from "./sharedassets/live-editors.mjs";
 import {toolSettings} from "./tool-settings.mjs";
 import {rolesSettings} from "./roles-settings.mjs";
 import {harnessesSettings} from "./harnesses-settings.mjs";
@@ -36,18 +38,24 @@ export function mountApp() {
     try { await fn(); } catch (error) { if (scope.active) notice(localizeError(error)); }
   }
   const editors = liveEditors();
-  const desktop = desktopSettings(client.api, client.post, {listen, session});
-  const capture = captureSettings({...client, listen, session, editors});
-  const shortcut = desktopShortcut(client.api, client.post, {listen, session});
-  const autostart = desktopAutoStart(client.api, client.post, {listen, session});
-  const commands = localCommands({...client, listen, session, guarded, actions, editors});
-  const tools = toolSettings({...client,listen,session});
-  const harnesses = harnessesSettings({...client, listen, session, notice});
+  const admin = {request: (op, body, signal) => browserRequest(client, op, body ?? {}, signal)};
+  const fields = viewClient(admin);
+  const desktop = desktopSettings(fields.api, fields.post, {listen, session});
+  const capture = captureSettings({...fields, listen, session, editors});
+  const shortcut = desktopShortcut(fields.api, fields.post, {listen, session});
+  const autostart = desktopAutoStart(fields.api, fields.post, {listen, session});
+  const commands = localCommands({...client, admin, listen, session, guarded, actions, editors});
+  const tools = toolSettings({...fields,listen,session,confirm:actions.confirm});
+  const harnesses = harnessesSettings({...fields, listen, session, notice});
   const workers = workersPanel({...client, listen, session, notice, confirm:actions.confirm, copy:actions.copy});
   let commandTarget = new URLSearchParams(location.hash.slice(1)).get("commands");
-  const nodes = nodeController({...client, session, guarded, notice, actions, listen, infoChanged:() => paintConnection()});
-  const roles = rolesSettings({...client, listen, session, refreshPeers:nodes.refresh});
-  const settings = nodeSettings({...client, session, desktop, capture, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
+  const nodes = nodeController({...fields, session, guarded, notice, actions, listen, infoChanged:info => {
+    paintConnection();
+    const hotkey = /** @type {HTMLElement} */ ($('[data-tab-target="hotkey"]'));
+    hotkey.hidden = Boolean(info.development);
+  }});
+  const roles = rolesSettings({...fields, listen, session, confirm:actions.confirm, refreshPeers:nodes.refresh});
+  const settings = nodeSettings({...fields, session, desktop, capture, shortcut, autostart, tools, roles, harnesses, guarded, notice, listen, confirm:actions.confirm, refreshPeers:nodes.refresh});
   settingsTabs($("#settings"), listen);
   const paintConnection = () => {
     const connEl = /** @type {HTMLElement} */ ($("#connection"));
@@ -122,7 +130,6 @@ export function mountApp() {
       /** @type {HTMLElement} */ ($("#version")).textContent = `v${nodes.selection().info.version}`;
       nodes.resume();
       await settings.resume();
-      if(scope.active && typeof window.fetch==='function')editors.attach();
       if (scope.active && commandTarget !== null) {
         const id = commandTarget; commandTarget = null;
         try { await commands.open(id); } catch (error) { notice(localizeError(error)); }
@@ -141,13 +148,12 @@ export function mountApp() {
   lifecycle = appLifecycle({
     client,
     initialize,
-    editorPage:typeof window.fetch==='function'?editors.page:undefined,
-    editorRequest:event=>editors.receive(JSON.parse(event.data),data=>client.post('/api/automation/editor',data)),
+    editors,
     refreshPeers:nodes.refresh,
     refreshDesktop:syncDesktopStream,
     refreshWorkers:async () => { await workers.refreshIfOpen(); },
     connection,
-    stopped:() => { nodes.stop(); editors.stop(); settings.stop(); desktop.stop(); capture.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); roles.stop(); workers.stop(); notices.stop(); },
+    stopped:() => { nodes.stop(); settings.stop(); desktop.stop(); capture.stop(); shortcut.stop(); autostart.stop(); commands.stop(); tools.stop(); roles.stop(); workers.stop(); notices.stop(); },
     failed:error => {
       if (error?.messageKey === "err.http.login_link_required") return;
       notice(localizeError(error));
@@ -162,14 +168,13 @@ export function mountApp() {
     const token = new FormData(event.target).get("token");
     void lifecycle.start(token);
   });
-  listen($("#stop-node"), "click", () => {
-    if (actions.confirm(t("web.settings.network.stop_confirm")))
-      void guarded(async () => {
-        const scope = session();
-        await client.post("/api/stop");
-        if (scope.active) notice(t("web.settings.network.stopping_notice"));
-      });
-  });
+  listen($("#stop-node"), "click", () => guarded(async () => {
+    const scope = session(), node = nodes.selection().info.node_id;
+    if (!await actions.confirm(t("web.settings.network.stop_confirm")) ||
+        !scope.active || nodes.selection().info.node_id !== node) return;
+    await admin.request("node.stop", {}, undefined);
+    if (scope.active) notice(t("web.settings.network.stopping_notice"));
+  }));
   listen(window, "pagehide", lifecycle.stop);
   listen(window, "pageshow", event => { if (event.persisted && !session()?.active) void lifecycle.start(); });
   const token = new URLSearchParams(location.hash.slice(1)).get("login");
@@ -179,7 +184,7 @@ export function mountApp() {
     ready,
     start:lifecycle.start,
     stop:lifecycle.stop,
-    dispose:() => { lifecycle.stop(); locale.dispose(); for (const remove of listeners) remove(); },
+    dispose:() => { lifecycle.stop(); locale.dispose(); actions.dispose(); for (const remove of listeners) remove(); },
   };
 }
 

@@ -3,13 +3,13 @@ package app
 import (
 	"net/http"
 
-	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 )
 
 // Web Coding Workers panel API backed by the same shared workers.Service used by CLI/MCP.
 func (a *App) workersAPI(w http.ResponseWriter, r *http.Request) {
 	if a.Workers == nil {
-		a.fail(w, r, http.StatusServiceUnavailable, automation.Fail("unavailable", "Workers service is unavailable"))
+		a.fail(w, r, http.StatusServiceUnavailable, i18n.Err("err.management.worker_unavailable"))
 		return
 	}
 	var method string

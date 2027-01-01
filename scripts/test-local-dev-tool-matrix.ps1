@@ -3,7 +3,8 @@
 # Covers R1 P1-02..P1-05, R2 P1-01/P1-02/P1-03/P2-01, and R3 P1-01/P2-01.
 
 function Copy-DevToolTestSources([string]$RepoRoot, [string]$DestRoot) {
-    foreach ($rel in @('cmd\asterhand-dev','internal\devtool','internal\buildinfo','internal\platform\winfs','internal\platform\wincom')) {
+    foreach ($rel in @('cmd\asterhand-dev','internal\devtool','internal\buildinfo','internal\platform\winfs',
+            'internal\platform\wincom','internal\platform\bundleverify','internal\i18n')) {
         $dst = Join-Path $DestRoot $rel
         [IO.Directory]::CreateDirectory((Split-Path -Parent $dst)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $RepoRoot $rel) -Destination $dst -Recurse -Force

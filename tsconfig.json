@@ -29,7 +29,7 @@
     "node_modules",
     "**/i18n-catalog.mjs",
     "**/legacy-log-tables.mjs",
-    "web/markdown-render.mjs",
+    "web/sharedassets/markdown-render.mjs",
     "internal/quickinput/assets/vendor/**",
     "out",
     "dist"

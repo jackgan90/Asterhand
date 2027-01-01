@@ -1,6 +1,7 @@
-import {t, localizeError} from './i18n.mjs';
-import {node} from './ui.mjs';
-import {timeoutSeconds} from './command-run.mjs';
+import {newUUID} from './sharedassets/crypto-fallback.mjs';
+import {t, localizeError} from './sharedweb/i18n.mjs';
+import {node} from './sharedweb/ui.mjs';
+import {timeoutSeconds} from './sharedassets/command-run.mjs';
 import {copyGraph, newGraph, edgeIssue, graphIssue, removeGraphNode, graphLimits, graphContent} from './graph-model.mjs';
 import {graphCanvas, edgeKey, nodeWidth, clampCoordinate, coordinateLimit} from './graph-canvas.mjs';
 import {graphInspector} from './graph-inspector.mjs';
@@ -9,7 +10,7 @@ import {graphHistory} from './graph-history.mjs';
 
 // Node-style script graph editor. It edits an in-memory copy; the command form
 // reads it back through read(), which validates with the shared graph model.
-export function graphEditor({container, onChange, browse}) {
+export function graphEditor({container, onChange, browse, focusMode = /** @type {undefined | ((value:boolean) => void)} */ (undefined), primaryMod = event => event.ctrlKey && !event.metaKey}) {
   let graph = null, selection = null, locked = false, error = null, fullscreen = false;
   let editKey = null, epoch = 0, browseRequest = 0, browseAllowed = false;
   const history = graphHistory();
@@ -30,7 +31,9 @@ export function graphEditor({container, onChange, browse}) {
   const fit = button('web.graph.fit', 'quiet graph-fit'); viewControls.push(fit);
   const zoomOut = iconButton('−', 'web.graph.zoom_out', 'graph-zoom-out'), zoomLevel = node('span', '100%', 'graph-zoom-level');
   const zoomIn = iconButton('+', 'web.graph.zoom_in', 'graph-zoom-in');
-  const expand = button('web.graph.fullscreen', 'quiet graph-fullscreen'); viewControls.push(expand);
+  const expand = focusMode ? iconButton('⛶', 'web.graph.focus_mode', 'graph-fullscreen') :
+    button('web.graph.fullscreen', 'quiet graph-fullscreen');
+  if (!focusMode) viewControls.push(expand);
   const parallel = node('input', null, 'graph-parallel');
   parallel.type = 'number'; parallel.min = '1'; parallel.max = String(graphLimits.parallelism);
   const parallelField = node('label', null, 'graph-parallel-field'); parallelField.append(text('span', 'web.graph.parallelism'), parallel);
@@ -107,7 +110,7 @@ export function graphEditor({container, onChange, browse}) {
   }
   function finishEditing() { canvas.finishRename(); canvas.cancelInteraction(); finishEdit(); }
   function changed(repaint = true) {
-    onChange(); error = null;
+    error = null; onChange();
     if (repaint) paint(); else { canvas.render(graph, selection, locked); paintHistory(); }
   }
   function paint() {
@@ -126,7 +129,7 @@ export function graphEditor({container, onChange, browse}) {
   function addStep(point) {
     if (locked || !graph || graph.nodes.length >= graphLimits.nodes) return;
     const at = point ?? canvas.center();
-    const n = {id: globalThis.crypto.randomUUID(), kind: 'script', name: t('web.graph.default_name', {index: graph.nodes.filter(item => item.kind === 'script').length + 1}),
+    const n = {id: newUUID(), kind: 'script', name: t('web.graph.default_name', {index: graph.nodes.filter(item => item.kind === 'script').length + 1}),
       script: '', arguments: [], directory: '', failure_policy: 'abort',
       x: clampCoordinate(at.x - nodeWidth({kind: 'script'}) / 2), y: clampCoordinate(at.y - 32)};
     edit('web.graph.add', () => { graph.nodes.push(n); selection = {kind: 'node', id: n.id}; });
@@ -182,9 +185,21 @@ export function graphEditor({container, onChange, browse}) {
   }
   function setFullscreen(value) {
     fullscreen = value;
-    container.dataset.fullscreen = String(value);
-    labels.find(entry => entry[0] === expand)[2] = value ? 'web.graph.exit_fullscreen' : 'web.graph.fullscreen';
-    expand.textContent = t(value ? 'web.graph.exit_fullscreen' : 'web.graph.fullscreen');
+    let key;
+    if (focusMode) {
+      key = value ? 'web.graph.focus_exit' : 'web.graph.focus_mode';
+      expand.title = t(key);
+      expand.setAttribute('aria-label', expand.title);
+      expand.setAttribute('aria-pressed', String(value));
+      focusMode(value);
+    } else {
+      key = value ? 'web.graph.exit_fullscreen' : 'web.graph.fullscreen';
+      expand.textContent = t(key);
+      container.dataset.fullscreen = String(value);
+      const panel = container.closest?.('#local-commands');
+      if (panel) panel.dataset.graphExpanded = String(value);
+    }
+    labels.find(entry => entry[0] === expand)[2] = key;
     globalThis.requestAnimationFrame?.(() => canvas.fit());
   }
   function applyLock() {
@@ -211,7 +226,7 @@ export function graphEditor({container, onChange, browse}) {
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName) || event.target?.isContentEditable;
     if (event.isComposing || event.keyCode === 229) return;
     const key = event.key.toLowerCase();
-    if (event.ctrlKey && !event.altKey && !event.metaKey && !typing && (key === 'z' || key === 'y' && !event.shiftKey)) {
+    if (primaryMod(event) && !event.altKey && !typing && (key === 'z' || key === 'y' && !event.shiftKey)) {
       event.preventDefault(); event.stopPropagation(); travel(key === 'y' || event.shiftKey ? 'redo' : 'undo'); return;
     }
     if (event.key === 'Escape' && fullscreen && !menu.open) { event.preventDefault(); event.stopPropagation(); setFullscreen(false); return; }
@@ -236,6 +251,9 @@ export function graphEditor({container, onChange, browse}) {
       if (!keepView) globalThis.requestAnimationFrame?.(() => canvas.fit());
     },
     finishEditing,
+    exitFocus() { if (!fullscreen) return false; setFullscreen(false); return true; },
+    focus() { canvas.element.focus?.({preventScroll: true}); },
+    dispose() { menu.dispose(); },
     // Raw snapshots preserve incomplete numeric text and negative coordinates.
     get changingGeometry() { return canvas.changingGeometry; },
     rawSnapshot() {
@@ -253,18 +271,30 @@ export function graphEditor({container, onChange, browse}) {
       const next = {graph:copyGraph(value), selection};
       history.commit(next); restore(next); paintHistory();
     },
+    get validationError() { return error; },
+    reportInvalidNumber(input) {
+      error = {messageKey: input === parallel ? 'err.graph.parallelism' : 'err.localcmd.invalid_timeout'};
+      paint();
+      return error;
+    },
     // Export normalization never mutates the draft or its editing history.
     read() {
       finishEditing();
       const candidate = copyGraph(graph);
       candidate.parallelism = Number(candidate.parallelism);
-      for (const n of candidate.nodes) if (n.kind === 'script' && n.timeout_seconds != null) n.timeout_seconds = timeoutSeconds(n.timeout_seconds, 1);
-      const shift = layoutShift(candidate);
-      if (shift.issue) { error = shift.issue; paint(); throw error; }
-      for (const n of candidate.nodes) { n.x += shift.x; n.y += shift.y; }
-      error = graphIssue(candidate);
-      if (error) { paint(); throw error; }
+      try {
+        for (const n of candidate.nodes) {
+          if (n.kind === 'script' && n.timeout_seconds != null) n.timeout_seconds = timeoutSeconds(n.timeout_seconds, 1);
+        }
+        const shift = layoutShift(candidate);
+        if (shift.issue) throw shift.issue;
+        for (const n of candidate.nodes) { n.x += shift.x; n.y += shift.y; }
+        error = graphIssue(candidate);
+      } catch (issue) {
+        error = issue;
+      }
       paint();
+      if (error) throw error;
       return candidate;
     },
     // Used for dirty comparison without validation errors or ending input.

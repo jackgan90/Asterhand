@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {logDecoder} from '../internal/quickinput/assets/log-model.mjs';
-import {timeoutSeconds,runBusy,runStoppable} from '../web/command-run.mjs';
+import {timeoutSeconds,runBusy,runStoppable} from '../web/sharedassets/command-run.mjs';
 
 test('stream decoders retain independent split characters and escape nothing into markup',()=>{
   const decode=logDecoder();

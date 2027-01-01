@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/jackgan90/Asterhand/internal/i18n"
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
@@ -82,7 +83,11 @@ func newQuickInputRole(relay *editorRelay, onFailure func(error), source ...*Dra
 // webviewhost.SurfaceRole & extension interfaces.
 func (r *quickInputRole) TitleKey() string { return "brand.quickinput_window_title" }
 func (r *quickInputRole) PageURL(*webviewhost.Surface) string {
-	return webviewhost.SurfaceOrigin + "/quick-input/index.html"
+	return inputassets.SurfaceOrigin + "/quick-input/index.html"
+}
+func (*quickInputRole) ContentSecurityPolicy() string { return inputassets.InputCSP }
+func (*quickInputRole) ServeResource(_ *webviewhost.Surface, method, uri string) ([]byte, string, int) {
+	return inputassets.InputResource(method, uri)
 }
 func (r *quickInputRole) ProfileDir(s *webviewhost.Surface) string {
 	return filepath.Join(s.Home(), "quick-input-profile")
@@ -151,7 +156,7 @@ func (s *quickInputSurface) showInput(trace *quickInputActivationTrace, intent h
 			return
 		}
 		s.SetPreviousForeground(foreground)
-		if intent == hostipc.OpenQuickInput && visible == 0 && (r.inputExpanded || preparing) {
+		if intent == hostipc.OpenQuickInput && (r.inputExpanded || preparing) {
 			r.prepareQuickInput(s.Surface)
 			return
 		}
@@ -162,11 +167,12 @@ func (s *quickInputSurface) showInput(trace *quickInputActivationTrace, intent h
 	})
 }
 
-// The editor owns the selected draft and its height. Resume the renderer
-// without making the old conversation visible or starting its read receipts.
+// Measure the selected draft before restoring or activating the window.
 func (r *quickInputRole) prepareQuickInput(s *webviewhost.Surface) {
 	id := model.ID()
-	s.Resume()
+	if !s.ContentVisible() {
+		s.Resume()
+	}
 	// Only a stalled renderer needs a fallback. A normal reveal is driven
 	// by the WebView message queue, including when no resize was needed.
 	timer := time.AfterFunc(2*time.Second, func() {
@@ -194,9 +200,6 @@ func (r *quickInputRole) revealPreparedInput(s *webviewhost.Surface, id string) 
 }
 
 func (r *quickInputRole) presentInput(s *webviewhost.Surface, intent hostipc.Kind) {
-	if minimized, _, _ := webviewhost.User32DLL.NewProc("IsIconic").Call(s.HWND()); minimized != 0 {
-		webviewhost.User32DLL.NewProc("ShowWindow").Call(s.HWND(), 4) // Restore without activating before placement.
-	}
 	r.positionForShow(s)
 	r.sampleActivation(s, hostipc.ActivationPositioned, 0, false)
 	r.activate(s, intent)
@@ -326,7 +329,33 @@ func (r *quickInputRole) positionForShow(s *webviewhost.Surface) {
 	if !ok {
 		return
 	}
-	r.applyBounds(s, r.fitInput(monitor, r.placementOrigin(monitor)))
+	bounds := r.fitInput(monitor, r.placementOrigin(monitor))
+	if minimized, _, _ := webviewhost.User32DLL.NewProc("IsIconic").Call(s.HWND()); minimized != 0 {
+		// Restore directly to the measured bounds. ShowWindow followed by
+		// SetWindowPos would first expose the previous conversation size.
+		s.SetPlacing(true)
+		defer s.SetPlacing(false)
+		restoreInputWindow(s.HWND(), monitor, bounds)
+		r.postLayoutApplied(s)
+		return
+	}
+	r.applyBounds(s, bounds)
+}
+
+func restoreInputWindow(hwnd uintptr, monitor webviewhost.Monitor, bounds webviewhost.WindowBounds) {
+	// WINDOWPLACEMENT uses workspace coordinates for a non-tool window.
+	dx, dy := monitor.Work.Left-monitor.Bounds.Left, monitor.Work.Top-monitor.Bounds.Top
+	var placement struct {
+		Length, Flags, ShowCmd uint32
+		Min, Max               webviewhost.NativePoint
+		Normal                 webviewhost.NativeRect
+	}
+	placement.Length = uint32(unsafe.Sizeof(placement))
+	placement.ShowCmd = 4 // SW_SHOWNOACTIVATE
+	placement.Normal = webviewhost.NativeRect{
+		Left: bounds.Left - dx, Top: bounds.Top - dy, Right: bounds.Right - dx, Bottom: bounds.Bottom - dy,
+	}
+	webviewhost.User32DLL.NewProc("SetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&placement)))
 }
 
 func (r *quickInputRole) positionCurrent(s *webviewhost.Surface, suggested *webviewhost.NativeRect) {

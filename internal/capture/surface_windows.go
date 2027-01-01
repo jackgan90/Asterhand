@@ -12,11 +12,10 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/jackgan90/Asterhand/internal/quickinput/assets"
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"github.com/jackgan90/Asterhand/internal/recording"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
-	"github.com/jackgan90/Asterhand/web"
 )
 
 type captureEvent struct {
@@ -73,7 +72,7 @@ func (c *captureSurface) OnWindowCreated(s *webviewhost.Surface) {
 }
 func (c *captureSurface) OnWindowReady(*webviewhost.Surface) {}
 func (c *captureSurface) ContentSecurityPolicy() string {
-	return webviewhost.InputCSP + "; media-src 'self'"
+	return inputassets.InputCSP + "; media-src 'self'"
 }
 func (c *captureSurface) InterceptResource(s *webviewhost.Surface, req, args *webviewhost.ComRef, method, uri string) bool {
 	if c.record != nil && c.record.PreviewRequest(s, !c.closed && s.Role() == c, req, args, method, uri) {
@@ -135,34 +134,13 @@ func (c *captureSurface) StartSizing(s *webviewhost.Surface, edge int) {
 }
 
 func (c *captureSurface) resource(method, uri, epoch string) ([]byte, string, int) {
-	const prefix = Origin + "/"
-	if method == "GET" && !c.closed && strings.HasPrefix(uri, prefix) {
-		name := strings.TrimPrefix(uri, prefix)
-		mime := ""
-		switch name {
-		case "frame-" + epoch:
-			if c.id != "" && len(c.frame.pixels) > 0 {
-				return c.frame.pixels, c.frame.mime, 200
-			}
-		case "capture.html?epoch=" + epoch:
-			name = "capture.html"
-			mime = "text/html; charset=utf-8"
-		case "capture.css", "capture-record.css":
-			mime = "text/css; charset=utf-8"
-		case "capture-bridge.mjs", "capture.mjs", "capture-document.mjs", "capture-geometry.mjs", "capture-marks.mjs", "capture-render.mjs", "capture-toolbar.mjs", "capture-overlay.mjs", "capture-record.mjs", "capture-playback.mjs", "i18n.mjs", "i18n-catalog.mjs", "webview2-bridge.mjs":
-			mime = "application/javascript; charset=utf-8"
-		case "web/i18n-runtime.mjs":
-			if data, err := web.Files.ReadFile("i18n-runtime.mjs"); err == nil {
-				return data, "application/javascript; charset=utf-8", 200
-			}
+	if !c.closed && method == "GET" {
+		if uri == Origin+"/frame-"+epoch && c.id != "" && len(c.frame.pixels) > 0 {
+			return c.frame.pixels, c.frame.mime, 200
 		}
-		if mime != "" {
-			if data, err := assets.FS.ReadFile(name); err == nil {
-				return data, mime, 200
-			}
-		}
+		return inputassets.CaptureResource(uri, epoch)
 	}
-	return []byte("Blocked"), "text/plain", 403
+	return []byte("403"), "text/plain", 403
 }
 
 func (c *captureSurface) place(s *webviewhost.Surface) {

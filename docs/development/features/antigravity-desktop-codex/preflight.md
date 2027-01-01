@@ -11,7 +11,7 @@
    - `com.google.antigravity/ui`（`entrypoints: ["aux_pane", "global", "file"]`、`tabKeys: ["resourceUri"]`）
    - `elicitation`（`form: {}`、`url: {}`）
    现有受管入口 `asterhand-mcp.exe --caller antigravity` 可直接复用，不引入额外插件目录、市场依赖或独立安装步骤。
-2. **零依赖桥、侧栏入口与宿主主题原生融合（AP1 通过）**。沿用 [desktop-panel-bridge-mcp.mjs](../../../../web/desktop-panel-bridge-mcp.mjs) 的 `ui/initialize`（`protocolVersion: "2026-01-26"`）直接握手成功；宿主一次性下发 31 个标准 SEP-1865 CSS 主题变量（`--color-background-*`、`--color-text-*`、`--color-border-*`、`--color-ring-*`、`--font-sans`），面板自动贴合 Antigravity 外观；`hideFloatingComposer: true` 保证侧栏底部输入区不被宿主悬浮输入框遮挡；手动入口位于右侧面板的 **Plugins** 子菜单，共用同一 `resourceUri` 的入口自动复用单个侧栏标签页；`visibility: ["app"]` 的工具对模型隐藏且仍出现在 `Plugins` 菜单中。
+2. **零依赖桥、侧栏入口与宿主主题原生融合（AP1 通过）**。沿用 [desktop-panel-bridge-mcp.mjs](../../../../web/panel/desktop-panel-bridge-mcp.mjs) 的 `ui/initialize`（`protocolVersion: "2026-01-26"`）直接握手成功；宿主一次性下发 31 个标准 SEP-1865 CSS 主题变量（`--color-background-*`、`--color-text-*`、`--color-border-*`、`--color-ring-*`、`--font-sans`），面板自动贴合 Antigravity 外观；`hideFloatingComposer: true` 保证侧栏底部输入区不被宿主悬浮输入框遮挡；手动入口位于右侧面板的 **Plugins** 子菜单，共用同一 `resourceUri` 的入口自动复用单个侧栏标签页；`visibility: ["app"]` 的工具对模型隐藏且仍出现在 `Plugins` 菜单中。
 3. **自动打开侧栏须走工具定义 `aux_pane` 入口（AP2 锁定路径 B）**。实测对照两种触发路径：
    - **路径 A（未生效）**：普通模型工具不在 `tools/list` 定义上声明 UI，仅在 `CallToolResult._meta.ui.resourceUri` 动态返回资源地址——Antigravity 不自动弹出侧栏，也不渲染内联卡片。
    - **路径 B（生效）**：工具定义声明 `_meta.ui.resourceUri`、`visibility: ["model", "app"]` 与 `_meta["com.google.antigravity/ui"].entrypoints = [{type: "aux_pane", title: "Asterhand", hideFloatingComposer: true}]`，模型调用该只读空参入口时，Antigravity **自动弹出右侧侧栏标签页且不渲染内联卡片**；用户关闭后可随时从右侧 `Plugins` 菜单手动空参重开。

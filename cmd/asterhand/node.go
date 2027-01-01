@@ -20,7 +20,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 )
 
-func runNode(c *config.Manager, open bool) error {
+func runNode(c *config.Manager, mode launch.WindowMode) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	a, err := app.New(c, nil)
@@ -61,13 +61,9 @@ func runNode(c *config.Manager, open bool) error {
 	}
 	defer os.Remove(runtimePath)
 	fmt.Println(i18n.T(i18n.Effective(), "desktop.cli.startup_banner", map[string]string{"version": buildinfo.Version, "address": a.Address(), "home": c.Home}))
-	if open {
-		address, openErr := launch.ExistingURL(c.Home)
-		if openErr == nil {
-			openErr = openBrowser(address)
-		}
-		if openErr != nil {
-			fmt.Fprintln(os.Stderr, i18n.T(i18n.Effective(), "desktop.cli.browser_open_failed", map[string]string{"err": openErr.Error()}))
+	if mode != launch.Silent {
+		if openErr := launch.OpenExisting(c.Home, mode); openErr != nil {
+			fmt.Fprintln(os.Stderr, openErr)
 		}
 	}
 	select {
@@ -93,13 +89,7 @@ func startTray(c *config.Manager, a *app.App, cleanupDone chan struct{}) (*deskt
 			}
 			return desktop.State{Name: name, Stopping: a.Stopping()}
 		},
-		OpenWeb: func() error {
-			address, err := launch.ExistingURL(c.Home)
-			if err != nil {
-				return err
-			}
-			return openBrowser(address)
-		},
+		OpenManagement:      a.OpenManagement,
 		LogDirectory:        c.Home,
 		Stop:                a.RequestStop,
 		CleanupDone:         cleanupDone,

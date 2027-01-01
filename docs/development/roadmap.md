@@ -1,5 +1,7 @@
 # 开发路线图
 
+[桌面管理中心与统一窗口体系](features/desktop-management-center/plan.md)（**已完成 M1–M5 实现、工程验证、联合审查收敛与 Windows 本机用户验收**）将原浏览器 Web 管理页重构为独立非提权桌面管理窗口（`AsterhandManagementHost.exe` + `management-host.json`、类型化 `managementipc`、`internal/activation` 单实例激活、零构建原生 ESM 微内核与左侧 Navigation Rail 平级工作台），同步统一独立日志窗口星核/霜蓝主题标题栏、保留显式 `--browser` 兼容并预留 6 项 macOS 跨平台契约与未来「节点间文件传输」一级入口槽位；决策见 [Web ADR-003](../web/adr/003-desktop-management-center.md) 与 [安装 ADR-017](../installation/adr/017-management-host-process-and-activation.md)。
+
 [Codex 协作者速度档位](features/codex-worker-service-tiers/plan.md)在能力画像中声明 `service_tiers`，统一模型目录的可下发速度档位，支持创建期默认与单轮临时覆盖。
 
 [Codex 侧栏显示模式](features/codex-panel-fullscreen/plan.md)统一资源和页面的显示声明，仅提供 `fullscreen`。

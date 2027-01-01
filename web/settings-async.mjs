@@ -10,6 +10,12 @@
  * @typedef {import("../types/settings.d.ts").GuardedSaveOptions} GuardedSaveOptions
  */
 
+// Desktop settings stay mounted while the user visits another workspace.
+// Browser controllers instead follow the lifetime of the settings dialog.
+export function settingsAttached(surface) {
+  return surface?.tagName === "SECTION" || Boolean(surface?.open);
+}
+
 /**
  * @param {SessionProvider} [session]
  * @returns {RequestGuard}

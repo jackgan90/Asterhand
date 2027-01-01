@@ -179,6 +179,7 @@ type Service struct {
 	devWriteLocksWake        chan struct{}
 	turnCommentaries         map[string][]CommentaryEntry
 	turnCommentaryOrder      []string
+	activeTurnsChanged       func()
 	beforePruneTerminalTurns func(svc *Service, expired []Turn, now time.Time) ([]string, error)
 
 	residentPool    residentPool
@@ -190,6 +191,12 @@ type Service struct {
 	wg         sync.WaitGroup
 	reaperStop chan struct{}
 	reaperOnce sync.Once
+}
+
+func (s *Service) notifyActiveTurnsChanged() {
+	if s.activeTurnsChanged != nil {
+		s.activeTurnsChanged()
+	}
 }
 
 func NewService(home string, hs *harnesses.Service, adapters ...Adapter) (*Service, error) {
@@ -217,6 +224,7 @@ func NewServiceWithHooks(home string, hs *harnesses.Service, hooks ServiceHooks,
 		writeLocks:               map[string]worktreeLock{},
 		devWriteLocksWake:        make(chan struct{}, 1),
 		turnCommentaries:         map[string][]CommentaryEntry{},
+		activeTurnsChanged:       hooks.ActiveTurnsChanged,
 		beforePruneTerminalTurns: hooks.BeforePruneTerminalTurns,
 		residentPool:             newResidentPool(),
 		interactions:             newInteractionCoordinator(),

@@ -12,7 +12,7 @@
   - **两项有意统一的非面板 ACP 一致性修正**（同步写入 [执行器设计](../../../executors/design.md) 并补对照测试）：① `LogEntry.ToolStatus` / `ExitCode`（已是 `LogEntry` 公共可选字段）只要适配器产出即落库，不再仅限面板轮次；② ACP 轮次终态旁白归档按适配器协议特征（`CommentarySeparatedByTools`）而非是否打开面板决定去重，消除同一 AGY 轮次因发起入口不同产生不同日志/旁白行为的隐患。
 - **命名与资源 URI 一步收口**（该功能尚未对外发布，无历史兼容包袱）：
   - i18n 命名空间：`web.codex_panel.*` → `web.desktop_panel.*`（按需区分无参中性文案与带 `{host}`、`{harness}` 的动态渲染文案）；
-  - 前端文件：`web/codex-panel*` → `web/desktop-panel*`，打包器 `web/codex_panel.go` → `web/panel_bundle.go`；
+  - 前端文件：`web/codex-panel*` → `web/panel/desktop-panel*`，打包器 `web/codex_panel.go` → `web/panel/panel_bundle.go`；
   - Codex MCP App 资源地址：`ui://asterhand/codex/agy-v1.html` → `ui://asterhand/codex/panel-v1.html`（去目标名绑定，保留宿主维度）。
 - **克制边界（非目标）**：不为尚未落地的宿主提前建设重型插件框架或全量事件库；不引入前端构建器或运行期 npm 依赖；不改变主 Web「编程协作者」既有布局与视觉；不为硬件故障、操作系统崩溃、外部未知进程异常抢占 Asterhand 文件或需极苛刻人工时序方可触发的极端场景增加额外兜底机制。
 - **Step 2 已知前置项**：后续接入 Claude Code 为面板目标（开启 `SupportsPanelView`）前，需先在 `internal/workers/claude_events.go` 为同一条助手消息内的多个 `text` 块分配唯一且稳定的 `ItemID`（当前多文本块共用 `msg.ID`，按 `item_id` 索引旁白时会发生覆盖）并补多文本块回归测试。
@@ -64,7 +64,7 @@
 
 - **引入轻量 `panelHostProfile`（按 `callerID` 查表）**：
   - 封装宿主差异字段：`CallerID`、`HostName`（如 `"Codex"`）、`ResourceURI`（`ui://asterhand/codex/panel-v1.html`）、`DisplayMeta`（`openai/ui` 显示模式）、`EntrypointMeta`（`openai/ui.entrypoints`）、`RequiresStatefulFormNegotiation bool`。
-  - `RunMCPWithPanel` 调整为接受按宿主获取 HTML 的工厂 `panelHTML func(callerID string) string`（[cmd/asterhand/main.go](../../../../cmd/asterhand/main.go) 传入 `web.DesktopPanelHTML`），保留 `RunMCP` 薄封装。
+  - `RunMCPWithPanel` 调整为接受按宿主获取 HTML 的工厂 `panelHTML func(callerID string) string`（[cmd/asterhand/main.go](../../../../cmd/asterhand/main.go) 传入 `panel.DesktopPanelHTML`），保留 `RunMCP` 薄封装。
 - **权限、配置与握手三层解耦 + 声明式工具同步**：
   - 为彻底消除 `NewMCPHostWithCLIPath` 先调 `SyncPrincipal`、再调 `enablePanelNegotiation` 的初始化顺序隐患，将面板状态清晰拆为三层计算：
     - `allowed`：仅取决于 Principal 权限（`principal.DesktopPanelEnabled && principal.AllowsToolset(ToolsetCollab)`）；
@@ -100,9 +100,9 @@
 
 ## 4. 阶段三：前端解耦、零构建模块作用域打包与跨端收敛
 
-### 4.1 `web/panel_bundle.go`：窄语法、确定性模块作用域打包器（零 npm 运行期依赖）
+### 4.1 `web/panel/panel_bundle.go`：窄语法、确定性模块作用域打包器（零 npm 运行期依赖）
 
-- 替换原 `web/codex_panel.go`，由 [web/panel_bundle.go](../../../../web/panel_bundle.go) 导出 `DesktopPanelHTML(callerID string) string`。
+- 替换原 `web/codex_panel.go`，由 [web/panel/panel_bundle.go](../../../../web/panel/panel_bundle.go) 导出 `DesktopPanelHTML(callerID string) string`。
 - 从入口模块 `desktop-panel-mcp-entry.mjs` 自动解析静态相对 `import` 语句并做拓扑排序，消除手工维护 `scripts := []string{...}` 的同步负担。
 - 每个 `.mjs` 包装进独立函数闭包作用域（`__m[id] = ((__imp) => { ... return { ... }; })(__req)`），**仅支持仓内实际使用的安全 ESM 子集**，其余语法明确报错：
   - 支持：单/多行命名导入（含 `as` 别名）、`export function` / `export async function`、`export const`（含解构 `export const { ... } = ...`）、`export { ... }`（本地命名重导出）；
@@ -115,18 +115,18 @@
 
 | 模块 | 职责边界 |
 |---|---|
-| `web/workers-text-page.mjs` | **从 `workers-turn-detail.mjs` 与 `workers-turn-view.mjs` 抽离的共享分页归约模块**（显式加入 `web/embed.go`）：统一 `createTextPageState`、`markTextPageExpired`、`sameTextPageContent`、`applyTextContinuation`、`resolveTextPageExpiredKey`，完整保留 `expired`、`reachedEnd`、`isFallbackPreview`、`partial`、`partialOutput` 语义，供主 Web（`workers-turn-detail.mjs` / `workers-turn-view.mjs`）与桌面面板共同复用，保持 `tests/workers-turn-detail.test.mjs` 全量通过 |
-| `web/desktop-panel-state.mjs` | **纯 JS 零 DOM 状态机**：`createPanelOperationID`、`createDirectoryState`（选中/首开竞态/跨页保选/未读/活跃态）、`mergeTurnsHeadPage`（复用 [workers-timeline.mjs](../../../../web/workers-timeline.mjs) 的新旧页重叠判断，修复隐藏期间新增超过一页轮次后恢复丢失中间轮次与“加载更早”按钮的问题）、`createTurnStreamState`（日志游标/commentary 按 `item_id` 合并/缺口标记/预览确认抑制/`final_answer` 过滤）、`createActionReconciler`（按 Worker 隔离的失联核对状态）、`panelCanRespond(item, turnID, hostReviewAvailable)`（审批同时要求 `hostReviewAvailable && item.can_review`）、`computeVisibleRequestIDs`、`harnessDisplayName`、`panelComposerMode`（按 `worker.supports_steer` 区分可插话与等待本轮结束提示） |
-| `web/desktop-panel-turn.mjs` | 单轮 DOM 视图，消费 `createTurnStreamState` 与 `workers-text-page.mjs`；终态补读时按 `after_seq` 有限页循环拉取前向日志，并暴露 `done` 状态供后续刷新继续补完超单次页限或遇瞬时错误的已展开旧轮（切换 Worker/折叠/销毁时中止）；完整保留 `8c4d986` 在异步返回前重新采样滚动底部的跟滚策略 |
-| `web/desktop-panel-input.mjs` | 输入区、提问表单与审批控件视图，消费 `createActionReconciler` 与 `worker-interaction-model.mjs`；动态交互卡片放入独立子容器，消除 `children[pos + 2]` 索引耦合；断开对 bridge 文件的依赖 |
-| `web/desktop-panel-app.mjs` | 导出 `mountDesktopPanel({dom, createTransport, doc, win})` 协调工厂（**无顶层自动启动副作用**；通过 `createTransport` 工厂接收宿主回调，宿主信息由 `open`/`workers` 响应更新，当前关闭态默认面板独占其 iframe 文档并替换 `doc.body`），支持任意宿主（MCP App / Mod / Sidebar）与测试替身注入 `PanelTransport` |
-| `web/desktop-panel-bridge-mcp.mjs` | 实现 `PanelTransport`（`connect`/`dispose`/`read`/`write`/`review`）的 MCP Apps JSON-RPC `postMessage` 桥 |
-| `web/desktop-panel-mcp-entry.mjs` | 极薄 MCP App 入口，仅装配 `createMCPAppTransport` 与 `mountDesktopPanel` |
-| `web/desktop-panel.html` / `.css` | 宿主与目标中立的语义容器与样式 |
+| `web/sharedweb/workers-text-page.mjs` | **从 `workers-turn-detail.mjs` 与 `workers-turn-view.mjs` 抽离的共享分页归约模块**（显式加入 `web/embed.go`）：统一 `createTextPageState`、`markTextPageExpired`、`sameTextPageContent`、`applyTextContinuation`、`resolveTextPageExpiredKey`，完整保留 `expired`、`reachedEnd`、`isFallbackPreview`、`partial`、`partialOutput` 语义，供主 Web（`workers-turn-detail.mjs` / `workers-turn-view.mjs`）与桌面面板共同复用，保持 `tests/workers-turn-detail.test.mjs` 全量通过 |
+| `web/panel/desktop-panel-state.mjs` | **纯 JS 零 DOM 状态机**：`createPanelOperationID`、`createDirectoryState`（选中/首开竞态/跨页保选/未读/活跃态）、`mergeTurnsHeadPage`（复用 [workers-timeline.mjs](../../../../web/workers-timeline.mjs) 的新旧页重叠判断，修复隐藏期间新增超过一页轮次后恢复丢失中间轮次与“加载更早”按钮的问题）、`createTurnStreamState`（日志游标/commentary 按 `item_id` 合并/缺口标记/预览确认抑制/`final_answer` 过滤）、`createActionReconciler`（按 Worker 隔离的失联核对状态）、`panelCanRespond(item, turnID, hostReviewAvailable)`（审批同时要求 `hostReviewAvailable && item.can_review`）、`computeVisibleRequestIDs`、`harnessDisplayName`、`panelComposerMode`（按 `worker.supports_steer` 区分可插话与等待本轮结束提示） |
+| `web/panel/desktop-panel-turn.mjs` | 单轮 DOM 视图，消费 `createTurnStreamState` 与 `workers-text-page.mjs`；终态补读时按 `after_seq` 有限页循环拉取前向日志，并暴露 `done` 状态供后续刷新继续补完超单次页限或遇瞬时错误的已展开旧轮（切换 Worker/折叠/销毁时中止）；完整保留 `8c4d986` 在异步返回前重新采样滚动底部的跟滚策略 |
+| `web/panel/desktop-panel-input.mjs` | 输入区、提问表单与审批控件视图，消费 `createActionReconciler` 与 `worker-interaction-model.mjs`；动态交互卡片放入独立子容器，消除 `children[pos + 2]` 索引耦合；断开对 bridge 文件的依赖 |
+| `web/panel/desktop-panel-app.mjs` | 导出 `mountDesktopPanel({dom, createTransport, doc, win})` 协调工厂（**无顶层自动启动副作用**；通过 `createTransport` 工厂接收宿主回调，宿主信息由 `open`/`workers` 响应更新，当前关闭态默认面板独占其 iframe 文档并替换 `doc.body`），支持任意宿主（MCP App / Mod / Sidebar）与测试替身注入 `PanelTransport` |
+| `web/panel/desktop-panel-bridge-mcp.mjs` | 实现 `PanelTransport`（`connect`/`dispose`/`read`/`write`/`review`）的 MCP Apps JSON-RPC `postMessage` 桥 |
+| `web/panel/desktop-panel-mcp-entry.mjs` | 极薄 MCP App 入口，仅装配 `createMCPAppTransport` 与 `mountDesktopPanel` |
+| `web/panel/desktop-panel.html` / `.css` | 宿主与目标中立的语义容器与样式 |
 
 ### 4.3 共享交互规则、参数化文案防占位符泄漏与静态类型
 
-- [web/worker-interaction-model.mjs](../../../../web/worker-interaction-model.mjs)：在 `collectAnswers` 中统一处理单题 `multi_select && is_other`（同时存在勾选项与自由文本时将自由文本并入该题答案数组，保留单选与多题行为不变），消除面板私有补丁；后端 [agy_elicitation.go](../../../../internal/workers/agy_elicitation.go) 兼容逻辑保留。
+- [web/sharedassets/worker-interaction-model.mjs](../../../../web/sharedassets/worker-interaction-model.mjs)：在 `collectAnswers` 中统一处理单题 `multi_select && is_other`（同时存在勾选项与自由文本时将自由文本并入该题答案数组，保留单选与多题行为不变），消除面板私有补丁；后端 [agy_elicitation.go](../../../../internal/workers/agy_elicitation.go) 兼容逻辑保留。
 - **参数化词表与 `applyI18n()` 安全隔离**：
   - [zh-CN.json](../../../../internal/i18n/locales/zh-CN.json) 与 [en-US.json](../../../../internal/i18n/locales/en-US.json) 将 `web.codex_panel.*` 迁移为 `web.desktop_panel.*`；
   - 凡带 `data-i18n*` 静态属性的 HTML 元素（标题、品牌、选择框 `aria-label`、空态初始文案等）**严格只绑定零参数中性键**，绝不绑定含 `{host}` / `{harness}` 的键；
@@ -149,7 +149,7 @@
    - 扩充 `internal/workers/service_panel_test.go` 与 `service_panel_interactions_test.go`：验证非支持发起方（如 DeepSeek → AGY）仍不关联面板、非面板 ACP 轮次与面板轮次在 `ToolStatus`/`ExitCode` 及旁白归档上的对照行为、非 ACP 适配器在 `panelLinked=true` 时保持旁白去重、无 `preview` 但 `panelLinked=true` 仍触发浮窗延迟、`PanelWorkers` 批量 SQL 聚合等价性、`ListTurnPendingInteractions` 优先级保持。
    - 扩充 `internal/app/automation_panel_view_test.go`：验证白名单 DTO 不外泄内部字段、正确投影 `harness_id`/`supports_steer`/`can_review`，以及“宿主支持表单但目标不支持面板审批”的反例（`can_review=false` 且 `PanelShowing` 不被误调用、浮窗不被抑制）。
    - 更新 `internal/app/automation_panel_windows_test.go`、`automation_panel_approval_windows_test.go`、`internal/harnesses/desktop_panel_test.go` 对齐新 URI 与 `host.review_available`。
-   - 新增 `web/panel_bundle_test.go`（替换 `web/codex_panel_test.go`）：验证自动拓扑打包、模块私有同名标识符隔离、`import { a as b }` 别名与解构导出、拒绝不支持语法/循环/缺失导入、保留外链/脚本转义检查、`node --check`，以及 **真实 Node 运行时启动 bundle 至发出 `ui/initialize` 校验**。
+   - 新增 `web/panel/panel_bundle_test.go`（替换 `web/codex_panel_test.go`）：验证自动拓扑打包、模块私有同名标识符隔离、`import { a as b }` 别名与解构导出、拒绝不支持语法/循环/缺失导入、保留外链/脚本转义检查、`node --check`，以及 **真实 Node 运行时启动 bundle 至发出 `ui/initialize` 校验**。
 2. **前端高速单测（新增，`node --test`）**：
    - `tests/desktop-panel-state.test.mjs`：覆盖目录首开选人竞态、跨页保选、未读标记、隐藏跨超一页轮次恢复重叠重置、流式预览与 commentary 合并、缺口标记、失联操作核对/放弃、`supports_steer=false` 输入态切换、宿主支持但 `can_review=false` 时不展示审批按钮且不上报 `visible_requests`。
    - `tests/workers-text-page.test.mjs`：覆盖 `workers-text-page.mjs` 全状态迁移与过期原因映射，并继续运行 `tests/workers-turn-detail.test.mjs`。
@@ -159,12 +159,12 @@
 
 ### 5.2 规模约定与验收门禁
 
-1. 按 [代码风格规范](../../code-style.md) 与 [AGENTS.md](../../../../AGENTS.md) 评估全部手写源码、测试与脚本：本次新增与修改的全部手写 Go/JS/CSS/HTML 文件均在 800 物理行以下（最大文件为既有 `internal/workers/store_turns.go` 约 700 行，其余新增/重构模块均在 560 行以下；生成词表 `web/i18n-catalog.mjs`、`internal/quickinput/assets/i18n-catalog.mjs` 与词表 JSON 数据文件按规范排除）。新增生产 Go 函数均不超过 100 行；既有 `internal/automation/registry.go` 的 `dispatchAuthorized`（150 行）保留统一鉴权与回执主路径；前端组件闭包工厂 `createDirectoryState`（102 行）、`createTurnStreamState`（104 行）、`createPanelInput`（117 行）、`createPanelTurn`（131 行）、`panelTimeline`（167 行）与 `mountDesktopPanel`（167 行）各自封装单一视图/状态切片的私有闭包与短子函数，进一步拆散会打破状态封装、增加跨对象参数传递，经评估保持现状可读性与内聚性最佳。
+1. 按 [代码风格规范](../../code-style.md) 与 [AGENTS.md](../../../../AGENTS.md) 评估全部手写源码、测试与脚本：本次新增与修改的全部手写 Go/JS/CSS/HTML 文件均在 800 物理行以下（最大文件为既有 `internal/workers/store_turns.go` 约 700 行，其余新增/重构模块均在 560 行以下；生成词表 `web/sharedweb/i18n-catalog.mjs`、`internal/quickinput/assets/i18n-catalog.mjs` 与词表 JSON 数据文件按规范排除）。新增生产 Go 函数均不超过 100 行；既有 `internal/automation/registry.go` 的 `dispatchAuthorized`（150 行）保留统一鉴权与回执主路径；前端组件闭包工厂 `createDirectoryState`（102 行）、`createTurnStreamState`（104 行）、`createPanelInput`（117 行）、`createPanelTurn`（131 行）、`panelTimeline`（167 行）与 `mountDesktopPanel`（167 行）各自封装单一视图/状态切片的私有闭包与短子函数，进一步拆散会打破状态封装、增加跨对象参数传递，经评估保持现状可读性与内聚性最佳。
 2. 全仓相关 Go 测试、`internal/archcheck`、前端 Node 单测（含 `workers-turn-detail.test.mjs`）、`npm run typecheck`、前端资源闭包校验、四层 i18n 守卫及无头浏览器端到端回归（在配置 `ASTERHAND_PLAYWRIGHT_MODULE` 与 `ASTERHAND_BROWSER_EXECUTABLE` 时）全部通过；真实 Codex Desktop 与在线 AGY 验收边界见[首期计划](../codex-desktop-antigravity/plan.md#验证与验收)与[测试指南](../../../../tests/README.md#codex-desktop-协作面板)。
 3. 权威领域文档与导航链接同步更新，零死链、零过期引用。
 
 ```powershell
-go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web
+go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web/panel
 $nodeTests = @(Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File | Where-Object { $_.Name -match '^(desktop-panel|workers-|worker-interaction|web-dev-harnesses)' } | Sort-Object Name | ForEach-Object { $_.FullName })
 node --test @nodeTests
 npm run typecheck

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newGraph} from '../web/graph-model.mjs';
 import {graphEditor} from '../web/graph-editor.mjs';
-import {setLocale, t} from '../web/i18n.mjs';
+import {setLocale, t} from '../web/sharedweb/i18n.mjs';
 import {domFixture, descendants} from './web-fixture.mjs';
 
 function emit(element, type, props = {}) {

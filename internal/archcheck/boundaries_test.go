@@ -24,6 +24,14 @@ const (
 // Keys are module-relative package paths (without modulePrefix); values accept
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalImports = map[string][]string{
+	"cmd/asterhand-management-host": {"internal/managementhost"},
+	"internal/activation":           {"internal/platform/winfs"},
+	"internal/managementipc":        nil,
+	"web/sharedassets":              nil,
+	"web/sharedweb":                 nil,
+	"internal/inputassets":          {"internal/quickinput/assets", "web/sharedassets"},
+	"internal/platform/filedialog":  {"internal/platform/wincom", "internal/i18n"},
+
 	// Pure leaf packages: zero internal dependencies.
 	"internal/buildinfo":                nil,
 	"internal/notifications/wire":       nil,
@@ -72,6 +80,7 @@ var allowedInternalImports = map[string][]string{
 	// Developer tooling: locked strictly to the exact packages hashed by scripts/local-dev-tool.ps1.
 	"internal/devtool": {
 		"internal/buildinfo",
+		"internal/platform/bundleverify",
 		"internal/platform/winfs",
 		"internal/platform/wincom",
 	},
@@ -87,6 +96,13 @@ var allowedInternalImports = map[string][]string{
 // Keys are module-relative package paths (without modulePrefix); values accept
 // exact module-relative paths or "<prefix>/*" subtree wildcards.
 var allowedInternalDeps = map[string][]string{
+	"internal/activation":          {"internal/platform/winfs"},
+	"internal/managementipc":       nil,
+	"web/sharedassets":             nil,
+	"web/sharedweb":                nil,
+	"internal/inputassets":         {"internal/quickinput/assets", "web/sharedassets"},
+	"internal/platform/filedialog": {"internal/platform/wincom", "internal/i18n"},
+
 	// Pure leaf packages: zero internal dependencies.
 	"internal/buildinfo":                nil,
 	"internal/notifications/wire":       nil,
@@ -136,12 +152,16 @@ var allowedInternalDeps = map[string][]string{
 	// Developer tooling: locked transitively to the exact packages hashed by scripts/local-dev-tool.ps1.
 	"internal/devtool": {
 		"internal/buildinfo",
+		"internal/i18n",
+		"internal/platform/bundleverify",
 		"internal/platform/winfs",
 		"internal/platform/wincom",
 	},
 	"cmd/asterhand-dev": {
 		"internal/buildinfo",
 		"internal/devtool",
+		"internal/i18n",
+		"internal/platform/bundleverify",
 		"internal/platform/winfs",
 		"internal/platform/wincom",
 	},
@@ -165,7 +185,38 @@ type forbiddenDepRule struct {
 // forbidden package subtrees or exact package paths.
 var forbiddenDeps = []forbiddenDepRule{
 	{
-		name: "non-ui-packages-no-ui-or-web-stack",
+		name:           "webview-core-no-static-assets",
+		sources:        []string{"internal/webviewhost"},
+		forbiddenExact: []string{"web"},
+		forbiddenSubtrees: []string{
+			"internal/quickinput/assets", "internal/inputassets",
+			"web/sharedassets", "web/sharedweb", "web/panel",
+		},
+	},
+	{
+		name:    "management-host-no-input-or-panel",
+		sources: []string{"cmd/asterhand-management-host", "internal/managementhost"},
+		forbiddenSubtrees: []string{
+			"internal/inputhost", "internal/inputassets", "internal/quickinput/hostipc",
+			"internal/quickinput/assets", "internal/capture", "internal/recording",
+			"internal/logwindow", "internal/noticehost", "web/panel", "internal/management",
+		},
+	},
+	{
+		name: "input-host-no-management-or-panel",
+		sources: []string{
+			"cmd/asterhand-input-host", "internal/inputhost", "internal/capture",
+			"internal/logwindow", "internal/noticehost",
+		},
+		forbiddenExact: []string{"web"},
+		forbiddenSubtrees: []string{
+			"web/sharedweb", "web/panel", "internal/management",
+			"internal/managementhost", "internal/managementipc",
+		},
+	},
+	{
+		name:           "non-ui-packages-no-ui-or-web-stack",
+		forbiddenExact: []string{"web"},
 		sources: []string{
 			"internal/desktop",
 			"internal/launch",
@@ -201,7 +252,8 @@ var forbiddenDeps = []forbiddenDepRule{
 			"internal/logwindow",
 			"internal/noticehost",
 			"internal/filepicker",
-			"web",
+			"web/sharedassets", "web/sharedweb", "web/panel", "internal/inputassets",
+			"internal/management", "internal/managementhost", "internal/managementipc",
 			"github.com/wailsapp/go-webview2",
 		},
 	},
@@ -214,6 +266,7 @@ var forbiddenDeps = []forbiddenDepRule{
 			"cmd/asterhand-mcp",
 			"cmd/asterhand-launcher",
 			"cmd/asterhand-input-host",
+			"cmd/asterhand-management-host",
 			"cmd/asterhand-dev",
 		},
 		forbiddenSubtrees: []string{
@@ -226,6 +279,8 @@ var forbiddenDeps = []forbiddenDepRule{
 	{
 		name: "input-host-and-desktop-core-no-parent-business-layers",
 		sources: []string{
+			"cmd/asterhand-management-host",
+			"internal/managementhost",
 			"cmd/asterhand-input-host",
 			"internal/inputhost",
 			"internal/webviewhost",
@@ -243,6 +298,7 @@ var forbiddenDeps = []forbiddenDepRule{
 		},
 		forbiddenSubtrees: []string{
 			"internal/config",
+			"internal/devnodes",
 			"internal/llm",
 			"internal/roleidentity",
 			"internal/hotkey",

@@ -12,9 +12,9 @@ import {applyI18n, localizeMessage, onLocaleChange, setLocale, t} from "./i18n.m
  */
 export function inputEditor(bridge) {
   const cleanup = [];
-  const listen = (target, event, callback) => {
-    target.addEventListener(event, callback);
-    cleanup.push(() => target.removeEventListener(event, callback));
+  const listen = (target, event, callback, capture = false) => {
+    target.addEventListener(event, callback, {capture});
+    cleanup.push(() => target.removeEventListener(event, callback, {capture}));
   };
   const input = /** @type {HTMLTextAreaElement} */ (document.querySelector("#input"));
   const status = /** @type {HTMLElement} */ (document.querySelector("#status"));
@@ -99,21 +99,32 @@ export function inputEditor(bridge) {
     if (action === 'send') { if (!commands.submit()) submit(); }
     else send("hide");
   });
-  // The image viewer, forward picker and capture menu handle their own Escape.
+  // Hiding the host can send keyup to another window. Only suppress repeats
+  // of an Escape that the current overlay handled.
+  let escapeHeldByOverlay = false;
   const hideOnEscape = event => {
     if (inputKeyAction(event, composing, compositionEndedAt, performance.now()) !== 'hide') return;
     if (/** @type {HTMLDialogElement | null} */ (document.getElementById('image-viewer'))?.open ||
         /** @type {HTMLDialogElement | null} */ (document.getElementById('capture-picker'))?.open ||
-        document.getElementById('capture-menu')?.hidden === false) return;
+        document.getElementById('capture-menu')?.hidden === false) {
+      escapeHeldByOverlay = true;
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!event.repeat) send("hide");
+    if (escapeHeldByOverlay && event.repeat) return;
+    escapeHeldByOverlay = false;
+    send("hide");
   };
-  window.addEventListener('keydown', hideOnEscape, true);
-  cleanup.push(() => window.removeEventListener('keydown', hideOnEscape, true));
+  listen(window, 'keydown', hideOnEscape, true);
+  listen(window, 'keyup', event => {
+    if (event.key === 'Escape') escapeHeldByOverlay = false;
+  }, true);
+  listen(window, 'blur', () => { escapeHeldByOverlay = false; });
   listen(document, "dragover", event => event.preventDefault());
   listen(document, "drop", event => event.preventDefault());
   function setVisible(value) {
+    escapeHeldByOverlay = false;
     // Restore command content before measuring; stop layout before hiding it.
     if (!value) layout.setVisible(false);
     commands.setVisible(value);
@@ -149,7 +160,7 @@ export function inputEditor(bridge) {
       case "error": setStatusHostError(message); break;
     }
   });
-  commands = commandPanel(bridge, {input, post:send, homeError:error => setStatusKey(error.messageKey || "err.app.web_not_ready"), changed:() => layout.schedule(), sendText:() => {
+  commands = commandPanel(bridge, {input, post:send, homeError:error => setStatusKey(error.messageKey || "err.management.unavailable"), changed:() => layout.schedule(), sendText:() => {
     const text = quotedCommand(input.value);
     if (composing || !validDraft(text)) { setStatusKey("quickinput.ime_or_quote_limit"); return; }
     input.value = text; commit(true); commands.changed(); submit();

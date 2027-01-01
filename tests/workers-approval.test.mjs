@@ -88,7 +88,7 @@ test("Workers panel ticks pending input countdown in place every second without 
 test("Workers panel approval card renders workdir, split read/write paths, and network request across locales", async () => {
   const byId = installFakeDOM();
   const {workersPanel} = await import("../web/workers-panel.mjs");
-  const {getLocale, setLocale} = await import("../web/i18n.mjs");
+  const {getLocale, setLocale} = await import("../web/sharedweb/i18n.mjs");
   const prevLocale = getLocale();
   setLocale("zh-CN");
 
@@ -150,7 +150,7 @@ test("Workers panel approval card renders workdir, split read/write paths, and n
 test("Workers panel wraps 220+ approval paths inside bounded scrollable region while keeping action buttons pinned", async () => {
   const byId = installFakeDOM();
   const {workersPanel} = await import("../web/workers-panel.mjs");
-  const {getLocale, setLocale} = await import("../web/i18n.mjs");
+  const {getLocale, setLocale} = await import("../web/sharedweb/i18n.mjs");
   const prevLocale = getLocale();
   setLocale("zh-CN");
 

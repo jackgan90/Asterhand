@@ -1,5 +1,5 @@
 import {createDesktopToggleController} from "./desktop-toggle.mjs";
-import {localizeMessage, t} from "./i18n.mjs";
+import {localizeMessage, t} from "./sharedweb/i18n.mjs";
 
 /**
  * @param {any} api

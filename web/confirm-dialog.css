@@ -1,0 +1,35 @@
+.management-confirm {
+  width: min(400px, 85vw);
+  box-sizing: border-box;
+  padding: 24px;
+  color: var(--fg);
+  background: var(--surface-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+.management-confirm::backdrop { background: var(--backdrop); }
+.management-confirm p {
+  margin: 0 0 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.management-confirm > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.management-confirm button {
+  font: inherit;
+  border: 1px solid var(--line);
+  padding: 6px 14px;
+  background: var(--field);
+  color: inherit;
+  border-radius: var(--radius-md);
+}
+.management-confirm button:is(:hover, :focus-visible) {
+  background: var(--hover);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.management-confirm button[data-choice="save"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}

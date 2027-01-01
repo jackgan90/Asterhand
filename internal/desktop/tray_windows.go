@@ -42,7 +42,7 @@ type Tray struct {
 }
 
 func Start(options Options) (*Tray, error) {
-	if options.State == nil || options.OpenWeb == nil || options.Stop == nil {
+	if options.State == nil || options.OpenManagement == nil || options.Stop == nil {
 		return nil, i18n.Err("err.desktop.missing_callbacks")
 	}
 	t := &Tray{options: options, done: make(chan struct{}), inputCommands: make(chan hotkeyRequest, 32), nextHotkey: 100}

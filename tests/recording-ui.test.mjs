@@ -45,9 +45,10 @@ async function setup(page, mode) {
       return route.fulfill({body: body.subarray(start, end + 1), status: 206, contentType: 'video/mp4',
         headers: {'Content-Range': 'bytes ' + start + '-' + end + '/' + body.length, 'Accept-Ranges': 'bytes'}});
     }
-    if (file === 'web/i18n-runtime.mjs') {
-      return route.fulfill({body: await readFile(new URL('i18n-runtime.mjs', web)), contentType: 'text/javascript',
-        headers: {'Content-Security-Policy': csp}});
+    if (file === 'web/sharedassets/i18n-runtime.mjs' || file === 'web/sharedassets/tokens.css') {
+      const body = await readFile(new URL(file.slice('web/'.length), web));
+      const type = file.endsWith('.css') ? 'text/css' : 'text/javascript';
+      return route.fulfill({body, contentType: type + '; charset=utf-8', headers: {'Content-Security-Policy': csp}});
     }
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?|webview2-bridge)\.(?:html|css|mjs)$/.test(file)) return route.abort();
     const type = {html: 'text/html', css: 'text/css', mjs: 'text/javascript'}[file.split('.')[1]];

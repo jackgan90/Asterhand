@@ -1,4 +1,4 @@
-import {node} from './ui.mjs';
+import {node} from './sharedweb/ui.mjs';
 
 // Context menu for the graph canvas. Items are rebuilt on every open, so their
 // labels always use the current language.
@@ -37,6 +37,11 @@ export function graphMenu(host) {
     if (event.key !== 'Escape') return;
     event.preventDefault(); event.stopPropagation(); close();
   });
-  globalThis.document?.addEventListener?.('pointerdown', event => { if (open && !menu.contains(/** @type {Node | null} */ (event.target))) close(); });
-  return {show, close, get open() { return open; }};
+  const outside = event => { if (open && !menu.contains(event.target)) close(); };
+  globalThis.document?.addEventListener?.('pointerdown', outside);
+  return {
+    show, close,
+    get open() { return open; },
+    dispose() { globalThis.document?.removeEventListener?.('pointerdown', outside); },
+  };
 }

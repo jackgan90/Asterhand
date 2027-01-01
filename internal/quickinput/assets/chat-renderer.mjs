@@ -2,7 +2,7 @@ import {messageText} from './chat-model.mjs';
 import {mathRenderer, MAX_WINDOW_MATH_NODES} from './chat-math.mjs';
 import {formatDateTime, t} from './i18n.mjs';
 import {buildTimelineEntries, groupMessageBlocks, isPendingApproval, toolGroupView} from './chat-tool-group.mjs';
-import {renderMarkdown} from '../../../web/markdown-render.mjs';
+import {renderMarkdown} from '../../../web/sharedassets/markdown-render.mjs';
 
 const bodyRoleKeys = {
   'code-copy': 'quickinput.render.copy_code',

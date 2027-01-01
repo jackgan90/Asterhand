@@ -31,23 +31,29 @@ func (a *App) networkSwitch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if _, dev := devnodes.Current(); dev {
-		a.fail(w, r, http.StatusForbidden, i18n.Err("err.devnodes.user_settings"))
+	out, status, err := a.switchNetwork(r.Context(), *input.Enabled, a.requestLocale(r))
+	if err != nil {
+		a.fail(w, r, status, err)
 		return
 	}
+	send(w, status, out)
+}
+
+func (a *App) switchNetwork(ctx context.Context, enabled bool, locale string) (any, int, error) {
+	if _, dev := devnodes.Current(); dev {
+		return nil, http.StatusForbidden, i18n.Err("err.devnodes.user_settings")
+	}
 	status := network.Status{}
-	if *input.Enabled {
-		status = network.Inspect(r.Context(), "17433")
+	if enabled {
+		status = network.Inspect(ctx, "17433")
 		if status.Endpoint == "" {
-			a.fail(w, r, http.StatusConflict, i18n.Err(status.MessageKey))
-			return
+			return nil, http.StatusConflict, i18n.Err(status.MessageKey)
 		}
 	}
 	if err := a.applyNetwork(status); err != nil {
-		a.fail(w, r, http.StatusConflict, err)
-		return
+		return nil, http.StatusConflict, err
 	}
-	send(w, http.StatusOK, a.infoFor(a.requestLocale(r)))
+	return a.infoFor(locale), http.StatusOK, nil
 }
 
 // A dedicated context cancels any pending bind retry before replacing the listener.
@@ -83,7 +89,7 @@ func (a *App) updateNetwork(status network.Status, expected string) error {
 		a.runNetwork(appCtx, status.Listen)
 	}
 	a.requestPeerSync()
-	a.notifyRefresh()
+	a.notifyRefresh("nodes", "settings")
 	return nil
 }
 func (a *App) runNetwork(ctx context.Context, target string) {

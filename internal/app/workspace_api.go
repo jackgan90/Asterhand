@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"unicode"
@@ -28,37 +29,55 @@ func (a *App) workspacePolicyAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var input struct {
-		Enabled       *bool  `json:"enabled,omitempty"`
-		Revision      string `json:"expected_revision,omitempty"`
-		ExecutionMode string `json:"execution_mode,omitempty"`
-		RemoveRuleID  string `json:"remove_rule_id,omitempty"`
-	}
+	var input humanRoleWorkspacePermissionInput
 	if err := read(w, r, &input); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
+	state, status, err := a.setWorkspacePermission(r.Context(), input)
+	if err != nil {
+		status, payload := publicFailure(errorPayload(a.requestLocale(r), err), status, err)
+		send(w, status, payload)
+		return
+	}
+	send(w, status, state)
+}
+
+func publicFailure(payload map[string]any, status int, err error) (int, map[string]any) {
+	code := conversation.PublicError(err).Code
+	var files *workspace.Error
+	if errors.As(err, &files) {
+		code = files.Code
+	}
+	switch code {
+	case "revision_conflict", "conflict", "busy":
+		status = http.StatusConflict
+	}
+	payload["code"] = code
+	return status, payload
+}
+
+func (a *App) setWorkspacePermission(ctx context.Context, input humanRoleWorkspacePermissionInput) (any, int, error) {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	if input.Enabled == nil && (input.ExecutionMode != "" || input.RemoveRuleID != "") {
-		state, err := a.Chat.SetWorkspaceTrustPolicy(r.Context(), input.ExecutionMode, input.RemoveRuleID)
+		state, err := a.Chat.SetWorkspaceTrustPolicy(ctx, input.ExecutionMode, input.RemoveRuleID)
 		if err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
+			return nil, http.StatusBadRequest, err
 		}
-		send(w, http.StatusOK, state)
-		return
+		a.notifyRefresh("settings", "roles")
+		return state, http.StatusOK, nil
 	}
 	enabled := false
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
-	state, err := a.Chat.SetWorkspacePolicy(r.Context(), enabled, input.Revision)
+	state, err := a.Chat.SetWorkspacePolicy(ctx, enabled, input.Revision)
 	if err != nil {
-		a.fail(w, r, http.StatusConflict, err)
-		return
+		return nil, http.StatusConflict, err
 	}
-	send(w, http.StatusOK, state)
+	a.notifyRefresh("settings", "roles")
+	return state, http.StatusOK, nil
 }
 
 type webSearchSettingsInput struct {
@@ -83,12 +102,7 @@ func (a *App) workspaceWebSearchAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		state, err := a.updateWebSearch(r.Context(), input)
 		if err != nil {
-			status := http.StatusBadRequest
-			if conversation.PublicError(err).Code == "revision_conflict" {
-				status = http.StatusConflict
-			}
-			payload := errorPayload(a.requestLocale(r), err)
-			payload["code"] = conversation.PublicError(err).Code
+			status, payload := publicFailure(errorPayload(a.requestLocale(r), err), http.StatusBadRequest, err)
 			send(w, status, payload)
 			return
 		}
@@ -168,5 +182,6 @@ func (a *App) updateWebSearch(ctx context.Context, input webSearchSettingsInput)
 	if reclaim {
 		_ = a.Config.SetCredential(oldRef, "")
 	}
+	a.notifyRefresh("settings")
 	return workspace.WebSearchConfig(saved).Status(), nil
 }

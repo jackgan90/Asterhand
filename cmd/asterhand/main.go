@@ -20,7 +20,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
-	"github.com/jackgan90/Asterhand/web"
+	"github.com/jackgan90/Asterhand/web/panel"
 )
 
 func main() {
@@ -51,7 +51,7 @@ func run() error {
 		return automation.RunCLI(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, app.AutomationDefinitions())
 	}
 	if command == "mcp" {
-		return automation.RunMCPWithPanel(context.Background(), args, os.Stderr, app.AutomationDefinitions(), web.DesktopPanelHTML)
+		return automation.RunMCPWithPanel(context.Background(), args, os.Stderr, app.AutomationDefinitions(), panel.DesktopPanelHTML)
 	}
 	if command == "wait" {
 		return automation.RunWaitCLI(context.Background(), args, os.Stdout, os.Stderr)
@@ -87,6 +87,11 @@ func run() error {
 		defer cancel()
 		return environment.CheckBundle(ctx, *base)
 	}
+	return runNodeCommand(command, args)
+}
+
+func runNodeCommand(command string, args []string) error {
+	loc := i18n.Effective()
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	home := flags.String("home", config.DefaultHome(), i18n.T(loc, "desktop.cli.flag.home"))
 	web := flags.String("web", "", i18n.T(loc, "desktop.cli.flag.web"))
@@ -94,17 +99,24 @@ func run() error {
 	agent := flags.String("agent-runtime", "", i18n.T(loc, "desktop.cli.flag.agent_runtime"))
 	optionsPath := flags.String("runtime-options", "", i18n.T(loc, "desktop.cli.flag.runtime_options"))
 	open := flags.Bool("open", false, i18n.T(loc, "desktop.cli.flag.open"))
+	var window launch.WindowFlags
+	if command == "start" || command == "setup" || command == "open" {
+		window.Register(flags)
+	}
 	basic := flags.Bool("basic", false, i18n.T(loc, "desktop.cli.flag.basic"))
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if command == "open" || command == "status" {
-		address, err := launch.ExistingURL(*home)
-		if err != nil {
+	mode, err := window.Mode(command == "open" || *open)
+	if err != nil {
+		return err
+	}
+	if command == "open" {
+		return launch.OpenExisting(*home, mode)
+	}
+	if command == "status" {
+		if err := launch.OpenExisting(*home, launch.Silent); err != nil {
 			return err
-		}
-		if command == "open" {
-			return openBrowser(address)
 		}
 		fmt.Println("running")
 		return nil
@@ -121,6 +133,12 @@ func run() error {
 	}
 	c, unlock, err := config.OpenLocked(*home)
 	if err != nil {
+		// A second --open may address an already running node. Never silently
+		// discard configuration changes that require an exclusive service lock.
+		if config.IsLockBusy(err) && command == "start" && mode != launch.Silent &&
+			!*basic && *agent == "" && *optionsPath == "" && *web == "" && *peers == "" {
+			return launch.OpenExisting(*home, mode)
+		}
 		return err
 	}
 	defer unlock()
@@ -161,7 +179,7 @@ func run() error {
 	if command == "repair" {
 		return doctor(c)
 	}
-	return runNode(c, *open)
+	return runNode(c, mode)
 }
 func doctor(c *config.Manager) error {
 	checks, checkErr := environment.Check(c)

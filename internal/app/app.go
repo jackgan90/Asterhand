@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +25,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
+	"github.com/jackgan90/Asterhand/internal/management"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/notifications"
 	"github.com/jackgan90/Asterhand/internal/peer"
@@ -41,6 +44,8 @@ type App struct {
 	stopNetwork context.CancelFunc
 	Automation  *automation.Server
 
+	Management         *management.Controller
+	activation         io.Closer
 	Editors            *editors.Broker
 	Config             *config.Manager
 	Store              *store.Store
@@ -63,12 +68,13 @@ type App struct {
 	loginToken         string
 	webAddress         string
 
-	shutdown   shutdownCoordinator
-	sessions   webSessionStore
-	probes     probeCoordinator
-	picker     commandPickerState
-	batches    batchTracker
-	settingsMu sync.Mutex
+	shutdown           shutdownCoordinator
+	sessions           webSessionStore
+	probes             probeCoordinator
+	picker             commandPickerState
+	batches            batchTracker
+	settingsMu         sync.Mutex
+	credentialRevision string
 
 	peerListenMu     sync.Mutex
 	peerListenTarget string
@@ -83,6 +89,7 @@ type App struct {
 	peerSync         chan struct{}
 	refreshMu        sync.Mutex
 	refreshCh        chan struct{}
+	refreshVersions  map[string]uint64
 	workersCh        chan struct{}
 
 	webSearchMu sync.Mutex
@@ -124,7 +131,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 		return state == peerListenStateListening
 	}
 	p.OnChange = func() {
-		a.notifyRefresh()
+		a.notifyRefresh("nodes")
 		if a.Input != nil {
 			a.Input.ChatChanged("")
 		}
@@ -143,7 +150,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	}
 	a.loginToken = string(b)
 	a.Input = quickinput.New(c.Home)
-	a.Input.SetCaptureRefresh(a.notifyRefresh)
+	a.Input.SetCaptureRefresh(func() { a.notifyRefresh("settings") })
 	if _, development := devnodes.Current(); development {
 		a.Input.UseTrayOnly()
 	} else {
@@ -159,6 +166,7 @@ func New(c *config.Manager, x executor.Executor) (*App, error) {
 	a.CommandLogs = quickinput.NewLogWindowHost(c.Home, a.commandCall)
 	a.prepareCommandNotifications(runs)
 	preferences := a.Input.Status()
+	a.prepareManagement()
 	a.updateDesktopAppearance(preferences)
 	a.chatRuntime = executor.NewConversationRuntime(c)
 	a.Chat = conversation.New(c.Get().NodeID, s, a.chatRuntime)
@@ -221,6 +229,10 @@ func (a *App) Start(ctx context.Context) (string, error) {
 		return "", err
 	}
 	a.webAddress = web.Addr().String()
+	if err = a.listenManagement(); err != nil {
+		web.Close()
+		return "", err
+	}
 	a.ResumePendingRoleDeletes(ctx)
 	a.reconcileAllRolesOnStartup(ctx)
 	a.Chat.Start()
@@ -257,10 +269,17 @@ func (a *App) Start(ctx context.Context) (string, error) {
 	return fmt.Sprintf("http://%s/#login=%s", a.webAddress, a.loginToken), nil
 }
 func (a *App) Close() error {
-	if a.Editors != nil {
-		a.Editors.Close()
-	}
 	return a.shutdown.CloseOnce(func() error {
+		var managementErr error
+		if a.activation != nil {
+			managementErr = a.activation.Close()
+		}
+		if a.Editors != nil {
+			a.Editors.Close()
+		}
+		if a.Management != nil {
+			managementErr = errors.Join(managementErr, a.Management.Close())
+		}
 		if a.chatRuntime != nil {
 			a.chatRuntime.BeginPlatformShutdown()
 		}
@@ -286,7 +305,7 @@ func (a *App) Close() error {
 			workerErr = a.Workers.Close(workerCtx)
 			workerCancel()
 		}
-		return errors.Join(chatErr, commandErr, workerErr, logErr, a.closeStoreAfterPlatformDrain())
+		return errors.Join(managementErr, chatErr, commandErr, workerErr, logErr, a.closeStoreAfterPlatformDrain())
 	})
 }
 func (a *App) Address() string       { return a.webAddress }
@@ -306,8 +325,19 @@ func (a *App) autoStartStatus() launch.AutoStartStatus {
 	return a.AutoStart.Status()
 }
 
-func (a *App) notifyRefresh() {
+// Keep the SSE wakeup and the desktop versions under one lock. Several
+// writes can share a wakeup without losing a domain or reloading unrelated lists.
+func (a *App) notifyRefresh(domains ...string) {
+	if len(domains) == 0 {
+		domains = []string{"nodes", "settings", "commands", "roles", "harnesses"}
+	}
 	a.refreshMu.Lock()
+	if a.refreshVersions == nil {
+		a.refreshVersions = make(map[string]uint64)
+	}
+	for _, domain := range domains {
+		a.refreshVersions[domain]++
+	}
 	if a.refreshCh != nil {
 		close(a.refreshCh)
 	}
@@ -316,13 +346,17 @@ func (a *App) notifyRefresh() {
 }
 
 func (a *App) refreshDone() <-chan struct{} {
+	ch, _ := a.refreshSnapshot()
+	return ch
+}
+
+func (a *App) refreshSnapshot() (<-chan struct{}, map[string]uint64) {
 	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
 	if a.refreshCh == nil {
 		a.refreshCh = make(chan struct{})
 	}
-	ch := a.refreshCh
-	a.refreshMu.Unlock()
-	return ch
+	return a.refreshCh, maps.Clone(a.refreshVersions)
 }
 
 func (a *App) notifyWorkers() {

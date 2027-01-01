@@ -36,15 +36,15 @@ Codex 打开固定入口，可能复用旧 HTML
 
 | 模块 | 职责与依赖 |
 |---|---|
-| 新增 `web/desktop-panel-codex-bootstrap.mjs` | 由程序内嵌，创建桥、握手、读取固定资源、校验、启动和处理失败。依赖桥、精简词表与 `desktop-panel-codex-resource.mjs` 的载荷校验和模块交接，不导入业务视图 |
-| [desktop-panel-bridge-mcp.mjs](../../../../web/desktop-panel-bridge-mcp.mjs) | 唯一的 MCP Apps 消息监听和 RPC 实现。增加预连接、限于本面板的 `readResource` 与 `attach`，保持工具调用、审批、超时和销毁语义 |
-| 新增 `web/desktop-panel-codex-entry.mjs` | 只导入业务应用，登记挂载函数，接收 `createTransport` 工厂并调用 `mountDesktopPanel`。业务包不再导入桥或引导页 |
-| [desktop-panel-mcp-entry.mjs](../../../../web/desktop-panel-mcp-entry.mjs) | 保留 Antigravity 直接创建桥并挂载的流程，不增加资源回读 |
-| [desktop-panel-app.mjs](../../../../web/desktop-panel-app.mjs) | 仍通过工厂取得 [PanelTransport](../../../../types/workers.d.ts)。不感知 Codex、资源格式和模块加载。引导专用能力不进入通用视图接口 |
+| 新增 `web/panel/desktop-panel-codex-bootstrap.mjs` | 由程序内嵌，创建桥、握手、读取固定资源、校验、启动和处理失败。依赖桥、精简词表与 `desktop-panel-codex-resource.mjs` 的载荷校验和模块交接，不导入业务视图 |
+| [desktop-panel-bridge-mcp.mjs](../../../../web/panel/desktop-panel-bridge-mcp.mjs) | 唯一的 MCP Apps 消息监听和 RPC 实现。增加预连接、限于本面板的 `readResource` 与 `attach`，保持工具调用、审批、超时和销毁语义 |
+| 新增 `web/panel/desktop-panel-codex-entry.mjs` | 只导入业务应用，登记挂载函数，接收 `createTransport` 工厂并调用 `mountDesktopPanel`。业务包不再导入桥或引导页 |
+| [desktop-panel-mcp-entry.mjs](../../../../web/panel/desktop-panel-mcp-entry.mjs) | 保留 Antigravity 直接创建桥并挂载的流程，不增加资源回读 |
+| [desktop-panel-app.mjs](../../../../web/panel/desktop-panel-app.mjs) | 仍通过工厂取得 [PanelTransport](../../../../types/workers.d.ts)。不感知 Codex、资源格式和模块加载。引导专用能力不进入通用视图接口 |
 
 ### 2.2 同一资源如何区分引导和业务内容
 
-[打包器](../../../../web/panel_bundle.go) 复用静态依赖校验，按调用方分别组装。Codex 从内嵌文件系统打包引导代码和桥，从所选业务来源打包布局、CSS、模块和业务词表。Antigravity 继续生成单脚本页面。同宿主、同源码的内嵌和目录打包产物须逐字节一致。
+[打包器](../../../../web/panel/panel_bundle.go) 复用静态依赖校验，按调用方分别组装。Codex 从内嵌文件系统打包引导代码和桥，从所选业务来源打包布局、CSS、模块和业务词表。Antigravity 继续生成单脚本页面。同宿主、同源码的内嵌和目录打包产物须逐字节一致。
 
 Codex 页面包含一个可执行引导模块和一个不可执行的 `<script type="application/json" id="asterhand-panel-payload">`。引导页**不挂载入口自带的业务内容**。只读取本次桥响应中唯一匹配的 JSON 节点。
 
@@ -54,7 +54,7 @@ Codex 页面包含一个可执行引导模块和一个不可执行的 `<script t
 | `kind: "app"` | 必须有字符串 `body_html`、`css`、`script`。从模板提取纯布局，剥离约定的样式和模块占位块，拒绝额外脚本、内联事件属性和外部可执行引用 |
 | `kind: "dev_error"` | 除公共字段外只允许诊断字段 `title`、`hint`、`detail`，以 `textContent` 显示，不执行业务代码、不调用业务工具。两种内容字段不可混用 |
 
-- `body_html` 只来自受信任的[面板模板](../../../../web/desktop-panel.html)。用 Go 标准库校验唯一的 `body` 边界和约定占位块，按模板结构精确提取，遇到重复、缺失、歧义或禁止项即报打包错误。不引入 `golang.org/x/net`，也不把该检查用于清洗不可信 HTML。
+- `body_html` 只来自受信任的[面板模板](../../../../web/panel/desktop-panel.html)。用 Go 标准库校验唯一的 `body` 边界和约定占位块，按模板结构精确提取，遇到重复、缺失、歧义或禁止项即报打包错误。不引入 `golang.org/x/net`，也不把该检查用于清洗不可信 HTML。
 - 整个对象通过 Go `encoding/json` 的 `Marshal` 完成序列化，保留默认 HTML 转义，禁止手拼 JSON。覆盖 `</script>`、引号、反斜杠、Unicode 和双层 JSON 序列化后的大小限制，沿用节点接口 4 MiB 总上限。
 - 仅接受父窗口对当前请求 ID 的 JSON-RPC 2.0 响应，核对唯一文本资源、固定 URI 和 `text/html;profile=mcp-app`。用 `DOMParser` 从响应取指定节点的 `textContent`，经 `JSON.parse` 和字段校验后再组装。禁止整页重启、执行响应中的引导脚本或从任务文本构造代码。
 - [节点页面供给](../../../../internal/app/automation_panel_source.go) 只负责 `live`、`live_error`、`embedded` 来源选择和已有的诊断文案。将错误页接口调整为 `DesktopPanelDevErrorHTML(callerID, title, hint, detail string)`。Web 层为 Codex 返回带相同引导逻辑的诊断页，Antigravity 仍返回独立错误页。打包失败时引导本身不依赖损坏的工作树。
@@ -72,19 +72,19 @@ Codex 页面包含一个可执行引导模块和一个不可执行的 `<script t
 
 - **连接。** 并发 `connect()` 共用同一次握手。只复用进行中或已成功的握手。失败后清除该次请求的缓存，Antigravity 下次刷新用新请求 ID 重试，忽略旧响应。Codex 引导握手失败仍提示重开，已销毁的桥不得重连。桥从建立起处理 ping、上下文变更、工具结果和 teardown，维护同一组请求号与超时。引导页的 `readResource(uri)` 只允许读取固定入口，不向视图开放任意 URI。
 - **接入。** `attach(callbacks)` 仅登记业务回调并返回通用传输接口。不在 `createTransport` 返回前同步回放，因为视图此时还没创建 `directory`、`timeline` 等对象。等视图首次调用 `connect()`，在第一次目录读取前交付缓冲信息一次。若连接已关闭，拒绝挂载，避免调用尚未初始化的视图回调。
-- **缓冲。** 初始化结果作为基础，按到达顺序合并后续语言、主题和样式更新，更新未提到的字段保持原值，显式清空仍生效。分别保留最新有效的宿主信息和**第一条有效的** `worker_id + turn_id`，空结果、错误与后续派发都不覆盖首开目标。只传递必要信息，后续状态由首次目录查询补齐。沿用 [recordUpdate 与 applyRows](../../../../web/desktop-panel-state.mjs) 的轮次匹配和已选项保护，接入后的新消息正常分发。
+- **缓冲。** 初始化结果作为基础，按到达顺序合并后续语言、主题和样式更新，更新未提到的字段保持原值，显式清空仍生效。分别保留最新有效的宿主信息和**第一条有效的** `worker_id + turn_id`，空结果、错误与后续派发都不覆盖首开目标。只传递必要信息，后续状态由首次目录查询补齐。沿用 [recordUpdate 与 applyRows](../../../../web/panel/desktop-panel-state.mjs) 的轮次匹配和已选项保护，接入后的新消息正常分发。
 - **首次刷新。** `directory.onUpdate` 只更新宿主信息和 `state.recordUpdate`，由视图的 `onUpdate` 在 `connected` 为真时请求刷新。连接前的回放不置 `queued`，首轮可见的 `directory.load()` 直接消费记录。若暂不可见，保留至首次可见。连接后的新消息仍按原规则合并补刷，不清空其他来源已排队的刷新。
 - **销毁。** 读取、显示诊断、等待模块及已挂载期间，teardown 只应答一次。诊断页保持桥连接，响应 ping 和主题切换，保留诊断原文，直到 teardown 或非缓存的页面离开。清除请求、计时器、消息监听、缓冲和业务轮询，挂载后按原约定通知 `onClose`。迟到的响应与模块事件无效。重开与重试都不重放业务写入或审批。
 - **页面离开。** 引导页在握手前监听 `pagehide`，`persisted=false` 时即使未收到 teardown 也幂等释放。视图接管后撤掉引导监听，由视图继续同一规则。两阶段都显式解绑，`persisted=true` 时保留实例和监听，避免 `{once:true}` 在首次缓存事件后移除监听。
 
 ### 2.5 业务加载前的文案
 
-[传输桥](../../../../web/desktop-panel-bridge-mcp.mjs) 当前静态导入 `i18n.mjs`，会连带引入完整业务词表。改由引导阶段提供断线文案，业务接入后通过视图工厂回调取得 `lostMessage` 和当前 `getLocale()`，确保 `panel_review` 仍传递最新语言。Antigravity 直启也使用相同回调。
+[传输桥](../../../../web/panel/desktop-panel-bridge-mcp.mjs) 当前静态导入 `i18n.mjs`，会连带引入完整业务词表。改由引导阶段提供断线文案，业务接入后通过视图工厂回调取得 `lostMessage` 和当前 `getLocale()`，确保 `panel_review` 仍传递最新语言。Antigravity 直启也使用相同回调。
 
 沿用[项目国际化流程](../../i18n-guide.md)，按宿主 locale、浏览器语言、清单默认语言依次匹配，支持加载期间切换。精简词表随引导页内嵌，以序列化文案 1 KiB 为初始优化目标。
 
 - 在 [manifest.json](../../../../internal/i18n/locales/manifest.json) 新增 `desktop_panel_bootstrap_keys`，同步 [Go Manifest](../../../../internal/i18n/catalog.go)。这是两端共用的唯一键清单，按完整键名选取 `web.desktop_panel.*` 下的加载、停用、失败、兼容提示和重试文案。拒绝缺键、重复键和越界键，不沿用前缀匹配来选择子集。
-- [Node 生成与校验](../../../../scripts/sync-i18n.mjs) 和 [Go 的 TestG1CatalogSymmetryAndGeneratedModules](../../../../internal/i18n/guard_catalog_test.go) 对同一清单独立生成期望内容，按相同顺序逐字节核对 `web/desktop-panel-bootstrap-catalog.mjs`。在 [guard-rules.json](../../../../internal/i18n/guard-rules.json) 的 `excluded_paths` 仅新增该生成文件。手写引导代码仍须显式引用键并通过静态检查，生成文件自身不算作业务引用。
+- [Node 生成与校验](../../../../scripts/sync-i18n.mjs) 和 [Go 的 TestG1CatalogSymmetryAndGeneratedModules](../../../../internal/i18n/guard_catalog_test.go) 对同一清单独立生成期望内容，按相同顺序逐字节核对 `web/panel/desktop-panel-bootstrap-catalog.mjs`。在 [guard-rules.json](../../../../internal/i18n/guard-rules.json) 的 `excluded_paths` 仅新增该生成文件。手写引导代码仍须显式引用键并通过静态检查，生成文件自身不算作业务引用。
 
 ### 2.6 失败和重试
 
@@ -115,7 +115,7 @@ Codex 页面包含一个可执行引导模块和一个不可执行的 `<script t
 3. **补齐跨宿主说明。** 在[面板热更新计划](../desktop-panel-hot-reload/plan.md)和[桌面协作总计划](../desktop-harness-collaboration/plan.md)补充兼容矩阵，区分“未发起读取”和“读取了新资源但先启动旧快照”。注明 Codex 引导生效条件、业务和桥的更新层级、首次迁移及 Antigravity 直启行为。
 4. **完成回归与说明。** 更新[测试指南](../../../../tests/README.md)、[热读脚本说明](../../../../scripts/README.md)、[文档导航](../../../README.md)和[路线图](../../roadmap.md)。本次仅改变展示资源加载，业务结果仍可用 `workers_get`、`workers_turns` 和 `workers_result` 对账。按[覆盖清单](../../../automation/coverage.md)复核，不新增公共 CLI、MCP 操作、配置项或安装依赖。
 
-**规模评估**　`tests/workers-desktop-panel-browser.mjs` 超过 800 行，仅增加资源回读响应和测试入口，复用原有完整交互场景。新增缓存及 CSP 用例独立放在 `tests/desktop-panel-reload-browser.mjs`。双语 JSON 为按语言组织的权威数据，`web/i18n-catalog.mjs` 为生成文件。引导生命周期与载荷解析、错误判定及脚本登记分开维护。
+**规模评估**　`tests/workers-desktop-panel-browser.mjs` 超过 800 行，仅增加资源回读响应和测试入口，复用原有完整交互场景。新增缓存及 CSP 用例独立放在 `tests/desktop-panel-reload-browser.mjs`。双语 JSON 为按语言组织的权威数据，`web/sharedweb/i18n-catalog.mjs` 为生成文件。引导生命周期与载荷解析、错误判定及脚本登记分开维护。
 
 ## 4. 验收标准
 
@@ -146,8 +146,8 @@ Codex 页面包含一个可执行引导模块和一个不可执行的 `<script t
 在 Windows 使用项目锁定的 Go、Node 和 PowerShell 7。按[测试指南](../../../../tests/README.md)准备浏览器依赖并确认 `TestDesktopPanelBrowser` 实际执行。真实浏览器测试以消息和可见结果作为同步条件。
 
 ```powershell
-go test -count=1 ./web ./internal/automation/... ./internal/app ./internal/archcheck
-go test -count=1 -v -run '^TestDesktopPanelBrowser$' ./web
+go test -count=1 ./web/panel ./internal/automation/... ./internal/app ./internal/archcheck
+go test -count=1 -v -run '^TestDesktopPanelBrowser$' ./web/panel
 node ./scripts/verify-frontend-assets.mjs
 npm run typecheck
 $tests = Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File

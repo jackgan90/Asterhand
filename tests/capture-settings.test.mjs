@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {captureSettings} from "../web/capture-settings.mjs";
-import {liveEditors} from "../web/live-editors.mjs";
+import {liveEditors} from "../web/sharedassets/live-editors.mjs";
 import {deferred, domFixture, tick} from "./web-fixture.mjs";
 
 const shortcut = key => ({modifiers:["ctrl", "alt"], key});

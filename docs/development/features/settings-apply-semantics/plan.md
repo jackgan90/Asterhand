@@ -47,7 +47,7 @@
 ## 模块拆分与自动化边界
 
 - 前端将 `web/node-settings.mjs` 按职责拆分为 [node-settings.mjs](../../../../web/node-settings.mjs)、[credential-settings.mjs](../../../../web/credential-settings.mjs) 与 [settings-feedback.mjs](../../../../web/settings-feedback.mjs)，并在 [embed.go](../../../../web/embed.go) 中注册。配对和授权在[设备主页](../../../../web/node-controller.mjs)管理。
-- 节点设置（名称、模型）与桌面热键不再向 [live-editors.mjs](../../../../web/live-editors.mjs) 注册未保存草稿编辑器，Web 端名称与模型直接通过 `settings_patch` 原子提交，冲突时自动重拉基线并提示刷新（详见 [draft-handoff.md](../../../automation/draft-handoff.md) 与 [coverage.md](../../../automation/coverage.md)）。
+- 节点设置（名称、模型）与桌面热键不再向 [live-editors.mjs](../../../../web/sharedassets/live-editors.mjs) 注册未保存草稿编辑器，Web 端名称与模型直接通过 `settings_patch` 原子提交，冲突时自动重拉基线并提示刷新（详见 [draft-handoff.md](../../../automation/draft-handoff.md) 与 [coverage.md](../../../automation/coverage.md)）。
 - **模块隔离与并发保护**：
   - 设备名称输入引入编辑序列号与 IME 组字保护（`isComposing || keyCode === 229`），保存途中继续输入不会被旧回包覆盖，确认后串行补发最新值；
   - 密钥编辑状态按弹窗打开代次隔离，关闭重开后旧响应不清空新输入；若密钥保存返回修订号与本地基线不一致，触发非阻塞基线刷新；

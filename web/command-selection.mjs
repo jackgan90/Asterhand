@@ -1,5 +1,52 @@
-import {$, node} from './ui.mjs';
-import {localizeError, t} from './i18n.mjs';
+import {newUUID} from './sharedassets/crypto-fallback.mjs';
+import {$, node} from './sharedweb/ui.mjs';
+import {localizeError, t} from './sharedweb/i18n.mjs';
+
+function paintResults(output, outcomes, renderedResults) {
+  const messages = outcomes.map(outcome => {
+    const message = outcome.state === 'not_sent' ? t('web.commands.delete_not_sent') :
+      outcome.error ? localizeError(outcome.error) : t('web.commands.delete_unknown');
+    return `${outcome.name}: ${message}`;
+  });
+  const signature = JSON.stringify(messages);
+  if (signature !== renderedResults) {
+    output.replaceChildren(...messages.map(message => node('p', message)));
+  }
+  return signature;
+}
+
+// Preserve unresolved IDs on a lost response. Unsent groups remain selected
+// and only an explicit user retry can start another write.
+async function deleteGroups({post, items, pending, valid, outcomes, names, chosen, deleted, paint}) {
+  for (let offset = 0; offset < items.length && valid(); offset += 32) {
+    const chunk = items.slice(offset, offset + 32);
+    for (const item of chunk) pending.set(item.command_id, item);
+    let response;
+    try {
+      response = await post('/api/local-commands/delete-batch', {items:chunk});
+      if (!Array.isArray(response?.results) || response.results.length !== chunk.length) throw new Error(t('err.management.protocol'));
+    }
+    catch (error) {
+      if (valid()) {
+        for (const item of chunk) outcomes.push({name:names.get(item.command_id), state:'unknown'});
+        for (const item of items.slice(offset + chunk.length)) outcomes.push({name:names.get(item.command_id), state:'not_sent'});
+      }
+      break;
+    }
+    if (!valid()) return;
+    const removed = [];
+    for (let index = 0; index < chunk.length; index++) {
+      const item = chunk[index], result = response.results?.[index];
+      const success = result?.receipt?.state === 'completed' && !result.error;
+      const rejected = result?.receipt?.state === 'rejected' || result?.error && !result.receipt;
+      if (success || rejected) pending.delete(item.command_id);
+      if (!success) outcomes.push({name:names.get(item.command_id), state:'unknown', error:result?.error});
+      if (success) { chosen.delete(item.command_id); removed.push(item.command_id); }
+    }
+    if (removed.length) deleted(removed);
+    paint();
+  }
+}
 
 // Selection and deletion receipts are independent of the command editor draft.
 export function commandSelection({post, confirm, locked, lock, beforeDelete, deleted, settled, active}) {
@@ -10,7 +57,7 @@ export function commandSelection({post, confirm, locked, lock, beforeDelete, del
   const output = /** @type {HTMLElement} */ ($('#commands-delete-results'));
   const manage = /** @type {HTMLButtonElement} */ ($('#commands-manage'));
   const toolbar = /** @type {HTMLElement} */ ($('#commands-selection'));
-  let commands = [], outcomes = [], running = false, managing = false, epoch = 0;
+  let commands = [], outcomes = [], running = false, managing = false, confirming = false, epoch = 0;
   let renderedResults = '';
 
   function paint() {
@@ -31,16 +78,7 @@ export function commandSelection({post, confirm, locked, lock, beforeDelete, del
     all.disabled = !managing || locked() || !commands.length;
     remove.disabled = !managing || locked() || !chosen.size;
     count.textContent = t('web.commands.selected_count', {count:chosen.size});
-    const messages = outcomes.map(outcome => {
-      const message = outcome.state === 'not_sent' ? t('web.commands.delete_not_sent') :
-        outcome.error ? localizeError(outcome.error) : t('web.commands.delete_unknown');
-      return `${outcome.name}: ${message}`;
-    });
-    const signature = JSON.stringify(messages);
-    if (signature !== renderedResults) {
-      renderedResults = signature;
-      output.replaceChildren(...messages.map(message => node('p', message)));
-    }
+    renderedResults = paintResults(output, outcomes, renderedResults);
   }
   function setManaging(value) {
     if (running || locked()) return;
@@ -75,50 +113,31 @@ export function commandSelection({post, confirm, locked, lock, beforeDelete, del
     paint();
   }
   async function submit() {
-    if (!managing || running || locked() || !chosen.size) return;
-    if (!confirm(t('web.commands.delete_selected_confirm', {count:chosen.size})) || !beforeDelete(chosen)) return;
+    if (!managing || confirming || running || locked() || !chosen.size) return;
     const version = epoch, valid = () => version === epoch && active();
+    const targets = new Map(commands.filter(item => chosen.has(item.id)).map(item => [item.id, item.revision]));
+    const unchanged = () => valid() && managing && !locked() && chosen.size === targets.size &&
+      commands.every(item => !chosen.has(item.id) || targets.has(item.id) && targets.get(item.id) === item.revision);
+    confirming = true;
+    try {
+      if (!await confirm(t('web.commands.delete_selected_confirm', {count: targets.size})) || !unchanged()) return;
+      if (!await beforeDelete(new Set(targets.keys())) || !unchanged()) return;
+    } finally { confirming = false; }
     const items = commands.filter(command => chosen.has(command.id)).map(command => pending.get(command.id) || {
       command_id:command.id, expected_revision:command.revision,
-      operation_id:`${Date.now()}_${crypto.randomUUID().replaceAll('-', '')}`,
+      operation_id:`${Date.now()}_${newUUID().replaceAll('-', '')}`,
     });
     const names = new Map(commands.map(command => [command.id, command.name]));
     outcomes = []; running = true; lock(true); paint();
     try {
-      for (let offset = 0; offset < items.length && valid(); offset += 32) {
-        const chunk = items.slice(offset, offset + 32);
-        for (const item of chunk) pending.set(item.command_id, item);
-        let response;
-        try {
-          response = await post('/api/local-commands/delete-batch', {items:chunk});
-          if (!Array.isArray(response?.results) || response.results.length !== chunk.length) throw new Error('invalid_batch_response');
-        }
-        catch (error) {
-          if (valid()) {
-            for (const item of chunk) outcomes.push({name:names.get(item.command_id), state:'unknown'});
-            for (const item of items.slice(offset + chunk.length)) outcomes.push({name:names.get(item.command_id), state:'not_sent'});
-          }
-          // Unsent chunks remain selected. Unknown items retain their original IDs.
-          break;
-        }
-        if (!valid()) return;
-        const removed = [];
-        for (let index = 0; index < chunk.length; index++) {
-          const item = chunk[index], result = response.results?.[index];
-          const success = result?.receipt?.state === 'completed' && !result.error;
-          const rejected = result?.receipt?.state === 'rejected' || result?.error && !result.receipt;
-          if (success || rejected) pending.delete(item.command_id);
-          if (!success) outcomes.push({name:names.get(item.command_id), state:'unknown', error:result?.error});
-          if (success) { chosen.delete(item.command_id); removed.push(item.command_id); }
-        }
-        if (removed.length) deleted(removed);
-        paint();
-      }
+      await deleteGroups({post, items, pending, valid, outcomes, names, chosen, deleted, paint});
       if (valid()) await settled();
     } finally {
       if (valid()) { running = false; lock(false); paint(); }
     }
   }
-  return {sync, checkbox, paint, selectAll, submit, toggle:()=>setManaging(!managing), leave:()=>setManaging(false),
-    stop() { epoch++; running = false; managing = false; chosen.clear(); pending.clear(); outcomes = []; }};
+  return {sync, checkbox, paint, selectAll, submit,
+    get pending() { return running || pending.size > 0; },
+    toggle:()=>setManaging(!managing), leave:()=>setManaging(false),
+    stop() { epoch++; confirming = false; running = false; managing = false; chosen.clear(); pending.clear(); outcomes = []; }};
 }

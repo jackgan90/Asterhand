@@ -1,0 +1,639 @@
+<!doctype html>
+<html data-management data-rail="compact">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="brand.management_window_title"></title>
+  <link rel="stylesheet" href="./sharedassets/tokens.css">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./node-network.css">
+  <link rel="stylesheet" href="./dialogs.css">
+  <link rel="stylesheet" href="./settings.css">
+  <link rel="stylesheet" href="./roles.css">
+  <link rel="stylesheet" href="./local-commands.css">
+  <link rel="stylesheet" href="./responsive.css">
+  <link rel="stylesheet" href="./sharedassets/markdown.css">
+  <link rel="stylesheet" href="./graph-editor.css">
+  <link rel="stylesheet" href="./workers.css">
+  <link rel="stylesheet" href="./sharedassets/desktop-chrome.css">
+  <link rel="stylesheet" href="./confirm-dialog.css">
+  <link rel="stylesheet" href="./management.css">
+  <link rel="stylesheet" href="./management-nodes.css">
+  <link rel="stylesheet" href="./management-commands.css">
+  <link rel="stylesheet" href="./management-workers.css">
+  <link rel="stylesheet" href="./management-settings.css">
+  <script type="module" src="management-entry.mjs"></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <header class="desktop-titlebar">
+    <div class="app-brand"><span class="brand-mark" aria-hidden="true">◈</span><strong data-i18n="brand.page_title"></strong></div>
+    <div class="node-pill"><span id="network-dot" role="img"></span><span class="desktop-title"></span></div>
+    <span id="development-instance" hidden></span>
+    <div class="window-drag"></div>
+    <button id="open-chat" class="icon-btn" type="button" data-i18n-aria-label="web.device.chat" data-i18n-title="web.device.chat">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H11l-6 4zM7 9h10m-10 4h6"/></svg>
+    </button>
+    <div class="desktop-controls">
+      <button type="button" data-action="minimize" data-i18n-aria-label="web.management.minimize">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg>
+      </button>
+      <button type="button" data-action="maximize_toggle" data-i18n-aria-label="web.management.maximize_toggle">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10"/></svg>
+        <svg class="restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 3h8v8H1zM3 3V1h8v8H9"/></svg>
+      </button>
+      <button type="button" data-action="close" data-i18n-aria-label="web.common.close">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1 1 10 10M1 11 11 1"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="desktop-frame">
+    <nav class="rail" id="navigation" data-i18n-aria-label="web.management.navigation">
+      <button id="rail-toggle" type="button" aria-controls="navigation" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span data-i18n="web.management.navigation"></span>
+      </button>
+      <button id="go-nodes" type="button" data-shortcut="Ctrl+1" aria-keyshortcuts="Control+1 Meta+1">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="15" height="12" rx="2"/><path d="M6 20h6m-3-4v4"/><rect x="15" y="9" width="7" height="11" rx="1.5"/></svg>
+        <span data-i18n="web.management.devices"></span><small id="count-nodes" hidden></small>
+      </button>
+      <button id="go-commands" type="button" data-shortcut="Ctrl+3" aria-keyshortcuts="Control+3 Meta+3">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+        <span data-i18n="web.management.commands"></span><small id="count-commands" hidden></small>
+      </button>
+      <button id="go-workers" type="button" data-shortcut="Ctrl+4" aria-keyshortcuts="Control+4 Meta+4">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5 0 0 1 13 0v1M16 5a3.5 3.5 0 0 1 0 6.6M18 14q4 1 4 6"/></svg>
+        <span data-i18n="web.management.workers"></span><small id="count-workers" hidden></small>
+      </button>
+      <button id="go-settings" type="button" data-shortcut="Ctrl+," aria-keyshortcuts="Control+, Meta+,">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 2.6 2.2 1.2 2.5-.7 2 3.6-1.8 1.9v2.8l1.8 1.9-2 3.6-2.5-.7-2.2 1.2L14 22h-4l-.7-2.6-2.2-1.2-2.5.7-2-3.6 1.8-1.9v-2.8L2.6 8.7l2-3.6 2.5.7 2.2-1.2z"/><circle cx="12" cy="12" r="3.5"/></svg>
+        <span data-i18n="web.settings.title"></span><small id="count-settings" hidden></small>
+      </button>
+      <span id="node-version"></span>
+    </nav>
+    <main>
+      <section id="admissions" hidden>
+        <div id="group-requests" aria-live="polite" hidden></div>
+        <button id="admissions-toggle" type="button" class="secondary" aria-controls="group-requests" hidden></button>
+      </section>
+      <section id="devices" class="devices-workspace" hidden data-i18n-aria-label="web.management.devices">
+        <aside class="sidebar" id="nodes-sidebar">
+          <p class="eyebrow" data-i18n="web.sidebar.my_devices">我的设备</p>
+          <div id="nodes"></div>
+        </aside>
+        <div id="nodes-divider" class="desktop-splitter" role="separator" tabindex="0" aria-controls="nodes-sidebar" aria-orientation="vertical" data-i18n-aria-label="web.management.resize_nodes"></div>
+        <section class="device-scroll"><div class="work-area">
+          <div class="hero">
+            <p class="eyebrow" id="node-kind"></p>
+            <h1 id="node-title"></h1>
+            <div id="node-summary" role="status"></div>
+          </div>
+          <p id="node-warning" class="status-box warn" role="status" hidden></p>
+          <section id="local-network" class="device-panel glass">
+            <div class="device-row">
+              <div>
+                <h2 data-i18n="web.device.network">设备互联</h2>
+                <p id="network-status"></p>
+              </div>
+              <input id="network-switch" class="switch" type="checkbox" role="switch" aria-label="通过 Tailscale 联网" data-i18n-aria-label="web.device.switch" hidden />
+            </div>
+            <div class="device-row">
+              <div>
+                <h3 data-i18n="web.group.title">节点组</h3>
+                <p id="group-status"></p>
+                <div id="group-edit" class="group-actions" hidden>
+                  <input id="group-name" maxlength="80" data-i18n-aria-label="web.group.name" aria-label="组名" />
+                  <button id="group-rename" type="button" class="secondary" data-i18n="web.group.rename">保存组名</button>
+                  <button id="group-leave" type="button" class="danger" data-i18n="web.group.leave">退出节点组</button>
+                </div>
+              </div>
+              <button id="group-cancel" type="button" class="secondary" hidden data-i18n="web.group.cancel">取消申请</button>
+            </div>
+            <section id="group-inline" class="device-row" hidden>
+              <section id="group-find">
+                <div class="group-actions">
+                  <input id="group-new-name" maxlength="80" placeholder="组名" data-i18n-placeholder="web.group.name" aria-label="组名" data-i18n-aria-label="web.group.name" />
+                  <button id="group-create" type="button" data-i18n="web.group.create">创建节点组</button>
+                </div>
+                <div class="group-footer">
+                  <h3 data-i18n="web.group.available">在线节点组</h3>
+                  <button type="button" id="group-refresh" class="secondary" data-i18n="web.group.refresh">刷新</button>
+                </div>
+                <p id="group-hint" role="status"></p>
+                <div id="group-candidates"></div>
+              </section>
+              <section id="group-wait" hidden>
+                <p id="group-wait-text"></p>
+                <button type="button" id="group-withdraw" class="secondary" data-i18n="web.group.cancel">取消申请</button>
+              </section>
+            </section>
+            <div class="device-row">
+              <div>
+                <h3 data-i18n="web.device.chat">打开聊天</h3>
+                <p id="node-chat-hint"></p>
+              </div>
+            </div>
+          </section>
+          <section id="peer-permissions" class="device-panel glass" hidden>
+            <div class="device-row">
+              <div>
+                <h2 data-i18n="web.management.incoming"></h2>
+                <p id="peer-permission-hint"></p>
+              </div>
+              <select id="peer-access" aria-label="对方的访问权限" data-i18n-aria-label="web.device.access_label">
+                <option value="none" data-i18n="web.device.blocked">禁止访问</option>
+                <option value="chat" data-i18n="web.device.chat_only">聊天和记忆</option>
+                <option value="execute" data-i18n="web.device.execute">聊天、记忆和工具</option>
+              </select>
+            </div>
+            <div class="device-row" id="peer-approval-row" hidden>
+              <div>
+                <h3 id="peer-approval-label" data-i18n="web.device.allow_approve">允许从这台设备审批</h3>
+                <p id="peer-approval-hint"></p>
+              </div>
+              <input id="peer-approve" class="switch" type="checkbox" role="switch" aria-labelledby="peer-approval-label" aria-describedby="peer-approval-hint" />
+            </div>
+            <div class="device-row">
+              <div>
+                <h3 data-i18n="web.device.trust">节点组成员</h3>
+                <p data-i18n="web.device.revoke_hint">移出后，设备需要重新申请加入。</p>
+              </div>
+              <button id="peer-revoke" type="button" class="danger" data-i18n="web.node.revoke">移出节点组</button>
+            </div>
+          </section>
+          <section class="device-panel glass" id="outbound-access" hidden>
+            <div class="device-row">
+              <div>
+                <h2 data-i18n="web.management.outgoing"></h2>
+                <p id="peer-remote-access"></p>
+              </div>
+            </div>
+          </section>
+        </div></section>
+      </section>
+      <section id="transfers" data-view="transfers" hidden inert></section>
+      <section hidden id="local-commands" class="commands-workspace" data-view="commands" data-i18n-aria-label="web.commands.title">
+        <div class="commands-management">
+          <section id="commands-sidebar" class="commands-sidebar" aria-label="已添加的命令" data-i18n-aria-label="web.commands.sidebar_aria">
+            <h2 data-i18n="web.commands.title"></h2>
+            <div class="commands-search-row">
+              <input id="commands-search" aria-label="搜索命令" data-i18n-aria-label="web.commands.search_placeholder" placeholder="搜索命令" data-i18n-placeholder="web.commands.search_placeholder" />
+              <button id="commands-refresh" type="button" class="secondary icon-btn" title="刷新" data-i18n-title="web.commands.refresh" aria-label="刷新" data-i18n-aria-label="web.commands.refresh" aria-busy="false">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" /></svg>
+              </button>
+            </div>
+            <div class="actions compact">
+              <button id="command-new" type="button" class="secondary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span data-i18n="web.commands.new">新建</span></button>
+              <button id="commands-manage" type="button" class="secondary" aria-expanded="false" aria-controls="commands-selection registered-commands commands-delete-results" data-i18n="web.commands.manage">管理</button>
+            </div>
+            <div id="commands-selection" class="commands-selection" hidden>
+              <label><input id="commands-select-all" type="checkbox" /><span data-i18n="web.commands.select_all">全选全部命令</span></label>
+              <span id="commands-selection-count" role="status"></span>
+              <button id="commands-delete-selected" type="button" class="danger" disabled data-i18n="web.commands.delete_selected">删除所选</button>
+            </div>
+            <div id="registered-commands"></div>
+            <div id="commands-delete-results" hidden role="status" aria-live="polite"></div>
+          </section>
+          <div id="commands-divider" class="desktop-splitter" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="commands-sidebar" data-i18n-aria-label="web.management.resize_commands"></div>
+          <form id="command-form" class="command-editor">
+            <header class="commands-topbar">
+              <h3 id="command-form-title" data-i18n="web.commands.form_new"></h3>
+              <button id="commands-properties" type="button" class="secondary" aria-expanded="false" aria-controls="commands-metadata">
+                <span data-i18n="web.commands.properties"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <span class="spacer"></span>
+              <button id="command-delete" type="button" class="danger" hidden data-i18n="web.commands.delete"></button>
+              <button type="submit" data-i18n="web.commands.save" aria-keyshortcuts="Control+S Meta+S"></button>
+            </header>
+            <section id="commands-metadata" hidden data-i18n-aria-label="web.commands.properties">
+              <div class="field-grid">
+                <label class="field"><span data-i18n="web.commands.name_label">命令名</span><input name="name" required maxlength="64" pattern="[A-Za-z][A-Za-z0-9_\-]*" placeholder="backup" title="以英文字母开头，可含数字、- 和 _" data-i18n-title="web.commands.name_title" /></label>
+                <label class="field"><span><span data-i18n="web.commands.aliases_label">别名</span> <em data-i18n="web.commands.aliases_note">可选，每行一个</em></span><textarea name="aliases" rows="1" placeholder="备份" data-i18n-placeholder="web.commands.aliases_placeholder"></textarea></label>
+              </div>
+              <label class="field"><span><span data-i18n="web.commands.desc_label">说明</span> <em data-i18n="web.commands.optional_note">可选</em></span><input name="description" maxlength="512" /></label>
+              <div id="command-timeout-field" class="field"><span data-i18n="common.command.timeout"></span><div class="inline-input"><input name="timeout" type="number" min="0" step="any" aria-label="执行超时" data-i18n-aria-label="common.command.timeout" data-i18n-placeholder="common.command.no_timeout" /><select name="timeout_unit" aria-label="单位" data-i18n-aria-label="web.commands.timeout_unit"><option value="1" data-i18n="common.command.seconds"></option><option value="60" data-i18n="common.command.minutes"></option><option value="3600" data-i18n="common.command.hours"></option></select></div></div>
+              <div class="field-grid command-options">
+                <label class="toggle-row compact"><span><span data-i18n="web.commands.allow_concurrent"></span><small data-i18n="web.commands.concurrent_hint"></small></span><input name="allow_concurrent" type="checkbox" class="switch" /></label>
+                <label class="toggle-row compact"><span><span data-i18n="web.commands.notify_completion"></span><small data-i18n="web.commands.notify_completion_hint"></small></span><input name="notify_on_completion" type="checkbox" class="switch" checked /></label>
+              </div>
+            </section>
+            <div id="command-run-bar" class="command-run-bar" hidden>
+              <span id="command-run-state" class="run-state" role="status"></span>
+              <span class="spacer"></span>
+              <button id="command-logs" type="button" class="secondary" data-i18n="common.command.logs">查看日志</button>
+              <button id="command-stop-all" type="button" class="danger" hidden data-i18n="common.command.stop_all">停止全部执行</button>
+            </div>
+            <section id="command-graph-editor"></section>
+            <div id="commands-status" class="status-line" role="status"></div>
+          </form>
+        </div>
+      </section>
+      <section id="coding-workers" class="workers-workspace" hidden aria-labelledby="workers-heading">
+        <div class="workers-toolbar">
+          <h2 id="workers-heading" data-i18n="web.workers.title"></h2>
+          <div class="workers-toolbar-right">
+            <button id="workers-manage" type="button" class="secondary" aria-expanded="false" aria-controls="workers-selection workers-list workers-archive-results" data-i18n="web.workers.manage"></button>
+            <label class="workers-check"><input id="workers-include-closed" type="checkbox" /><span data-i18n="web.workers.include_closed"></span></label>
+            <button id="workers-refresh" type="button" class="secondary icon-btn" data-i18n-title="web.workers.refresh" data-i18n-aria-label="web.workers.refresh">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" /></svg>
+            </button>
+          </div>
+        </div>
+        <section id="workers-interactions" class="workers-interactions" hidden></section>
+        <div class="workers-layout">
+          <aside id="workers-sidebar" class="workers-sidebar">
+            <div id="workers-selection" class="workers-selection" hidden>
+              <label><input id="workers-select-all" type="checkbox" /><span data-i18n="web.workers.select_all"></span></label>
+              <span id="workers-selection-count" role="status"></span>
+              <button id="workers-archive-selected" type="button" class="secondary" disabled data-i18n="web.workers.archive_selected"></button>
+            </div>
+            <div id="workers-list" class="workers-list"></div>
+            <div id="workers-archive-results" class="workers-archive-results" hidden role="status" aria-live="polite"></div>
+          </aside>
+          <div id="workers-divider" class="desktop-splitter" role="separator" aria-orientation="vertical" aria-controls="workers-sidebar" tabindex="0" data-i18n-aria-label="web.workers.resize_list"></div>
+          <section id="workers-detail" class="workers-detail"></section>
+        </div>
+        <div id="workers-status" class="status-line" role="status"></div>
+      </section>
+      <section id="settings" hidden class="settings-center" data-tab="general" aria-labelledby="settings-title">
+        <div class="settings-layout">
+          <nav class="settings-tabs" role="tablist" aria-orientation="vertical" data-i18n-aria-label="web.settings.tabs_aria">
+            <h2 id="settings-title" data-i18n="web.settings.title"></h2>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="general" data-i18n="web.settings.tab.general"></button>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="roles" data-i18n="web.settings.tab.roles"></button>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="model" data-i18n="web.settings.tab.model"></button>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="hotkey" data-i18n="web.settings.tab.hotkey"></button>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="harnesses" data-i18n="web.settings.tab.harnesses"></button>
+            <button type="button" class="settings-tab" role="tab" data-tab-target="about" data-i18n="web.settings.tab.about"></button>
+          </nav>
+          <div class="settings-panes">
+            <section id="desktop-settings" class="desktop-settings" data-pane="hotkey" aria-labelledby="desktop-title">
+              <div class="pane-head">
+                <h3 id="desktop-title" data-i18n="web.settings.tab.hotkey"></h3>
+                <p data-i18n="web.desktop.lead"></p>
+              </div>
+              <div id="desktop-state" class="status-line" role="status" data-i18n="web.desktop.loading"></div>
+              <form id="desktop-form">
+                <fieldset id="desktop-fields">
+                  <label class="toggle-row"><span data-i18n="web.desktop.enable_label"></span><input type="checkbox" name="enabled" class="switch" /></label>
+                  <div class="field">
+                    <span data-i18n="web.desktop.hotkey_label"></span>
+                    <div class="hotkey-row">
+                      <input id="desktop-record" class="keycap" readonly data-i18n-aria-label="web.desktop.hotkey_aria" data-i18n-placeholder="web.desktop.hotkey_unset" />
+                      <button type="button" id="desktop-record-start" class="secondary" data-i18n="web.desktop.record_start"></button>
+                      <button type="button" id="desktop-record-cancel" class="quiet" hidden data-i18n="web.desktop.record_cancel"></button>
+                    </div>
+                    <small id="desktop-record-status" role="status" data-i18n="web.desktop.record_hint"></small>
+                  </div>
+                  <details class="advanced">
+                    <summary data-i18n="web.desktop.manual_summary"></summary>
+                    <div class="desktop-modifiers">
+                      <label class="checkbox"><input name="ctrl" type="checkbox" /><span data-i18n="web.desktop.key_ctrl"></span></label>
+                      <label class="checkbox"><input name="alt" type="checkbox" /><span data-i18n="web.desktop.key_alt"></span></label>
+                      <label class="checkbox"><input name="shift" type="checkbox" /><span data-i18n="web.desktop.key_shift"></span></label>
+                      <label class="field compact"><span data-i18n="web.desktop.key_label"></span><select name="key" id="desktop-key"></select></label>
+                    </div>
+                    <div class="actions">
+                      <button type="button" id="desktop-manual-apply" class="secondary" hidden data-i18n="web.desktop.manual_apply"></button>
+                    </div>
+                  </details>
+                  <input type="hidden" name="theme" />
+                  <div class="actions">
+                    <button type="button" id="desktop-retry" class="secondary" hidden data-i18n="web.desktop.retry_effect"></button>
+                    <span class="spacer"></span>
+                    <button type="button" id="desktop-reset" class="quiet" data-i18n="web.desktop.reset"></button>
+                  </div>
+                </fieldset>
+              </form>
+            </section>
+
+            <section id="capture-settings" class="desktop-settings" data-pane="hotkey" aria-labelledby="capture-title">
+              <div class="pane-head">
+                <h3 id="capture-title" data-i18n="web.capture.title"></h3>
+                <p data-i18n="web.capture.lead"></p>
+              </div>
+              <div id="capture-state" class="status-line" role="status" data-i18n="web.desktop.loading"></div>
+              <form id="capture-form">
+                <fieldset id="capture-fields" disabled>
+                  <label class="toggle-row"><span data-i18n="web.capture.enable"></span><input type="checkbox" name="enabled" class="switch" /></label>
+                  <div class="field">
+                    <span data-i18n="web.desktop.hotkey_label"></span>
+                    <div class="hotkey-row">
+                      <input id="capture-record" class="keycap" readonly data-i18n-aria-label="web.capture.hotkey_aria" data-i18n-placeholder="web.desktop.hotkey_unset" />
+                      <button type="button" id="capture-record-start" class="secondary" data-i18n="web.desktop.record_start"></button>
+                      <button type="button" id="capture-record-cancel" class="quiet" hidden data-i18n="web.desktop.record_cancel"></button>
+                    </div>
+                    <small id="capture-record-status" role="status" data-i18n="web.desktop.record_hint"></small>
+                  </div>
+                  <details class="advanced">
+                    <summary data-i18n="web.desktop.manual_summary"></summary>
+                    <div class="desktop-modifiers">
+                      <label class="checkbox"><input name="ctrl" type="checkbox" /><span data-i18n="web.desktop.key_ctrl"></span></label>
+                      <label class="checkbox"><input name="alt" type="checkbox" /><span data-i18n="web.desktop.key_alt"></span></label>
+                      <label class="checkbox"><input name="shift" type="checkbox" /><span data-i18n="web.desktop.key_shift"></span></label>
+                      <label class="field compact"><span data-i18n="web.desktop.key_label"></span><select name="key" id="capture-key"></select></label>
+                    </div>
+                  </details>
+                  <label class="toggle-row"><span data-i18n="web.capture.hide_chat"></span><input type="checkbox" name="hide_chat" class="switch" /></label>
+                </fieldset>
+                <div id="capture-feedback" class="status-line" role="status" hidden></div>
+                <div class="actions">
+                  <button type="button" id="capture-apply" class="secondary" hidden data-i18n="web.desktop.manual_apply"></button>
+                  <button type="button" id="capture-reload" class="secondary" hidden data-i18n="web.capture.reload"></button>
+                  <button type="button" id="capture-retry" class="secondary" hidden data-i18n="web.desktop.retry_effect"></button>
+                  <span class="spacer"></span>
+                  <button type="button" id="capture-reset" class="quiet" disabled data-i18n="web.capture.reset"></button>
+                </div>
+              </form>
+            </section>
+
+            <section id="harnesses-settings" class="harnesses-settings" data-pane="harnesses" aria-labelledby="harnesses-title">
+              <div class="pane-head">
+                <div class="harness-head-row">
+                  <h3 id="harnesses-title" data-i18n="web.settings.tab.harnesses"></h3>
+                  <button type="button" id="harnesses-refresh" class="secondary harness-refresh-btn" aria-busy="false">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.3 5.7" /></svg>
+                    <span data-i18n="web.harnesses.refresh"></span>
+                  </button>
+                </div>
+                <p id="harnesses-lead" data-i18n="web.harnesses.lead"></p>
+              </div>
+              <div id="harnesses-status" class="status-line" role="status"></div>
+              <div class="harness-section">
+                <h4 data-i18n="web.harnesses.list_title"></h4>
+                <div id="harnesses-list" class="harness-cards"></div>
+              </div>
+              <div id="harnesses-turns-section" class="harness-section" hidden>
+                <h4 data-i18n="web.harnesses.turns_title"></h4>
+                <ul id="harnesses-turns-list" class="harness-list"></ul>
+              </div>
+            </section>
+
+            <section class="pane" data-pane="general">
+              <div class="pane-head">
+                <h3 data-i18n="web.settings.tab.general"></h3>
+                <p data-i18n="web.settings.general.lead"></p>
+              </div>
+              <div class="field">
+                <div class="field-head">
+                  <label for="settings-name" data-i18n="web.settings.general.name_label"></label>
+                  <span id="settings-name-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark"></span>
+                </div>
+                <input id="settings-name" name="name" maxlength="80" data-i18n-placeholder="web.settings.general.name_placeholder" />
+                <small id="settings-name-status" role="status"></small>
+              </div>
+              <label class="field"><span data-i18n="web.settings.general.language_label"></span><select id="settings-locale" data-i18n-aria-label="web.topbar.language_aria"></select>
+                <small data-i18n="web.settings.general.language_hint"></small></label>
+              <div class="field">
+                <span data-i18n="web.desktop.theme_label"></span>
+                <div class="theme-options" role="radiogroup" data-i18n-aria-label="web.desktop.theme_label">
+                  <label class="theme-card star"><input type="radio" name="ui-theme" value="star" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.star.name"></strong><small data-i18n="brand.theme.star.desc"></small></label>
+                  <label class="theme-card frost"><input type="radio" name="ui-theme" value="frost" /><span class="theme-swatch" aria-hidden="true"></span><strong data-i18n="brand.theme.frost.name"></strong><small data-i18n="brand.theme.frost.desc"></small></label>
+                </div>
+                <small id="theme-status" role="status" data-i18n="web.desktop.theme_hint"></small>
+              </div>
+              <div id="desktop-shortcut-field" class="field" hidden>
+                <label class="toggle-row"><span data-i18n="web.desktop.shortcut_label"></span><input id="desktop-shortcut" type="checkbox" class="switch" /></label>
+                <small id="desktop-shortcut-status" role="status" data-i18n="web.desktop.shortcut_hint"></small>
+              </div>
+              <div id="desktop-autostart-field" class="field" hidden>
+                <label class="toggle-row"><span data-i18n="web.desktop.autostart_label"></span><input id="desktop-autostart" type="checkbox" class="switch" /></label>
+                <small id="desktop-autostart-status" role="status" data-i18n="web.desktop.autostart_hint"></small>
+              </div>
+            </section>
+
+            <section id="roles-settings" class="pane" data-pane="roles" aria-labelledby="roles-title">
+              <div class="pane-head">
+                <h3 id="roles-title" data-i18n="web.settings.tab.roles"></h3>
+                <p data-i18n="web.roles.lead"></p>
+              </div>
+              <div class="roles-layout">
+                <aside class="roles-sidebar">
+                  <button type="button" id="roles-new-btn" class="secondary roles-new-btn" data-i18n="web.roles.new_button"></button>
+                  <ul id="roles-active-list" class="roles-list" data-i18n-aria-label="web.roles.active_list_aria"></ul>
+                  <details id="roles-archived-details" class="roles-archived-details" hidden>
+                    <summary id="roles-archived-summary"></summary>
+                    <ul id="roles-archived-list" class="roles-list"></ul>
+                  </details>
+                </aside>
+                <div class="roles-detail">
+                  <div id="roles-sync-banner" class="roles-sync-banner" hidden role="status">
+                    <p id="roles-sync-text"></p>
+                    <div class="roles-sync-actions">
+                      <button type="button" id="roles-sync-adopt" class="secondary" data-i18n="web.roles.sync_adopt"></button>
+                      <button type="button" id="roles-sync-keep" class="secondary" data-i18n="web.roles.sync_keep"></button>
+                    </div>
+                  </div>
+                  <small id="role-status" class="roles-status" role="status"></small>
+                  <form id="roles-form">
+                    <div class="field">
+                      <div class="field-head">
+                        <label for="role-name" data-i18n="web.roles.name_label"></label>
+                        <span id="role-name-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark"></span>
+                      </div>
+                      <input id="role-name" name="name" data-i18n-placeholder="web.roles.name_placeholder" />
+                      <small id="role-name-status" role="status"></small>
+                    </div>
+                    <div class="field">
+                      <div class="field-head">
+                        <label for="role-model-override" data-i18n="web.roles.model_label"></label>
+                        <span id="role-model-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark"></span>
+                      </div>
+                      <select id="role-model-override" name="model_override"></select>
+                      <small id="role-model-status" role="status"></small>
+                    </div>
+                    <label id="role-create-tools-row" class="toggle-row" hidden>
+                      <span data-i18n="web.roles.tools_enable_label"></span>
+                      <input id="role-create-tools-enabled" type="checkbox" class="switch" checked />
+                    </label>
+                  </form>
+                  <div id="role-tools-section" class="roles-section" hidden>
+                    <h4 data-i18n="web.roles.tools_title"></h4>
+                    <label class="toggle-row">
+                      <span data-i18n="web.roles.tools_enable_label"></span>
+                      <input id="role-tools-enabled" type="checkbox" class="switch" />
+                    </label>
+                    <small id="role-tools-status" role="status"></small>
+                    <div id="role-tools-trust" class="tools-trust" hidden>
+                      <div class="tools-mode-group" role="radiogroup">
+                        <span class="tools-sublabel" data-i18n="web.settings.tools.mode_label"></span>
+                        <label class="tools-radio">
+                          <input id="role-tools-mode-standard" type="radio" name="role-execution-mode" value="standard" checked />
+                          <span><strong data-i18n="web.settings.tools.mode_standard"></strong><small data-i18n="web.settings.tools.mode_standard_hint"></small></span>
+                        </label>
+                        <label class="tools-radio">
+                          <input id="role-tools-mode-turbo" type="radio" name="role-execution-mode" value="turbo" />
+                          <span><strong data-i18n="web.settings.tools.mode_turbo"></strong><small data-i18n="web.settings.tools.mode_turbo_hint"></small></span>
+                        </label>
+                      </div>
+                      <div id="role-tools-allowed" class="tools-allowed" hidden>
+                        <div class="tools-sublabel" data-i18n="web.settings.tools.allowed_title"></div>
+                        <ul id="role-tools-allowed-list" class="tools-allowed-list"></ul>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="role-lifecycle-section" class="roles-section" hidden>
+                    <h4 data-i18n="web.roles.lifecycle_title"></h4>
+                    <div class="actions">
+                      <button type="button" id="role-archive-btn" class="secondary" data-i18n="web.roles.archive_button"></button>
+                      <button type="button" id="role-unarchive-btn" class="secondary" hidden data-i18n="web.roles.unarchive_button"></button>
+                    </div>
+                    <div id="role-delete-box" class="roles-delete-box" hidden>
+                      <small id="role-delete-hint"></small>
+                      <div class="roles-delete-row">
+                        <input id="role-delete-confirm-input" type="text" autocomplete="off" />
+                        <button type="button" id="role-delete-btn" class="danger" disabled data-i18n="web.roles.delete_button"></button>
+                      </div>
+                    </div>
+                  </div>
+                  <details id="role-advanced-details" class="roles-section roles-advanced-details">
+                    <summary data-i18n="web.roles.advanced_title"></summary>
+                    <div class="roles-advanced-body">
+                      <label class="field">
+                        <span data-i18n="web.roles.description_label"></span>
+                        <input id="role-description" name="description" form="roles-form" data-i18n-placeholder="web.roles.description_placeholder" />
+                      </label>
+                      <label class="field">
+                        <span data-i18n="web.roles.persona_label"></span>
+                        <textarea id="role-persona" name="persona" form="roles-form" rows="4" data-i18n-placeholder="web.roles.persona_placeholder"></textarea>
+                      </label>
+                      <div class="roles-advanced-foot">
+                        <div id="role-advanced-actions" class="actions compact" hidden>
+                          <button type="button" id="role-advanced-save-btn" data-i18n="web.roles.save_button"></button>
+                          <button type="button" id="role-advanced-cancel-btn" class="quiet" data-i18n="web.roles.cancel_button"></button>
+                        </div>
+                        <span id="role-advanced-saved" class="saved-mark" hidden data-i18n="web.settings.saved_mark"></span>
+                        <small id="role-advanced-status" role="status"></small>
+                      </div>
+                    </div>
+                  </details>
+                  <div id="role-create-actions" class="actions roles-create-actions" hidden>
+                    <button type="submit" form="roles-form" id="role-create-submit-btn" data-i18n="web.roles.create_submit"></button>
+                    <button type="button" id="role-create-cancel-btn" class="quiet" data-i18n="web.roles.cancel_button"></button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="pane" data-pane="model">
+              <div class="pane-head">
+                <h3 data-i18n="web.settings.tab.model"></h3>
+                <p data-i18n="web.settings.model.lead"></p>
+              </div>
+              <div class="field">
+                <span data-i18n="web.settings.model.provider_label"></span>
+                <div class="readonly-value"><strong id="settings-provider"></strong></div>
+              </div>
+              <div class="field credential-card">
+                <span data-i18n="web.settings.model.key_label"></span>
+                <div id="credential-view" class="credential-row" hidden>
+                  <span id="credential-state" data-i18n="web.settings.model.key_saved"></span>
+                  <span class="spacer"></span>
+                  <button type="button" id="credential-replace" class="secondary" data-i18n="web.settings.model.key_replace"></button>
+                  <button type="button" id="credential-clear" class="quiet" data-i18n="web.settings.model.key_clear"></button>
+                </div>
+                <div id="credential-edit" class="credential-row" hidden>
+                  <input id="credential-input" type="password" autocomplete="new-password" data-i18n-placeholder="web.settings.model.key_input_placeholder" />
+                  <button type="button" id="credential-save" disabled data-i18n="web.settings.model.key_save"></button>
+                  <button type="button" id="credential-cancel" class="quiet" hidden data-i18n="web.settings.model.key_cancel"></button>
+                </div>
+                <small id="credential-status" role="status"></small>
+                <div class="probe-row">
+                  <button type="button" id="probe" class="secondary" data-i18n="web.settings.model.probe_button"></button>
+                  <div id="probe-status" class="status-line" data-i18n="web.settings.probe.not_run"></div>
+                </div>
+                <small data-i18n="web.settings.model.probe_hint"></small>
+              </div>
+              <div class="field">
+                <span id="settings-model-label" data-i18n="web.settings.model.model_label"></span>
+                <div id="model-options" class="model-options" role="radiogroup" aria-labelledby="settings-model-label"></div>
+                <small id="model-status" role="status"></small>
+              </div>
+              <div id="assistant-tools-section" hidden>
+                <label class="toggle-row"><span data-i18n="web.settings.tools.label"></span><input id="assistant-tools-enabled" type="checkbox" class="switch" aria-describedby="assistant-tools-status" disabled /></label>
+                <small id="assistant-tools-status" role="status" data-i18n="web.settings.tools.hint"></small>
+                <div id="assistant-tools-trust" class="tools-trust" hidden>
+                  <div class="tools-mode-group" role="radiogroup" aria-labelledby="assistant-tools-mode-label">
+                    <span id="assistant-tools-mode-label" class="tools-sublabel" data-i18n="web.settings.tools.mode_label"></span>
+                    <label class="tools-radio">
+                      <input id="assistant-tools-mode-standard" type="radio" name="assistant-execution-mode" value="standard" checked />
+                      <span><strong data-i18n="web.settings.tools.mode_standard"></strong><small data-i18n="web.settings.tools.mode_standard_hint"></small></span>
+                    </label>
+                    <label class="tools-radio">
+                      <input id="assistant-tools-mode-turbo" type="radio" name="assistant-execution-mode" value="turbo" />
+                      <span><strong data-i18n="web.settings.tools.mode_turbo"></strong><small data-i18n="web.settings.tools.mode_turbo_hint"></small></span>
+                    </label>
+                  </div>
+                  <div id="assistant-tools-allowed" class="tools-allowed" hidden>
+                    <div class="tools-sublabel" data-i18n="web.settings.tools.allowed_title"></div>
+                    <ul id="assistant-tools-allowed-list" class="tools-allowed-list"></ul>
+                  </div>
+                </div>
+              </div>
+              <div id="web-search-settings" class="tools-trust" hidden>
+                <label class="field"><span data-i18n="web.settings.web_search.provider"></span>
+                  <select id="web-search-provider">
+                    <option value="builtin" data-i18n="web.settings.web_search.builtin"></option>
+                    <option value="tavily" data-i18n="web.settings.web_search.tavily"></option>
+                    <option value="brave" data-i18n="web.settings.web_search.brave"></option>
+                    <option value="exa" data-i18n="web.settings.web_search.exa"></option>
+                    <option value="searxng" data-i18n="web.settings.web_search.searxng"></option>
+                  </select>
+                </label>
+                <label id="web-search-key-box" class="field" hidden>
+                  <span data-i18n="web.settings.web_search.key"></span>
+                  <input id="web-search-key" type="password" autocomplete="new-password" maxlength="4096" />
+                </label>
+                <label id="web-search-url-box" class="field" hidden>
+                  <span data-i18n="web.settings.web_search.endpoint"></span>
+                  <input id="web-search-url" type="url" data-i18n-placeholder="web.settings.web_search.endpoint_placeholder" maxlength="2048" />
+                </label>
+                <div class="actions">
+                  <button id="web-search-save" type="button" class="secondary" data-i18n="web.settings.web_search.save"></button>
+                  <button id="web-search-clear" type="button" class="secondary" hidden data-i18n="web.settings.web_search.clear"></button>
+                </div>
+                <small id="web-search-status" role="status"></small>
+              </div>
+            </section>
+
+            <section class="pane" data-pane="about">
+              <div class="pane-head">
+                <h3 data-i18n="web.settings.tab.about"></h3>
+              </div>
+              <dl class="about-list">
+                <dt data-i18n="web.settings.about.version"></dt><dd id="settings-version"></dd>
+                <dt data-i18n="web.settings.about.webview"></dt><dd id="settings-webview"></dd>
+                <dt data-i18n="web.settings.about.runtime"></dt><dd id="settings-runtime"></dd>
+              </dl>
+              <div id="runtime-status" class="metadata"></div>
+              <div class="settings-folders">
+                <button type="button" id="settings-open-data" class="secondary" data-i18n="web.settings.about.open_data"></button>
+                <button type="button" id="settings-open-logs" class="secondary" data-i18n="web.settings.about.open_logs"></button>
+              </div>
+              <div class="danger-zone">
+                <div><strong data-i18n="web.settings.network.stop_title"></strong><small data-i18n="web.settings.network.stop_hint"></small></div>
+                <button type="button" id="stop-node" class="danger" data-i18n="web.settings.network.stop_button"></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <dialog id="harness-confirm" aria-labelledby="harness-confirm-title" aria-describedby="harness-confirm-hint">
+        <div class="dialog-head">
+          <h2 id="harness-confirm-title"></h2>
+        </div>
+        <p class="dialog-lead" id="harness-confirm-hint" data-i18n="web.harnesses.dev_confirm_hint"></p>
+        <div class="actions">
+          <button type="button" id="harness-confirm-cancel" class="secondary" autofocus data-i18n="web.harnesses.dev_cancel"></button>
+          <button type="button" id="harness-confirm-enable" data-i18n="web.harnesses.dev_enable"></button>
+        </div>
+      </dialog>
+    </main>
+  </div>
+  <div id="management-notice" role="status" hidden></div>
+  <div class="desktop-resize-grips" aria-hidden="true">
+    <i class="grip-n"></i><i class="grip-s"></i><i class="grip-e"></i><i class="grip-w"></i>
+    <i class="grip-nw"></i><i class="grip-ne"></i><i class="grip-sw"></i><i class="grip-se"></i>
+  </div>
+</body>
+</html>

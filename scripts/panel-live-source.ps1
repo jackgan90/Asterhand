@@ -23,8 +23,8 @@ function Assert-PanelWebDirectory([string]$Path) {
 
 function Assert-PanelEntryFiles([string]$Path) {
     foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs','desktop-panel-codex-entry.mjs') {
-        if (-not (Test-Path -LiteralPath (Join-Path $Path $file) -PathType Leaf)) {
-            throw "Missing $file in $Path"
+        if (-not (Test-Path -LiteralPath (Join-Path $Path panel $file) -PathType Leaf)) {
+            throw "Missing $file in $Path/panel"
         }
     }
 }

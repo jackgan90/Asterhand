@@ -6,7 +6,7 @@ import {
   markTextPageExpired,
   resolveTextPageNoticeKey,
   sameTextPageContent,
-} from "../web/workers-text-page.mjs";
+} from "../web/sharedweb/workers-text-page.mjs";
 
 test("workers-text-page handles initial state, continuation, concurrent expiry, and notice keys", () => {
   const page = createTextPageState({text: "part-1", complete: false, next_cursor: "6"});

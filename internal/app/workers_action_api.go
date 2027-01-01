@@ -1,60 +1,64 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 )
 
+type workerActionRequest struct {
+	Action   string `json:"action"`
+	TurnID   string `json:"turn_id,omitempty"`
+	WorkerID string `json:"worker_id,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 func (a *App) workersActionAPI(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Action   string `json:"action"` // cancel | reconcile | resolve | close
-		TurnID   string `json:"turn_id,omitempty"`
-		WorkerID string `json:"worker_id,omitempty"`
-		Reason   string `json:"reason,omitempty"`
-	}
-	if err := read(w, r, &in); err != nil {
+	var in workerActionRequest
+	if err := readCommand(w, r, &in); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
+	result, err := a.workersAction(r.Context(), in, automation.WebActor)
+	if err == nil && r.URL.Query().Get("compact") != "1" {
+		result["active_turns"] = a.Workers.ActiveTurnsSnapshot()
+	}
+	a.workersReply(w, r, result, err)
+}
+
+func (a *App) workersAction(ctx context.Context, in workerActionRequest, actor string) (map[string]any, error) {
+	if in.Action == "close" {
+		if !validWorkerReference(in.WorkerID) {
+			return nil, i18n.Err("err.management.worker_invalid")
+		}
+	} else if !validWorkerReference(in.TurnID) {
+		return nil, i18n.Err("err.management.worker_invalid")
+	}
+	var item any
+	var err error
+	key := "turn"
 	switch in.Action {
 	case "cancel":
-		turn, err := a.Workers.Cancel(r.Context(), in.TurnID, "")
-		if err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
-		}
-		a.notifyWorkers()
-		send(w, http.StatusOK, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		item, err = a.Workers.Cancel(ctx, in.TurnID, "")
 	case "reconcile":
-		turn, err := a.Workers.ReconcileTurn(r.Context(), in.TurnID)
-		if err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
-		}
-		a.notifyWorkers()
-		send(w, http.StatusOK, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		item, err = a.Workers.ReconcileTurn(ctx, in.TurnID)
 	case "resolve":
 		if strings.TrimSpace(in.Reason) == "" {
-			in.Reason = "Closed by local human operator"
+			in.Reason = i18n.T(a.requestLocale(nil), "err.management.worker_resolved")
 		}
-		turn, err := a.Workers.ResolveTurn(in.TurnID, "human:web", in.Reason)
-		if err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
-		}
-		a.notifyWorkers()
-		send(w, http.StatusOK, map[string]any{"turn": turn, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		item, err = a.Workers.ResolveTurn(in.TurnID, actor, in.Reason)
 	case "close":
-		wk, err := a.Workers.CloseWorker(r.Context(), in.WorkerID, "")
-		if err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
-		}
-		a.notifyWorkers()
-		send(w, http.StatusOK, map[string]any{"worker": wk, "active_turns": a.Workers.ActiveTurnsSnapshot()})
+		key = "worker"
+		item, err = a.Workers.CloseWorker(ctx, in.WorkerID, "")
 	default:
-		a.fail(w, r, http.StatusBadRequest, automation.Fail("invalid_parameters", "action must be cancel, reconcile, resolve, or close"))
+		return nil, i18n.Err("err.management.worker_invalid")
 	}
+	if err != nil {
+		return nil, err
+	}
+	a.notifyWorkers()
+	return map[string]any{key: item}, nil
 }

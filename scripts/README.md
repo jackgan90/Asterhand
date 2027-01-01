@@ -2,7 +2,7 @@
 
 ## 单机多节点开发与验收
 
-Windows x64 开发机安装 PowerShell 7、Go、Node.js 和 WebView2，用[依赖清单](../packaging/dependencies.json)中的版本构建。双击 [dev-nodes.cmd](../dev-nodes.cmd) 从当前工作树启动两个独立节点并打开各自的 Web 页面。脚本不运行安装器，不改个人桌面和用户级 MCP 配置。可选参数和实现见 [dev-nodes.ps1](dev-nodes.ps1)。
+Windows x64 开发机安装 PowerShell 7、Go、Node.js 和 WebView2，用[依赖清单](../packaging/dependencies.json)中的版本构建。双击 [dev-nodes.cmd](../dev-nodes.cmd) 从当前工作树启动两个独立节点并打开各自的桌面管理中心。脚本不运行安装器，不改个人桌面和用户级 MCP 配置。可选参数和实现见 [dev-nodes.ps1](dev-nodes.ps1)。
 
 在 A 点“创建或加入节点组”，填组名创建。在 B 选择发现的组申请，A 在页面顶部批准。用 `-Count 3` 新建三实例开发环境时，还可以由 B 批准 C。左侧选中同组设备，右侧设置对方可以使用的本机能力。右键单击对应测试节点的托盘图标，选择“打开聊天”。开发节点不注册全局快捷键。
 
@@ -23,7 +23,7 @@ pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Action Stop
 - 默认使用 `out/dev-nodes/default/`，A 的 Web 和 peer 端口分别是 27432、27433，B 是 27434、27435。配置、证书、会话和数据库保存在各自的 `A/home`、`B/home` 中，停止后保留。不要把正式节点数据复制到此目录。两个节点的 `-BasePort` 范围是 1024–65532，三个节点是 1024–65530。
 - 启动器按运行记录、进程路径和节点身份核对实例。已退出或 PID 已复用的旧记录按停止处理，无法核验的进程保持不动。若异常退出留下损坏的 `runtime.json`，启动器确认服务锁空闲后允许重新启动，等待新进程写入有效记录。单个实例失败时继续处理同组其余节点，最后汇总错误。启动 30 秒仍未就绪时，只收尾脚本本次启动且仍持有进程句柄的实例。根据该实例目录下的 `error.log` 排查端口和运行时问题后可用 `-Node` 单独重试。
 - 整组停止后，可执行 `pwsh -NoProfile -File ./scripts/dev-nodes.ps1 -Group default -Action Clean` 清理该组 `builds/` 中的旧构建。保留当前源码对应的构建及最近两份校验通过的构建。含额外文件、链接、校验失败或仍被占用的目录会跳过。清理需显式执行，不影响节点数据、运行时和日志。
-- 需要第三个实例时，首次启动加 `-Group trio -Count 3 -BasePort 28432`，后续命令带 `-Group trio`。新组使用新的空闲连续端口。单独重启 B 可加 `-UseRunningBuild` 复用组内在线进程的构建。普通 Start 复用已运行节点，修改源码后使用 Restart。加 `-NoOpen` 可不弹出浏览器，`-Headless` 另关闭托盘和桌面聊天。
+- 需要第三个实例时，首次启动加 `-Group trio -Count 3 -BasePort 28432`，后续命令带 `-Group trio`。新组使用新的空闲连续端口。单独重启 B 可加 `-UseRunningBuild` 复用组内在线进程的构建。普通 Start 复用已运行节点，修改源码后使用 Restart。`-Action Open` 复用所选节点的管理窗，附加 `-Browser` 可打开兼容浏览器。`-NoOpen` 仅启动节点，`-Headless` 另关闭桌面界面。
 - 建组和入组无需模型凭据。真实模型使用已安装快速构建中的校验通过的只读运行时。安装目录不在默认位置时指定 `-ProgramDirectory <安装根目录>`，也可用 `-RuntimeDirectory <含 node 和 node_modules 的运行时目录>` 指定同版本构建。模型凭据需要在对应开发节点单独配置。开发进程与正式进程共享 Windows 账户，不能代替独立主机的系统权限验证。
 - 执行 `pwsh -NoProfile -File ./scripts/test-dev-nodes.ps1` 在新的临时组中使用六个连续回环端口运行三进程测试。验证申请与取消、B 批准 C、A 与 C 互通、B 停机期间改名与退出、重启收敛、单方移出和权限修订冲突。加 `-Browser` 时先设置 `ASTERHAND_PLAYWRIGHT_MODULE` 为 Playwright 的 `index.mjs` 绝对路径，`ASTERHAND_BROWSER_EXECUTABLE` 为 Edge 或 Chromium 可执行文件路径。[浏览器检查](../tests/dev-nodes-browser.mjs)在独立临时配置中用同一浏览器的三个标签页建组、审批、退组、调整权限、移出成员，并检查两种语言和主题，截图保存在 `output/playwright/`。结束后停止测试组，保留其日志和配置。验证范围见[功能计划](../docs/development/features/local-node-instances/plan.md)。
 
@@ -77,13 +77,13 @@ Fast 默认把当前仓库的 `web/` 绑定给桌面协作面板。**仅绑定�
 
 `-WebDir` 与 `-Worktree` 互斥。`Status` 分别显示配置有效性和加载模式。目录还在但缺入口文件时，`validity` 为 `invalid`，`mode` 仍为 `live`，重开面板会显示打包错误。工作树目录已删除时自动回退 `embedded`。切换后关闭并重开页签，面板刷新按钮只更新数据。首次升级旧版 MCP 或宿主缓存页面时，按[三级热更新说明](../docs/development/features/desktop-panel-hot-reload/plan.md)刷新 MCP 服务或重启宿主。
 
-[Codex 侧栏](../docs/development/features/codex-panel-bridge-reload/plan.md)和 Antigravity 分别使用 `desktop-panel-codex-entry.mjs`、`desktop-panel-mcp-entry.mjs`，设置目录时须同时具备这两个文件及 `desktop-panel.html`。Codex 引导、精简词表和桥随节点构建，更新这些部分需重新安装。兼容引导首次生效后，每次重开均通过桥加载最新业务内容。
+[Codex 侧栏](../docs/development/features/codex-panel-bridge-reload/plan.md)和 Antigravity 分别使用 `panel/desktop-panel-codex-entry.mjs`、`panel/desktop-panel-mcp-entry.mjs`。将 `-WebDir` 指向包含 `panel/`、`sharedweb/` 和 `sharedassets/` 的 `web/` 目录，设置时检查两个入口及 `panel/desktop-panel.html`。Codex 引导、精简词表和桥随节点构建，更新这些部分需重新安装。兼容引导首次生效后，每次重开均通过桥加载最新业务内容。
 
 在 Windows 双击根目录 [install-local.cmd](../install-local.cmd)，或在 PowerShell 7 执行 `./scripts/install-local.ps1`。默认 `-Mode Fast`：共享正式构建的应用组装，生成当前源码的三个程序、内嵌资源和插件；在安装目录内复用固定运行时，不重复复制 node_modules、压缩或解压 ZIP。源码未变且应用文件摘要有效时跳过构建；缺失、损坏或输入变化时重新构建。完整输入指纹包含 txt 等内嵌资源、未提交/新增/删除/重命名文件及构建配置，构建期间和激活前变化会拒绝安装。
 
 之后调用根目录 [install.ps1](../install.ps1) 的本地目录候选模式，显式选择 StopRunning 和 StartAfterInstall。构建或候选检查失败时在线节点继续运行；停机前应保存工作，等待需要完成的命令和聊天结束。启动后核对实际进程的源码摘要，通过后才报告成功。
 
-首次使用标准程序目录和数据目录，并询问是否创建桌面图标。覆盖安装未传 DataDir 时沿用 installation.json 的数据目录；DesktopShortcut 默认 Auto，已有本安装图标就保留，没有就保持没有。安装成功后通过标准启动器启动节点并打开 Web；停止失败或未知进程时中止安装，查看错误和节点日志后再重试。
+首次使用标准程序目录和数据目录，并询问是否创建桌面图标。覆盖安装未传 DataDir 时沿用 installation.json 的数据目录；DesktopShortcut 默认 Auto，已有本安装图标就保留，没有就保持没有。安装成功后通过标准启动器启动节点并打开管理中心，`-NoBrowser` 或 `-NoWindow` 可静默启动；停止失败或未知进程时中止安装，查看错误和节点日志后再重试。
 
 开发入口需要 PowerShell 7；Go 缺失或版本不符时按依赖清单下载并校验。底层共享缓存文件系统安全校验、多条目应用缓存 LRU、Go 工具链收据与旧 `out/` 导入、Windows Job Object 探测及 Explorer Shell COM 脱离启动统一由纯 Go 工具 `cmd/asterhand-dev`（基于 `internal/devtool`）实现，脚本层通过薄层引导器 [local-dev-tool.ps1](local-dev-tool.ps1) / [local-dev-tool-go.ps1](local-dev-tool-go.ps1)（支持 `$env:ASTERHAND_DEV_TOOL` 快路径、原生环境锁定与 PE `MZ` 校验、按源码哈希缓存 `<cacheRoot>/tools/asterhand-dev-v2-<hash16>.exe` 及冷启动离线/在线自举）与无内联 C# `Add-Type` 的薄包装（`local-cache-fs.ps1`、`local-build-cache.ps1`、`local-go-toolchain-cache.ps1`、`local-detached-launch.ps1`）调用。开发构建缓存默认位于独立于 Git 工作树的操作系统用户缓存目录（Windows 为 `%LOCALAPPDATA%\Asterhand\Cache\local-build`，预留 macOS `~/Library/Caches/Asterhand/local-build` 与 Linux `${XDG_CACHE_HOME:-~/.cache}/asterhand/local-build`），按 `-CacheDir` > `ASTERHAND_LOCAL_CACHE_DIR` > 默认路径解析，并校验祖先与托管子路径无重解析点、且不与源码/`InstallDir`/`DataDir` 重叠；全局 `.run.lock` 阻止同缓存多 worktree 并行踩踏，`<InstallDir>\.local-install.lock` 串行化跨不同 `-CacheDir` 指向同一安装目录的激活与源码核对；带完整性收据的锁定 Go 工具链、Go 编译/模块缓存（优先尊重外部 `GOCACHE`/`GOMODCACHE`）、依赖准备缓存（显式 `-PreparedPath` 不写回共享记录）与按内容寻址的多条目应用缓存（确定性 LRU 保留最近 5 份）均跨 worktree 共享。使用默认共享缓存且目标尚不存在时，自动从当前仓库或主工作树旧 `out/local-install/go-*/go.zip`（校验固定摘要后离线解压，不执行未验信旧二进制）及 `out/cache/go-modules`、`out/cache/go-build` 复制导入，不删除旧 `out/` 目录。Node 与运行依赖按锁准备，首次导入安装目录的 local-runtimes 后保留为不可变 generation；后续只核对收据、关键文件和运行检查。参与 runtime key 计算的 6 个清单/脚本文件单次读字节同时检查不含 CR/CRLF 并求哈希，避免跨 worktree 分裂运行时缓存。清单、锁或准备逻辑变化时隔离准备新 generation。安装版本绑定具体 generation，清理缓存或仓库 out 不影响已安装运行时。可显式提供已有准备记录及编译器，导入时仍验证版本/锁和目录边界：
 

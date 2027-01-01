@@ -186,16 +186,49 @@ func TestRunReadOnlyCommandGuardsElevationSensitivePathsACLAndCancel(t *testing.
 		t.Fatalf("expected readonly_acl_unsafe on Everyone-writable dir, got %v", err)
 	}
 
-	// Verify context cancellation terminates the running command cleanly.
-	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	verifyRunningCommandCancellation(t, ws, home)
+}
+
+func verifyRunningCommandCancellation(t *testing.T, ws, home string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	start := time.Now()
-	res, err := RunReadOnlyCommand(ctx, ReadOnlyCommandSpec{
-		Command:       "Start-Sleep -Seconds 30",
-		WorkspaceRoot: ws,
-		HomeRoot:      home,
-		Timeout:       10 * time.Second,
-	})
+	done := make(chan struct{})
+	var res ReadOnlyCommandResult
+	var err error
+	go func() {
+		defer close(done)
+		res, err = RunReadOnlyCommand(ctx, ReadOnlyCommandSpec{
+			Command:       `[IO.File]::WriteAllText((Join-Path $env:TEMP 'started'), '1'); Start-Sleep -Seconds 30`,
+			WorkspaceRoot: ws,
+			HomeRoot:      home,
+			Timeout:       10 * time.Second,
+		})
+	}()
+	// Cancelling before ResumeThread exercises admission, not termination.
+	// The child can write only in its invocation's temporary directory.
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(6 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-done:
+			t.Fatalf("command returned before cancellation: %+v, %v", res, err)
+		case <-deadline.C:
+			cancel()
+			<-done
+			t.Fatal("command did not signal startup")
+		case <-tick.C:
+		}
+		markers, globErr := filepath.Glob(filepath.Join(home, "readonly-exec-temp", "ro-*", "started"))
+		if globErr == nil && len(markers) == 1 {
+			break
+		}
+	}
+	cancel()
+	<-done
 	if err != nil {
 		t.Fatalf("unexpected error on cancelled run: %v", err)
 	}

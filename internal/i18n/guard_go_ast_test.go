@@ -161,6 +161,19 @@ func collectProtocolNamePositions(rel string, file *ast.File) map[token.Pos]bool
 		if !ok {
 			return true
 		}
+		if rel == "internal/managementipc/operations.go" {
+			// Only the first field of a registry row is a protocol identifier.
+			// In particular desktop.* overlaps the desktop catalog namespace.
+			if list, ok := literal.Type.(*ast.ArrayType); ok {
+				if typ, ok := list.Elt.(*ast.Ident); ok && typ.Name == "Operation" {
+					for _, element := range literal.Elts {
+						if row, ok := element.(*ast.CompositeLit); ok && len(row.Elts) > 0 {
+							protocolNames[row.Elts[0].Pos()] = true
+						}
+					}
+				}
+			}
+		}
 		typ, ok := literal.Type.(*ast.SelectorExpr)
 		if !ok || typ.Sel.Name != "Definition" {
 			return true
@@ -327,5 +340,15 @@ func extra() {
 	jsErrs := scanJSKeyLiterals("web/sample.mjs", "// 'web.comment.ignored'\nconst keys = {done: 'web.not_a_real_key'};\nt(keys.done);\n", valid, refs)
 	if len(jsErrs) != 1 || !strings.Contains(jsErrs[0], "web.not_a_real_key") {
 		t.Fatalf("expected unknown JS map key literal error, got: %v", jsErrs)
+	}
+}
+
+func TestManagementOperationNamesAreProtocolIdentifiers(t *testing.T) {
+	src := []byte(`package managementipc
+var operations=[]Operation{{"desktop.settings_get","GET","/api/desktop/settings","desktop.missing_key",false}}
+var label="desktop.unknown_label"`)
+	errs, refs := checkGoFileAST("internal/managementipc/operations.go", src, nil, nil, nil)
+	if len(errs) != 2 || refs["desktop.settings_get"] || !refs["desktop.missing_key"] || !refs["desktop.unknown_label"] {
+		t.Fatalf("operation and UI key classification: %v %v", errs, refs)
 	}
 }

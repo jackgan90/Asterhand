@@ -15,17 +15,18 @@ import (
 
 // Keep the request anonymous so JSON type errors retain their original field paths.
 type nodeSettingsInput = struct {
-	Operation    string         `json:"operation_id,omitempty"`
-	Revision     string         `json:"expected_revision,omitempty"`
-	Name         string         `json:"name"`
-	NameEdited   *bool          `json:"name_edited,omitempty"`
-	Endpoint     string         `json:"endpoint"`
-	PeerListen   *string        `json:"peer_listen"`
-	Model        string         `json:"model"` // Legacy clients.
-	LLM          *llm.Selection `json:"llm"`
-	AgentRuntime string         `json:"agent_runtime"`
-	Key          string         `json:"key"`
-	DeleteKey    bool           `json:"delete_key"`
+	Operation          string         `json:"operation_id,omitempty"`
+	Revision           string         `json:"expected_revision,omitempty"`
+	Name               string         `json:"name"`
+	NameEdited         *bool          `json:"name_edited,omitempty"`
+	Endpoint           string         `json:"endpoint"`
+	PeerListen         *string        `json:"peer_listen"`
+	Model              string         `json:"model"` // Legacy clients.
+	LLM                *llm.Selection `json:"llm"`
+	AgentRuntime       string         `json:"agent_runtime"`
+	Key                string         `json:"key"`
+	DeleteKey          bool           `json:"delete_key"`
+	CredentialRevision *string        `json:"expected_credential_revision,omitempty"`
 }
 
 func applySettingsNames(before, c config.Config, name string, nameEdited *bool) config.Config {
@@ -73,13 +74,23 @@ func (a *App) prepareNodeSettings(c config.Config, input nodeSettingsInput) (con
 	return c, nil
 }
 
-func (a *App) settings(w http.ResponseWriter, r *http.Request) {
+func (a *App) settingsSnapshot() map[string]any {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	c := a.Config.Get()
+	_, err := a.Config.Key()
+	c.WebSearch = config.WebSearchPolicy{}
+	c.LocalTools.WebSearch = config.WebSearchPolicy{}
+	return map[string]any{
+		"home": a.Config.Home, "config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil,
+		"credential_revision": a.credentialRevisionLocked(),
+		"providers":           llm.Available(), "runtimes": executor.Available(),
+	}
+}
+
+func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		_, err := a.Config.Key()
-		c.WebSearch = config.WebSearchPolicy{}
-		c.LocalTools.WebSearch = config.WebSearchPolicy{}
-		send(w, http.StatusOK, map[string]any{"config": c, "revision": nodeSettingsRevision(c), "has_key": err == nil, "home": a.Config.Home, "providers": llm.Available(), "runtimes": executor.Available()})
+		send(w, http.StatusOK, a.settingsSnapshot())
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -88,7 +99,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
-	c = a.Config.Get()
+	c := a.Config.Get()
 	before := c
 	var input nodeSettingsInput
 	if err := read(w, r, &input); err != nil {
@@ -123,11 +134,15 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if input.Key != "" || input.DeleteKey {
+		if input.CredentialRevision != nil && *input.CredentialRevision != a.credentialRevisionLocked() {
+			reject(http.StatusConflict, i18n.Err("err.app.credential_conflict"))
+			return
+		}
 		if input.DeleteKey {
 			input.Key = ""
 		}
-		if err = a.Config.SetCredential(c.LLM.CredentialRef, input.Key); err != nil {
-			a.fail(w, r, http.StatusInternalServerError, i18n.Err("err.app.credential_save_failed"))
+		if err = a.setCredentialLocked(c.LLM.CredentialRef, input.Key); err != nil {
+			a.fail(w, r, http.StatusInternalServerError, err)
 			return
 		}
 	}
@@ -145,7 +160,10 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	a.requestPeerSync()
+	if before.LLM.CredentialRef != c.LLM.CredentialRef {
+		a.credentialRevision = ""
+	}
+	a.notifyNodeSettings(before.LLM, c.LLM)
 	send(w, http.StatusOK, map[string]any{"saved": true, "revision": nodeSettingsRevision(a.Config.Get()), "ready": c.ModelVerified, "capabilities": executor.ConfiguredCapabilities(a.Config, c).Localize(a.requestLocale(r)), "restart_required": a.peerListenRestartRequired(c.PeerListen)})
 }
 

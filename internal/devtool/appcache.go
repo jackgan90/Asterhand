@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/platform/bundleverify"
 	"github.com/jackgan90/Asterhand/internal/platform/winfs"
 )
 
@@ -124,14 +125,15 @@ func ListAppFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-// NewAppReceipt validates input-host.json and writes local-build.json (schema 1) inside dir.
+// NewAppReceipt binds the management host to the input host's build identity
+// before publishing local-build.json (schema 1).
 func NewAppReceipt(dir, source, dependencyKey string) (*AppReceipt, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
 	root := TrimPathEnd(filepath.Clean(absDir))
-	identityRaw, err := os.ReadFile(filepath.Join(root, "input-host.json"))
+	identityRaw, err := os.ReadFile(filepath.Join(root, bundleverify.InputHostManifest))
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +144,14 @@ func NewAppReceipt(dir, source, dependencyKey string) (*AppReceipt, error) {
 	if err := json.Unmarshal(identityRaw, &identity); err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(identity.SourceSHA256, source) {
+	if identity.Version == "" || !strings.EqualFold(identity.SourceSHA256, source) {
 		return nil, errors.New("Application source identity mismatch.")
 	}
 	filePaths, err := ListAppFiles(root)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAppManagementHost(root, identity.Version, source); err != nil {
 		return nil, err
 	}
 	digests := make([]FileDigest, 0, len(filePaths))
@@ -345,22 +350,39 @@ func TestAppRecord(workspace string, record AppIndexEntry, source, dependencyKey
 	if err := json.Unmarshal(raw, &receipt); err != nil {
 		return "", err
 	}
-	if receipt.Schema != 1 || receipt.Kind != "local-application" ||
+	if receipt.Schema != 1 || receipt.Kind != "local-application" || receipt.Version == "" ||
 		!strings.EqualFold(receipt.SourceSHA256, source) ||
 		!strings.EqualFold(receipt.DependencyKey, dependencyKey) {
 		return "", nil
 	}
-	if err := AssertFileDigests(root, receipt.Files); err != nil {
+	if err := checkAppInventory(root, receipt); err != nil {
 		return "", err
+	}
+	return root, nil
+}
+
+// Pre-management builds can have a valid receipt and exact inventory. Require
+// the helper pair independently for both index and legacy lookups.
+func checkAppInventory(root string, receipt AppReceipt) error {
+	if err := AssertFileDigests(root, receipt.Files); err != nil {
+		return err
 	}
 	actualFiles, err := ListAppFiles(root)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if len(actualFiles) != len(receipt.Files) {
-		return "", errors.New("Unexpected application files.")
+		return errors.New("Unexpected application files.")
 	}
-	return root, nil
+	return checkAppManagementHost(root, receipt.Version, receipt.SourceSHA256)
+}
+
+func checkAppManagementHost(root, version, source string) error {
+	host, err := bundleverify.VerifyManagementHost(root, version, source)
+	if err != nil {
+		return err
+	}
+	return host.Close()
 }
 
 // FindApp looks up a verified cached application in schema-2 index (updating LRU state)
@@ -442,6 +464,9 @@ func SaveApp(workspace, directory string, maxEntries int) (SaveAppResult, error)
 	key := receipt.SourceSHA256 + "-" + receipt.DependencyKey
 	if !TestAppKey(key) {
 		return SaveAppResult{}, fmt.Errorf("Invalid local application key: %s", key)
+	}
+	if err := checkAppInventory(dirFull, receipt); err != nil {
+		return SaveAppResult{}, err
 	}
 	hash, _, err := hashFileSHA256(manifestPath)
 	if err != nil {

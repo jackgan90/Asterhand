@@ -14,6 +14,12 @@ function Write-Text([string]$Path,[string]$Text='fixture') {
     [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null
     [IO.File]::WriteAllText($Path,$Text)
 }
+function Write-TestManagementHost([string]$Directory, [string]$Source) {
+    $binary = Join-Path $Directory 'AsterhandManagementHost.exe'
+    Write-Text $binary
+    $identity = [ordered]@{schema=1;version='1.0.0';source_sha256=$Source;sha256=(Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant()}
+    Write-Text (Join-Path $Directory 'management-host.json') ($identity | ConvertTo-Json)
+}
 $ast = Read-ScriptAst (Join-Path $repo 'install.ps1')
 . (Get-ScriptFunctionsBlock $ast @('Initialize-InstallNative','Assert-ChildPath','Publish-InstallDirectory','Assert-LocalInstallFile','Assert-LocalInstallFiles','Assert-LocalApplicationInventory','Get-LocalInstallId','Read-LocalInstallCandidate','Assert-LocalVersion'))
 try {
@@ -153,6 +159,7 @@ try {
     foreach ($name in @('asterhand.exe','asterhand-mcp.exe','asterhand-cli.exe','AsterhandLauncher.exe','AsterhandInputHost.exe','packaging/start.ps1','packaging/configure-firewall.ps1')) { Write-Text (Join-Path $app $name) }
     foreach ($name in @('dependencies.json','runtime-lock.json')) { Copy-Item -LiteralPath (Join-Path $repo ('packaging/'+$name)) -Destination (Join-Path $app 'packaging') }
     $source = 'a'*64
+    Write-TestManagementHost $app $source
     Write-Text (Join-Path $app 'input-host.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$source+'"}')
     New-LocalApplicationReceipt $app $source $repaired.key
     Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Missing local application entry: AsterhandRecorder.exe'
@@ -181,6 +188,32 @@ try {
     Remove-Item -LiteralPath (Join-Path $app 'extra.txt')
     $manifestPath = Join-Path $app 'local-build.json'
     $original = [IO.File]::ReadAllText($manifestPath)
+    $managementPath = Join-Path $app 'management-host.json'
+    $managementBinary = Join-Path $app 'AsterhandManagementHost.exe'
+    foreach ($path in @($managementPath, $managementBinary)) {
+        Remove-Item -LiteralPath $path
+        Expect-Failure { New-LocalApplicationReceipt $app $source $repaired.key } 'Management host verification failed|管理窗口程序校验失败'
+        $receipt = $original | ConvertFrom-Json
+        $receipt.files = @($receipt.files | Where-Object path -ne (Split-Path $path -Leaf))
+        Write-LocalRecord $receipt $manifestPath
+        Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } "Missing local application entry: $(Split-Path $path -Leaf)"
+        Write-TestManagementHost $app $source
+    }
+    $validIdentity = [IO.File]::ReadAllText($managementPath)
+    foreach ($field in 'sha256','source_sha256','version') {
+        $identity = $validIdentity | ConvertFrom-Json
+        $identity.$field = if ($field -eq 'version') { '2.0.0' } else { 'd'*64 }
+        Write-Text $managementPath ($identity | ConvertTo-Json)
+        Expect-Failure { New-LocalApplicationReceipt $app $source $repaired.key } 'Management host verification failed|管理窗口程序校验失败'
+        $receipt = $original | ConvertFrom-Json
+        $entry = $receipt.files | Where-Object path -eq 'management-host.json'
+        $entry.sha256 = (Get-FileHash -LiteralPath $managementPath).Hash
+        $entry.size = (Get-Item -LiteralPath $managementPath).Length
+        Write-LocalRecord $receipt $manifestPath
+        Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'identity does not match management-host.json'
+    }
+    Write-Text $managementPath $validIdentity
+    $checks.Add('management-host-required-and-bound-to-version-source-and-executable')
     foreach ($field in @('source_sha256','version')) {
         $receipt = $original | ConvertFrom-Json
         $receipt.$field = if ($field -eq 'source_sha256') { 'b'*64 } else { '2.0.0' }
@@ -194,7 +227,7 @@ try {
         Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'Invalid local receipt path'
     }
     [IO.File]::WriteAllText($manifestPath,$original)
-    foreach ($binary in @('AsterhandRecorder.exe','AsterhandMediaDecoder.exe','asterhand.exe')) {
+    foreach ($binary in @('AsterhandManagementHost.exe','AsterhandRecorder.exe','AsterhandMediaDecoder.exe','asterhand.exe')) {
         Write-Text (Join-Path $app $binary) 'broken'
         Assert ($null -eq (Find-LocalApplication $workspace $source $repaired.key)) "Corrupted $binary was reused."
         Expect-Failure { Read-LocalInstallCandidate $app $repaired.directory $program } 'checksum mismatch'
@@ -329,6 +362,7 @@ try {
         $dir = Join-Path $lruWorkspace ("applications/$Src-$depKey")
         Write-Text (Join-Path $dir 'app.bin') $Src
         Write-Text (Join-Path $dir 'input-host.json') ('{"schema":1,"version":"1.0.0","source_sha256":"'+$Src+'"}')
+        Write-TestManagementHost $dir $Src
         New-LocalApplicationReceipt $dir $Src $depKey
         Save-LocalApplication $lruWorkspace $dir 5
         return $dir

@@ -15,7 +15,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
-	"github.com/jackgan90/Asterhand/web"
+	"github.com/jackgan90/Asterhand/web/panel"
 )
 
 const panelSourceLimit = 4 << 10
@@ -36,7 +36,7 @@ func newPanelHTMLSource(home string, localFastInstall bool) func(string) (automa
 		lastWarning = message
 	}
 	return func(callerID string) (automation.PanelHTMLDocument, bool) {
-		if !web.DesktopPanelSupported(callerID) {
+		if !panel.DesktopPanelSupported(callerID) {
 			return automation.PanelHTMLDocument{}, false
 		}
 		if localFastInstall {
@@ -47,14 +47,14 @@ func newPanelHTMLSource(home string, localFastInstall bool) func(string) (automa
 			case dir == "":
 				report("")
 			default:
-				page, err := web.BuildDesktopPanelHTMLFromDir(callerID, dir)
+				page, err := panel.BuildDesktopPanelHTMLFromDir(callerID, dir)
 				if err == nil {
 					report("")
 					return automation.PanelHTMLDocument{Source: "live", HTML: page}, true
 				}
 				report("desktop panel live_error: " + err.Error())
 				locale := i18n.Effective()
-				page = web.DesktopPanelDevErrorHTML(
+				page = panel.DesktopPanelDevErrorHTML(
 					callerID,
 					i18n.T(locale, "desktop.panel.dev_error_title"),
 					i18n.T(locale, "desktop.panel.dev_error_hint"),
@@ -63,7 +63,7 @@ func newPanelHTMLSource(home string, localFastInstall bool) func(string) (automa
 				return automation.PanelHTMLDocument{Source: "live_error", HTML: page}, true
 			}
 		}
-		return automation.PanelHTMLDocument{Source: "embedded", HTML: web.DesktopPanelHTML(callerID)}, true
+		return automation.PanelHTMLDocument{Source: "embedded", HTML: panel.DesktopPanelHTML(callerID)}, true
 	}
 }
 

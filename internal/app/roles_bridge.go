@@ -102,6 +102,7 @@ func (a *App) initRolesService() {
 			if a.chatRuntime != nil {
 				_ = a.chatRuntime.SyncRolePrompts()
 			}
+			a.notifyRefresh("roles")
 			a.requestPeerSync()
 			if a.Input != nil {
 				a.Input.ChatChanged("")
@@ -118,6 +119,7 @@ func (a *App) initRolesService() {
 			StartBackground: a.shutdown.TryGo,
 			OnPeerSync:      a.requestPeerSync,
 			OnChatChanged: func() {
+				a.notifyRefresh("roles")
 				if a.Input != nil {
 					a.Input.ChatChanged("")
 				}

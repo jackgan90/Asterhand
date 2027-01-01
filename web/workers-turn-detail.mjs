@@ -1,6 +1,6 @@
-import {TERMINAL_STATES} from "./workers-timeline-format.mjs";
+import {TERMINAL_STATES} from "./sharedweb/workers-timeline-format.mjs";
 import {appendLogs, readTurnLogs} from "./workers-turn-logs.mjs";
-import {applyTextContinuation, createTextPageState, markTextPageExpired, sameTextPageContent} from "./workers-text-page.mjs";
+import {applyTextContinuation, createTextPageState, markTextPageExpired, sameTextPageContent} from "./sharedweb/workers-text-page.mjs";
 
 const RESULT_PAGE_BYTES = 32 << 10;
 const enc = encodeURIComponent;

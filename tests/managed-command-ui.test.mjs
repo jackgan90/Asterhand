@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import {logDecoder} from '../internal/quickinput/assets/log-model.mjs';
-import {canLaunch} from '../web/command-run.mjs';
+import {canLaunch} from '../web/sharedassets/command-run.mjs';
 
 class Element {
   constructor() {

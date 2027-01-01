@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
@@ -16,8 +17,11 @@ type commandDeleteItem struct {
 // A bounded human adapter, not a second deletion implementation. Each item's
 // durable identity survives a lost HTTP reply; replay goes through the journal.
 func (a *App) deleteCommandBatch(w http.ResponseWriter, r *http.Request) {
-	runHumanItemBatch(a, w, r, "commands_delete",
-		"Expected 1-32 distinct commands with revisions and operation identities",
+	webHumanBatch(w, r, a, a.deleteCommandBatchCore)
+}
+
+func (a *App) deleteCommandBatchCore(ctx context.Context, dispatch humanDispatch, items []commandDeleteItem) (any, error) {
+	return runHumanItemBatch(ctx, a, dispatch, items, "commands_delete",
 		func(item commandDeleteItem) (string, string, any, bool) {
 			ok := wire.ValidID(item.ID) && item.Revision != "" && len(item.Revision) <= 128
 			return item.ID, item.Operation, automation.CommandVersion{ID: item.ID, Revision: item.Revision}, ok

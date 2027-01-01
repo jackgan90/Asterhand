@@ -445,7 +445,7 @@ test("third-review regressions: late filter head never reverts loaded older page
 
 test("collapse all button collapses only visible expanded turns, preserves cache, and stays collapsed across polls", async () => {
   installFakeDOM();
-  const [{createTurnTimeline}, {setLocale}] = await Promise.all([import("../web/workers-timeline.mjs"), import("../web/i18n.mjs")]);
+  const [{createTurnTimeline}, {setLocale}] = await Promise.all([import("../web/workers-timeline.mjs"), import("../web/sharedweb/i18n.mjs")]);
   const tick = () => new Promise(r => setTimeout(r, 15));
   const t2 = {turn_id: "t2", turn_seq: 2, state: "completed", prompt_preview: "ok", started_at: "2026-04-20T00:02:00Z"};
   const t1 = {turn_id: "t1", turn_seq: 1, state: "failed", prompt_preview: "err", started_at: "2026-04-20T00:01:00Z"};

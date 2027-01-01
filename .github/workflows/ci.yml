@@ -145,6 +145,15 @@ jobs:
       - name: Cross-build all Go packages for linux/amd64
         run: go build ./...
 
+      - name: Verify unsupported desktop behavior on Linux
+        run: go test -count=1 ./internal/activation/... ./internal/management/...
+
+      - name: Cross-build all Go packages for darwin/arm64
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+        run: go build ./...
+
   windows-native-build:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -167,15 +176,25 @@ jobs:
         with:
           node-version: '24.22.1'
 
-      - name: Build native recorder, input host, and media decoder
+      - name: Build native recorder, input host, management host, and media decoder
         run: |
           $ErrorActionPreference = 'Stop'
           $outDir = Join-Path $env:RUNNER_TEMP 'native-build'
           pwsh -NoProfile -File ./scripts/build-input-host.ps1 -Go go -OutputDirectory $outDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($artifactName in @('AsterhandRecorder.exe', 'recorder.json', 'AsterhandInputHost.exe', 'input-host.json', 'AsterhandMediaDecoder.exe', 'media-decoder.json')) {
+          pwsh -NoProfile -File ./scripts/build-management-host.ps1 -Go go -OutputDirectory $outDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($artifactName in @('AsterhandRecorder.exe', 'recorder.json', 'AsterhandInputHost.exe', 'input-host.json',
+              'AsterhandManagementHost.exe', 'management-host.json', 'AsterhandMediaDecoder.exe', 'media-decoder.json')) {
             $artifact = Join-Path $outDir $artifactName
             if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
               throw "Expected helper build artifact missing: $artifact"
             }
+          }
+          $inputHost = Get-Content -LiteralPath (Join-Path $outDir 'input-host.json') -Raw | ConvertFrom-Json
+          $management = Get-Content -LiteralPath (Join-Path $outDir 'management-host.json') -Raw | ConvertFrom-Json
+          $digest = (Get-FileHash -LiteralPath (Join-Path $outDir 'AsterhandManagementHost.exe')).Hash.ToLowerInvariant()
+          if ($management.schema -ne 1 -or $management.version -cne $inputHost.version -or
+              $management.source_sha256 -cne $inputHost.source_sha256 -or $management.sha256 -cne $digest) {
+            throw 'Management host manifest does not match the Windows build.'
           }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {commandSelection} from '../web/command-selection.mjs';
 import {domFixture, deferred, tick} from './web-fixture.mjs';
-import {setLocale, t as translate} from '../web/i18n.mjs';
+import {setLocale, t as translate} from '../web/sharedweb/i18n.mjs';
 
 function harness(t, size = 3, managing = true) {
   const dom = domFixture(); globalThis.document = dom.document;
@@ -105,4 +105,27 @@ test('locale and state refresh preserve checked IDs; teardown ignores late resul
   const sending=h.selection.submit(); await tick(); h.selection.stop();
   pending.resolve({results:[{receipt:{state:'completed'}}]}); await sending;
   assert.equal(h.removed.length, 0);
+});
+
+
+test('batch consent covers only the same selected revisions through both asynchronous prompts', async t => {
+  const h = harness(t, 2);
+  h.all();
+  const first = deferred();
+  h.confirm(first.promise);
+  const submit = h.selection.submit();
+  h.selection.sync([{id:'id-0', name:'new', revision:'updated'}, {id:'id-1', name:'old', revision:'r-1'}]);
+  first.resolve(true);
+  await submit;
+  assert.equal(h.requests.length, 0);
+
+  const second = deferred();
+  h.confirm(true); h.before(second.promise);
+  const afterDraft = h.selection.submit();
+  await tick();
+  h.toggle(0, false);
+  second.resolve(true);
+  await afterDraft;
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.select('#commands-select-all').indeterminate, true);
 });

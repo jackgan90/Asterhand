@@ -45,6 +45,16 @@ class FakeElement {
     }
     this.scrollHeight = Math.max(this.scrollHeight, this.children.length * 40);
   }
+  insertBefore(node, before) {
+    node.remove();
+    node.parentElement = this;
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+  }
+  remove() {
+    const parent = this.parentElement;
+    if (parent) parent.children = parent.children.filter(child => child !== this);
+    this.parentElement = null;
+  }
   replaceChildren(...nodes) {
     this._text = "";
     this.children = [];
@@ -103,14 +113,6 @@ class FakeElement {
 export class TimelineElement extends FakeElement {
   constructor(tag, id) {
     super(tag, id, 1000);
-  }
-
-  remove() {
-    const p = this.parentElement;
-    if (!p) return;
-    const i = p.children.indexOf(this);
-    if (i >= 0) p.children.splice(i, 1);
-    this.parentElement = null;
   }
 
   click() {

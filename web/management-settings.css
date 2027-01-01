@@ -1,0 +1,120 @@
+.settings-center {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.settings-center .settings-layout {
+  grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+.settings-center .settings-tabs {
+  flex-direction: column;
+  gap: 5px;
+  padding: 25px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line-soft);
+  border-bottom: none;
+  background: var(--surface);
+}
+.settings-center .settings-tabs h2 {
+  margin: 0 12px 14px;
+  font-size: 20px;
+}
+.settings-center .settings-tab {
+  position: relative;
+  flex: none;
+  min-height: 42px;
+  padding: 9px 14px;
+  line-height: 1.36;
+  text-align: start;
+}
+.settings-center .settings-tab[aria-selected="true"]::before {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 3px;
+  height: 18px;
+  content: "";
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+.settings-center .settings-panes {
+  padding: 28px clamp(20px, 3vw, 44px) 40px;
+  min-width: 0;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+}
+.settings-center [data-pane] {
+  flex: none;
+  width: 100%;
+  max-width: 748px;
+  margin-inline: auto;
+}
+.settings-center .pane-head {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.settings-center .pane-head h3 { font-size: 20px; }
+.settings-center .pane-head p { margin-top: 5px; color: var(--muted); }
+.settings-center .field + .field { margin-top: 20px; }
+.settings-center #roles-settings { max-width: 1080px; }
+.settings-center .roles-layout {
+  grid-template-columns: 220px minmax(460px, 1fr);
+  gap: 24px;
+  margin-top: 20px;
+}
+.settings-center .roles-sidebar {
+  min-width: 0;
+  padding-right: 18px;
+}
+.settings-center .roles-list-btn { min-height: 38px; }
+.settings-center #role-persona {
+  min-height: 180px;
+  resize: vertical;
+}
+.settings-center .about-list {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 16px 26px;
+  margin-top: 24px;
+}
+.settings-center .about-list dd { overflow-wrap: anywhere; }
+.settings-center #runtime-status {
+  margin-top: 22px;
+  font: 13px/1.85 var(--font-mono);
+  white-space: pre-line;
+  user-select: text;
+}
+.settings-center .settings-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 20px 44px;
+}
+.settings-center [data-pane="about"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.settings-center .danger-zone {
+  margin-top: auto;
+  padding: 20px;
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
+}
+.settings-center .danger-zone strong { color: var(--danger); }
+
+/* Below the two-column minimum, leave the editor the entire scroll width. */
+@container (max-width: 703px) {
+  .settings-center .roles-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-center .roles-sidebar {
+    padding: 0 0 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .settings-center .roles-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  }
+  .settings-center .roles-list > li { min-width: 0; }
+  .settings-center .credential-row { flex-wrap: wrap; }
+}

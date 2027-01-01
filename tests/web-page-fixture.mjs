@@ -35,5 +35,10 @@ export async function page(t, handler = () => undefined, setup = () => {}) {
   });
   ({app} = await import(`../web/app.js?test=${++sequence}`));
   await tick();
-  return {...dom, clock, requests, streams, storage, info, app, window:globals.window};
+  function choose(choice) {
+    const dialog = dom.document.body.children.find(el => el.className === "management-confirm" && el.open);
+    if (!dialog) throw new Error("expected an open confirmation dialog");
+    dialog.querySelectorAll("button").find(el => el.dataset.choice === choice).fire("click");
+  }
+  return {...dom, clock, requests, streams, storage, info, app, window:globals.window, choose};
 }

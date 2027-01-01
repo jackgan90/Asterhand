@@ -18,8 +18,9 @@ foreach ($dir in $install,$data,$web,$other) {
     [IO.Directory]::CreateDirectory($dir) | Out-Null
 }
 foreach ($dir in $web,$other) {
+    [IO.Directory]::CreateDirectory((Join-Path $dir panel)) | Out-Null
     foreach ($file in 'desktop-panel.html','desktop-panel-mcp-entry.mjs','desktop-panel-codex-entry.mjs') {
-        Set-Content -LiteralPath (Join-Path $dir $file) -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $dir panel $file) -Value 'fixture'
     }
 }
 
@@ -97,11 +98,11 @@ $saved = [IO.File]::ReadAllText($source)
 Assert ((Get-FixturePanelStatus).validity -eq 'invalid') 'Status accepted UTF-16.'
 [IO.File]::WriteAllText($source, $saved, [Text.UTF8Encoding]::new($true))
 Assert ((Get-FixturePanelStatus).validity -eq 'valid') 'Status rejected the UTF-8 BOM.'
-$codexEntry = Join-Path $web 'desktop-panel-codex-entry.mjs'
+$codexEntry = Join-Path $web panel 'desktop-panel-codex-entry.mjs'
 Remove-Item -LiteralPath $codexEntry
 Expect-Failure { & $helper -InstallDir $install -Worktree $tree } 'Missing desktop-panel-codex-entry'
 Set-Content -LiteralPath $codexEntry -Value 'fixture'
-Remove-Item -LiteralPath (Join-Path $web 'desktop-panel-mcp-entry.mjs')
+Remove-Item -LiteralPath (Join-Path $web panel 'desktop-panel-mcp-entry.mjs')
 Expect-Failure { & $helper -InstallDir $install -Worktree $tree } 'Missing desktop-panel-mcp-entry'
 $status = Get-FixturePanelStatus
 Assert ($status.validity -eq 'invalid' -and $status.mode -eq 'live') 'Missing entry should yield a live error page.'

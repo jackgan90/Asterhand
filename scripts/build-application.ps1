@@ -70,7 +70,7 @@ try {
     $savedPath = $env:PATH
     try {
         $env:PATH = "$nodeDir$([IO.Path]::PathSeparator)$savedPath"
-        Invoke-BuildProcess 'Verify embedded desktop panel' $Go @('-C',$repo,'test','-count=1','./web','-run','^TestDesktopPanelHTML$')
+        Invoke-BuildProcess 'Verify embedded desktop panel' $Go @('-C',$repo,'test','-count=1','./web/panel','-run','^TestDesktopPanelHTML$')
     } finally {
         $env:PATH = $savedPath
     }
@@ -78,6 +78,7 @@ try {
     Invoke-BuildProcess 'Verify UI automation coverage' $Node @('--test',(Join-Path $repo 'tests/automation-coverage.test.mjs'))
     Invoke-BuildProcess 'Build AsterhandRecorder.exe' (Join-Path $PSHOME 'pwsh.exe') @(
         '-NoProfile','-File',(Join-Path $PSScriptRoot 'build-recorder.ps1'),'-OutputDirectory',$OutputDirectory,'-SourceDigest',$SourceDigest)
+    & (Join-Path $PSScriptRoot 'build-management-host.ps1') -Go $Go -OutputDirectory $OutputDirectory -SourceDigest $SourceDigest
     foreach ($target in @(
         @{name='asterhand';file='asterhand.exe';gui=$false},
         @{name='asterhand-mcp';file='asterhand-mcp.exe';gui=$false},

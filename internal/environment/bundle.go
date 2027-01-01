@@ -26,21 +26,18 @@ func CheckBundle(ctx context.Context, base string) error {
 		return i18n.Err("err.env.manifest_mismatch")
 	}
 	if runtime.GOOS == "windows" {
-		host, err := bundleverify.VerifyInputHost(base, buildinfo.Version, buildinfo.SourceDigest)
-		if err != nil {
-			return err
+		for _, verify := range []func(string, string, string) (*os.File, error){
+			bundleverify.VerifyInputHost,
+			bundleverify.VerifyManagementHost,
+			bundleverify.VerifyRecorder,
+			bundleverify.VerifyMediaDecoder,
+		} {
+			guard, err := verify(base, buildinfo.Version, buildinfo.SourceDigest)
+			if err != nil {
+				return err
+			}
+			guard.Close()
 		}
-		host.Close()
-		recorder, err := bundleverify.VerifyRecorder(base, buildinfo.Version, buildinfo.SourceDigest)
-		if err != nil {
-			return err
-		}
-		recorder.Close()
-		decoder, err := bundleverify.VerifyMediaDecoder(base, buildinfo.Version, buildinfo.SourceDigest)
-		if err != nil {
-			return err
-		}
-		decoder.Close()
 	}
 	return checkBundleTargets(ctx, base, packaging.Dependencies(), func(id string) (executor.Runtime, error) {
 		return executor.RuntimeFor(id, nil)

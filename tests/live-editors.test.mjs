@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {liveEditors} from '../web/live-editors.mjs';
+import {liveEditors} from '../web/sharedassets/live-editors.mjs';
 import {domFixture} from './web-fixture.mjs';
 import {connectLiveInput} from '../internal/quickinput/assets/live-input.mjs';
 

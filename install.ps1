@@ -619,7 +619,7 @@ function Update-InstallShortcuts([string]$Program, [bool]$DesktopEnabled, [bool]
         }
     } finally { Exit-InstallStartupLock $mutex }
     Write-Host ('Desktop icon: ' + $(if ($DesktopEnabled) { 'created/preserved' } else { 'skipped' }))
-    if ($startupApplied) { Write-Host 'Startup after this Windows user logs in is enabled; the browser will remain closed.' }
+    if ($startupApplied) { Write-Host 'Startup after this Windows user logs in is enabled; no window will open automatically.' }
 }
 
 function Get-InstallMutexName([string]$Prefix, [string]$Path) {
@@ -857,15 +857,15 @@ function Read-LocalInstallCandidate([string]$Application, [string]$Runtime, [str
     Assert-LocalInstallFiles $Application $app.files
     Assert-LocalApplicationInventory $Application $app.files
     if (Test-Path -LiteralPath (Join-Path $Application 'runtime')) { throw 'Application input must not supply a runtime directory.' }
-    foreach ($required in @('asterhand.exe','asterhand-mcp.exe','asterhand-cli.exe','AsterhandLauncher.exe','AsterhandInputHost.exe','input-host.json',
+    foreach ($required in @('asterhand.exe','asterhand-mcp.exe','asterhand-cli.exe','AsterhandLauncher.exe','AsterhandInputHost.exe','input-host.json','AsterhandManagementHost.exe','management-host.json',
         'AsterhandRecorder.exe','recorder.json','AsterhandMediaDecoder.exe','media-decoder.json','packaging/dependencies.json','packaging/runtime-lock.json','packaging/start.ps1','packaging/configure-firewall.ps1')) {
         if ($required -notin @($app.files.path)) { throw "Missing local application entry: $required" }
     }
-    foreach ($manifest in @('input-host.json','recorder.json','media-decoder.json')) {
+    foreach ($manifest in @('input-host.json','management-host.json','recorder.json','media-decoder.json')) {
         $identity = Get-Content -LiteralPath (Join-Path $Application $manifest) -Raw | ConvertFrom-Json
-        if ($identity.schema -ne 1 -or $identity.version -ne $app.version -or $identity.source_sha256 -ne $app.source_sha256) {
-            throw "Local application identity does not match $manifest."
-        }
+        $wrongHash = $manifest -eq 'management-host.json' -and $identity.sha256 -ne (Get-FileHash -LiteralPath (Join-Path $Application 'AsterhandManagementHost.exe')).Hash
+        if ($wrongHash -or $identity.schema -ne 1 -or $identity.version -ne $app.version -or
+            $identity.source_sha256 -ne $app.source_sha256) { throw "Local application identity does not match $manifest." }
     }
     $generation = Split-Path -Leaf $Runtime
     $runtimeRoot = Join-Path $Program 'local-runtimes'

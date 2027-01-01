@@ -52,6 +52,15 @@ func TestBundleRequiresRecorderAndMediaDecoderBeforeRuntimeChecks(t *testing.T) 
 	write(bundleverify.InputHostExecutable, host)
 	write(bundleverify.InputHostManifest, manifestFor(host))
 
+	// Validate the management host before probing any bundled runtime.
+	checkKey("err.management.bundle_invalid")
+	management := []byte("management host fixture")
+	write(bundleverify.ManagementHostManifest, manifestFor(management))
+	checkKey("err.management.bundle_invalid")
+	write(bundleverify.ManagementHostExecutable, []byte("corrupted management host"))
+	checkKey("err.management.bundle_invalid")
+	write(bundleverify.ManagementHostExecutable, management)
+
 	// Missing and corrupted recorder rejected before runtime discovery.
 	checkKey("err.quickinput.recorder_bundle_invalid")
 	recorder := []byte("recorder fixture")

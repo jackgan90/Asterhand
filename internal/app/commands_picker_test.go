@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
+
+	"github.com/jackgan90/Asterhand/internal/devnodes"
 )
 
 func pickerSession(t *testing.T) (*App, func(context.Context, string, string, bool, string) *httptest.ResponseRecorder, string) {
@@ -48,6 +53,9 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 	a, call, csrf := pickerSession(t)
 	ctx := context.Background()
 	chosen := filepath.Join(t.TempDir(), "中文 script.ps1")
+	if err := os.WriteFile(chosen, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	a.picker.SetPicker(func(context.Context) (string, error) { calls++; return chosen, nil })
 	for _, check := range []struct {
@@ -78,6 +86,9 @@ func TestScriptPickerAPISelectionCancellationAndAuthentication(t *testing.T) {
 		}
 	}
 	chosen = filepath.Join(t.TempDir(), "unsupported.exe")
+	if err := os.WriteFile(chosen, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if got := call(ctx, "POST", "{}", true, csrf); got.Code != 400 {
 		t.Fatal(got.Code)
 	}
@@ -121,5 +132,56 @@ func TestScriptPickerAPIRejectsOverlapAndCancelsWithRequest(t *testing.T) {
 	}
 	if a.picker.IsPicking() {
 		t.Fatal("picker gate not released")
+	}
+}
+
+// Development activation is process-wide and permanent. Keep this group in
+// a child so other node tests always retain their own home and capabilities.
+func TestScriptPickerAPIRejectsSiblingHome(t *testing.T) {
+	if os.Getenv("ASTERHAND_PICKER_CHILD") != "1" {
+		child := exec.Command(os.Args[0], "-test.run=^TestScriptPickerAPIRejectsSiblingHome$")
+		child.Env = append(os.Environ(), "ASTERHAND_PICKER_CHILD=1")
+		if out, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	a, call, csrf := pickerSession(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "dev-nodes", "picker")
+	home := filepath.Join(root, "B", "home")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(root, "nodes.json")
+	if err := os.WriteFile(manifest, []byte(`{"schema":1,"count":2,"base_port":44100}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := devnodes.Activate(manifest, "A", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "script.ps1"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "outside")
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("pwsh", "-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET")
+		cmd.Env = append(os.Environ(), "LINK_PATH="+link, "LINK_TARGET="+home)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	} else if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{home, link} {
+		chosen := filepath.Join(dir, "script.ps1")
+		a.picker.SetPicker(func(context.Context) (string, error) { return chosen, nil })
+		got := call(t.Context(), "POST", "{}", true, csrf)
+		if got.Code != http.StatusBadRequest || !bytes.Contains(got.Body.Bytes(), []byte("err.management.protected")) {
+			t.Fatalf("%s: %d %s", dir, got.Code, got.Body.String())
+		}
+		if path, err := a.validatePickedScript(chosen); err == nil || path != "" {
+			t.Fatal("desktop accepted a private script")
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/operations"
 	"github.com/jackgan90/Asterhand/internal/store"
 )
@@ -73,8 +74,10 @@ func (a *App) reconcileEditorCommit(receipt operations.Receipt) (operations.Rece
 		}
 	case "settings_patch", "commands_create", "commands_patch":
 		inner, err := a.Store.Lookup(receipt.Actor, receipt.Node, ref.ID)
-		if errors.Is(err, operations.ErrMissing) && receipt.Actor != "human:web" {
-			inner, err = a.Store.Lookup("human:web", receipt.Node, ref.ID)
+		for _, actor := range []string{automation.WebActor, automation.ManagementActor} {
+			if errors.Is(err, operations.ErrMissing) && receipt.Actor != actor {
+				inner, err = a.Store.Lookup(actor, receipt.Node, ref.ID)
+			}
 		}
 		if errors.Is(err, operations.ErrMissing) {
 			return receipt, nil

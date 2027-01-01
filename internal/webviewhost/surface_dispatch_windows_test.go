@@ -15,7 +15,7 @@ import (
 type stubTestRole struct{}
 
 func (stubTestRole) TitleKey() string                 { return "brand.quickinput_window_title" }
-func (stubTestRole) PageURL(*Surface) string          { return SurfaceURL }
+func (stubTestRole) PageURL(*Surface) string          { return "https://test.asterhand.invalid/" }
 func (stubTestRole) ProfileDir(s *Surface) string     { return filepath.Join(s.Home(), "test-profile") }
 func (stubTestRole) WindowStyles() (uintptr, uintptr) { return WsPopup, WsExAppWindow }
 func (stubTestRole) HandleMessage(*Surface, string)   {}

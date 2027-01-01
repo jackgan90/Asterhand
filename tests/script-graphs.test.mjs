@@ -5,7 +5,7 @@ import {graphEditor} from '../web/graph-editor.mjs';
 import {logDecoder} from '../internal/quickinput/assets/log-model.mjs';
 import {logGraphView} from '../internal/quickinput/assets/log-graph.mjs';
 import {nodeState,nodeActive} from '../internal/quickinput/assets/log-node.mjs';
-import {setLocale,t} from '../web/i18n.mjs';
+import {setLocale,t} from '../web/sharedweb/i18n.mjs';
 import {setLocale as setLogLocale} from '../internal/quickinput/assets/i18n.mjs';
 import {domFixture,descendants} from './web-fixture.mjs';
 

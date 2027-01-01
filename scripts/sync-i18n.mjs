@@ -120,8 +120,8 @@ export async function syncCatalogModules(repoRoot = defaultRepoRoot, {write = tr
     throw new Error('invalid desktop_panel_bootstrap_keys in manifest.json');
   }
   const targets = [
-    {file: path.join(repoRoot, 'web', 'desktop-panel-bootstrap-catalog.mjs'), exact: new Set(keys)},
-    {file: path.join(repoRoot, 'web', 'i18n-catalog.mjs'), prefixes: manifest.web_prefixes},
+    {file: path.join(repoRoot, 'web', 'panel', 'desktop-panel-bootstrap-catalog.mjs'), exact: new Set(keys)},
+    {file: path.join(repoRoot, 'web', 'sharedweb', 'i18n-catalog.mjs'), prefixes: manifest.web_prefixes},
     {file: path.join(repoRoot, 'internal', 'quickinput', 'assets', 'i18n-catalog.mjs'), prefixes: manifest.quickinput_prefixes},
   ];
   for (const target of targets) {
@@ -606,7 +606,7 @@ export async function checkFrontendI18n(repoRoot = defaultRepoRoot) {
       const rel = path.relative(repoRoot, full).replaceAll('\\', '/');
       if (rules.excluded_paths.some((ex) => rel === ex || rel.startsWith(ex))) continue;
       const source = await readFile(full, 'utf8');
-      const bootstrap = rel === 'web/desktop-panel-codex-bootstrap.mjs';
+      const bootstrap = rel === 'web/panel/desktop-panel-codex-bootstrap.mjs';
       const valid = bootstrap ? new Set(manifest.desktop_panel_bootstrap_keys)
         : rel.startsWith('web/') ? webKeys : rel.startsWith('internal/quickinput/') ? quickKeys : allKeys;
       const res = checkJsSource(rel, source, valid, rules.js_ui_sinks);

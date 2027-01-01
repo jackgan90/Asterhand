@@ -19,7 +19,7 @@ node ./scripts/sync-i18n.mjs
 pwsh -NoProfile -File ./scripts/check-i18n.ps1
 ```
 
-两份生成模块（`web/i18n-catalog.mjs` 与 `internal/quickinput/assets/i18n-catalog.mjs`）禁止手工编辑。
+三份生成模块（`web/sharedweb/i18n-catalog.mjs`、`web/panel/desktop-panel-bootstrap-catalog.mjs` 与 `internal/quickinput/assets/i18n-catalog.mjs`）禁止手工编辑。
 
 ## 2. HTML、JavaScript 与 Go 参数化标准用法
 

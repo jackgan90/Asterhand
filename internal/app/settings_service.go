@@ -41,6 +41,17 @@ func (a *App) settingsAdmissionLocked(ctx context.Context, before, next config.C
 	return func() {}, nil
 }
 
+// Role model menus inherit the node default, even when the roles themselves
+// have not changed. Name-only edits do not require another roles.list.
+func (a *App) notifyNodeSettings(before, after llm.Selection) {
+	a.requestPeerSync()
+	if before.Provider != after.Provider || before.Model != after.Model {
+		a.notifyRefresh("nodes", "settings", "roles")
+	} else {
+		a.notifyRefresh("nodes", "settings")
+	}
+}
+
 // nodeConfigPatch carries the explicit domain fields modified by node settings
 // updates (never merging raw JSON maps via reflection). Unrelated fields such
 // as ConfigVersion, Roles, RolesRevision, WebSearch, Endpoint, and PeerListen
@@ -86,6 +97,9 @@ func (a *App) commitNodeConfigPatch(patch nodeConfigPatch) (config.Config, bool,
 	if patch.Identity != nil {
 		current = a.Config.Get()
 		published = current.Publication != nil && current.Publication.Identity == *patch.Identity
+	}
+	if published && a.Management != nil {
+		a.updateManagementAppearance(a.Input.Status())
 	}
 	if published && patch.DiagnosticChanged {
 		a.probes.Reset(string(current.DiagnosticStatus()))

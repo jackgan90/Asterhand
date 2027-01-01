@@ -215,15 +215,18 @@ function Get-AsterhandDevToolSourceHash([string]$RepositoryRoot) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Devtool build input cannot be a reparse point: $relFile" }
         $entries.Add(@{ rel = $relFile; full = $item.FullName; size = $item.Length })
     }
-    foreach ($relDir in @('cmd/asterhand-dev', 'internal/devtool', 'internal/buildinfo', 'internal/platform/winfs', 'internal/platform/wincom')) {
+    foreach ($relDir in @('cmd/asterhand-dev', 'internal/devtool', 'internal/buildinfo', 'internal/platform/winfs',
+            'internal/platform/wincom', 'internal/platform/bundleverify', 'internal/i18n')) {
         $dirPath = Join-Path $rootFull $relDir
         if (-not (Test-Path -LiteralPath $dirPath -PathType Container)) { throw "Missing required devtool source directory: $dirPath" }
         $dirItem = Get-Item -LiteralPath $dirPath -Force
         if ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Devtool source directory cannot be a reparse point: $relDir" }
         foreach ($child in Get-ChildItem -LiteralPath $dirPath -Recurse -File -Force) {
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Devtool source file cannot be a reparse point: $($child.FullName)" }
-            if ($child.Extension -ne '.go' -or $child.Name.EndsWith('_test.go', [StringComparison]::OrdinalIgnoreCase)) { continue }
             $rel = [IO.Path]::GetRelativePath($rootFull, $child.FullName).Replace('\', '/')
+            # bundleverify imports i18n, which embeds all locale catalogs.
+            $goSource = $child.Extension -eq '.go' -and -not $child.Name.EndsWith('_test.go', [StringComparison]::OrdinalIgnoreCase)
+            if (-not $goSource -and $rel -notlike 'internal/i18n/locales/*') { continue }
             $entries.Add(@{ rel = $rel; full = $child.FullName; size = $child.Length })
         }
     }

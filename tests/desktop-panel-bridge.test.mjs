@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createMCPAppTransport, createPanelBridge, panelURI} from "../web/desktop-panel-bridge-mcp.mjs";
-import {readFailure} from "../web/desktop-panel-codex-resource.mjs";
+import {createMCPAppTransport, createPanelBridge, panelURI} from "../web/panel/desktop-panel-bridge-mcp.mjs";
+import {readFailure} from "../web/panel/desktop-panel-codex-resource.mjs";
 
 test("resource errors distinguish revocation, transient failures and unknown RPC errors", () => {
   for (const code of ["forbidden", "permission_denied", "toolset_disabled", "unauthorized"]) {

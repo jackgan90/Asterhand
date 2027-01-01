@@ -1,9 +1,9 @@
-import {node} from "./ui.mjs";
-import {t} from "./i18n.mjs";
-import {renderWorkerMarkdownBlock} from "./workers-markdown.mjs";
-import {formatDuration, formatTurnTime, stateTone, turnStateLabel} from "./workers-timeline-format.mjs";
+import {node} from "./sharedweb/ui.mjs";
+import {t} from "./sharedweb/i18n.mjs";
+import {renderWorkerMarkdownBlock} from "./sharedweb/workers-markdown.mjs";
+import {formatDuration, formatTurnTime, stateTone, turnStateLabel} from "./sharedweb/workers-timeline-format.mjs";
 import {buildTurnLogs, isPinnedToBottom, syncLogsInPlace} from "./workers-turn-logs.mjs";
-import {resolveTextPageNoticeKey} from "./workers-text-page.mjs";
+import {resolveTextPageNoticeKey} from "./sharedweb/workers-text-page.mjs";
 
 function renderVCSSnapshot(turn) {
   const snap = turn.after_vcs || turn.baseline_vcs;

@@ -12,42 +12,57 @@ import (
 
 func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
-		var input struct {
-			ID       string `json:"id"`
-			Revision string `json:"revision"`
-			Chat     bool   `json:"allow_chat"`
-			Execute  bool   `json:"allow_execute"`
-			Approve  bool   `json:"allow_approve"`
-		}
+		var input peerAccessInput
 		if err := read(w, r, &input); err != nil {
 			a.fail(w, r, http.StatusBadRequest, err)
 			return
 		}
-		access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve}
-		if err := a.Peers.SetPermissions(input.ID, input.Revision, access); err != nil {
-			a.fail(w, r, http.StatusConflict, err)
-			return
-		}
-
-		current, err := a.Peers.Get(input.ID)
+		result, status, err := a.updatePeerAccess(input)
 		if err != nil {
-			a.fail(w, r, http.StatusInternalServerError, err)
+			a.fail(w, r, status, err)
 			return
 		}
-		send(w, http.StatusOK, map[string]any{"saved": true, "revision": current.Revision, "allow_chat": current.Chat, "allow_execute": current.Execute, "allow_approve": current.Approve})
+		send(w, status, result)
 		return
 	}
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	peers, err := a.Peers.List()
+	result, err := a.peersSnapshot(r.Context(), r.URL.Query().Get("cached") == "1", a.requestLocale(r))
 	if err != nil {
 		a.fail(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	reqLocale := a.requestLocale(r)
-	cachedOnly := r.URL.Query().Get("cached") == "1"
+	send(w, http.StatusOK, result)
+}
+
+type peerAccessInput struct {
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
+	Chat     bool   `json:"allow_chat"`
+	Execute  bool   `json:"allow_execute"`
+	Approve  bool   `json:"allow_approve"`
+}
+
+func (a *App) updatePeerAccess(input peerAccessInput) (any, int, error) {
+	access := peer.Access{Chat: input.Chat, Execute: input.Execute, Approve: input.Approve}
+	if err := a.Peers.SetPermissions(input.ID, input.Revision, access); err != nil {
+		return nil, http.StatusConflict, err
+	}
+
+	current, err := a.Peers.Get(input.ID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	return map[string]any{"saved": true, "revision": current.Revision, "allow_chat": current.Chat, "allow_execute": current.Execute, "allow_approve": current.Approve}, http.StatusOK, nil
+}
+
+func (a *App) peersSnapshot(ctx context.Context, cachedOnly bool, reqLocale string) (any, error) {
+	peers, err := a.Peers.List()
+	if err != nil {
+		return nil, err
+	}
 	result := make([]map[string]any, len(peers))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
@@ -69,15 +84,15 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case slots <- struct{}{}:
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			wg.Wait()
-			return
+			return nil, ctx.Err()
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			ctx, cancel := context.WithTimeout(r.Context(), peerReadTimeout)
+			ctx, cancel := context.WithTimeout(ctx, peerReadTimeout)
 			observed, err := a.Peers.Refresh(ctx, p.ID)
 			cancel()
 			if err == nil {
@@ -96,7 +111,7 @@ func (a *App) peersAPI(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	send(w, http.StatusOK, result)
+	return result, nil
 }
 
 func (a *App) peerAccessChanged(previous model.Peer, access peer.Access) {

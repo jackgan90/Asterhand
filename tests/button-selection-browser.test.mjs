@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 const {ASTERHAND_PLAYWRIGHT_MODULE:modulePath, ASTERHAND_BROWSER_EXECUTABLE:executablePath}=process.env;
 const desktop=new URL('../internal/quickinput/assets/',import.meta.url);
 const web=new URL('../web/',import.meta.url);
-const pages=['index.html','command-log.html','notification.html','worker-action.html','capture.html','web/index.html'];
+const pages=['index.html','command-log.html','notification.html','worker-action.html','capture.html','web/index.html','web/management.html'];
 
 test('button labels stay out of text selections on every UI surface',{
   skip:(!modulePath || !executablePath) && 'Set ASTERHAND_PLAYWRIGHT_MODULE and ASTERHAND_BROWSER_EXECUTABLE',
@@ -21,7 +21,10 @@ test('button labels stay out of text selections on every UI surface',{
     const root=file.startsWith('web/') ? web : desktop;
     await page.route('**/*',async route=>{
       const {pathname}=new URL(route.request().url());
-      const match=/^\/(web\/)?([a-z-]+\.(html|css))$/.exec(pathname);
+      if (pathname === '/icons/chevron.svg' || pathname === '/web/icons/chevron.svg') {
+        return route.fulfill({body: await readFile(new URL('icons/chevron.svg', web)), contentType: 'image/svg+xml'});
+      }
+      const match=/^\/(web\/)?((?:sharedassets\/)?[a-z-]+\.(html|css))$/.exec(pathname);
       if (!match) return route.abort();
       const body=await readFile(new URL(match[2],match[1] ? web : root));
       await route.fulfill({body,contentType:'text/'+match[3]+'; charset=utf-8'});

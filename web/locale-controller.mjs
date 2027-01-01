@@ -10,8 +10,8 @@ import {
   t,
   validLocale,
   validPreference,
-} from "./i18n.mjs";
-import {$, node} from "./ui.mjs";
+} from "./sharedweb/i18n.mjs";
+import {$, node} from "./sharedweb/ui.mjs";
 
 const localeHintKey = "asterhand-locale";
 const localePrefHintKey = "asterhand-locale-pref";

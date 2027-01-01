@@ -5,7 +5,7 @@
 - **功能名称**：`desktop-panel-hot-reload`（桌面协作面板三级热更新机制、守护进程动态面板供给与本机开发态源码实时加载）
 - **目标与用户价值**：
   - 确立面向所有桌面 Harness 协作面板（当前为 Antigravity App 与 Codex Desktop，以及后续接入的 Claude Desktop、DeepSeek Harness Desktop 等）的**三级 Best-Effort 热更新通用原则**：优先免 `install-local` 保存即热生效（Tier 1），次选 `install-local` 重部署节点后关开页签热生效（Tier 2，同时修复正式版升级时常驻 MCP 进程滞留旧前端的版本漂移），仅在改动长驻 MCP 协议壳层本身或宿主强制缓存无法失效时才退回重载 MCP 服务/重启宿主 App（Tier 3）。
-  - 显著提升侧栏前端样式迭代效率与自动化验证体验：开发期在本地 Fast 安装下修改 `web/desktop-panel.*` 保存后，在支持重读资源的宿主中关闭并重开侧栏页签即可在 1 秒内看到与正式包逐字节一致的新页面；多 worktree 开发可通过轻量脚本免重编、免重启节点即时切换热读目录。
+  - 显著提升侧栏前端样式迭代效率与自动化验证体验：开发期在本地 Fast 安装下修改 `web/panel/desktop-panel.*` 保存后，在支持重读资源的宿主中关闭并重开侧栏页签即可在 1 秒内看到与正式包逐字节一致的新页面；多 worktree 开发可通过轻量脚本免重编、免重启节点即时切换热读目录。
 - **状态及实施授权范围**：用户已确认采用「三级热更新通用原则 + 方案 A（`install-local` Fast 默认自动绑定当前仓库 `web/`、`-Mode Full` 与正式 Release 严格禁用、Fast 保留 `-NoLivePanel`）+ 轻脚本切换 worktree 热读目录」；本计划经主控与 Codex Reviewer 评审达成一致后进入编码与双人审计收敛，最终代码保留在工作区不提交。
 - **关联需求 ID**：[全局需求](../../../overview/requirements.md) R10、C06；[自动化需求](../../../automation/requirements.md) `AUTO-19`、`AUTO-HARNESS-10`；[Web 需求](../../../web/requirements.md) `WEB-HARNESS-09`；[安装需求](../../../installation/requirements.md) `INST-25`、`INST-30`、`INST-33`、`INST-36`、`INST-37`、`INST-41`；[开发治理需求](../../requirements.md) `DEV-02`、`DEV-04`、`DEV-10`、`DEV-11`、`DEV-12`。
 - **相关领域文档**：
@@ -24,7 +24,7 @@
 
 | 层级 | 适用范围 | 刷新方式与预期效果 |
 |---|---|---|
-| **Tier 1 · 免重部署热重载（最优先）** | 本机 Fast 开发安装下修改面板前端展示资源（`web/desktop-panel.*`、`markdown.css`、已同步的 `i18n-catalog.mjs` 等） | 在重开视图时会重新触发 `resources/read` 的宿主（如 Antigravity App）中，保存源码后关闭并重开侧栏页签约 1 秒内生效，无需运行 `install-local`、无需重启节点或宿主 App；产出的单页 HTML 与正式内嵌构建走同一打包内核、逐字节一致。（面板内刷新按钮与定时轮询仅刷新业务数据，不重读 HTML。） |
+| **Tier 1 · 免重部署热重载（最优先）** | 本机 Fast 开发安装下修改面板前端展示资源（`web/panel/desktop-panel.*`、`markdown.css`、已同步的 `i18n-catalog.mjs` 等） | 在重开视图时会重新触发 `resources/read` 的宿主（如 Antigravity App）中，保存源码后关闭并重开侧栏页签约 1 秒内生效，无需运行 `install-local`、无需重启节点或宿主 App；产出的单页 HTML 与正式内嵌构建走同一打包内核、逐字节一致。（面板内刷新按钮与定时轮询仅刷新业务数据，不重读 HTML。） |
 | **Tier 2 · `install-local` / 升级后热重载（次选，正式版默认路径）** | 正式发布升级、关闭热读后的本地安装（`-NoLivePanel` / `-Mode Full`），或同时修改了后端 Go 逻辑/面板视图 DTO（`internal/app/automation_panel*.go`、`internal/workers/*`） | 执行 `install-local` 或正常升级重启后台守护进程后，长驻的 `asterhand-mcp.exe` → `asterhand.exe mcp` 进程通过本机受保护通道 `GET /v1/panel-html` 按需从新守护进程拉取最新编译内嵌的面板 HTML，关闭并重开侧栏页签即生效，无需关闭宿主 App。 |
 | **Tier 3 · 重载 MCP 服务或重启宿主 App（兜底）** | 首次从不含 `FetchPanelHTML` 的旧版升级、修改了长驻 MCP 协议壳层自身（如 `internal/automation/mcp.go`、`mcp_panel.go` 的握手/工具 Schema），或目标宿主平台强制缓存静态 UI 且协议层无法使其失效 | 在支持单服务刷新的宿主（如 Antigravity MCP Servers 刷新）仅重载 `asterhand` MCP 服务；否则重启宿主桌面 App。 |
 
@@ -43,10 +43,10 @@
 
 ### 本次实现
 
-1. **同源打包内核与开发报错页（`web/panel_bundle.go`）**：
+1. **同源打包内核与开发报错页（`web/panel/panel_bundle.go`）**：
    - 将 `buildDesktopPanelHTML` 与 `bundleESModules` 的文件系统参数类型从 `fs.ReadFileFS` 统一放宽为 `fs.FS`（内部均已使用 `fs.ReadFile(fsys, name)`，无需适配器即可直接承接 `embed.FS`、`fstest.MapFS` 与 `os.Root.FS()`）。
    - 在 `buildDesktopPanelHTML` 替换占位符前显式校验 `strings.Count(tmplStr, "<!--styles-->") == 1 && strings.Count(tmplStr, "<!--app-->") == 1`，缺省或重复时返回明确错误（防止编辑 `desktop-panel.html` 误删占位符却静默返回无脚本/无样式的假成功页面）。
-   - [应用构建脚本](../../../../scripts/build-application.ps1)在编译二进制前执行 `Verify embedded desktop panel`，通过 `go test -count=1 ./web -run '^TestDesktopPanelHTML$'` 检查实际内嵌页面。模板或静态模块打包失败即中止构建，避免损坏的页面导致 MCP 冷启动失败。
+   - [应用构建脚本](../../../../scripts/build-application.ps1)在编译二进制前执行 `Verify embedded desktop panel`，通过 `go test -count=1 ./web/panel -run '^TestDesktopPanelHTML$'` 检查实际内嵌页面。模板或静态模块打包失败即中止构建，避免损坏的页面导致 MCP 冷启动失败。
    - 提取 `DesktopPanelSupported(callerID string) bool` 作为受支持桌面宿主单一判断源（`codex`、`antigravity`），`DesktopPanelHTML(callerID)` 直接复用该判断，消除双份名单。
    - 新增 `BuildDesktopPanelHTMLFromDir(callerID, dir string) (string, error)`：
      - 不支持的宿主返回 `"", nil`；
@@ -54,7 +54,7 @@
    - 新增 `DesktopPanelDevErrorHTML(title, hint, detail string) string`：
      - 由调用方（`internal/app`）通过现有 `internal/i18n` 机制传入本地化后的 `title` 和 `hint`，避免在未纳入 `go_checked_dirs` 的 `web/*.go` 中直接引用词条导致 `scripts/check-i18n.ps1` 报未使用词条；
      - 全部文本（含 `detail`）仅通过 `html.EscapeString` 写入 HTML 文本元素（`<h1>`/`<p>`/`<pre>`），绝不拼入内联 `<script>`，零外链（满足默认 CSP `default-src 'none'`）；
-     - 极简内联 `<script type="module">` 遵守现有 MCP Apps 桥契约（[web/desktop-panel-bridge-mcp.mjs](../../../../web/desktop-panel-bridge-mcp.mjs)）：仅接收 `event.source === window.parent && msg?.jsonrpc === "2.0"`，以一致的 `appInfo: {name: "Asterhand", version: "1.0.0"}`、`appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]}`、`protocolVersion: "2026-01-26"` 发送 `ui/initialize`，等待匹配 `id` 的成功响应后再发 `ui/notifications/initialized`，正确响应 `ping` 与 `ui/resource-teardown`，不调用任何业务工具、不依赖面板模块。
+     - 极简内联 `<script type="module">` 遵守现有 MCP Apps 桥契约（[web/panel/desktop-panel-bridge-mcp.mjs](../../../../web/panel/desktop-panel-bridge-mcp.mjs)）：仅接收 `event.source === window.parent && msg?.jsonrpc === "2.0"`，以一致的 `appInfo: {name: "Asterhand", version: "1.0.0"}`、`appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]}`、`protocolVersion: "2026-01-26"` 发送 `ui/initialize`，等待匹配 `id` 的成功响应后再发 `ui/notifications/initialized`，正确响应 `ping` 与 `ui/resource-teardown`，不调用任何业务工具、不依赖面板模块。
      - 明确能力边界：`live_error` 覆盖文件读取、模板占位符与 `bundleESModules` 静态模块/ESM 错误；普通 JS 运行期错误仍通过宿主开发工具定位，不在读取期拉起 Node 进程做语法检查。
 2. **本地 Fast 安装权威识别（`internal/launch/installation.go`）**：
    - 扩展 `launch.Installation` 结构体读取既有安装记录中的可选字段 `LocalBuildSHA256 string`（`json:"local_build_sha256,omitempty"`）与 `PackageSHA256 string`（`json:"package_sha256,omitempty"`），新增 `IsLocalFastBuild() bool`（仅当 `LocalBuildSHA256 != "" && PackageSHA256 == ""` 为真）。
@@ -62,13 +62,13 @@
 3. **守护进程侧面板 HTML 供给与热读解析（`internal/app/automation_panel_source.go`、`internal/app/automation.go`）**：
    - 在 `prepareAutomation()` 中基于已定位的 `profile.Installation` 一次性计算 `localFastInstall`（经 `launch.ReadInstallation` 验证 `IsLocalFastBuild()`），由注入闭包捕获（不向 `App` 结构体新增字段），挂接到 `automation.Server.PanelHTML`（`internal/automation` 保持零 `web` 依赖，严格满足 `internal/archcheck` 边界）。
    - 新增 `internal/app/automation_panel_source.go`，读取 `<DataDir>/dev-panel-source.json`（格式 `{"schema": 1, "web_dir": "<绝对路径>"}`）。节点和脚本均精确匹配区分大小写的键名 `schema`、`web_dir`，拒绝缺失、空值和类型错误。
-     - 非本地 Fast 安装（正式 Release、`-Mode Full`、未安装进程）：**无条件忽略** `dev-panel-source.json`，直接返回内嵌 `web.DesktopPanelHTML`（`source: "embedded"`）。
+     - 非本地 Fast 安装（正式 Release、`-Mode Full`、未安装进程）：**无条件忽略** `dev-panel-source.json`，直接返回内嵌 `panel.DesktopPanelHTML`（`source: "embedded"`）。
      - 本地 Fast 安装：每次响应 `GET /v1/panel-html` 时按需读取 `<DataDir>/dev-panel-source.json`（上限 `4 KiB + 1`，使用 `textcodec.TrimUTF8BOM` 兼容 UTF-8 BOM 并拒绝尾随多余 JSON token）：
        - 文件不存在 → 返回内嵌（`source: "embedded"`）；
        - 文件损坏、JSON 非法、`schema != 1`、`web_dir` 为空或 `!filepath.IsAbs(web_dir)`、或 `os.Lstat(webDir)` 发现目录不存在/不是目录/是符号链接或重解析点（例如临时 worktree 已删除）→ 去重记录一条简洁诊断日志并自动安全回退到内嵌（`source: "embedded"`）；
-       - 合法普通目录 → 调用 `web.BuildDesktopPanelHTMLFromDir(callerID, webDir)`：
+       - 合法普通目录 → 调用 `panel.BuildDesktopPanelHTMLFromDir(callerID, webDir)`：
          - 成功 → 返回最新 HTML 与 `source: "live"`；
-         - 打包失败 → 记录截断后（≤ 256 字节）的简洁日志，并使用 `internal/i18n` 本地化标题与提示（遵循节点当前有效语言）调用 `web.DesktopPanelDevErrorHTML` 返回 `source: "live_error"`（绝不静默回退旧页面）。
+         - 打包失败 → 记录截断后（≤ 256 字节）的简洁日志，并使用 `internal/i18n` 本地化标题与提示（遵循节点当前有效语言）调用 `panel.DesktopPanelDevErrorHTML` 返回 `source: "live_error"`（绝不静默回退旧页面）。
      - 视觉保持 100% 与正式版一致（不在正常面板 DOM 注入额外角标），来源由 JSON `source`（`"embedded"` / `"live"` / `"live_error"`）与守护进程日志表达。
    - **信任边界声明**：用户已明确选择方案 A（本地 Fast 安装默认开启当前仓库 `web/` 实时热读）。该目录下后续保存的前端文件会直接由桌面面板加载执行（享有既有面板工具调用能力，服务端仍强制执行线程归属、权限和人工审批规则）；因此 `install-local` 完成后必须显式打印实际绑定的 `web_dir` 与禁用命令（`-NoLivePanel` / `panel-live-source.ps1 -Action Disable`），并在文档中写明该边界。
 4. **自动化内部通道 `GET /v1/panel-html` 与长驻 MCP 动态拉取（`internal/automation/{transport,client,registry,mcp_panel}.go`）**：
@@ -99,7 +99,7 @@
      - **`-Action Set`**：
        1. 校验 `<InstallDir>\installation.json` 存在且为本地 Fast 构建（存在非空 `local_build_sha256` 且无 `package_sha256`），否则明确报错拒绝；
        2. 校验 `<DataDir>\config.json` 已存在（拒绝向尚未首次初始化的数据目录提前写文件，保护 `internal/launch/installation.go:prepareHome` 与 `internal/config/config.go:validateHome` 的空目录白名单不被触发 `data_dir_not_empty`）；
-       3. 只接受 PowerShell `FileSystem` 提供程序的路径，校验目标 `web_dir` 存在、非重解析点且包含 `desktop-panel.html` 、`desktop-panel-mcp-entry.mjs` 与 `desktop-panel-codex-entry.mjs`；
+       3. 只接受 PowerShell `FileSystem` 提供程序的路径，校验目标 `web_dir` 存在、非重解析点且包含 `panel/desktop-panel.html`、`panel/desktop-panel-mcp-entry.mjs` 与 `panel/desktop-panel-codex-entry.mjs`；
        4. 原子写入 `<DataDir>\dev-panel-source.json`，打印生效路径与禁用提示（无需重启节点）。
      - **`-Action Disable`**：幂等删除 `<DataDir>\dev-panel-source.json`（即使旧 worktree 已删除或 `config.json` 尚未创建也成功）。
      - **`-Action Status`**：只读输出安装类型（`local-fast` / `package` / `missing`）、`data` 目录、配置文件路径、配置有效性（校验 `schema == 1`、非空绝对路径及目标目录/入口文件存在性，非法配置显式报告无效）及实际生效模式（`live` / `embedded`）。
@@ -129,9 +129,9 @@
 
 | 编号 | 场景 | 预期可观察结果 |
 |---|---|---|
-| HR-01 | 逐字节一致性 | 同一份 `web/` 源码下，`web.BuildDesktopPanelHTMLFromDir(caller, "web")` 与 `web.DesktopPanelHTML(caller)` 产出完全一致（SHA-256 相等）；目录内符号链接逃逸被 `os.OpenRoot` 拒绝。 |
-| HR-02 | Tier 1 免 `install-local` 热生效 | 本地 Fast 安装完成后，直接修改 `web/desktop-panel.css` 并保存；在 Antigravity 关闭并重开 Asterhand 侧栏页签，约 1 秒内看到新样式（`source: "live"`，无额外页面角标）。 |
-| HR-03 | Tier 1 打包错误显式暴露与恢复 | 热读开启时在 `web/desktop-panel-app.mjs` 写入不支持的 ESM 语法或删除 `desktop-panel.html` 占位符保存，重开侧栏可见本地化错误诊断页（完成 `ui/initialize` 握手、不白屏、安全转义、`source: "live_error"`）；修复保存后重开立即恢复正常。 |
+| HR-01 | 逐字节一致性 | 同一份 `web/` 源码下，`panel.BuildDesktopPanelHTMLFromDir(caller, "web")` 与 `panel.DesktopPanelHTML(caller)` 产出完全一致（SHA-256 相等）；目录内符号链接逃逸被 `os.OpenRoot` 拒绝。 |
+| HR-02 | Tier 1 免 `install-local` 热生效 | 本地 Fast 安装完成后，直接修改 `web/panel/desktop-panel.css` 并保存；在 Antigravity 关闭并重开 Asterhand 侧栏页签，约 1 秒内看到新样式（`source: "live"`，无额外页面角标）。 |
+| HR-03 | Tier 1 打包错误显式暴露与恢复 | 热读开启时在 `web/panel/desktop-panel-app.mjs` 写入不支持的 ESM 语法或删除 `desktop-panel.html` 占位符保存，重开侧栏可见本地化错误诊断页（完成 `ui/initialize` 握手、不白屏、安全转义、`source: "live_error"`）；修复保存后重开立即恢复正常。 |
 | HR-04 | 轻脚本跨 worktree 切换与禁用 | 不重启节点，运行 `scripts/panel-live-source.ps1 -Worktree <另一工作树>`，重开侧栏立即加载目标 worktree；`-Action Status` 准确汇报；`-Action Disable` 幂等切回内嵌（即使旧 worktree 已删除）。 |
 | HR-05 | Tier 2 `install-local` 热生效与切换顺序 | A → B 覆盖安装、Fast → `-NoLivePanel`、Fast → Full 均正确切换或清除来源且不遗留旧 worktree；首次全新安装不触发 `data_dir_not_empty`；保持长驻新版 `asterhand.exe mcp` 连接不断开，关闭重开侧栏即可拿到新编译内嵌 HTML。 |
 | HR-06 | 正式 Release / `-Mode Full` 严格隔离 | `installation.json` 含 `package_sha256` 或无 `local_build_sha256` 时，即使数据目录残留 `dev-panel-source.json`，守护进程仍无条件忽略并只返回内嵌 HTML；`panel-live-source.ps1 -Action Set` 明确拒绝非本地 Fast 安装与未初始化目录。 |
@@ -152,7 +152,7 @@
    - [文档导航](../../../README.md) 与 [测试指南](../../../../tests/README.md)：补齐本计划与测试入口链接。
    - **覆盖清单与 i18n 词表**：无新增公开 CLI/MCP/Web 业务操作，`contracts/automation-coverage.json` 与 `docs/automation/coverage.md` 零变更；在 `internal/i18n/locales/{zh-CN,en-US}.json` 新增 2 个开发诊断页文案键（标题与修复提示，由 `internal/app/automation_panel_source.go` 引用）并运行 `node ./scripts/sync-i18n.mjs` 同步。
 2. **后端与打包核心实现**：
-   - `web/panel_bundle.go`：`fs.FS` 入参、模板双占位符校验、`DesktopPanelSupported`、`BuildDesktopPanelHTMLFromDir`（`os.OpenRoot`）、`DesktopPanelDevErrorHTML`；
+   - `web/panel/panel_bundle.go`：`fs.FS` 入参、模板双占位符校验、`DesktopPanelSupported`、`BuildDesktopPanelHTMLFromDir`（`os.OpenRoot`）、`DesktopPanelDevErrorHTML`；
    - `internal/launch/installation.go`：`LocalBuildSHA256`、`PackageSHA256`、`IsLocalFastBuild()`；
    - `internal/app/automation_panel_source.go` & `internal/app/automation.go`：本地 Fast 识别闭包、`dev-panel-source.json` 严格解析（4 KiB + BOM + 单对象）、`live`/`live_error`/`embedded` 分派、截断去重日志与 `Server.PanelHTML` 注入；
    - `internal/automation/{registry,transport,client,mcp_panel}.go`：`authorizeDesktopPanel`、`PanelHTMLDocument`、`GET /v1/panel-html`（4 MiB 上限）、`PanelHTMLProvider`、`Client.FetchPanelHTML`（完整分支矩阵）、`MCPHost.resolvePanelHTML`（锁外 I/O + 返回前复核 + 复用 `isAuthDeniedCode`）。
@@ -160,7 +160,7 @@
    - 新增 `scripts/panel-live-source.ps1`（`Set` / `Disable` / `Status`）；
    - 更新 `scripts/install-local.ps1`（`-NoLivePanel`、覆盖安装启动前同步与首次初始化启动后同步、明确输出与 `timings.json` `live_panel`）。
 4. **分层自动化测试**：
-   - `web/panel_bundle_test.go`：逐字节一致、目录修改即时生效、目录内符号链接逃逸拒绝、缺/重占位符报错、`DesktopPanelDevErrorHTML` 转义/零外链/Node 语法及完整 MCP Apps 握手（`ui/initialize` → `ui/notifications/initialized`、`ping`、`ui/resource-teardown`）检查；
+   - `web/panel/panel_bundle_test.go`：逐字节一致、目录修改即时生效、目录内符号链接逃逸拒绝、缺/重占位符报错、`DesktopPanelDevErrorHTML` 转义/零外链/Node 语法及完整 MCP Apps 握手（`ui/initialize` → `ui/notifications/initialized`、`ping`、`ui/resource-teardown`）检查；
    - `internal/launch/installation_test.go`：`IsLocalFastBuild()` 矩阵；
    - `internal/app/automation_panel_source_test.go`（新文件）：本地 Fast `live` / `live_error` / 删除目录回退 / 非法与尾随 JSON / BOM 兼容 / 非本地 Fast（Release & Full）强制忽略残留文件 / 端到端 `GET /v1/panel-html` 鉴权与 `source` 断言；
    - `internal/automation/mcp_panel_html_test.go`（新文件，独立覆盖资源读取、授权与跨版本恢复契约）：同连接连续读取不同 HTML、报错后修复恢复、token 删除前置 403、服务端 403（含畸形体）不回退、5 秒阻塞读取中途并发关闭面板权限 fail-closed、旧节点 `400 invalid_request` 与 `404` 回退、`node_unavailable` 回退、`ctx` 取消与 `invalid_response`（含超 4 MiB）不回退、无 Provider 沿用本地注入 HTML；
@@ -173,8 +173,8 @@
 
 | 文件 | 变更类型 | 实际物理行数 | 职责与规模评估 |
 |---|---|---:|---|
-| `web/panel_bundle.go` | 修改 | 447 | 内嵌与目录同源打包、诊断页 |
-| `web/panel_bundle_test.go` | 修改 | 303 | 打包一致性、目录边界、模板与握手 |
+| `web/panel/panel_bundle.go` | 修改 | 447 | 内嵌与目录同源打包、诊断页 |
+| `web/panel/panel_bundle_test.go` | 修改 | 303 | 打包一致性、目录边界、模板与握手 |
 | `internal/launch/installation.go` | 修改 | 152 | 识别本地 Fast 安装 |
 | `internal/launch/installation_test.go` | 修改 | 115 | 安装摘要组合测试 |
 | `internal/automation/registry.go` | 修改 | 441 | 共用面板鉴权，保留原分发流程 |
@@ -207,7 +207,7 @@
 ### 工程自动化复现命令
 
 ```powershell
-go test -count=1 ./web ./internal/launch ./internal/config
+go test -count=1 ./web/panel ./internal/launch ./internal/config
 go test -count=1 ./internal/automation/... ./internal/app
 go test -count=1 ./internal/harnesses ./internal/archcheck
 go test -count=1 ./cmd/asterhand ./cmd/asterhand-mcp

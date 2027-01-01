@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {localCommands} from '../web/local-commands.mjs';
 import {domFixture, deferred, tick, descendants} from './web-fixture.mjs';
-import {setLocale, t as translate} from '../web/i18n.mjs';
+import {setLocale, t as translate} from '../web/sharedweb/i18n.mjs';
 import {newGraph} from '../web/graph-model.mjs';
 
 test('bulk deletion preserves another command draft and history, then clears the deleted editor', async t => {

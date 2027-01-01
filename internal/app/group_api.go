@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/network"
 	"github.com/jackgan90/Asterhand/internal/peer"
@@ -27,60 +29,72 @@ func (a *App) groupAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	switch path {
-	case "/api/group/leave", "/api/group/remove", "/api/group/join/cancel", "/api/group/rename":
+	action := strings.ReplaceAll(strings.TrimPrefix(path, "/api/group/"), "/", "_")
+	result, status, err := a.changeGroup(r.Context(), action, func(input *groupChange) error {
+		if r.ContentLength == 0 {
+			return nil
+		}
+		return read(w, r, input)
+	})
+	if err != nil {
+		a.fail(w, r, status, err)
+		return
+	}
+	send(w, status, result)
+}
+
+type groupChange struct {
+	Group     string `json:"group_id"`
+	Name      string `json:"name"`
+	ID        string `json:"id"`
+	RequestID string `json:"request_id"`
+	Revision  string `json:"revision"`
+	Reject    bool   `json:"reject"`
+}
+
+// Network admission precedes payload decoding on both transports. A disabled
+// or restarting listener must report its own actionable status first.
+func (a *App) changeGroup(ctx context.Context, action string, decode func(*groupChange) error) (any, int, error) {
+	switch action {
+	case "leave", "remove", "join_cancel", "rename":
 	default:
 		if status, err := a.checkPeerListenerReady(); err != nil {
-			a.fail(w, r, status, err)
-			return
+			return nil, status, err
 		}
 	}
-	var input struct {
-		Group     string `json:"group_id"`
-		Name      string `json:"name"`
-		ID        string `json:"id"`
-		RequestID string `json:"request_id"`
-		Revision  string `json:"revision"`
-		Reject    bool   `json:"reject"`
-	}
-	if r.ContentLength != 0 {
-		if err := read(w, r, &input); err != nil {
-			a.fail(w, r, http.StatusBadRequest, err)
-			return
-		}
+	var input groupChange
+	if err := decode(&input); err != nil {
+		return nil, http.StatusBadRequest, err
 	}
 	var err error
 	var result any = map[string]bool{"saved": true}
-	switch path {
-	case "/api/group/discover":
-		result, err = a.Peers.Discover(r.Context())
-	case "/api/group/create":
+	switch action {
+	case "discover":
+		result, err = a.Peers.Discover(ctx)
+	case "create":
 		err = a.Peers.Create(input.Name)
-	case "/api/group/rename":
+	case "rename":
 		err = a.Peers.Rename(input.Group, input.Name)
-	case "/api/group/join":
-		err = a.Peers.Join(r.Context(), input.Group)
-	case "/api/group/join/cancel":
+	case "join":
+		err = a.Peers.Join(ctx, input.Group)
+	case "join_cancel":
 		a.Peers.CancelJoin(false)
-	case "/api/group/join/decision":
-		err = a.Peers.Decide(r.Context(), input.RequestID, input.Reject)
-	case "/api/group/leave":
+	case "join_decision":
+		err = a.Peers.Decide(ctx, input.RequestID, input.Reject)
+	case "leave":
 		err = a.Peers.Remove(input.Group, "", "")
-	case "/api/group/remove":
+	case "remove":
 		if input.ID == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
+			return nil, http.StatusBadRequest, i18n.Err("err.management.protocol")
 		}
 		err = a.Peers.Remove(input.Group, input.ID, input.Revision)
 	default:
-		http.NotFound(w, r)
-		return
+		return nil, http.StatusNotFound, i18n.Err("err.management.protocol")
 	}
 	if err != nil {
-		a.fail(w, r, http.StatusConflict, err)
-		return
+		return nil, http.StatusConflict, err
 	}
-	send(w, http.StatusOK, result)
+	return result, http.StatusOK, nil
 }
 
 func (a *App) receiveGroup(w http.ResponseWriter, r *http.Request) {

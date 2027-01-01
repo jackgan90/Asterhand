@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {desktopShortcut} from "../web/desktop-shortcut.mjs";
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 import {domFixture, tick} from "./web-fixture.mjs";
 
 setLocale("zh-CN");

@@ -6,7 +6,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$')][string]$Group = 'default',
     [ValidateRange(1024,65532)][int]$BasePort = 27432,
     [ValidateRange(2,3)][int]$Count = 2,
-    [switch]$Headless, [switch]$NoOpen, [switch]$UseRunningBuild,
+    [switch]$Headless, [switch]$NoOpen, [switch]$Browser, [switch]$UseRunningBuild,
     [string]$Go = 'go',
     [string]$ProgramDirectory = (Join-Path $env:LOCALAPPDATA 'Programs/Asterhand'),
     [string]$RuntimeDirectory
@@ -19,6 +19,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 $root = Join-Path $repo "out/dev-nodes/$Group"
 $manifest = Join-Path $root 'nodes.json'
 $starting = $Action -in @('Start','Restart')
+if ($Browser -and ($NoOpen -or ($Action -ne 'Open' -and (-not $starting -or $Headless)))) {
+    throw 'Use -Browser with Open or an interactive Start/Restart without -NoOpen.'
+}
 $overrideCount = $PSBoundParameters.ContainsKey('Count')
 $overridePort = $PSBoundParameters.ContainsKey('BasePort')
 
@@ -108,7 +111,7 @@ function Test-DevMediaDecoder([string]$Build, [string]$Digest) {
     return $true
 }
 
-function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy, [switch]$AllowWithoutDecoder) {
+function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy, [switch]$AllowWithoutDecoder, [switch]$WithManagement) {
     $inputIdentity = Get-DevHelperIdentity $Build 'input-host.json' 'AsterhandInputHost.exe'
     if (-not $inputIdentity) { return $false }
     if ($Legacy) { return $true } # Only for cleaning stopped builds created before the recorder.
@@ -117,6 +120,10 @@ function Test-DevInputHost([string]$Build, [string]$Digest, [switch]$Legacy, [sw
     if (-not $AllowWithoutDecoder) {
         $decoder = Get-DevHelperIdentity $Build 'media-decoder.json' 'AsterhandMediaDecoder.exe'
         if (-not $decoder -or $decoder.version -cne $inputIdentity.version -or $decoder.source -cne $inputIdentity.source) { return $false }
+    }
+    if ($WithManagement) {
+        $management = Get-DevHelperIdentity $Build 'management-host.json' 'AsterhandManagementHost.exe'
+        if (-not $management -or $management.version -cne $inputIdentity.version -or $management.source -cne $inputIdentity.source) { return $false }
     }
     if ($Digest) {
         . (Join-Path $PSScriptRoot 'release-prepare.ps1')
@@ -136,8 +143,8 @@ function Get-DevApplication {
                     Write-Warning "No valid media decoder in the running build of $($instance.Name)."
                     continue
                 }
-                if (-not $Headless -and -not (Test-DevInputHost $liveDir '')) {
-                    Write-Warning "No valid input host in the running build of $($instance.Name)."
+                if (-not $Headless -and -not (Test-DevInputHost $liveDir '' -WithManagement)) {
+                    Write-Warning "No valid desktop hosts in the running build of $($instance.Name)."
                     continue
                 }
                 return $live.Path
@@ -185,6 +192,7 @@ function Get-DevBuild {
     }
     $pendingDecoder = $null
     $pendingHost = $null
+    $pendingManagement = $null
     try {
         if (-not (Test-DevMediaDecoder $build $digest)) {
             $pendingDecoder = Join-Path $build 'media-decoder.json'
@@ -195,6 +203,11 @@ function Get-DevBuild {
             $pendingHost = Join-Path $build 'input-host.json'
             & (Join-Path $PSScriptRoot 'build-input-host.ps1') -Go $Go -OutputDirectory $build -SourceDigest $digest -SkipMediaDecoder | Out-Host
             if (-not (Test-DevInputHost $build $digest)) { throw 'Built input host failed validation.' }
+        }
+        if (-not $Headless -and -not (Test-DevInputHost $build $digest -WithManagement)) {
+            $pendingManagement = Join-Path $build 'management-host.json'
+            & (Join-Path $PSScriptRoot 'build-management-host.ps1') -Go $Go -OutputDirectory $build -SourceDigest $digest | Out-Host
+            if (-not (Test-DevInputHost $build $digest -WithManagement)) { throw 'Built management host failed validation.' }
         }
         if ($digest -ne (Get-SourceFingerprint $repo)) {
             if (-not $Headless -or -not $building) { throw 'Source changed during the build. Run again.' }
@@ -207,14 +220,13 @@ function Get-DevBuild {
         }
         $pendingDecoder = $null
         $pendingHost = $null
+        $pendingManagement = $null
     } finally {
-        if ($pendingDecoder -and (Test-Path -LiteralPath $pendingDecoder)) {
-            Assert-DevPath $pendingDecoder
-            [IO.File]::Delete($pendingDecoder)
-        }
-        if ($pendingHost -and (Test-Path -LiteralPath $pendingHost)) {
-            Assert-DevPath $pendingHost
-            [IO.File]::Delete($pendingHost)
+        foreach ($pending in @($pendingDecoder, $pendingHost, $pendingManagement)) {
+            if ($pending -and (Test-Path -LiteralPath $pending)) {
+                Assert-DevPath $pending
+                [IO.File]::Delete($pending)
+            }
         }
     }
     return $exe
@@ -360,6 +372,7 @@ function Get-DevCacheFiles($Directory) {
         legacy6   = (@('asterhand.exe','application.sha256','AsterhandInputHost.exe','input-host.json','AsterhandRecorder.exe','recorder.json') | Sort-Object) -join '|'
         desktop8  = (@('asterhand.exe','application.sha256','AsterhandInputHost.exe','input-host.json','AsterhandRecorder.exe','recorder.json','AsterhandMediaDecoder.exe','media-decoder.json') | Sort-Object) -join '|'
     }
+    $shapes.desktop10 = (($shapes.desktop8.Split('|') + @('AsterhandManagementHost.exe','management-host.json')) | Sort-Object) -join '|'
     $matched = $shapes.GetEnumerator() | Where-Object { $_.Value -ceq $actual } | Select-Object -First 1
     if (-not $matched) { return }
     $shape = $matched.Key
@@ -368,6 +381,7 @@ function Get-DevCacheFiles($Directory) {
     if ($shape -eq 'legacy4' -and -not (Test-DevInputHost $build '' -Legacy)) { return }
     if ($shape -eq 'legacy6' -and -not (Test-DevInputHost $build '' -AllowWithoutDecoder)) { return }
     if ($shape -eq 'desktop8' -and -not (Test-DevInputHost $build '')) { return }
+    if ($shape -eq 'desktop10' -and -not (Test-DevInputHost $build '' -WithManagement)) { return }
     return $files
 }
 
@@ -438,8 +452,10 @@ try {
             }
             Write-Host "$($instance.Name) PID $($process.Id) | Web http://$($instance.Address) | Peer https://$($instance.Peer)"
             if ($Action -eq 'Open' -or ($starting -and -not $NoOpen -and -not $Headless)) {
-                & $process.Path open --home $instance.Data
-                if ($LASTEXITCODE -ne 0) { throw 'Could not open the local Web page.' }
+                $openArgs = @('open', '--home', $instance.Data)
+                if ($Browser) { $openArgs += '--browser' }
+                & $process.Path @openArgs
+                if ($LASTEXITCODE -ne 0) { throw 'Could not open the requested management interface.' }
             }
         } catch {
             $failures.Add("$($instance.Name): $_")

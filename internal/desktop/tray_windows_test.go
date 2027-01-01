@@ -92,11 +92,11 @@ func TestNativeTrayLifecycleOnInteractiveDesktop(t *testing.T) {
 		t.Skip("Explorer taskbar unavailable")
 	}
 	var stopping atomic.Bool
-	var opened atomic.Int32
+	opened := make(chan struct{}, 1)
 	cleanup := make(chan struct{})
 	tray, err := Start(Options{
-		State:   func() State { return State{Name: "托盘验证", Stopping: stopping.Load()} },
-		OpenWeb: func() error { opened.Add(1); return nil },
+		State:          func() State { return State{Name: "托盘验证", Stopping: stopping.Load()} },
+		OpenManagement: func() error { opened <- struct{}{}; return nil },
 		Stop: func(bool) bool {
 			if stopping.CompareAndSwap(false, true) {
 				close(cleanup)
@@ -112,7 +112,9 @@ func TestNativeTrayLifecycleOnInteractiveDesktop(t *testing.T) {
 	hwnd := tray.window.Load()
 	assertRegistered(t, hwnd)
 	sendNative(t, hwnd, wmTray, 0, uintptr(wmDoubleClick))
-	if opened.Load() != 1 {
+	select {
+	case <-opened:
+	case <-time.After(5 * time.Second):
 		t.Fatal("tray double click did not open app")
 	}
 	if result := sendNative(t, hwnd, wmQueryEndSession, 0, 0); result != 1 {
@@ -176,4 +178,25 @@ func assertRegistered(t *testing.T, hwnd uintptr) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("Shell did not register the tray icon")
+}
+
+func TestTrayManagementWhenQuickInputDisabled(t *testing.T) {
+	opened := make(chan struct{}, 1)
+	tray := &Tray{options: Options{
+		State:          func() State { return State{} },
+		Input:          &testInputHost{status: InputStatus{Supported: true, Enabled: false}},
+		OpenManagement: func() error { opened <- struct{}{}; return nil },
+	}}
+	for _, open := range []func(){
+		func() { tray.handleIconEvent(wmDoubleClick) },
+		func() { tray.handleIconEvent(ninKeySelect) },
+		func() { tray.handleMenuCommand(menuOpen) },
+	} {
+		open()
+		select {
+		case <-opened:
+		case <-time.After(5 * time.Second):
+			t.Fatal("tray did not invoke management")
+		}
+	}
 }

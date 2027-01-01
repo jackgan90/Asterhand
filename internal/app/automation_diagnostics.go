@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	commandswire "github.com/jackgan90/Asterhand/internal/localcommands/wire"
 )
 
@@ -49,17 +50,17 @@ func (a *App) registerAutomationDiagnostics(r *automation.Registry) {
 			ref := map[string]string{"operation_id": call.Identity.ID, "state": "running"}
 			return automation.Outcome{Data: ref, Summary: ref, Accepted: err == nil}, err
 		})
-	type open struct {
-		View    string `json:"view"`
-		Command string `json:"command_id"`
-	}
-	automation.Register(r, automation.Definition{Name: "desktop_open", Description: "Explicitly open the existing command settings or logs window on the local desktop", Role: "execute", Write: true, ScopeFamily: automation.ScopeCommands, DataSchema: resultObject("view command_id", "", "", nil)}, func(v open) string { return v.Command }, func(p automation.Principal, v open) error { return p.Require("commands", v.Command) },
-		func(ctx context.Context, call automation.Call, v open) (automation.Outcome, error) {
-			if runtime.GOOS != "windows" || !a.Input.Status().Supported {
-				return automation.Outcome{}, automation.Fail("desktop_unavailable", "An interactive Windows desktop is required")
+	automation.Register(r, automation.Definition{
+		Name: "desktop_open", Description: "Open command settings or logs on the local desktop",
+		Role: "execute", Write: true, ScopeFamily: automation.ScopeCommands, DataSchema: resultObject("view command_id", "", "", nil),
+	}, func(v automation.DesktopOpen) string { return v.Command },
+		func(p automation.Principal, v automation.DesktopOpen) error { return p.Require("commands", v.Command) },
+		func(ctx context.Context, call automation.Call, v automation.DesktopOpen) (automation.Outcome, error) {
+			if runtime.GOOS != "windows" || a.Management == nil || a.Address() == "" || a.Input == nil || !a.Input.Status().Supported {
+				return automation.Outcome{}, automation.Fail("desktop_unavailable", i18n.T(a.requestLocale(nil), "err.quickinput.no_interactive_desktop"))
 			}
 			if v.View != "settings" && v.View != "logs" {
-				return automation.Outcome{}, automation.Fail("invalid_parameters", "view must be settings or logs")
+				return automation.Outcome{}, automation.Fail("invalid_parameters", i18n.T(a.requestLocale(nil), "err.management.invalid_desktop_view"))
 			}
 			if _, err := a.Commands.Get(v.Command); err != nil {
 				return automation.Outcome{}, commandError(err)

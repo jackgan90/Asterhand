@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {copyPanelText} from "../web/desktop-panel-copy.mjs";
+import {copyPanelText} from "../web/panel/desktop-panel-copy.mjs";
 
 function dispatchCopy(doc, clipboardData) {
   const event = new Event("copy", {cancelable: true});

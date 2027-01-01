@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {workerSelection} from "../web/workers-selection.mjs";
 import {domFixture, deferred, tick} from "./web-fixture.mjs";
-import {setLocale, t as translate} from "../web/i18n.mjs";
+import {setLocale, t as translate} from "../web/sharedweb/i18n.mjs";
 
 function makeWorkers(count, overrides = {}) {
   return Array.from({length: count}, (_, index) => ({
@@ -364,4 +364,42 @@ test("locale switch preserves selection/errors and teardown ignores late results
   pending.resolve({results: [{receipt: {state: "completed"}}]});
   await sending;
   assert.equal(h.closed.length, 0);
+});
+
+test("async archive confirmation rechecks idle state, selected revisions and current selection", async t => {
+  const h = harness(t, 3);
+  for (const change of ["revision", "state", "selection", "leave"]) {
+    h.setWorkers(makeWorkers(3));
+    h.all(false);
+    h.toggle(0);
+    const gate = deferred();
+    h.confirm(gate.promise);
+    const submitting = h.selection.submit();
+    await h.selection.submit();
+    const rows = makeWorkers(3);
+    if (change === "revision") rows[0].updated_at = "2027-03-15T15:00:00Z";
+    if (change === "state") rows[0].state = "running";
+    if (change === "selection") h.toggle(1);
+    if (change === "leave") h.selection.leave();
+    h.setWorkers(rows);
+    gate.resolve(true);
+    await submitting;
+    assert.equal(h.requests.length, 0, change);
+  }
+  assert.equal(h.prompts.length, 4, "double click does not open another confirmation");
+});
+
+test("archive prompt leaves unrelated workers free to change, and cancellation never posts", async t => {
+  const h = harness(t);
+  h.toggle(1);
+  h.confirm(Promise.resolve(false));
+  await h.selection.submit();
+  assert.equal(h.requests.length, 0);
+  const gate = deferred();
+  h.confirm(gate.promise);
+  const submitting = h.selection.submit();
+  h.setWorkers(makeWorkers(3, {2: "running"}).reverse());
+  gate.resolve(true);
+  await submitting;
+  assert.deepEqual(h.closed, ["wkr_1"]);
 });

@@ -16,7 +16,7 @@ await mkdir(output, {recursive:true});
 const fixture = `
 import {localCommands} from '/local-commands.mjs';
 import {newGraph} from '/graph-model.mjs';
-import {setLocale, applyI18n} from '/i18n.mjs';
+import {setLocale, applyI18n} from '/sharedweb/i18n.mjs';
 setLocale('zh-CN'); applyI18n();
 const graph = newGraph(); Object.assign(graph.nodes[1], {name:'compile', script:'C:\\\\step.cmd'});
 let catalog = {revision:'r1', commands:[{id:'command', revision:'c1', name:'build', graph}]};
@@ -42,7 +42,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/history-fixture.mjs') { response.setHeader('Content-Type', 'text/javascript'); response.end(fixture); return; }
     const root = path.join(repo, 'web'), file = path.resolve(root, '.' + decodeURIComponent(url.pathname));
     if (!file.startsWith(root + path.sep)) { response.writeHead(403).end(); return; }
-    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : 'text/javascript');
+    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript');
     response.end(await readFile(file));
   } catch { response.writeHead(404).end(); }
 });

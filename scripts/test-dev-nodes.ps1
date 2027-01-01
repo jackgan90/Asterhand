@@ -217,6 +217,42 @@ function Test-DevPermissions($A, $B) {
     $null = Invoke-DevTest $B 'peers' @{id=$A.ID; revision=$blocked.revision; allow_chat=$true; allow_execute=$false}
 }
 
+function Test-DevBuildShapes {
+    $ast = Read-ScriptAst $launcher
+    . (Get-ScriptFunctionsBlock $ast @('Assert-DevPath','Get-DevHelperIdentity','Test-DevApplicationDigest',
+        'Test-DevInputHost','Test-DevMediaDecoder','Get-DevCacheFiles'))
+    $helpers = @(
+        @('AsterhandInputHost.exe','input-host.json'),
+        @('AsterhandRecorder.exe','recorder.json'),
+        @('AsterhandMediaDecoder.exe','media-decoder.json'),
+        @('AsterhandManagementHost.exe','management-host.json')
+    )
+    $shapes = @{headless4=@(2); legacy4=@(0); legacy6=@(0,1); desktop8=@(0,1,2); desktop10=@(0,1,2,3)}
+    $digest = 'a' * 64
+    foreach ($shape in $shapes.Keys) {
+        $build = Join-Path $directory "shape-tests/$shape" $digest.Substring(0,16)
+        $dir = [IO.Directory]::CreateDirectory($build)
+        $exe = Join-Path $build 'asterhand.exe'
+        Set-Content -LiteralPath $exe -Value 'test'
+        Set-Content -LiteralPath (Join-Path $build 'application.sha256') -Value (Get-FileHash $exe).Hash
+        foreach ($i in $shapes[$shape]) {
+            $binary = Join-Path $build $helpers[$i][0]
+            Set-Content -LiteralPath $binary -Value $shape
+            @{schema=1;source_sha256=$digest;version='1.0.0';sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()} |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $build $helpers[$i][1])
+        }
+        $count = 2 + 2 * $shapes[$shape].Count
+        Assert-DevTest (@(Get-DevCacheFiles $dir).Count -eq $count) "$shape recognized for cleanup"
+        Assert-DevTest ((Test-DevInputHost $build '' -WithManagement) -eq ($shape -eq 'desktop10')) "$shape desktop reuse"
+        if ($shape -eq 'desktop10') {
+            Set-Content -LiteralPath (Join-Path $build 'AsterhandManagementHost.exe') -Value 'bad'
+            Assert-DevTest (-not (Test-DevInputHost $build '' -WithManagement)) 'reject damaged management host'
+            Assert-DevTest (@(Get-DevCacheFiles $dir).Count -eq 0) 'preserve damaged desktop cache'
+        }
+    }
+}
+
+Test-DevBuildShapes
 $basePort = Get-TestPortRange
 try {
     & $launcher @params -Count 3 -BasePort $basePort

@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
@@ -71,7 +71,8 @@ function Test-InstallSequence([string]$Name,[string]$FirstPackage,[bool]$Upgrade
         $before = Invoke-TestAPI $node '/api/info'
         $originalSettings = Invoke-TestAPI $node '/api/settings'
         $originalConfig = $originalSettings.config
-        $payload = @{name='Installation contract';endpoint='';root=$workspace;key='synthetic-install-contract-not-a-real-key';delete_key=$false}
+        $payload = @{name='Installation contract';endpoint='';key='synthetic-install-contract-not-a-real-key';delete_key=$false}
+        if ($originalConfig.Contains('root')) { $payload.root = $workspace }
         if ($originalConfig.Contains('llm')) {
             $selection = $originalConfig.llm
             $payload.llm = $selection

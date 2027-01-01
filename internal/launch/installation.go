@@ -90,17 +90,30 @@ func within(parent, child string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// Role profiles can legitimately exceed the small launcher state limit.
+func readNodeID(home string) (string, error) {
+	var cfg struct {
+		NodeID string `json:"node_id"`
+	}
+	err := readBoundedJSON(filepath.Join(home, "config.json"), &cfg, 1<<20)
+	return cfg.NodeID, err
+}
+
 func readJSON(path string, v any) error {
+	return readBoundedJSON(path, v, 64<<10)
+}
+
+func readBoundedJSON(path string, v any, limit int) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 64*1024+1))
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return err
 	}
-	if len(b) > 64*1024 {
+	if len(b) > limit {
 		return i18n.Err("err.launch.state_oversized")
 	}
 	b = textcodec.TrimUTF8BOM(b)
@@ -121,12 +134,9 @@ func prepareHome(home string) error {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return err
 	}
-	var cfg struct {
-		NodeID string `json:"node_id"`
-	}
-	err := readJSON(filepath.Join(home, "config.json"), &cfg)
+	nodeID, err := readNodeID(home)
 	if err == nil {
-		if cfg.NodeID == "" {
+		if nodeID == "" {
 			return i18n.Err("err.launch.missing_node_id")
 		}
 		return nil

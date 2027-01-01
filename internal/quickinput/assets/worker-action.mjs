@@ -15,7 +15,7 @@ import {
   shouldWrapCommand,
   validateAnswers,
   workspaceFolderName,
-} from '../../../web/worker-interaction-model.mjs';
+} from '../../../web/sharedassets/worker-interaction-model.mjs';
 
 const RESIZE_FALLBACK_MS = 120;
 const RISK_LABEL_KEYS = {

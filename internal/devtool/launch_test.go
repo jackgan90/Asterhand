@@ -167,9 +167,10 @@ func newTestNodeFixture(t *testing.T) testNodeFixture {
 	expectedExe := filepath.Join(installDir, "versions", "v1", "asterhand.exe")
 	writeTestFile(t, filepath.Join(installDir, "AsterhandLauncher.exe"), "launcher")
 	writeTestFile(t, expectedExe, "node")
+	writeManagementHost(t, filepath.Dir(expectedExe), expectedDigest)
 	writeTestFile(t, filepath.Join(dataDir, "config.json"), `{"node_id":"`+nodeID+`"}`)
 	writeTestFile(t, filepath.Join(dataDir, "web-login.token"), loginToken)
-	if err := WriteRecord(map[string]any{"schema": 1, "data": dataDir, "executable": expectedExe}, filepath.Join(installDir, "installation.json")); err != nil {
+	if err := WriteRecord(map[string]any{"schema": 1, "version": "1.0.0", "data": dataDir, "executable": expectedExe}, filepath.Join(installDir, "installation.json")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -186,6 +187,42 @@ func newTestNodeFixture(t *testing.T) testNodeFixture {
 			}
 			return &RunningNodeContext{PID: nodePID, Origin: origin, Executable: expExe, CSRF: csrf, Client: client}, nil
 		},
+	}
+}
+
+func TestStartInstalledNodeRequiresManagementHostBeforeLaunch(t *testing.T) {
+	for _, fault := range []string{"missing", "corrupt", "wrong-source"} {
+		t.Run(fault, func(t *testing.T) {
+			fx := newTestNodeFixture(t)
+			dir := filepath.Join(fx.installDir, "versions", "v1")
+			switch fault {
+			case "missing":
+				if err := os.Remove(filepath.Join(dir, "management-host.json")); err != nil {
+					t.Fatal(err)
+				}
+			case "corrupt":
+				writeTestFile(t, filepath.Join(dir, "AsterhandManagementHost.exe"), "bad")
+			case "wrong-source":
+				writeManagementHost(t, dir, strings.Repeat("f", 64))
+			}
+			for _, mode := range []string{"direct", "detached"} {
+				res, err := StartInstalledNode(StartOptions{
+					InstallDir: fx.installDir, ExpectedSourceDigest: fx.expectedDigest,
+					LaunchMode: mode, NoBrowser: true,
+					DirectLaunchFn: func(string, bool) error {
+						t.Fatal("direct launch before verification")
+						return nil
+					},
+					DetachedLaunchFn: func(string, string, string) error {
+						t.Fatal("detached launch before verification")
+						return nil
+					},
+				})
+				if err == nil || res.Started {
+					t.Fatalf("%s accepted %s management host: %+v", mode, fault, res)
+				}
+			}
+		})
 	}
 }
 

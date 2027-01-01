@@ -1,5 +1,5 @@
 import {catalog, defaultFallback, locales} from './i18n-catalog.mjs';
-import {createI18nRuntime} from '../../../web/i18n-runtime.mjs';
+import {createI18nRuntime} from '../../../web/sharedassets/i18n-runtime.mjs';
 
 export {catalog, defaultFallback, locales};
 

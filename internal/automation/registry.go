@@ -172,8 +172,21 @@ func (r *Registry) dispatchGuarded(ctx context.Context, token string, request Re
 // DispatchHuman is for an already authenticated local UI adapter. Network
 // automation transports must always use Dispatch with their subject token.
 func (r *Registry) DispatchHuman(ctx context.Context, request Request) Response {
+	return r.dispatchLocalHuman(ctx, request, WebActor)
+}
+
+const WebActor = "human:web"
+const ManagementActor = "human:management"
+
+// DispatchManagement is only for the private management session. Its subject
+// is fixed by the adapter, never by the message payload.
+func (r *Registry) DispatchManagement(ctx context.Context, request Request) Response {
+	return r.dispatchLocalHuman(ctx, request, ManagementActor)
+}
+
+func (r *Registry) dispatchLocalHuman(ctx context.Context, request Request, actor string) Response {
 	return r.dispatchAuthorized(ctx, func() (Principal, error) {
-		return Principal{ID: "human:web", Name: "Local human", Roles: []string{"read", "edit", "execute"}, Scopes: map[string][]string{"node": {"*"}, "commands": {"*"}, "conversations": {"*"}, "workspaces": {"*"}, "workers": {"*"}}}, nil
+		return Principal{ID: actor, Name: "Local human", Roles: []string{"read", "edit", "execute"}, Scopes: map[string][]string{"node": {"*"}, "commands": {"*"}, "conversations": {"*"}, "workspaces": {"*"}, "workers": {"*"}}}, nil
 	}, request, nil)
 }
 

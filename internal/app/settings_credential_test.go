@@ -11,6 +11,8 @@ import (
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/config"
 	"github.com/jackgan90/Asterhand/internal/llm"
+	ipc "github.com/jackgan90/Asterhand/internal/managementipc"
+	"github.com/jackgan90/Asterhand/internal/model"
 	"github.com/jackgan90/Asterhand/internal/operations"
 )
 
@@ -68,6 +70,53 @@ func TestSettingsCredentialSaveDeleteAndValidation(t *testing.T) {
 	}
 	if _, err := a.Config.Key(); err == nil {
 		t.Fatal("expected credential to be deleted")
+	}
+}
+
+func TestManagementCredentialRevisionProtectsAgainstAnotherWindow(t *testing.T) {
+	a := newNode(t, &fakeExecutor{}).app
+	first := domainResult(t, a, "settings.save_credential", map[string]string{"key": model.ID()}).(map[string]any)
+	original, ok := first["credential_revision"].(string)
+	if !ok || original == "" {
+		t.Fatal("missing credential revision")
+	}
+	browser := func(method string, body any, status int) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		if method == http.MethodGet {
+			a.settings(w, httptest.NewRequest(method, "/api/settings", nil))
+		} else {
+			a.settingsCredential(w, httptest.NewRequest(method, "/api/settings/credential", bytes.NewReader(compactResult(body))))
+		}
+		var result map[string]any
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("unexpected credential response status %d", w.Code)
+		}
+		return result
+	}
+	if browser(http.MethodGet, nil, http.StatusOK)["credential_revision"] != original {
+		t.Fatal("browser read a different credential revision")
+	}
+	key := model.ID()
+	replaced := browser(http.MethodPost, map[string]string{"key": key, "expected_credential_revision": original}, http.StatusOK)
+	current := domainResult(t, a, "settings.get", struct{}{}).(map[string]any)
+	if replaced["credential_revision"] == original || current["credential_revision"] != replaced["credential_revision"] ||
+		current["revision"] != first["revision"] || bytes.Contains(compactResult(current), []byte(key)) {
+		t.Fatal("credential and settings revisions not independent")
+	}
+	_, err := managementDomainCall(t, a, "settings.save_credential", map[string]any{
+		"delete": true, "expected_credential_revision": original,
+	})
+	if err == nil {
+		t.Fatal("stale deletion accepted")
+	}
+	failure := a.managementFailure(ipc.Message{Op: "settings.save_credential"}, err)
+	if failure["status"] != http.StatusConflict || failure["code"] != "revision_conflict" {
+		t.Fatal("missing management conflict", failure)
+	}
+	browser(http.MethodPost, map[string]string{"key": model.ID(), "expected_credential_revision": original}, http.StatusConflict)
+	if got, err := a.Config.Key(); err != nil || got != key || a.settingsSnapshot()["credential_revision"] != current["credential_revision"] {
+		t.Fatal("stale write changed the new credential")
 	}
 }
 

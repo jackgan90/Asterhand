@@ -19,7 +19,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 	"github.com/jackgan90/Asterhand/internal/operations"
 	"github.com/jackgan90/Asterhand/internal/workers"
-	"github.com/jackgan90/Asterhand/web"
+	"github.com/jackgan90/Asterhand/web/panel"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -31,7 +31,7 @@ func TestPanelStdioChild(t *testing.T) {
 	if caller == "" {
 		caller = "codex"
 	}
-	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", caller}, os.Stderr, AutomationDefinitions(), web.DesktopPanelHTML); err != nil {
+	if err := automation.RunMCPWithPanel(context.Background(), []string{"--home", os.Getenv("ASTERHAND_PANEL_HOME"), "--caller", caller}, os.Stderr, AutomationDefinitions(), panel.DesktopPanelHTML); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -209,7 +209,7 @@ func (s *testPanelSession) checkTools(enabled bool) {
 		s.t.Fatal("panel resource", err)
 	}
 	c := res.Contents[0]
-	if c.Text != web.DesktopPanelHTML("codex") || !strings.Contains(c.Text, "ui/initialize") || !strings.Contains(string(compactResult(c.Meta)), `"preferredDisplayMode":"fullscreen"`) {
+	if c.Text != panel.DesktopPanelHTML("codex") || !strings.Contains(c.Text, "ui/initialize") || !strings.Contains(string(compactResult(c.Meta)), `"preferredDisplayMode":"fullscreen"`) {
 		s.t.Fatal("incorrect panel content or initial display mode")
 	}
 }

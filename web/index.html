@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title data-i18n="brand.page_title">Asterhand · 星伴</title>
+    <link rel="stylesheet" href="/sharedassets/tokens.css" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/node-network.css" />
     <link rel="stylesheet" href="/dialogs.css" />
@@ -11,9 +12,10 @@
     <link rel="stylesheet" href="/roles.css" />
     <link rel="stylesheet" href="/local-commands.css" />
     <link rel="stylesheet" href="/responsive.css" />
-    <link rel="stylesheet" href="/markdown.css" />
+    <link rel="stylesheet" href="/sharedassets/markdown.css" />
     <link rel="stylesheet" href="/graph-editor.css" />
     <link rel="stylesheet" href="/workers.css" />
+    <link rel="stylesheet" href="/confirm-dialog.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -264,7 +266,7 @@
             </div>
             <div id="desktop-autostart-field" class="field" hidden>
               <label class="toggle-row"><span data-i18n="web.desktop.autostart_label">开机自动启动</span><input id="desktop-autostart" type="checkbox" class="switch" /></label>
-              <small id="desktop-autostart-status" role="status" data-i18n="web.desktop.autostart_hint">登录系统时在后台自动启动，不自动打开浏览器。</small>
+              <small id="desktop-autostart-status" role="status" data-i18n="web.desktop.autostart_hint">登录系统时在后台启动本机节点，不自动打开管理窗口。</small>
             </div>
           </section>
 

@@ -1,5 +1,7 @@
 # 文档导航
 
+[桌面管理中心与统一窗口体系](development/features/desktop-management-center/plan.md)（已完成 M1–M5 开发，待用户验收）将原浏览器管理页演进为独立非提权桌面管理窗口（`AsterhandManagementHost.exe`、类型化 `managementipc`、单实例激活与平级桌面工作台），同步统一独立日志窗主题标题栏并预留 macOS 跨平台契约与未来文件传输入口；架构取舍见 [Web ADR-003](web/adr/003-desktop-management-center.md) 与 [安装 ADR-017](installation/adr/017-management-host-process-and-activation.md)，验证边界见[验证说明](development/features/desktop-management-center/validation.md)。
+
 [Codex 协作者速度档位](development/features/codex-worker-service-tiers/plan.md)通过 `capabilities.service_tiers`、`harnesses_models` 与 `workers_create`/`workers_send` 的 `service_tier` 支持 Worker 默认速度与单轮临时覆盖。
 
 [Codex 侧栏显示模式](development/features/codex-panel-fullscreen/plan.md)说明侧栏关闭、重开与旧对话的验证方法。
@@ -30,7 +32,7 @@
 
 [持续会话联网工具](development/features/chat-web-tools/plan.md)已完成实现与工程验证，待审查及本机用户验收。默认助手可搜索网页、抓取公网正文，并在「设置 → 助手」热切换搜索源。契约见[工具能力设计](assistant/runtime-capabilities.md)，架构取舍见 [ADR-AST-015](assistant/adr/015-brokered-chat-web-tools.md)。
 
-[编程协作者 Markdown 表格与轻量富文本渲染](development/features/worker-markdown-tables/plan.md)：抽离跨端共享的零依赖 Markdown/GFM 表格内核（`web/markdown-*.mjs` 与 `web/markdown.css`），接入 Web「编程协作者」任务说明、结果正文与中断前部分输出，维持原有框高与工作树快照不变，提供顶栏表格/代码复制、分页续读友好预算及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。
+[编程协作者 Markdown 表格与轻量富文本渲染](development/features/worker-markdown-tables/plan.md)：抽离跨端共享的零依赖 Markdown/GFM 表格内核（`web/sharedassets/markdown-*.mjs` 与 `web/sharedassets/markdown.css`），接入 Web「编程协作者」任务说明、结果正文与中断前部分输出，维持原有框高与工作树快照不变，提供顶栏表格/代码复制、分页续读友好预算及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。
 
 [聊天 Markdown 表格渲染](development/features/chat-markdown-tables/plan.md)：快捷输入持续聊天正文新增零依赖 GFM 管道表格解析与受控 DOM 渲染，支持列对齐、转义竖线、单元格内粗斜体/行内代码/KaTeX 公式与无属性 `<br>` 白名单换行、流式半截行稳定呈现、与代码块一致的顶栏及「复制表格」按钮、680 DIP 窄窗口可读列宽与局部横向滚动（不限高）、有界预算无损回退及双主题/高对比度适配（实现、工程验证与本机用户验收均已完成）。
 

@@ -1,6 +1,6 @@
+import {newUUID} from './sharedassets/crypto-fallback.mjs';
 export const graphLimits = {nodes:64, edges:512, parallelism:16};
-const newID = () => globalThis.crypto.randomUUID();
-export function newGraph(id = newID) {
+export function newGraph(id = newUUID) {
   const start = {id:id(),kind:'start',name:'',x:40,y:100};
   const script = {id:id(),kind:'script',name:'',script:'',arguments:[],directory:'',failure_policy:'abort',x:290,y:100};
   const end = {id:id(),kind:'end',name:'',x:540,y:100};

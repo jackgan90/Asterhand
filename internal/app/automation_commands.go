@@ -55,6 +55,9 @@ func (a *App) registerAutomationCommands(r *automation.Registry) {
 				return automation.Outcome{}, err
 			}
 			ref, err := a.Commands.DeleteOperation(v.ID, v.Revision, call.Identity)
+			if err == nil && call.Identity.Actor != automation.ManagementActor {
+				a.notifyRefresh("commands")
+			}
 			return automation.Outcome{Data: ref, Summary: ref, Accepted: ref.ID != "", Unknown: ref.ID != "" && err != nil}, commandError(err)
 		})
 	automation.Register(r, automation.Definition{Name: "commands_run", Description: "Start one graph instance at expected_revision and return its run_id; Windows runs each script step non-interactively in a non-breakaway Job object (holds 1 of 8 node slots until all child processes exit)", Role: "execute", Write: true, Batch: true, ScopeFamily: automation.ScopeCommands, DataSchema: automation.Schema[automation.RunView]()}, func(v automation.CommandVersion) string { return v.ID }, func(p automation.Principal, v automation.CommandVersion) error { return p.Require("commands", v.ID) },
@@ -89,6 +92,9 @@ func (a *App) saveAutomationCommand(call automation.Call, c localcommands.Comman
 		return automation.Outcome{}, err
 	}
 	ref, err := a.Commands.SaveOperation(c, revision, call.Identity)
+	if err == nil && call.Identity.Actor != automation.ManagementActor {
+		a.notifyRefresh("commands")
+	}
 	return automation.Outcome{Data: ref, Summary: ref, Accepted: ref.ID != "", Unknown: ref.ID != "" && err != nil}, commandError(err)
 }
 

@@ -1,6 +1,6 @@
-import {$, localizeError, node} from "./ui.mjs";
-import {getLocale, t} from "./i18n.mjs";
-import {createRequestGuard, createSerialQueue} from "./settings-async.mjs";
+import {$, localizeError, node} from "./sharedweb/ui.mjs";
+import {getLocale, t} from "./sharedweb/i18n.mjs";
+import {createRequestGuard, createSerialQueue, settingsAttached} from "./settings-async.mjs";
 
 const workerNames = {
   "codex": "Codex",
@@ -70,6 +70,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   const refreshBtn = $("#harnesses-refresh");
   let state = null;
   let refreshing = false;
+  let pendingRefresh = false;
   const pendingSwitches = new Map();
   const pendingIssues = new Set();
   const pendingPaths = new Set();
@@ -404,19 +405,51 @@ export function harnessesSettings({api, post, listen, session, notice}) {
     }
   }
 
+  // Keep one external refresh while a confirmation or a write is pending.
+  // Revision conflicts still use open() directly to recheck consent.
+  function refresh() {
+    if (!session()?.active) return;
+    pendingRefresh = closeState().pending;
+    if (!pendingRefresh) return open();
+  }
+
+  function finishMutation(scope, harnessID = "") {
+    if (!scope?.active) return;
+    if (harnessID) {
+      const updated = state?.harnesses?.find(h => h.id === harnessID);
+      const entry = cardNodes.get(harnessID);
+      if (updated && entry) updateHarnessCard(entry, updated);
+    }
+    renderTurns();
+    if (pendingRefresh) void refresh();
+  }
+
   async function enableWorker(payload, scope, generation) {
+    const active = () => panelGuard.isAlive(scope, generation) && settingsAttached(settingsDialog);
+    let confirmed = null;
     for (;;) {
+      if (!active()) return;
+      const target = state.harnesses.find(item => item.id === payload.harness_id);
+      if (!target || target.collab_worker_enabled) return;
+      const revision = state.revision;
       try {
-        return await post("/api/harnesses/policy", payload);
+        return await post("/api/harnesses/policy", {
+          ...payload, expected_revision: revision, ...(confirmed && {confirmed_nodes: confirmed}),
+        });
       } catch (err) {
-        if (!panelGuard.isAlive(scope, generation) || !settingsDialog?.open) return;
+        if (!active()) return;
+        if (err.status === 409 && err.details?.code === "revision_conflict") {
+          confirmed = null;
+          await open();
+          if (state.revision === revision) throw err;
+          continue;
+        }
         const nodes = err.details?.nodes;
         if (err.status !== 409 || err.details?.code !== "dev_worker_confirmation_required" ||
             !Array.isArray(nodes) || !nodes.length) throw err;
-        // If another node joins while the dialog is open, confirm the new list too.
         if (!await confirmation.ask(payload.harness_id, nodes)) return;
-        if (!panelGuard.isAlive(scope, generation) || !settingsDialog?.open) return;
-        payload = {...payload, confirmed_nodes: nodes};
+        // A refreshed policy invalidates consent even if the peer list is identical.
+        confirmed = state.revision === revision ? nodes : null;
       }
     }
   }
@@ -459,11 +492,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
         const remaining = (pendingSwitches.get(key) || 1) - 1;
         if (remaining <= 0) pendingSwitches.delete(key);
         else pendingSwitches.set(key, remaining);
-        if (scope?.active) {
-          const updated = state?.harnesses?.find(h => h.id === harnessID);
-          const entry = cardNodes.get(harnessID);
-          if (updated && entry) updateHarnessCard(entry, updated);
-        }
+        finishMutation(scope, harnessID);
       }
     });
   }
@@ -489,10 +518,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
         notice?.(localizeError(err));
       } finally {
         pendingPaths.delete(harnessID);
-        if (scope?.active) {
-          const updated = state?.harnesses?.find(h => h.id === harnessID);
-          if (updated) updateHarnessCard(entry, updated);
-        }
+        finishMutation(scope, harnessID);
       }
     });
   }
@@ -517,11 +543,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
         notice?.(localizeError(err));
       } finally {
         pendingIssues.delete(harnessID);
-        if (scope?.active) {
-          const updated = state?.harnesses?.find(h => h.id === harnessID);
-          const curEntry = cardNodes.get(harnessID);
-          if (updated && curEntry) updateHarnessCard(curEntry, updated);
-        }
+        finishMutation(scope, harnessID);
       }
     });
   }
@@ -539,7 +561,7 @@ export function harnessesSettings({api, post, listen, session, notice}) {
       notice?.(localizeError(err));
     } finally {
       pendingTurns.delete(turnID);
-      if (scope?.active) renderTurns();
+      finishMutation(scope);
     }
   }
 
@@ -550,10 +572,21 @@ export function harnessesSettings({api, post, listen, session, notice}) {
   function stop() {
     panelGuard.invalidate();
     loadGuard.invalidate();
+    pendingRefresh = false;
     refreshing = false;
     syncRefreshUI();
     confirmation.cancel();
   }
 
-  return {open, stop, relocalize: () => paint(true)};
+  function closeState() {
+    const dirty = state?.harnesses?.some(h => {
+      const entry = cardNodes.get(h.id);
+      return entry?.editingPath && entry.pathInput.value.trim() !== (h.manual_path || "");
+    });
+    return {
+      dirty: Boolean(dirty),
+      pending: Boolean(pendingSwitches.size || pendingIssues.size || pendingPaths.size || pendingTurns.size),
+    };
+  }
+  return {open, refresh, stop, closeState, relocalize: () => paint(true)};
 }

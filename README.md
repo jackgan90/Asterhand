@@ -15,7 +15,7 @@ A personal agent system across your devices.
 - Windows x64 完整节点：Go 节点服务、SQLite、OpenClaw + DeepSeek 和统一 Web。
 - 快捷输入默认本机新问题。快捷输入和聊天共用输入语法，`/` 查找命令，`@` 选择助手。“会话”汇集本机及同组设备来往的话题，支持未读、草稿和待审批直达。允许聊天即支持会话历史、停止当前回复和目标助手的长期记忆。新开执行默认允许你从发起设备审批本次操作，可在执行设备的成员设置单独关闭。
 - Tailscale 节点组支持任一在线成员批准新设备加入。默认允许聊天，可按方向开启执行操作。对方的模型、记忆和本机授权始终由所在节点管理。
-- Windows 原生启动入口与系统托盘；桌面图标与登录后自动启动（不自动打开浏览器）可选创建，可在 Web「设置 → 通用」及 CLI/MCP 运行期切换，运行时可从托盘打开 Web 或退出节点。
+- Windows 原生启动入口与系统托盘；桌面图标与登录后静默启动可选创建，可在管理中心「设置 → 通用」及 CLI/MCP 运行期切换。托盘默认打开本节点的管理中心，`asterhand open --browser` 可显式使用浏览器。
 - Windows 全局快捷输入：默认 Ctrl+Alt+J 呼出多行文本面板，支持两种内置主题；在 Web「节点设置 → 快捷输入」自定义组合、检查占用并持久保存本机设置。
 - [本地快捷命令](docs/executors/local-commands.md)：在 Web 注册 bat/cmd/ps1，在快捷输入中用 `/` 按英文名或别名搜索并启动；统一脚本图与可选多实例、独立日志窗口、强制停止与可选超时，无需模型配置。
 - [本地脚本图](docs/executors/script-graphs.md)：命令可关联可编辑 DAG，按依赖串行/并行运行本机脚本；任一步骤失败停止整图，日志窗口支持合并输出、运行节点自动分屏和固定多选，每屏可独立翻页。
@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/jackgan90/Asterhand/main/install.ps1 -Erro
 
 统一发布入口为 `scripts/release.ps1`，自动准备依赖、构建验证并上传 GitHub 草稿。公开测试版或正式版使用显式发布模式；命令、恢复方式与平台扩展契约见 [发布指南](docs/installation/releases.md)。
 
-本机验收改动时，双击根目录 [install-local.cmd](install-local.cmd)：默认快速构建当前应用并复用安装目录内的固定运行时，省去重复复制依赖、打 ZIP 和解压；源码未变且应用产物有效时复用构建。检查成功后正常退出在线节点，安装后启动并核对源码摘要、打开 Web。覆盖保留原数据目录和实际桌面图标状态。完整安装验收使用 `install-local.cmd -Mode Full`，依赖损坏使用 `-RepairDependencies` 重新准备。需要 PowerShell 7；首次准备需要联网，详见[本地安装](scripts/README.md#本地一键安装)。
+本机验收改动时，双击根目录 [install-local.cmd](install-local.cmd)：默认快速构建当前应用并复用安装目录内的固定运行时，省去重复复制依赖、打 ZIP 和解压；源码未变且应用产物有效时复用构建。检查成功后正常退出在线节点，安装后启动并核对源码摘要、打开管理中心。覆盖保留原数据目录和实际桌面图标状态。完整安装验收使用 `install-local.cmd -Mode Full`，依赖损坏使用 `-RepairDependencies` 重新准备。需要 PowerShell 7；首次准备需要联网，详见[本地安装](scripts/README.md#本地一键安装)。
 
 [开发规范](AGENTS.md) · [文档导航](docs/README.md) · [需求](docs/overview/requirements.md) · [架构](docs/overview/design.md) · [路线图](docs/development/roadmap.md)
 

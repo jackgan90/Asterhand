@@ -1,4 +1,4 @@
-import {liveEditors} from '../../../web/live-editors.mjs';
+import {liveEditors} from '../../../web/sharedassets/live-editors.mjs';
 
 export function connectLiveInput(bridge, editor, chat) {
   const live = liveEditors();

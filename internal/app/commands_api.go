@@ -3,14 +3,18 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 
+	"github.com/jackgan90/Asterhand/internal/activation"
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	commandswire "github.com/jackgan90/Asterhand/internal/localcommands/wire"
-	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
+	ipc "github.com/jackgan90/Asterhand/internal/managementipc"
 )
 
 // commandsAPI is only reachable after the normal local session/Origin/CSRF
@@ -28,77 +32,135 @@ func (a *App) commandsAPI(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case r.URL.Path == "/api/local-commands" && r.Method == http.MethodGet:
-		result, err = a.Commands.Snapshot()
+		result, err = a.commandDirectory(r.URL.Query())
+	case r.URL.Path == "/api/local-commands/state" && r.Method == http.MethodGet && r.URL.Query().Has("ids"):
+		result, err = a.commandStates(r.URL.Query()["ids"])
 	case r.URL.Path == "/api/local-commands/state" && r.Method == http.MethodGet:
 		result = map[string]any{"runs": a.Commands.RunStates(), "managed_available": a.Commands.ManagedAvailable(), "notifications": a.notificationStatus()}
 	case (r.URL.Path == "/api/local-commands/stop" || r.URL.Path == "/api/local-commands/stop-all" || r.URL.Path == "/api/local-commands/logs") && r.Method == http.MethodPost:
-		var input struct {
-			ID     string   `json:"id"`
-			RunID  string   `json:"run_id,omitempty"`
-			RunIDs []string `json:"run_ids,omitempty"`
-		}
+		var input commandRunInput
 		if err = readCommand(w, r, &input); err == nil {
-			if r.URL.Path == "/api/local-commands/stop" {
-				result, err = a.Commands.StopRun(input.ID, input.RunID)
-			} else if r.URL.Path == "/api/local-commands/stop-all" {
-				err = a.Commands.StopRuns(input.ID, input.RunIDs)
-				result = map[string]bool{"accepted": err == nil}
-			} else {
-				err = a.openCommandLogs(r.Context(), input.ID)
-				result = map[string]bool{"opened": err == nil}
-			}
+			op := map[string]string{"/api/local-commands/stop": "stop", "/api/local-commands/stop-all": "stop_all", "/api/local-commands/logs": "logs"}[r.URL.Path]
+			result, err = a.commandRunAction(r.Context(), op, input)
 		}
 	case r.URL.Path == "/api/local-commands" && r.Method == http.MethodPost:
-		var input localcommands.Mutation
+		var input struct {
+			commandSaveInput
+			CatalogRevision string `json:"revision"`
+		}
 		if err = readCommand(w, r, &input); err == nil {
-			result, err = a.Commands.Save(input)
+			if input.CatalogRevision != "" && input.Operation == "" && input.Revision == "" {
+				result, err = a.Commands.Save(localcommands.Mutation{Command: input.Command, Revision: input.CatalogRevision})
+				if err == nil {
+					a.notifyRefresh("commands")
+				}
+			} else if input.CatalogRevision != "" {
+				err = commandswire.FailKey("invalid", "err.localcmd.invalid_wire_req")
+			} else {
+				result, err = a.saveHumanCommand(r.Context(), a.Automation.Registry.DispatchHuman, input.commandSaveInput)
+			}
 		}
 	case r.URL.Path == "/api/local-commands/delete" && r.Method == http.MethodPost:
 		var input struct {
-			ID       string `json:"id"`
-			Revision string `json:"revision"`
+			commandDeleteInput
+			CatalogRevision string `json:"revision"`
 		}
 		if err = readCommand(w, r, &input); err == nil {
-			result, err = a.Commands.Delete(input.ID, input.Revision)
+			if input.CatalogRevision != "" && input.Operation == "" && input.Revision == "" {
+				result, err = a.Commands.Delete(input.ID, input.CatalogRevision)
+				if err == nil {
+					a.notifyRefresh("commands")
+				}
+			} else if input.CatalogRevision != "" {
+				err = commandswire.FailKey("invalid", "err.localcmd.invalid_wire_req")
+			} else {
+				result, err = a.deleteHumanCommand(r.Context(), a.Automation.Registry.DispatchHuman, input.commandDeleteInput)
+			}
 		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if err != nil {
-		public := localcommands.Failure(err).Error
-		status := http.StatusBadRequest
-		if public.Code == "conflict" || public.Code == "name_conflict" {
-			status = http.StatusConflict
-		}
-		if public.Code == "configuration" || public.Code == "unavailable" {
-			status = http.StatusServiceUnavailable
-		}
-		msg := i18n.LocalizeMessage(a.requestLocale(r), public.MessageKey, public.MessageArgs, public.Message)
-		payload := map[string]any{"error": msg, "code": public.Code}
-		if public.MessageKey != "" {
-			payload["message_key"] = public.MessageKey
-		}
-		if len(public.MessageArgs) > 0 {
-			payload["message_args"] = i18n.CloneArgs(public.MessageArgs)
-		}
-		send(w, status, payload)
+		a.commandFailure(w, r, err)
 		return
 	}
 	send(w, http.StatusOK, result)
 }
 
+func (a *App) commandDirectory(query url.Values) (any, error) {
+	if query.Has("id") {
+		return a.commandDetail(query.Get("id"))
+	}
+	if !query.Has("page") && !query.Has("offset") && !query.Has("limit") && !query.Has("revision") {
+		return a.Commands.Snapshot()
+	}
+	offset, err := queryNumber(query, "offset", 0)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := queryNumber(query, "limit", 0)
+	if err != nil {
+		return nil, err
+	}
+	return a.Commands.ListPage(query.Get("revision"), offset, limit)
+}
+
+func queryNumber(query url.Values, key string, fallback int) (int, error) {
+	if !query.Has(key) {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(query.Get(key))
+	if err != nil {
+		return 0, i18n.Err("err.management.protocol")
+	}
+	return n, nil
+}
+
+func (a *App) commandFailure(w http.ResponseWriter, r *http.Request, err error) {
+	public := localcommands.Failure(err).Error
+	var failure *automation.Error
+	if errors.As(err, &failure) {
+		key := failure.MessageKey
+		if key == "" {
+			key = "err.management.failed"
+		}
+		public = commandswire.FailKey(failure.Code, key, failure.Args)
+	}
+	if public.MessageKey == "err.management.protocol" || public.MessageKey == "web.management.too_large" {
+		public.Code = "invalid"
+	}
+	status := http.StatusBadRequest
+	if public.Code == "conflict" || public.Code == "name_conflict" {
+		status = http.StatusConflict
+	}
+	if public.Code == "configuration" || public.Code == "unavailable" {
+		status = http.StatusServiceUnavailable
+	}
+	msg := i18n.LocalizeMessage(a.requestLocale(r), public.MessageKey, public.MessageArgs, public.Message)
+	payload := map[string]any{"error": msg, "code": public.Code}
+	if public.MessageKey != "" {
+		payload["message_key"] = public.MessageKey
+	}
+	if len(public.MessageArgs) > 0 {
+		payload["message_args"] = i18n.CloneArgs(public.MessageArgs)
+	}
+	send(w, status, payload)
+}
+
 func readCommand(w http.ResponseWriter, r *http.Request, value any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(value); err != nil {
-		return err
+	limit := ipc.MaxRequestBytes
+	if r.URL.Path == "/api/local-commands" {
+		limit = ipc.MaxCommandBytes
 	}
-	if d.Decode(new(any)) != io.EOF {
-		return i18n.Err("err.http.extra_body")
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(limit)))
+	if err != nil {
+		return i18n.Err("web.management.too_large")
 	}
-	return nil
+	if len(raw) == 0 {
+		return i18n.Err("err.management.protocol")
+	}
+	return decodeManagement(raw, value)
 }
 
 func (a *App) commandCall(ctx context.Context, request commandswire.Request) commandswire.Response {
@@ -108,7 +170,6 @@ func (a *App) commandCall(ctx context.Context, request commandswire.Request) com
 	if a.Stopping() {
 		return localcommands.Failure(i18n.Err("err.app.node_stopping"))
 	}
-	address := a.Address()
 	switch request.Action {
 	case "list":
 		return a.Commands.List(request)
@@ -153,14 +214,13 @@ func (a *App) commandCall(ctx context.Context, request commandswire.Request) com
 		}
 		return commandswire.Response{}
 	case "settings":
-		if address == "" {
-			return localcommands.Failure(i18n.Err("err.app.web_not_ready"))
-		}
-		fragment := url.Values{"login": {a.loginToken}}
+		// The Quick Input home button uses an empty ID. A missing script
+		// and desktop_open both address the existing command editor.
+		target := activation.Target{}
 		if request.ID != "" {
-			fragment.Set("commands", request.ID)
+			target = activation.Target{View: "commands", CommandID: request.ID}
 		}
-		if err := shellopen.Open("http://" + address + "/#" + fragment.Encode()); err != nil {
+		if err := a.openManagement(target); err != nil {
 			return localcommands.Failure(err)
 		}
 	}

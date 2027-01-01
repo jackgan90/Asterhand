@@ -1,7 +1,8 @@
-import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {newUUID} from "./sharedassets/crypto-fallback.mjs";
+import {localizeError, localizeMessage, t} from "./sharedweb/i18n.mjs";
 import {createRequestGuard} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
-import {applyTheme} from "./ui.mjs";
+import {applyTheme} from "./sharedweb/ui.mjs";
 import {hotkeyRecorder, sameBinding} from "./hotkey-recorder.mjs";
 
 const regKeys = {
@@ -59,14 +60,17 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
   let requestClock = 0, latestAppliedClock = 0, manualEditSeq = 0;
   /** @type {any} */
   let stateOverride = null;
-  const {binding, label, setBinding, recordInput, paintRecordStatus, endRecording} = hotkeyRecorder({
+  const {binding, label, setBinding, recordInput, paintRecordStatus, endRecording, active} = hotkeyRecorder({
     prefix:"desktop", fields, listen, run, post,
     onStart: () => { pending = null; },
     onRecorded: nextBinding => applyCheckedBinding(nextBinding, {fromRecording:true}),
   });
+  function hasManualDraft(target = current?.desired) {
+    return Boolean(target?.binding && !sameBinding(binding(), target.binding));
+  }
   function syncManualApply() {
     if (!manualApplyBtn) return;
-    manualApplyBtn.hidden = !current?.supported || !current?.desired || sameBinding(binding(), current.desired.binding);
+    manualApplyBtn.hidden = !current?.supported || !hasManualDraft();
     manualApplyBtn.disabled = Boolean(activeSave);
   }
   function paintTheme() {
@@ -77,8 +81,9 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     setTone(themeStatus, themeError ? "error" : "");
   }
   function paintState() {
-    if (stateOverride?.kind === "error") {
-      setText(state, localizeError(stateOverride.error));
+    const error = stateOverride?.kind === "error" && stateOverride.error;
+    if (error && (error.status !== 409 || !current)) {
+      setText(state, localizeError(error));
       setTone(state, "error");
       return;
     }
@@ -102,8 +107,16 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     if (value.cleanup_pending) text += t("web.desktop.state.cleanup_pending");
     const detailError = localizeMessage(value.error_key, value.error_args, value.error || "");
     if (detailError) text += ` · ${detailError}`;
-    setText(state, text);
-    setTone(state, tone);
+    setText(state, error ? `${localizeError(error)} · ${text}` : text);
+    setTone(state, error ? "error" : tone);
+  }
+  function syncImmediateFields(desired) {
+    fields.enabled.checked = Boolean(desired.enabled);
+    fields.theme.value = desired.theme_id;
+  }
+  function syncBaseline(desired) {
+    formBaseline = snapshotBaseline(desired);
+    syncImmediateFields(desired);
   }
   function render(value, fill = false) {
     current = value;
@@ -115,8 +128,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     applyTheme(value.desired.theme_id);
     /** @type {HTMLFieldSetElement} */ (document.querySelector("#desktop-fields")).disabled = !value.supported;
     if (fill) {
-      formBaseline = snapshotBaseline(value.desired);
-      fields.enabled.checked = value.desired.enabled; fields.theme.value = value.desired.theme_id;
+      syncBaseline(value.desired);
       setBinding(value.desired.binding);
     } else if (!pending && formBaseline && sameNonLocale(formBaseline, value.desired)) {
       formBaseline.revision = value.desired.revision;
@@ -194,6 +206,8 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
    */
   async function applyRequest({enabled, binding: nextBinding, reset = false, immediate = false, keepManualBinding = false, useCurrentBinding = false, useCurrentEnabled = false, startManualSeq = null}) {
     const generation = pageGuard.current(), scope = session();
+    const hadManualDraft = hasManualDraft();
+    const preSaveManualSeq = startManualSeq ?? manualEditSeq;
     await endRecording();
     if (!isCurrent(generation, scope)) return;
     settleTheme();
@@ -207,7 +221,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       pending.expected_revision === expectedRevision;
     if (!samePending) {
       pending = {
-        operation_id: crypto.randomUUID(),
+        operation_id: newUUID(),
         expected_revision: expectedRevision,
         enabled: targetEnabled,
         binding: targetBinding,
@@ -216,16 +230,15 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       };
     }
     const sent = pending;
-    const preSaveManualSeq = startManualSeq ?? manualEditSeq;
     const preSaveBaselineBinding = formBaseline ? structuredClone(formBaseline.binding) : null;
-    const manualDraftEdited = () => manualEditSeq !== preSaveManualSeq ||
-      (preSaveBaselineBinding ? !sameBinding(binding(), preSaveBaselineBinding) : false);
+    const manualDraftEdited = (desired = current?.desired) =>
+      (manualEditSeq !== preSaveManualSeq || hadManualDraft) && hasManualDraft(desired);
     try {
       const result = await post("/api/desktop/settings", sent);
       if (!isCurrent(generation, scope)) return;
       if (pending === sent) pending = null;
       if (keepManualBinding) {
-        const manualWasEdited = manualDraftEdited();
+        const manualWasEdited = manualDraftEdited(result.desired);
         commitWriteSnapshot(result, false);
         if (!manualWasEdited) {
           setBinding(result.desired.binding);
@@ -235,43 +248,48 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
           formBaseline.revision = result.desired.revision;
           formBaseline.enabled = Boolean(result.desired.enabled);
         }
-        fields.enabled.checked = Boolean(result.desired.enabled);
-        fields.theme.value = result.desired.theme_id;
+        syncImmediateFields(result.desired);
         syncManualApply();
       } else if (!reset && manualEditSeq !== preSaveManualSeq) {
         commitWriteSnapshot(result, false);
-        formBaseline = snapshotBaseline(result.desired);
-        fields.enabled.checked = Boolean(result.desired.enabled);
-        fields.theme.value = result.desired.theme_id;
+        syncBaseline(result.desired);
         syncManualApply();
       } else {
         commitWriteSnapshot(result, true);
       }
     } catch (error) {
       if (!isCurrent(generation, scope)) return;
+      const checkingTheme = Boolean(pendingTheme);
       await refresh(false);
       if (!isCurrent(generation, scope)) return;
       const manualWasEditedAfterRefresh = manualDraftEdited();
       if (sent.operation_id && current.last_operation === sent.operation_id) {
         if (pending === sent) pending = null;
-        formBaseline = snapshotBaseline(current.desired);
-        fields.enabled.checked = Boolean(current.desired.enabled);
         const preserveManualDraft = !reset && (keepManualBinding ? manualWasEditedAfterRefresh : manualEditSeq !== preSaveManualSeq);
+        if (!keepManualBinding || !preserveManualDraft || !formBaseline || sameBinding(formBaseline.binding, current.desired.binding)) {
+          formBaseline = snapshotBaseline(current.desired);
+        }
+        syncImmediateFields(current.desired);
         if (!preserveManualDraft) setBinding(current.desired.binding);
         syncManualApply();
         settleTheme();
         return;
       }
       if (pending === sent && (error.status || current.desired.revision !== sent.expected_revision)) pending = null;
-      if (immediate && error.status === 409 && current?.desired) {
+      if (!immediate && error.status === 409 && current?.desired) {
+        // A conflicting binding must first be shown to the user. Never
+        // resubmit the manual draft implicitly or confirm an uncertain theme.
+        if (!checkingTheme || !sameBinding(preSaveBaselineBinding, current.desired.binding)) {
+          syncBaseline(current.desired);
+        }
+      } else if (immediate && error.status === 409 && current?.desired) {
         if (!keepManualBinding || !manualWasEditedAfterRefresh) {
           formBaseline = snapshotBaseline(current.desired);
           setBinding(current.desired.binding);
         } else if (formBaseline && sameBinding(formBaseline.binding, current.desired.binding)) {
           formBaseline = snapshotBaseline(current.desired);
         }
-        fields.enabled.checked = Boolean(current.desired.enabled);
-        fields.theme.value = current.desired.theme_id;
+        syncImmediateFields(current.desired);
         syncManualApply();
       }
       settleTheme();
@@ -345,9 +363,9 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       void run(() => applyCheckedBinding(nextBinding, {fromRecording: false, startManualSeq}));
     });
   }
-  function inspectLocaleSnapshot(snap) {
+  function inspectLocaleSnapshot(snap, fill = false) {
     if (!snap?.desired?.binding) return {outcome: "offline"};
-    render(snap, false);
+    render(snap, fill);
     if (!pendingLocale) return {outcome: "synced", status: snap};
     if (snap.last_locale_operation === pendingLocale.operation_id) {
       pendingLocale = null;
@@ -381,7 +399,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
     }
     const payload = pendingLocale && pendingLocale.locale === locale && pendingLocale.expected_revision === current.desired.revision
       ? pendingLocale
-      : {operation_id: crypto.randomUUID(), expected_revision: current.desired.revision, locale};
+      : {operation_id: newUUID(), expected_revision: current.desired.revision, locale};
     pendingLocale = payload;
     try {
       const result = await post("/api/desktop/locale", payload);
@@ -437,7 +455,7 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       if (!current?.desired || pendingTheme) await refresh();
       if (pendingTheme?.confirmed) return;
       if (!isCurrent(generation, scope) || !current?.desired || current.desired.theme_id === id) return;
-      const base = structuredClone(current.desired), operation = crypto.randomUUID();
+      const base = structuredClone(current.desired), operation = newUUID();
       pendingTheme = {operation, base};
       applyTheme(id);
       const result = await post("/api/desktop/settings", {
@@ -486,9 +504,26 @@ export function desktopSettings(api, post, {listen = (target, event, callback) =
       render(value, !pending);
     }),
     setLocale: setLocalePreference,
+    async refresh() {
+      const {stale, value} = await fetchSettings({allowError: true});
+      if (stale || active() || activeSave || pending || pendingTheme) return;
+      // Follow remote changes on a clean form, and clear a draft saved elsewhere.
+      const draft = hasManualDraft() && hasManualDraft(value?.desired);
+      inspectLocaleSnapshot(value, !draft);
+      if (!draft) return;
+      if (formBaseline && sameBinding(formBaseline.binding, value.desired.binding)) syncBaseline(value.desired);
+      else syncImmediateFields(value.desired); // Keep the old revision for conflict detection.
+    },
     reconcileLocale,
     relocalize,
     status: () => current,
+    endRecording,
+    closeState: () => ({
+      recording: active(),
+      dirty: hasManualDraft(),
+      pending: Boolean(pending || pendingTheme || pendingLocale || activeSave),
+      revision: [manualEditSeq, formBaseline?.revision, pending?.operation_id].join("/"),
+    }),
     pendingLocale: () => pendingLocale,
     stop: () => {
       pageGuard.invalidate();

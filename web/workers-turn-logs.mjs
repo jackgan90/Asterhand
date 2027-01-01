@@ -1,6 +1,6 @@
-import {node, removeChildNode} from "./ui.mjs";
-import {t} from "./i18n.mjs";
-import {TERMINAL_STATES, formatLogTime, turnStateLabel} from "./workers-timeline-format.mjs";
+import {node, removeChildNode} from "./sharedweb/ui.mjs";
+import {t} from "./sharedweb/i18n.mjs";
+import {TERMINAL_STATES, formatLogTime, turnStateLabel} from "./sharedweb/workers-timeline-format.mjs";
 
 export function readTurnLogs(api, id, afterSeq) {
   const cursor = afterSeq === undefined ? "" : `&after_seq=${afterSeq}`;

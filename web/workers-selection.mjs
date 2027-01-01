@@ -1,5 +1,6 @@
-import {$, node} from "./ui.mjs";
-import {localizeError, t} from "./i18n.mjs";
+import {newUUID} from "./sharedassets/crypto-fallback.mjs";
+import {$, node} from "./sharedweb/ui.mjs";
+import {localizeError, t} from "./sharedweb/i18n.mjs";
 
 const isSelectable = w => w?.state === "idle";
 const displayName = w => w?.alias || w?.worker_id || "";
@@ -29,7 +30,7 @@ function formatOutcomeError(error) {
 
 // Selection and batch-archive receipts are independent of which worker's
 // timeline is currently open in the detail pane.
-export function workerSelection({post, confirm, locked, lock, archived, settled, active}) {
+export function workerSelection({post, confirm, locked, lock, archived, settled, active, onPendingChange = () => {}}) {
   const chosen = new Set();
   const pending = new Map();
   const pendingNames = new Map();
@@ -44,9 +45,11 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
   let workers = [];
   let outcomes = [];
   let running = false;
+  let confirming = false;
   let managing = false;
   let epoch = 0;
   let renderedMessagesSig = "";
+  let selectionChanged = false;
   let retryBtn = null;
 
   function ensureRetryButton() {
@@ -70,7 +73,7 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
       manage.disabled = isLocked;
     }
     if (toolbar) toolbar.hidden = !managing;
-    if (output) output.hidden = !managing || (!outcomes.length && !pending.size);
+    if (output) output.hidden = !managing || (!outcomes.length && !pending.size && !selectionChanged);
 
     if (list && typeof list.querySelectorAll === "function") {
       for (const input of list.querySelectorAll("input")) {
@@ -104,6 +107,7 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
             : t("web.workers.archive_unknown");
         return `${outcome.name}: ${message}`;
       });
+      if (selectionChanged) messages.unshift(t("web.workers.archive_changed"));
       const hasRetry = pending.size > 0;
       const signature = JSON.stringify({messages, hasRetry});
       if (signature !== renderedMessagesSig) {
@@ -122,7 +126,11 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
   function setManaging(value) {
     if (running || locked()) return;
     managing = Boolean(value);
-    if (!managing) chosen.clear();
+    if (!managing) {
+      epoch++;
+      selectionChanged = false;
+      chosen.clear();
+    }
     // Keep unresolved receipts so a later explicit retry uses the same identity.
     paint();
   }
@@ -179,6 +187,7 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
     try {
       for (let offset = 0; offset < items.length && valid(); offset += 32) {
         const chunk = items.slice(offset, offset + 32);
+        onPendingChange();
         for (const item of chunk) {
           pending.set(item.worker_id, item);
           pendingNames.set(item.worker_id, names.get(item.worker_id) || item.worker_id);
@@ -210,6 +219,7 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
           break;
         }
         if (!valid()) return;
+        onPendingChange();
         const closed = [];
         for (let index = 0; index < chunk.length; index++) {
           const item = chunk[index];
@@ -245,19 +255,42 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
     }
   }
 
+  // Only changes to the confirmed targets invalidate the prompt. A poll may
+  // reorder the list or update unrelated workers while the dialog is open.
+  function selectedRevisions(items) {
+    return JSON.stringify(items.map(w => [w.worker_id, w.revision, w.updated_at, w.session_epoch, w.last_turn_seq, w.alias])
+      .sort(([a], [b]) => a.localeCompare(b)));
+  }
+
   async function submit() {
-    if (!managing || running || locked() || !chosen.size) return;
+    if (!managing || running || confirming || locked() || !chosen.size) return;
     const targets = workers.filter(w => isSelectable(w) && chosen.has(w.worker_id));
     if (!targets.length) {
       chosen.clear();
       paint();
       return;
     }
-    if (!confirm(t("web.workers.archive_selected_confirm", {count: targets.length}))) return;
+    const version = epoch;
+    const snapshot = selectedRevisions(targets);
+    confirming = true;
+    onPendingChange();
+    try {
+      if (!await confirm(t("web.workers.archive_selected_confirm", {count: targets.length}))) return;
+    } finally {
+      confirming = false;
+      onPendingChange();
+    }
+    if (version !== epoch || !managing || !active() || running || locked()) return;
+    const current = workers.filter(w => isSelectable(w) && chosen.has(w.worker_id));
+    selectionChanged = snapshot !== selectedRevisions(current);
+    if (selectionChanged) {
+      paint();
+      return;
+    }
 
     const items = targets.map(w => pending.get(w.worker_id) || {
       worker_id: w.worker_id,
-      operation_id: `${Date.now()}_${crypto.randomUUID().replaceAll("-", "")}`,
+      operation_id: `${Date.now()}_${newUUID().replaceAll("-", "")}`,
     });
     const targetIds = new Set(items.map(item => item.worker_id));
     const preserved = outcomes.filter(o => pending.has(o.worker_id) && !targetIds.has(o.worker_id));
@@ -272,7 +305,7 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
   }
 
   async function retryPending() {
-    if (!managing || running || locked() || !pending.size) return;
+    if (!managing || running || confirming || locked() || !pending.size) return;
     const items = [...pending.values()];
     const names = new Map();
     for (const item of items) {
@@ -292,11 +325,13 @@ export function workerSelection({post, confirm, locked, lock, archived, settled,
     retryPending,
     isManaging: () => managing,
     isRunning: () => running,
+    hasPending: () => confirming || running || pending.size > 0,
     toggle: () => setManaging(!managing),
     leave: () => setManaging(false),
     stop() {
       epoch++;
       running = false;
+      selectionChanged = false;
       managing = false;
       chosen.clear();
       pending.clear();

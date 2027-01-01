@@ -17,7 +17,7 @@ import (
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/launch"
-	"github.com/jackgan90/Asterhand/web"
+	"github.com/jackgan90/Asterhand/web/panel"
 )
 
 func writePanelFile(t *testing.T, path, content string) {
@@ -38,7 +38,7 @@ func panelSourceJSON(t *testing.T, dir string) string {
 
 func TestPanelSourceSelection(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
-	if err := os.CopyFS(dir, web.Files); err != nil {
+	if err := os.CopyFS(dir, os.DirFS("../../web")); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, "dev-panel-source.json")
@@ -52,7 +52,7 @@ func TestPanelSourceSelection(t *testing.T) {
 		if !ok || doc.Source != want || doc.HTML == "" {
 			t.Fatalf("got %q, want %q", doc.Source, want)
 		}
-		if want == "embedded" && doc.HTML != web.DesktopPanelHTML("codex") {
+		if want == "embedded" && doc.HTML != panel.DesktopPanelHTML("codex") {
 			t.Fatal("embedded document changed")
 		}
 		return doc.HTML
@@ -60,16 +60,16 @@ func TestPanelSourceSelection(t *testing.T) {
 	check("embedded")
 	config := "\ufeff" + panelSourceJSON(t, dir)
 	writePanelFile(t, path, config+strings.Repeat(" ", panelSourceLimit-len(config)))
-	if check("live") != web.DesktopPanelHTML("codex") {
+	if check("live") != panel.DesktopPanelHTML("codex") {
 		t.Fatal("live HTML differs from embedded")
 	}
-	writePanelFile(t, filepath.Join(dir, "desktop-panel.css"), "/* selected */")
+	writePanelFile(t, filepath.Join(dir, "panel", "desktop-panel.css"), "/* selected */")
 	if !strings.Contains(check("live"), "/* selected */") {
 		t.Fatal("stale CSS")
 	}
 	for _, install := range []launch.Installation{{}, {PackageSHA256: "release"}, {PackageSHA256: "full", LocalBuildSHA256: "stale"}} {
 		doc, ok := newPanelHTMLSource(home, install.IsLocalFastBuild())("codex")
-		if !ok || doc.Source != "embedded" || doc.HTML != web.DesktopPanelHTML("codex") {
+		if !ok || doc.Source != "embedded" || doc.HTML != panel.DesktopPanelHTML("codex") {
 			t.Fatalf("non-Fast installation followed source: %+v", install)
 		}
 	}
@@ -115,11 +115,11 @@ func TestPanelSourceSelection(t *testing.T) {
 
 func TestPanelSourceLocalizedErrorAndRecovery(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
-	if err := os.CopyFS(dir, web.Files); err != nil {
+	if err := os.CopyFS(dir, os.DirFS("../../web")); err != nil {
 		t.Fatal(err)
 	}
 	writePanelFile(t, filepath.Join(home, "dev-panel-source.json"), panelSourceJSON(t, dir))
-	entry := filepath.Join(dir, "desktop-panel-mcp-entry.mjs")
+	entry := filepath.Join(dir, "panel", "desktop-panel-mcp-entry.mjs")
 	writePanelFile(t, entry, "export default '<script>"+strings.Repeat("错", 150)+"';")
 	source := newPanelHTMLSource(home, true)
 	defer i18n.SetDefaultPreference(i18n.DefaultPreference())
@@ -185,13 +185,13 @@ func TestPanelSourceEndpoint(t *testing.T) {
 	read(auth, 200, "embedded")
 	writePanelFile(t, filepath.Join(home, "dev-panel-source.json"), panelSourceJSON(t, dir))
 	read(auth, 200, "live_error")
-	if err := os.CopyFS(dir, web.Files); err != nil {
+	if err := os.CopyFS(dir, os.DirFS("../../web")); err != nil {
 		t.Fatal(err)
 	}
 	read(auth, 200, "live")
 	// A broken Codex worktree must still use the embedded bootstrap. On the
 	// next request it must serve the corrected bundle without a restart.
-	entry := filepath.Join(dir, "desktop-panel-codex-entry.mjs")
+	entry := filepath.Join(dir, "panel", "desktop-panel-codex-entry.mjs")
 	original, err := os.ReadFile(entry)
 	if err != nil {
 		t.Fatal(err)

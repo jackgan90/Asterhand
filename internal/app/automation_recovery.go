@@ -206,6 +206,7 @@ func (a *App) reconcileAutoStart(_ context.Context, receipt operations.Receipt) 
 
 func (a *App) workerServiceHooks() workers.ServiceHooks {
 	return workers.ServiceHooks{
+		ActiveTurnsChanged:       func() { a.notifyRefresh("harnesses") },
 		BeforePruneTerminalTurns: a.reconcileReceiptsBeforeTurnPrune,
 		ReadOnlyCommandRunner:    appReadOnlyCommandRunner{},
 	}

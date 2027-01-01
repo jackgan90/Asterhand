@@ -3,6 +3,7 @@ package app
 import (
 	"net/http"
 
+	"github.com/jackgan90/Asterhand/internal/i18n"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
 
@@ -40,48 +41,65 @@ func (a *App) workersInteractionsAPI(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type workerDecisionRequest struct {
+	RequestID string              `json:"request_id"`
+	Decision  string              `json:"decision"`
+	Message   string              `json:"message,omitempty"`
+	Text      string              `json:"text,omitempty"`
+	Answers   map[string][]string `json:"answers,omitempty"`
+}
+
 func (a *App) workersDecideAPI(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		RequestID string              `json:"request_id"`
-		Decision  string              `json:"decision"`
-		Message   string              `json:"message,omitempty"`
-		Text      string              `json:"text,omitempty"`
-		Answers   map[string][]string `json:"answers,omitempty"`
-	}
-	if err := read(w, r, &in); err != nil {
+	var in workerDecisionRequest
+	if err := readCommand(w, r, &in); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
+	}
+	result, err := a.decideInteractionHuman(in)
+	if err == nil && r.URL.Query().Get("compact") != "1" {
+		result["interactions"] = projectWebInteractions(a.Workers.ListAllPendingInteractionDetails())
+	}
+	a.workersReply(w, r, result, err)
+}
+
+// The service atomically claims the pending request. All human surfaces share
+// that claim, including delayed responses from an already visible popup.
+func (a *App) decideInteractionHuman(in workerDecisionRequest) (map[string]any, error) {
+	if !validWorkerReference(in.RequestID) {
+		return nil, i18n.Err("err.management.worker_invalid")
 	}
 	view, err := a.Workers.DecideInteractionHuman(in.RequestID, workers.InteractionDecision{
-		Decision: in.Decision,
-		Message:  in.Message,
-		Text:     in.Text,
-		Answers:  in.Answers,
+		Decision: in.Decision, Message: in.Message, Text: in.Text, Answers: in.Answers,
 	})
 	if err != nil {
-		a.fail(w, r, http.StatusBadRequest, err)
-		return
+		return nil, err
 	}
-	send(w, http.StatusOK, map[string]any{
-		"resolved":     view,
-		"interactions": projectWebInteractions(a.Workers.ListAllPendingInteractionDetails()),
-	})
+	return map[string]any{"resolved": view}, nil
+}
+
+type workerAutoApproveRequest struct {
+	WorkerID string `json:"worker_id"`
+	Enabled  *bool  `json:"enabled"`
 }
 
 func (a *App) workersAutoApproveAPI(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		WorkerID string `json:"worker_id"`
-		Enabled  bool   `json:"enabled"`
-	}
-	if err := read(w, r, &in); err != nil {
+	var in workerAutoApproveRequest
+	if err := readCommand(w, r, &in); err != nil {
 		a.fail(w, r, http.StatusBadRequest, err)
 		return
 	}
-	wk, err := a.Workers.SetSessionAutoApproveHuman(in.WorkerID, in.Enabled)
+	out, err := a.sessionAutoApprove(in)
+	a.workersReply(w, r, out, err)
+}
+
+func (a *App) sessionAutoApprove(in workerAutoApproveRequest) (any, error) {
+	if !validWorkerReference(in.WorkerID) || in.Enabled == nil {
+		return nil, i18n.Err("err.management.worker_invalid")
+	}
+	wk, err := a.Workers.SetSessionAutoApproveHuman(in.WorkerID, *in.Enabled)
 	if err != nil {
-		a.fail(w, r, http.StatusBadRequest, err)
-		return
+		return nil, err
 	}
 	a.notifyWorkers()
-	send(w, http.StatusOK, map[string]any{"worker": wk})
+	return map[string]any{"worker": wk}, nil
 }

@@ -17,8 +17,16 @@ import (
 )
 
 type runtimeRecord struct {
-	Address string `json:"address"`
-	PID     int    `json:"pid"`
+	Address  string `json:"address"`
+	PID      int    `json:"pid"`
+	Headless bool   `json:"headless,omitempty"`
+}
+
+// A verified runtime contains no credential. Only explicit browser launches
+// construct a login URL, after checking the PID and node identity.
+type runningNode struct {
+	address  string
+	headless bool
 }
 
 // ExistingURL is read-only: querying a stopped node must not initialize a new
@@ -26,33 +34,39 @@ type runtimeRecord struct {
 func ExistingURL(home string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return existingURL(ctx, home)
-}
-
-func existingURL(ctx context.Context, home string) (string, error) {
-	var record runtimeRecord
-	if err := readJSON(filepath.Join(home, "runtime.json"), &record); err != nil {
-		return "", i18n.Err("err.launch.not_running")
-	}
-	address, err := localAddress(record.Address)
+	node, err := existingNode(ctx, home)
 	if err != nil {
 		return "", err
 	}
+	return node.loginURL(home)
+}
+
+func existingNode(ctx context.Context, home string) (runningNode, error) {
+	var record runtimeRecord
+	if err := readJSON(filepath.Join(home, "runtime.json"), &record); err != nil {
+		return runningNode{}, i18n.Err("err.launch.not_running")
+	}
+	address, err := localAddress(record.Address)
+	if err != nil {
+		return runningNode{}, err
+	}
 	if record.PID <= 0 {
-		return "", i18n.Err("err.launch.missing_valid_pid")
+		return runningNode{}, i18n.Err("err.launch.missing_valid_pid")
 	}
 	if _, err = inspectProcess(record.PID); err != nil {
-		return "", i18n.Wrap("err.launch.process_unavailable", nil, err)
+		return runningNode{}, i18n.Wrap("err.launch.process_unavailable", nil, err)
 	}
-	var cfg struct {
-		NodeID string `json:"node_id"`
+	nodeID, err := readNodeID(home)
+	if err != nil || nodeID == "" {
+		return runningNode{}, i18n.Err("err.launch.invalid_identity")
 	}
-	if err = readJSON(filepath.Join(home, "config.json"), &cfg); err != nil || cfg.NodeID == "" {
-		return "", i18n.Err("err.launch.invalid_identity")
+	if err = checkHealth(ctx, address, record.PID, nodeID); err != nil {
+		return runningNode{}, err
 	}
-	if err = checkHealth(ctx, address, record.PID, cfg.NodeID); err != nil {
-		return "", err
-	}
+	return runningNode{address: address, headless: record.Headless}, nil
+}
+
+func (node runningNode) loginURL(home string) (string, error) {
 	token, err := os.ReadFile(filepath.Join(home, "web-login.token"))
 	if err != nil {
 		return "", i18n.Err("err.launch.login_secret_unavailable")
@@ -60,7 +74,7 @@ func existingURL(ctx context.Context, home string) (string, error) {
 	if len(token) < 16 || len(token) > 256 || strings.ContainsAny(string(token), "\x00\r\n") {
 		return "", i18n.Err("err.launch.login_secret_invalid")
 	}
-	return address + "/#login=" + url.QueryEscape(string(token)), nil
+	return node.address + "/#login=" + url.QueryEscape(string(token)), nil
 }
 
 func localAddress(address string) (string, error) {

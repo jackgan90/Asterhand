@@ -6,7 +6,7 @@ import {
   isToolGroupEntry,
   snapCodePointBoundary,
   summarizeToolGroup,
-} from "../web/desktop-panel-stream.mjs";
+} from "../web/panel/desktop-panel-stream.mjs";
 
 test("isToolGroupEntry keeps commentary and steer inline and groups tool/activity entries", () => {
   assert.equal(isToolGroupEntry({seq: 1, kind: "commentary"}), false);

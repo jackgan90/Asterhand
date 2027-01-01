@@ -1,12 +1,12 @@
-import {$} from './ui.mjs';
+import {$} from './sharedweb/ui.mjs';
 import {webSearchSettings} from './web-search-settings.mjs';
-import {t} from './i18n.mjs';
-import {createRequestGuard, isRevisionConflict} from './settings-async.mjs';
+import {t} from './sharedweb/i18n.mjs';
+import {createRequestGuard, isRevisionConflict, settingsAttached} from './settings-async.mjs';
 import {setText, setTone} from './settings-feedback.mjs';
 
 // Permission has its own revision and applies immediately.
-export function toolSettings({api,post,listen,session}) {
-  const webSearch=webSearchSettings({api,post,listen,session});
+export function toolSettings({api,post,listen,session,confirm}) {
+  const webSearch=webSearchSettings({api,post,listen,session,confirm});
   const input = /** @type {HTMLInputElement} */ ($('#assistant-tools-enabled'));
   const status = $('#assistant-tools-status');
   const dialog = /** @type {HTMLDialogElement} */ ($('#settings'));
@@ -172,7 +172,7 @@ export function toolSettings({api,post,listen,session}) {
     }finally{
       if(activeSaveToken===token){saving=false;toggling=false;savingMode='';removingRuleId='';}
       if(viewGuard.isAlive(scope,vGen))paint();
-      else if(session()?.active&&dialog.open)void open();
+      else if(session()?.active&&settingsAttached(dialog))void open();
     }
   }
   async function open(){
@@ -231,5 +231,12 @@ export function toolSettings({api,post,listen,session}) {
   if(modeStandard)listen(modeStandard,'change',()=>{if(modeStandard.checked)void setTrust({execution_mode:'standard'},'standard');});
   if(modeTurbo)listen(modeTurbo,'change',()=>{if(modeTurbo.checked)void setTrust({execution_mode:'turbo'},'turbo');});
   listen(dialog,'close',()=>{viewGuard.invalidate();loading=false;});
-  return {open(){void webSearch.open();return open();},stop,relocalize:paint};
+  return {
+    open(){void webSearch.open();return open();}, stop, relocalize:paint,
+    refresh(){return Promise.all([open(),webSearch.refresh()]);},
+    closeState() {
+      const search = webSearch.closeState?.();
+      return {...search, pending: Boolean(search?.pending || saving || toggling || hasPendingQueue())};
+    },
+  };
 }

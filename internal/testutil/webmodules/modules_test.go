@@ -1,22 +1,32 @@
 package webmodules
 
 import (
-	"reflect"
+	"slices"
 	"testing"
 	"testing/fstest"
 )
 
-func TestClosureFollowsDeclarationsWithoutTreatingVendorProseAsImports(t *testing.T) {
+func TestClosureTraversesSiblingFolders(t *testing.T) {
 	files := fstest.MapFS{
-		"index.html": {Data: []byte(`<script type="module" src="entry.mjs"></script>`)},
-		"entry.mjs":  {Data: []byte("import './side.mjs';\nimport {\n value\n} from './vendor.mjs';\nexport {value} from './export.mjs';")},
-		"side.mjs":   {Data: []byte("// from \"not-a-module\"\nconst text = 'from \"neither\"';")},
-		"vendor.mjs": {Data: []byte("/**\n * from \"extension\" will be copied.\n */\nexport default {};")},
-		"export.mjs": {Data: []byte("export const value = 1;")},
+		"management.html":               {Data: []byte(`<script type="module" src="./app.mjs"></script>`)},
+		"app.mjs":                       {Data: []byte(`import "./shell/controller.mjs"`)},
+		"shell/controller.mjs":          {Data: []byte(`export {t} from "../sharedweb/i18n.mjs"`)},
+		"sharedweb/i18n.mjs":            {Data: []byte(`import "../sharedassets/i18n-runtime.mjs"`)},
+		"sharedassets/i18n-runtime.mjs": {Data: []byte("export {}")},
 	}
-	got := Closure(t, files, "index.html")
-	want := []string{"entry.mjs", "export.mjs", "side.mjs", "vendor.mjs"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("closure = %v, want %v", got, want)
+	want := []string{"app.mjs", "sharedassets/i18n-runtime.mjs", "sharedweb/i18n.mjs", "shell/controller.mjs"}
+	if got := Closure(t, files, "management.html"); !slices.Equal(got, want) {
+		t.Fatalf("module closure = %v, want %v", got, want)
+	}
+}
+
+func TestModulePathRejectsEscapes(t *testing.T) {
+	for _, specifier := range []string{
+		"../../outside.mjs", "./../../other.mjs", "/absolute.mjs", "//foreign/x.mjs",
+		"file:///data.mjs", "https://foreign/x.mjs", "../%2e%2e/data.mjs", "..\\outside.mjs", "bare",
+	} {
+		if got, ok := modulePath("shell/router.mjs", specifier); ok {
+			t.Errorf("resolved %q to %q", specifier, got)
+		}
 	}
 }

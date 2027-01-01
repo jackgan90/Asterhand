@@ -11,7 +11,7 @@ param(
     [ValidateSet('Auto','Create','Skip','Keep')][string]$DesktopShortcut = 'Auto',
     [ValidateSet('Auto','Apply','Skip')][string]$Firewall = 'Auto',
     [ValidateSet('Auto','Direct','Detached')][string]$LaunchMode = 'Auto',
-    [switch]$NoBrowser,
+    [Alias('NoWindow')][switch]$NoBrowser,
     [switch]$NoLivePanel,
     [switch]$SkipTailscale,
     [switch]$InstallTailscale
@@ -251,6 +251,9 @@ try {
             }
             $application = $targetApp
         }
+        # app-find and app-receipt verify the management host against this build before activation.
+        $managementHost = Get-Content -LiteralPath (Join-Path $application 'management-host.json') -Raw | ConvertFrom-Json
+        $report.management_host_sha256 = $managementHost.sha256
         $parameters.LocalBuildPath = $application
         $parameters.LocalRuntimePath = $runtime.directory
         $sourceFingerprint = ${function:Get-SourceFingerprint}

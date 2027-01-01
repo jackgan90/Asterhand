@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createMCPAppTransport} from "../web/desktop-panel-bridge-mcp.mjs";
-import {desktopPanelElements, mountDesktopPanel} from "../web/desktop-panel-app.mjs";
+import {createMCPAppTransport} from "../web/panel/desktop-panel-bridge-mcp.mjs";
+import {desktopPanelElements, mountDesktopPanel} from "../web/panel/desktop-panel-app.mjs";
 import {
   computeVisibleRequestIDs,
   createActionReconciler,
@@ -13,7 +13,7 @@ import {
   mergeTurnsOlderPage,
   panelCanRespond,
   panelComposerState,
-} from "../web/desktop-panel-state.mjs";
+} from "../web/panel/desktop-panel-state.mjs";
 
 const workerEntry = (id, turnID, state = "running", extra = {}) => ({
   worker: {

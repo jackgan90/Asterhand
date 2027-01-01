@@ -1,0 +1,91 @@
+/* Shared visual language with the quick-input panel (star / frost themes). */
+:root {
+  color-scheme: dark;
+  --bg: #0d1421;
+  --fg: #edf5ff;
+  --muted: #a9bdd6;
+  --faint: #7f93ad;
+  --line: #35475e;
+  --line-soft: rgb(118 150 186 / 0.18);
+  --accent: #76e1ff;
+  --accent-ink: #08111d;
+  --glow: #a28fff;
+  --surface: rgb(19 30 47 / 0.58);
+  --surface-strong: rgb(16 25 40 / 0.94);
+  --field: rgb(6 12 22 / 0.5);
+  --hover: rgb(118 225 255 / 0.07);
+  --ok: #22c55e;
+  --warn: #eab308;
+  --danger: #f87171;
+  --shadow: 0 24px 70px rgb(0 0 0 / 0.38);
+  --backdrop: rgb(3 7 14 / 0.6);
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+:root[data-theme="frost"] {
+  color-scheme: light;
+  --bg: #f1f7ff;
+  --fg: #172f49;
+  --muted: #4e6680;
+  --faint: #6f86a0;
+  --line: #b5cce3;
+  --line-soft: rgb(34 97 142 / 0.14);
+  --accent: #22618e;
+  --accent-ink: #ffffff;
+  --glow: #8b7cf2;
+  --surface: rgb(255 255 255 / 0.66);
+  --surface-strong: rgb(250 252 255 / 0.96);
+  --field: rgb(255 255 255 / 0.82);
+  --hover: rgb(34 97 142 / 0.06);
+  --ok: #15803d;
+  --warn: #856a00;
+  --danger: #dc2626;
+  --shadow: 0 22px 60px rgb(34 97 142 / 0.13);
+  --backdrop: rgb(23 47 73 / 0.28);
+}
+
+:root {
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  font: 14px/1.6 var(--font-ui);
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-control: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --info: var(--accent);
+}
+* {
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+}
+button, select, summary, [role="button"], [role="tab"], [role="menuitem"] { user-select: none; }
+input, textarea, [contenteditable]:not([contenteditable="false"]) { user-select: text; }
+@media (forced-colors: active) {
+  :root, :root[data-theme="frost"] {
+    --bg: Canvas;
+    --fg: CanvasText;
+    --line: ButtonText;
+    --line-soft: ButtonText;
+    --faint: GrayText;
+    --accent: Highlight;
+    --accent-ink: HighlightText;
+    --hover: ButtonFace;
+    --ok: CanvasText;
+    --warn: CanvasText;
+    --danger: CanvasText;
+    --field: Field;
+    --surface: Canvas;
+    --shadow: none;
+    --muted: CanvasText;
+    --surface-strong: Canvas;
+  }
+  * { scrollbar-color: auto; scrollbar-width: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-iteration-count: 1 !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

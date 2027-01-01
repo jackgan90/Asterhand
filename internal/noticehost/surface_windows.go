@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	notifwire "github.com/jackgan90/Asterhand/internal/notifications/wire"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
@@ -31,7 +32,11 @@ type notificationSurface struct {
 // webviewhost.SurfaceRole & extension interfaces.
 func (n *notificationSurface) TitleKey() string { return "brand.notification_window_title" }
 func (n *notificationSurface) PageURL(*webviewhost.Surface) string {
-	return webviewhost.SurfaceOrigin + "/quick-input/notification.html"
+	return inputassets.SurfaceOrigin + "/quick-input/notification.html"
+}
+func (*notificationSurface) ContentSecurityPolicy() string { return inputassets.InputCSP }
+func (*notificationSurface) ServeResource(_ *webviewhost.Surface, method, uri string) ([]byte, string, int) {
+	return inputassets.InputResource(method, uri)
 }
 func (n *notificationSurface) ProfileDir(s *webviewhost.Surface) string {
 	return filepath.Join(s.Home(), "notification-profile")

@@ -21,7 +21,7 @@
 - 按[轮次时间线 WEB-HARNESS-05、聊天历史 WEB-CHAT-04 和 WEB-CHAT-17](../../../web/requirements.md)与[Web 设计](../../../web/design.md)分离轮次数据、增量日志和视图。保持原来的导出、请求顺序、筛选与翻页游标、展开状态、滚动位置和语言切换行为。
 - 按[会话标题决策](../../../assistant/adr/014-chat-history-lazy-creation-and-titles.md)分开标题刷新和历史列表。面板保留草稿、会话选择和发送队列。列表请求和标题定时器各自检查请求是否仍然有效。
 - 按[前端维护计划](../web-ui-maintainability/plan.md)沿用静态资源加载与 WebView2 白名单。按原顺序拆出业务样式，保留主题、窄屏和无障碍规则。按行为分组测试，抽出共享夹具，保留测试对滚动、禁用按钮和元素移除的不同模拟。
-- 纯前端拆分沿用已有业务操作和权限边界。同步[覆盖清单](../../../../contracts/automation-coverage.json)、[Web 嵌入清单](../../../../web/embed.go)和[快捷输入资源清单](../../../../internal/webviewhost/surface_resources.go)。
+- 纯前端拆分沿用已有业务操作和权限边界。同步[覆盖清单](../../../../contracts/automation-coverage.json)、[Web 嵌入清单](../../../../web/embed.go)和[快捷输入资源清单](../../../../internal/inputassets/surface_resources.go)。
 
 ### 编程协作者适配器
 

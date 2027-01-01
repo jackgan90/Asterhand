@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {appLifecycle} from "../web/app-lifecycle.mjs";
 import {clockFixture, deferred, tick} from "./web-fixture.mjs";
-import {noticeView} from "../web/ui.mjs";
+import {noticeView} from "../web/sharedweb/ui.mjs";
 
 test("restart leaves exactly one stream and timer; stopped stream callbacks are inert", async () => {
   const clock = clockFixture(), streams = [], updates = [];
   let reads = 0, workerReads = 0;
-  const life = appLifecycle({clock, client:{stream:() => {
+  const life = appLifecycle({clock, editors:{page:"test",attach(){},stop(){}}, client:{stream:() => {
     const source = new EventTarget(); source.close = () => source.closed = true; streams.push(source); return source;
   }}, initialize:async () => {}, refreshPeers:async () => reads++, refreshDesktop:async () => reads++, refreshWorkers:async () => workerReads++, connection:v => updates.push(v), stopped:() => {}, failed:assert.fail});
   await life.start();
@@ -25,7 +25,7 @@ test("restart leaves exactly one stream and timer; stopped stream callbacks are 
 test("a late initialization cannot attach resources or report a stale error", async () => {
   const pending = deferred(), clock = clockFixture();
   let sources = 0, count = 0;
-  const life = appLifecycle({clock, client:{stream:() => { sources++; return {addEventListener() {},close() {}}; }},
+  const life = appLifecycle({clock, editors:{page:"test",attach(){},stop(){}}, client:{stream:() => { sources++; return {addEventListener() {},close() {}}; }},
     initialize:async () => { if (++count === 1) await pending.promise; }, refreshPeers:() => {}, refreshDesktop:() => {}, connection:() => {}, stopped:() => {}, failed:assert.fail});
   const first = life.start(); await life.start(); pending.reject(Error("old failure")); await first;
   assert.equal(sources,1); assert.equal(clock.timers.size,1); life.stop();

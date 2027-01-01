@@ -1,8 +1,8 @@
-import {TERMINAL_STATES} from "./workers-timeline-format.mjs";
+import {TERMINAL_STATES} from "./sharedweb/workers-timeline-format.mjs";
 import {createTurnDetails} from "./workers-turn-detail.mjs";
 import {createTimelineView} from "./workers-turn-view.mjs";
 
-export {TERMINAL_STATES, formatDuration, formatTurnTime, stateTone, turnStateLabel} from "./workers-timeline-format.mjs";
+export {TERMINAL_STATES, formatDuration, formatTurnTime, stateTone, turnStateLabel} from "./sharedweb/workers-timeline-format.mjs";
 export {createWorkerSummaryUpdater, renderWorkerSummary} from "./workers-summary.mjs";
 export {createLogRow, isPinnedToBottom} from "./workers-turn-logs.mjs";
 

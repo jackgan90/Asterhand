@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {desktopAutoStart} from "../web/desktop-autostart.mjs";
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 import {domFixture, deferred, tick} from "./web-fixture.mjs";
 
 setLocale("zh-CN");

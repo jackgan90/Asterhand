@@ -35,7 +35,7 @@ type InputHost interface {
 
 type Options struct {
 	State               func() State
-	OpenWeb             func() error
+	OpenManagement      func() error
 	LogDirectory        string
 	Stop                func(confirmed bool) bool
 	CleanupDone         <-chan struct{}

@@ -86,7 +86,7 @@ func (r *Registry) DeleteOperation(id, revision string, identity operations.Iden
 	catalog, err := r.deleteLocked(id, revision, &identity)
 	ref := CommandReference{}
 	if catalog.Revision != "" {
-		ref.ID, ref.Deleted = id, true
+		ref.ID, ref.Deleted, ref.Revision = id, true, catalog.Revision
 	}
 	return ref, err
 }

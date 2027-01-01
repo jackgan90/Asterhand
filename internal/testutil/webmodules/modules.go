@@ -24,7 +24,7 @@ func Closure(t *testing.T, files fs.FS, entry string) []string {
 }
 
 // ClosureWithAliases permits only explicitly supplied embedded resource aliases.
-// Other parent-relative, absolute, network and bare imports remain rejected.
+// Relative paths may cross directories within files, never leave its root.
 func ClosureWithAliases(t *testing.T, files fs.FS, entry string, aliases map[string]string) []string {
 	t.Helper()
 	html, err := fs.ReadFile(files, entry)
@@ -48,14 +48,24 @@ func ClosureWithAliases(t *testing.T, files fs.FS, entry string, aliases map[str
 				visit(target)
 				continue
 			}
-			if !strings.HasPrefix(specifier, "./") {
+			target, ok := modulePath(name, specifier)
+			if !ok {
 				t.Fatalf("module %s has nonlocal dependency %q", name, specifier)
 			}
-			visit(path.Join(path.Dir(name), specifier))
+			visit(target)
 		}
 	}
 	for _, match := range scripts.FindAllSubmatch(html, -1) {
-		visit(strings.TrimPrefix(string(match[1]), "/"))
+		script := string(match[1])
+		if strings.HasPrefix(script, "/") {
+			script = strings.TrimPrefix(script, "/")
+		} else {
+			script = path.Join(path.Dir(entry), script)
+		}
+		if !fs.ValidPath(script) || strings.ContainsAny(script, "\\:#?%") {
+			t.Fatalf("page %s has nonlocal script %q", entry, match[1])
+		}
+		visit(script)
 	}
 	if len(seen) == 0 {
 		t.Fatal("no native module entry found")
@@ -66,4 +76,14 @@ func ClosureWithAliases(t *testing.T, files fs.FS, entry string, aliases map[str
 	}
 	sort.Strings(names)
 	return names
+}
+
+// Resolve exactly as native ES modules do, but never normalize a path that
+// leaves the embedded root back into the origin.
+func modulePath(importer, specifier string) (string, bool) {
+	if !strings.HasPrefix(specifier, "./") && !strings.HasPrefix(specifier, "../") {
+		return "", false
+	}
+	name := path.Join(path.Dir(importer), specifier)
+	return name, fs.ValidPath(name) && name != "." && !strings.ContainsAny(specifier, "\\:#?%")
 }

@@ -1,14 +1,18 @@
-import {$} from './ui.mjs';
-import {t} from './i18n.mjs';
+import {$} from './sharedweb/ui.mjs';
+import {t} from './sharedweb/i18n.mjs';
 import {createSettingsTracker, isRevisionConflict} from './settings-async.mjs';
 import {setText, setTone} from './settings-feedback.mjs';
 
 const endpoint = '/api/workspace/web-search';
-const keyProviders = new Set(['tavily', 'brave', 'exa']);
+const keyProviders = new Map([
+  ['tavily', 'web.settings.web_search.tavily'],
+  ['brave', 'web.settings.web_search.brave'],
+  ['exa', 'web.settings.web_search.exa'],
+]);
 
-export function webSearchSettings({api, post, listen, session}) {
+export function webSearchSettings({api, post, listen, session, confirm}) {
   const section = $('#web-search-settings');
-  if (!section) return {show() {}, open() {}, stop() {}, relocalize() {}};
+  if (!section) return {show() {}, open() {}, refresh() {}, stop() {}, relocalize() {}, closeState: () => ({pending: false})};
 
   const sectionEl = section;
   const provider = /** @type {HTMLSelectElement} */ ($('#web-search-provider'));
@@ -23,7 +27,7 @@ export function webSearchSettings({api, post, listen, session}) {
   const tracker = createSettingsTracker(session);
   /** @type {any} */
   let state;
-  let visible = false, message = '';
+  let visible = false, message = '', refreshSequence = 0;
 
   function paint() {
     const pending = tracker.isPending();
@@ -70,13 +74,33 @@ export function webSearchSettings({api, post, listen, session}) {
     });
   }
 
+  async function refresh() {
+    const scope = session(), gen = tracker.guard.current(), seq = ++refreshSequence;
+    const latest = await api(endpoint);
+    if (!tracker.guard.isAlive(scope, gen) || seq !== refreshSequence || tracker.isPending()) return;
+    const draft = closeState();
+    if (draft.dirty || draft.sensitive) return;
+    accept(latest);
+    message = '';
+    paint();
+  }
+
   async function update(clearKey = false) {
     const selected = provider.value;
+    if (clearKey) {
+      const scope = session(), revision = state?.revision, gen = tracker.guard.current();
+      const label = keyProviders.get(selected);
+      if (!visible || !state?.has_key || selected !== state.provider || !label) return;
+      if (!await confirm(t('web.settings.web_search.clear_confirm', {provider: t(label)}))) return;
+      if (!tracker.guard.isAlive(scope, gen) || selected !== provider.value ||
+          selected !== state?.provider || !state.has_key || revision !== state.revision) return;
+    }
     /** @type {Record<string, any>} */
     let payload;
     await tracker.runGuardedSave({
       canRun: () => Boolean(visible && state),
       before() {
+        refreshSequence++;
         payload = {expected_revision: state.revision, provider: selected};
         if (clearKey) payload.clear_api_key = true;
         else if (keyProviders.has(selected) && key.value.trim()) payload.api_key = key.value;
@@ -123,7 +147,15 @@ export function webSearchSettings({api, post, listen, session}) {
   listen(clear, 'click', () => void update(true));
   listen(dialog, 'close', stop);
 
-  return {open, stop, relocalize: paint, show(enabled) {
+  function closeState() {
+    return {
+      dirty: Boolean(state && (provider.value !== state.provider || url.value)),
+      sensitive: Boolean(key.value), pending: Boolean(state && tracker.isPending()),
+      revision: state?.revision,
+    };
+  }
+
+  return {open, refresh, stop, closeState, relocalize: paint, show(enabled) {
     visible = enabled;
     if (!enabled) key.value = '';
     paint();

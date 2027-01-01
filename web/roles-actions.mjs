@@ -1,5 +1,5 @@
-import {t, hasKey} from "./i18n.mjs";
-import {createSerialQueue} from "./settings-async.mjs";
+import {t, hasKey} from "./sharedweb/i18n.mjs";
+import {createSerialQueue, settingsAttached} from "./settings-async.mjs";
 import {flashSaved} from "./settings-feedback.mjs";
 import {
   isArchivedError,
@@ -12,7 +12,7 @@ import {
 
 export function createRolesActions({
   api, post, patch, del, session, refreshPeers, ui, state, view,
-  readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole,
+  readGuard, writeGuard, bumpDetailSeq, currentRole, setMsg, resetTransientEdits, upsertRole, closeState,
 }) {
   const enqueue = createSerialQueue();
 
@@ -37,26 +37,36 @@ export function createRolesActions({
     }
   }
 
-  async function open() {
+  let listSequence = 0;
+  async function loadRoles(refresh) {
     const scope = session();
-    const gen = readGuard.next();
-    resetTransientEdits();
+    const gen = refresh ? readGuard.current() : readGuard.next();
+    const seq = ++listSequence;
+    if (!refresh) resetTransientEdits();
     try {
       const data = await api("/api/roles?include_archived=1");
-      if (!readGuard.isAlive(scope, gen)) return;
+      if (!readGuard.isAlive(scope, gen) || seq !== listSequence) return;
+      const previous = state.items;
+      const draft = refresh && closeState().dirty;
+      if (refresh && closeState().pending) return;
       state.items = Array.isArray(data.items) ? data.items : [];
+      for (const role of previous) {
+        if (!state.items.some(r => r.role_id === role.role_id)) bumpDetailSeq(role.role_id);
+      }
       state.models = Array.isArray(data.models) ? data.models : [];
       state.defaultModel = data.default_model || "";
       state.toolsSupported = Boolean(data.tools_supported);
-      if (!state.creating && !state.items.some((r) => r.role_id === state.selectedId)) {
+      if (!state.creating && !currentRole() && !draft) {
         state.selectedId = state.items[0]?.role_id || "default";
+        if (refresh) resetTransientEdits();
       }
-      view.paint();
-      if (!state.creating && state.selectedId) void refreshRoleDetail(state.selectedId, true);
+      if (refresh) view.mergeRoleIntoForm(currentRole());
+      view.paint({preserveForm: refresh});
+      if (!state.creating && currentRole()) void refreshRoleDetail(state.selectedId, true);
     } catch (error) {
-      if (!readGuard.isAlive(scope, gen)) return;
+      if (!readGuard.isAlive(scope, gen) || seq !== listSequence) return;
       setMsg("status", roleErrorText(error), "error");
-      view.paint();
+      view.paint({preserveForm: refresh});
     }
   }
 
@@ -75,7 +85,7 @@ export function createRolesActions({
       bumpDetailSeq(updated.role_id);
       upsertRole(updated);
       if (rGen === readGuard.current()) onApplied(updated);
-      else if (ui.dialog?.open) void refreshRoleDetail(roleID, false);
+      else if (settingsAttached(ui.dialog)) void refreshRoleDetail(roleID, false);
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
     });
   }
@@ -431,11 +441,12 @@ export function createRolesActions({
     }, {onError: () => refreshRoleDetail(role.role_id, true)});
   }
 
-  async function setArchived(archived) {
+  async function setArchived(archived, confirmedRevision = "") {
     const role = currentRole();
     if (!role) return;
     await runLifecycleAction(async (scope, rGen, wGen) => {
       const latest = state.items.find((r) => r.role_id === role.role_id) || role;
+      if (confirmedRevision && closeState().revision !== confirmedRevision) return;
       const updated = await (archived
         ? post(`/api/roles/${encodeURIComponent(role.role_id)}/archive`, {expected_revision: latest.revision})
         : post(`/api/roles/${encodeURIComponent(role.role_id)}/unarchive`, {expected_revision: latest.revision}));
@@ -444,9 +455,10 @@ export function createRolesActions({
       upsertRole(updated);
       void Promise.resolve(refreshPeers?.({waitPeers: false})).catch(() => {});
       if (rGen === readGuard.current()) {
-        resetTransientEdits();
+        if (archived) resetTransientEdits();
+        else view.mergeRoleIntoForm(updated);
         setMsg("status", t(archived ? "web.roles.archived_notice" : "web.roles.unarchived_notice"), "ok");
-        view.paint();
+        view.paint({preserveForm: !archived});
       }
     });
   }
@@ -475,7 +487,8 @@ export function createRolesActions({
   }
 
   return {
-    open,
+    open: () => loadRoles(false),
+    refresh: () => loadRoles(true),
     refreshRoleDetail,
     commitName,
     commitModelOverride,

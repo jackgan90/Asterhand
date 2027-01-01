@@ -1,6 +1,7 @@
 package quickinput
 
 import (
+	"strings"
 	"time"
 
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -43,4 +44,14 @@ func (c *Controller) Recording(id, owner string, cancel bool) (any, error) {
 		c.record = nil
 	}
 	return result, nil
+}
+
+// EndRecordingSession releases only the shortcut recorder opened by this
+// management window. Another window may already own a newer recording.
+func (c *Controller) EndRecordingSession(session string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.record != nil && session != "" && strings.HasPrefix(c.record.owner, session+":") {
+		c.record = nil
+	}
 }

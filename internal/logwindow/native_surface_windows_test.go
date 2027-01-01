@@ -78,7 +78,9 @@ func (f *nativeLogFixture) reply(request commandswire.Request) commandswire.Resp
 		}
 		chunks := []localcommands.LogChunk{}
 		if request.Action == "tail_log" || request.Cursor == 0 {
-			chunks = append(chunks, localcommands.LogChunk{NodeID: record.Nodes[0].NodeID, Stream: "stdout", Data: []byte(fmt.Sprintf("native-log %d\n", record.Sequence))})
+			// Enough content to pause tailing and verify a nonzero scroll position.
+			text := fmt.Sprintf("native-log %d\n", record.Sequence) + strings.Repeat("line\n", 120)
+			chunks = append(chunks, localcommands.LogChunk{NodeID: record.Nodes[0].NodeID, Stream: "stdout", Data: []byte(text)})
 		}
 		data, _ := json.Marshal(localcommands.LogPage{Run: record, Start: 0, Next: 100, End: true, Chunks: chunks})
 		return commandswire.Response{Log: data}
@@ -101,15 +103,21 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	webviewtest.Sync(t, s, func() {
 		if err := role.showLogWindow(s, nil); err != nil {
 			t.Error(err)
 		}
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
 	go func() {
+		defer close(done)
 		for {
 			select {
 			case <-ctx.Done():
@@ -125,6 +133,8 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 			}
 		}
 	}()
+	checkNativeLogWindow(t, s, false)
+	pauseNativeLogTail(t, s)
 	for _, theme := range []string{"star", "frost"} {
 		for _, locale := range []string{"zh-CN", "en-US"} {
 			if err = s.Update(theme); err != nil {
@@ -133,25 +143,13 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 			if err = s.UpdateLocale(locale); err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				got := webviewtest.Evaluate(t, s, "[document.documentElement.lang,document.documentElement.dataset.theme]")
-				expected, _ := json.Marshal([]string{locale, theme})
-				if got == string(expected) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("preference update did not arrive: %s", got)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			webviewtest.WaitScript(t, s, `document.querySelectorAll('.log-pane').length===1 && document.querySelector('.log-pane-output').textContent.includes('native-log')`)
+			checkNativeLogAppearance(t, s, theme, locale)
 			result := webviewtest.Evaluate(t, s, `(()=>{
 				const el=document.querySelector('.log-pane-output'), span=document.createElement('span');
 				span.textContent='<script>window.pwned=1</script> 中文';
 				el.append(span);
 				const toolbar=['earlier','later','latest','stop'].filter(id=>document.querySelector('.log-pane button.log-pane-'+id)).length;
-				return {lang:document.documentElement.lang,theme:document.documentElement.dataset.theme,text:el.textContent,safe:!window.pwned,toolbar};
+				return {lang:document.documentElement.lang,theme:document.documentElement.dataset.theme,text:el.textContent.slice(-64),safe:!window.pwned&&el.textContent.endsWith(span.textContent),toolbar};
 			})()`)
 			if !strings.Contains(result, `"safe":true`) || !strings.Contains(result, `"toolbar":4`) {
 				t.Fatal(result)
@@ -159,6 +157,7 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 			t.Log(result)
 		}
 	}
+	checkNativeLogWindowActions(t, s, role)
 	checkNativeMultiRunPanes(t, s, fixture)
 	checkNativeLogReopen(t, s, role)
 	checkNativeLogCodecs(t, s)
@@ -166,19 +165,7 @@ func TestManagedLogNativeSurfaceThemesAndText(t *testing.T) {
 
 func checkNativeLogReopen(t *testing.T, s *webviewhost.Surface, role *logSurface) {
 	t.Helper()
-	webviewtest.Sync(t, s, func() {
-		role.OnClose(s)
-		visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(s.HWND())
-		if visible != 0 || s.ContentVisible() {
-			t.Error("closing log did not hide the window and its WebView")
-		}
-		if err := role.showLogWindow(s, nil); err != nil {
-			t.Error(err)
-		}
-		if !s.ContentVisible() {
-			t.Error("reopening log did not restore its WebView")
-		}
-	})
+	checkLogHideAndRestore(t, s, role, "close")
 	webviewtest.WaitScript(t, s, `window.keptPane===document.querySelector('.log-pane') &&
 		document.querySelectorAll('.log-pane').length===3 && document.querySelector('.log-pane-output').textContent.includes('native-log 2')`)
 }

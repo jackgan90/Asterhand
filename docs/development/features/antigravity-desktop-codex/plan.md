@@ -34,7 +34,7 @@
   - 权威终答去重与思维链隐藏：由终答选择逻辑明确返回实际选中的候选 `item_id` 列表（覆盖显式 `final_answer`、空 `phase` 兜底、`partial_answer` 以及非成功终态的 `partialOutput` 候选），在普通终态提交与对账终态提交共享的 `upsertTurnExec` 中仅对面板关联轮次写入独立附属表并通过独立清理触发器级联删除（零 `DBSchemaVersion` 升级、公共 `Turn` Schema 零变化），经面板私有 DTO `panelTurnView.answer_item_ids` 透出；旁白归档仅对面板关联轮次启用按 `item_id` 精确剔除，非面板轮次（含 Claude Code）保持原有正文去重零回归；前端同时支持历史重开过滤和实时转终态时移除已渲染重复行，且不误报旁白缺口；日志规约器同步过滤 `final_answer` 摘要与 `reasoning` 思维链日志。
   - 完整审批详情与零延迟浮窗：Worker 内部统一以 `InteractionDetails` 保留完整审批的 `workdir`、分列 `read_paths` / `write_paths` 与 `network_requested`，同步向面板私有 DTO（有分列路径时省略重复汇总 `paths` 以降低截断概率；超 18 KiB 预算截断时显式标 `details_truncated` 并明确引导前往 **Asterhand Web 编程协作者页面** 查看完整范围）与 Web 私有人工交互接口（[workers-interactions.mjs](../../../../web/workers-interactions.mjs) 完整渲染工作目录、读写路径、网络授权与可展开全文命令）透出；共享函数按“发起方宿主是否支持原生审批表单 × 目标方是否支持面板审批”判定审批浮窗去重——Antigravity 下 Codex 的权限审批在侧栏完整展示详情与人工指引，并**零延迟**立即弹出 Asterhand 右下角浮窗与 Web 队列；Codex 的普通业务提问（`requestUserInput` 与 `request_user_input_async`，非秘密）可直接在侧栏回答提交并保持 6 秒可见去重。
 - **前端面板、宿主主题融合与国际化完整刷新**：
-  - 100% 复用既有 [desktop-panel.html](../../../../web/desktop-panel.html)、[desktop-panel.css](../../../../web/desktop-panel.css)、[desktop-panel-app.mjs](../../../../web/desktop-panel-app.mjs) 及单页零依赖打包器 [panel_bundle.go](../../../../web/panel_bundle.go)。
+  - 100% 复用既有 [desktop-panel.html](../../../../web/panel/desktop-panel.html)、[desktop-panel.css](../../../../web/panel/desktop-panel.css)、[desktop-panel-app.mjs](../../../../web/panel/desktop-panel-app.mjs) 及单页零依赖打包器 [panel_bundle.go](../../../../web/panel/panel_bundle.go)。
   - 在 `onContext` 中优先于 locale 提前返回路径处理主题与白名单 `styles.variables`（含 `--font-mono` 映射及新主题换肤时清理旧变量、纯语言更新保留现色板），CSS 使用 `var(--color-*, light-dark(...))` 回退，原生贴合 Antigravity 明暗主题且 Codex 视觉零变化。
   - Web 设置页按宿主是否支持原生审批表单区分提示文案并统一传入 `{host}`；面板提问校验提示保留原因词条键支持语言切换原位重译；`thread_required` 错误补充本地化键 `err.desktop_panel.thread_required`，且面板缓存最近错误对象在语言切换时原位重译可见错误。
 
@@ -181,22 +181,22 @@
 
 ### 2.4 前端面板、宿主色板适配与国际化修复（`web/`、`internal/i18n`）
 
-1. **[web/panel_bundle.go](../../../../web/panel_bundle.go)**：
+1. **[web/panel/panel_bundle.go](../../../../web/panel/panel_bundle.go)**：
    - `DesktopPanelHTML(callerID string)` 对 `"codex"` 与 `"antigravity"` 共享返回 `desktopPanelMCPHTML()`。
-2. **[web/desktop-panel-app.mjs](../../../../web/desktop-panel-app.mjs) & [web/desktop-panel.css](../../../../web/desktop-panel.css)**：
+2. **[web/panel/desktop-panel-app.mjs](../../../../web/panel/desktop-panel-app.mjs) & [web/panel/desktop-panel.css](../../../../web/panel/desktop-panel.css)**：
    - 在 `onContext(context)` 中**先处理主题与宿主色板，再执行 `if (!context.locale && connected) return;`**，保证单独推送主题变化时即时生效；
    - 定义显式白名单 `ALLOWED_HOST_STYLE_VARS`（覆盖 SEP-1865 的 `--color-background-*`、`--color-text-*`、`--color-border-*`、`--color-ring-*`、`--font-sans`、`--font-mono`），并维护 `appliedHostVars` 集合：
      - 当收到对象 `context.styles?.variables` 时，先对安全字符串值（长度 ≤ 200 且不含 `;`/`{`/`}`）调用 `setProperty`，并移除上一套主题中不再存在的旧变量（防止换肤残留）；
      - 当消息未携带 `styles.variables`（例如纯语言切换）时，保留当前色板不变。
    - `desktop-panel.css` 在 `:root` 将 `--bg` / `--hover` / `--fg` / `--muted` / `--line` / `--accent` / `--ok` / `--warn` / `--danger` 与 `--font-sans` 映射到对应宿主变量并保留原 `light-dark(...)` 兜底，并将 `code, pre, time, #elapsed` 的等宽字体更新为 `var(--font-mono, ui-monospace, Consolas, monospace)`。
    - 在 `desktop-panel-app.mjs` 保存最近一次显示错误 `lastFault`：在 `relocalize()` 中若 `!dom.fault.hidden && lastFault` 则原位重绘 `dom.fault.textContent`（保证已显示的 `thread_required` 等错误在宿主语言切换时即时刷新），在刷新成功隐藏 `dom.fault` 或 `close()` 时清空 `lastFault`。
-3. **[web/desktop-panel-state.mjs](../../../../web/desktop-panel-state.mjs) & [web/desktop-panel-turn.mjs](../../../../web/desktop-panel-turn.mjs)**：
+3. **[web/panel/desktop-panel-state.mjs](../../../../web/panel/desktop-panel-state.mjs) & [web/panel/desktop-panel-turn.mjs](../../../../web/panel/desktop-panel-turn.mjs)**：
    - `createTurnStreamState`：
      - 新增 `syncAnswerItemIDs(ids)`：更新 `answerItemIDs` 集合，从 `summaryItemIDs` 清除命中项，并返回已记录且需从视图移除的 `item_id` 列表；
      - `applyLogPage` 统一跳过 `entry.phase === "final_answer" || entry.kind === "final_answer" || entry.kind === "reasoning"` 以及 `entry.item_id && answerItemIDs.has(entry.item_id)`（游标 `lastSeq` 仍正常前进）。
-   - `panelEvents`（[desktop-panel-turn.mjs](../../../../web/desktop-panel-turn.mjs)）：
+   - `panelEvents`（[desktop-panel-turn.mjs](../../../../web/panel/desktop-panel-turn.mjs)）：
      - 新增 `syncAnswerItemIDs(ids)`，调用 `stream.syncAnswerItemIDs(ids)` 并直接从 DOM、`summaryRows`、`renderedRows` 中移除已渲染的命中条目，确保实时打开面板直到终态时，原先作为普通消息渲染的候选终答被干净撤下、仅在结果区展示一次，且不误显 `gap`。
-4. **[web/desktop-panel-input.mjs](../../../../web/desktop-panel-input.mjs) & [web/workers-interactions.mjs](../../../../web/workers-interactions.mjs)**：
+4. **[web/panel/desktop-panel-input.mjs](../../../../web/panel/desktop-panel-input.mjs) & [web/workers-interactions.mjs](../../../../web/workers-interactions.mjs)**：
    - `approvalControl`（侧栏）与 `renderApprovalBody`（Web）同步渲染 `workdir`（工作目录）、`write_paths`（写入路径）、`read_paths`（读取路径，无分列时回退 `paths`）与 `network_requested`（请求开启网络访问）；侧栏在 `details_truncated === true` 时附带截断提示指向 **Asterhand Web 编程协作者页面**，并在 `relocalize()` 时原位重绘标签。
    - `answerFields` 保存 `validationKey`（`""` / `"web.desktop_panel.question_empty"` / `"web.desktop_panel.question_error"`），在 `syncTitle()` 中原位重译 `validation.textContent`，不重建表单或丢失用户输入草稿。
 5. **[web/harnesses-settings.mjs](../../../../web/harnesses-settings.mjs) & 词表（`zh-CN.json` / `en-US.json`）**：
@@ -252,16 +252,16 @@
   - `internal/app/automation_panel_view.go`（295 → ~340 行）
   - `internal/app/workers_query_api.go`（155 → ~168 行） & `workers_interaction_api.go`（59 → ~78 行）
   - `internal/app/harnesses_api.go`（115 → ~124 行）
-  - `web/panel_bundle.go`（384 → ~388 行）
-  - `web/desktop-panel-app.mjs`（540 → ~585 行）
-  - `web/desktop-panel-state.mjs`（466 → ~495 行）
-  - `web/desktop-panel-turn.mjs`（406 → ~430 行）
-  - `web/desktop-panel-input.mjs`（550 → ~585 行）
+  - `web/panel/panel_bundle.go`（384 → ~388 行）
+  - `web/panel/desktop-panel-app.mjs`（540 → ~585 行）
+  - `web/panel/desktop-panel-state.mjs`（466 → ~495 行）
+  - `web/panel/desktop-panel-turn.mjs`（406 → ~430 行）
+  - `web/panel/desktop-panel-input.mjs`（550 → ~585 行）
   - `web/workers-turn-logs.mjs`（95 → ~118 行）
   - `web/workers-interactions.mjs`（568 → 576 行）
   - `web/harnesses-settings.mjs`（559 → 560 行）
   - `tests/workers-desktop-panel-browser.mjs`（754 → 916 行，超过 800 行提醒线、低于 1000 行软上限；全部为单页内嵌面板无头浏览器回归检查，共用同一宿主页夹具与浏览器会话，保持单文件内聚更易维护，无需拆分）
-  - **结论**：全部手写生产代码文件均低于 800 行提醒线（最大为 `internal/workers/store_turns.go` 744 行），仅上述浏览器回归脚本在 800–1000 行之间且职责内聚，不触发超限拆分审批；新增函数均控制在 100 行以内。生成词表 `web/i18n-catalog.mjs` 与词表 JSON 数据文件按规范排除。
+  - **结论**：全部手写生产代码文件均低于 800 行提醒线（最大为 `internal/workers/store_turns.go` 744 行），仅上述浏览器回归脚本在 800–1000 行之间且职责内聚，不触发超限拆分审批；新增函数均控制在 100 行以内。生成词表 `web/sharedweb/i18n-catalog.mjs` 与词表 JSON 数据文件按规范排除。
 - **架构与依赖边界（`internal/archcheck`）**：
   - `internal/automation` 继续零依赖 `web`、`internal/workers`、`internal/harnesses`、`internal/desktop`；
   - `internal/workers` 继续仅依赖 `internal/automation/core` 与 `internal/harnesses`；
@@ -274,7 +274,7 @@
 ### 可重复工程检查
 
 ```powershell
-go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web
+go test -count=1 ./internal/automation/... ./internal/app ./internal/harnesses ./internal/workers ./internal/archcheck ./cmd/asterhand ./cmd/asterhand-mcp ./web/panel
 $nodeTests = @(Get-ChildItem -LiteralPath tests -Filter '*.test.mjs' -File | Where-Object { $_.Name -match '^(desktop-panel|workers-|worker-interaction|web-dev-harnesses)' } | Sort-Object Name | ForEach-Object { $_.FullName })
 node --test @nodeTests
 npm run typecheck
@@ -282,7 +282,7 @@ node ./scripts/verify-frontend-assets.mjs
 pwsh -NoProfile -File ./scripts/check-i18n.ps1
 ```
 
-无头浏览器回归测试前置条件与独立运行命令见 [测试指南](../../../../tests/README.md#桌面协作面板codex-desktop-与-antigravity-app)（需配置 `ASTERHAND_PLAYWRIGHT_MODULE` 与 `ASTERHAND_BROWSER_EXECUTABLE`；未配置时 `web/panel_bundle_test.go` 中的浏览器子测试会显式跳过，不将跳过记为通过）。
+无头浏览器回归测试前置条件与独立运行命令见 [测试指南](../../../../tests/README.md#桌面协作面板codex-desktop-与-antigravity-app)（需配置 `ASTERHAND_PLAYWRIGHT_MODULE` 与 `ASTERHAND_BROWSER_EXECUTABLE`；未配置时 `web/panel/panel_bundle_test.go` 中的浏览器子测试会显式跳过，不将跳过记为通过）。
 
 新增重点单元测试与回归：
 - **Go**：
@@ -298,7 +298,7 @@ pwsh -NoProfile -File ./scripts/check-i18n.ps1
   - `internal/workers/codex_adapter_test.go`、`service_panel_test.go` & `service_reconcile_test.go`：验证 Codex `VisibleDelta`、隔离 `reasoning`/命令输出 delta、`item/started` 发 `ToolStatus: "running"` 并清预览、`item/completed` 结构化 `ToolStatus`/`ExitCode` 且摘要不重复拼 `exit N`、非面板 Codex 与非面板 Claude（旁白与终答不同 ID 同正文）回归、已验证组合矩阵仅放行 `(codex, antigravity)` 与 `(antigravity, codex)`、终答 `answer_item_ids` 覆盖显式 `final_answer` / 空 `phase` / `partial_answer` / 中断部分输出 / 显式旁白与终答同文 / 重启恢复 / 对账恢复空 `phase` 以及独立触发器 `trg_delete_panel_answer_items` 删除级联清理；
   - `internal/workers/service_panel_interactions_test.go`、`internal/app/automation_panel_view_test.go` & `internal/app/workers_api_test.go`：验证 `supportsPanelApproval == false` 时审批项零延迟直弹浮窗、普通非秘密提问仍保 6 秒去重，面板审批 `workdir`/`read_paths`/`write_paths`/`network_requested` 完整投影（有分列路径时省略重复 `paths`）与 18 KiB 超限截断提示，以及 Web 人工交互接口返回完整未截断审批详情；
   - `internal/harnesses/desktop_panel_test.go` & `internal/app/harnesses_api_test.go`：验证 Codex 与 Antigravity 面板开关、`desktop_panel_review_supported` 区分、非支持宿主拒绝及公共 `harnesses_list/get` 零泄漏；
-  - `web/panel_bundle_test.go`：验证 `DesktopPanelHTML("antigravity")` 打包与 Node 启动校验。
+  - `web/panel/panel_bundle_test.go`：验证 `DesktopPanelHTML("antigravity")` 打包与 Node 启动校验。
 - **前端与浏览器**：
   - `tests/desktop-panel-state.test.mjs`：验证 `final_answer`、`reasoning` 与 `answer_item_ids` 历史过滤 + 实时转终态撤销 + 无误报 `hasGap`；
   - `tests/workers-turn-logs.test.mjs`（或并入 `workers-turn-detail.test.mjs`）：验证普通 Web 日志仅对 Codex 轮次渲染结构化 `tool_status`/`exit_code`，且 ACP 非零退出码轮次不重复显示退出码；

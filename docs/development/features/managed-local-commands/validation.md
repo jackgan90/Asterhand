@@ -17,7 +17,7 @@
 - [原生日志窗口测试](../../../../internal/quickinput/log_windows_test.go)：独立宿主关闭/重建不结束受管脚本；真实 WebView2 的双语言双主题、纯文本显示和工具栏；[原生编码验证](../../../../internal/logwindow/native_surface_windows_test.go)还校验真实存储页的四种编码上下文，覆盖 GBK 四字节序列和不完整/无效字节边界。它不代替用户目视、DPI 和多屏验收。
 - [前端状态与解码测试](../../../../tests/managed-commands.test.mjs)、[注册表单测试](../../../../tests/local-command-management.test.mjs)：跨块双流解码、超时换算、停止可用状态与已有浏览脚本交互。
 - [页面交互回归](../../../../tests/managed-command-ui.test.mjs)：翻页与刷新定时器交错后持续轮询，键盘选择在列表缓存命中时也更新执行按钮。
-- [嵌入模块闭包](../../../../internal/webviewhost/surface_assets_windows_test.go)：两个 HTML 入口及唯一声明的共享状态模块别名均可读取；其他来源、路径、查询和写请求继续拒绝。
+- [嵌入模块闭包](../../../../internal/inputassets/surface_assets_windows_test.go)：两个 HTML 入口及唯一声明的共享状态模块别名均可读取；其他来源、路径、查询和写请求继续拒绝。
 
 从仓库根目录运行（Go 可使用已校验编译器的绝对路径）：
 

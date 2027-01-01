@@ -52,6 +52,10 @@ type Surface struct {
 	closing                       bool
 	attention                     bool
 	nativeCorners                 bool
+	nativeBorder                  *uint32
+	maxButtonPressed              bool
+	hitWindow                     uintptr
+	hasAppID                      bool
 	environment, controller, core *ComRef
 	subscriptions                 []EventSubscription
 	class                         *uint16
@@ -200,7 +204,11 @@ func (s *Surface) initializeWebView() error {
 func (s *Surface) createWindow() error {
 	instance, _, _ := Kernel32DLL.NewProc("GetModuleHandleW").Call(0)
 	s.instance = instance
-	s.class, _ = windows.UTF16PtrFromString(fmt.Sprintf("Asterhand.QuickInput.%d.%d", os.Getpid(), uiSequence.Add(1)))
+	className, err := windows.UTF16PtrFromString(s.windowClass())
+	if err != nil {
+		return i18n.Err("err.desktop.window_identity")
+	}
+	s.class = className
 	cls := NativeWindowClass{Procedure: uiWindowProc, Instance: instance, ClassName: s.class}
 	cls.Size = uint32(unsafe.Sizeof(cls))
 	if ok, _, err := User32DLL.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&cls))); ok == 0 {
@@ -208,15 +216,32 @@ func (s *Surface) createWindow() error {
 	}
 	title, _ := windows.UTF16PtrFromString(i18n.T(s.locale, s.role.TitleKey()))
 	windowStyle, extendedStyle := s.role.WindowStyles()
+	bounds := s.initialBounds()
 	hwnd, _, err := User32DLL.NewProc("CreateWindowExW").Call(
 		extendedStyle, uintptr(unsafe.Pointer(s.class)), uintptr(unsafe.Pointer(title)),
-		windowStyle, 0, 0, 680, InitialSurfaceHeight, 0, 0, instance, 0,
+		windowStyle, uintptr(bounds.Left), uintptr(bounds.Top),
+		uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), 0, 0, instance, 0,
 	)
 	if hwnd == 0 {
+		User32DLL.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(s.class)), instance)
 		return err
+	}
+	if provider, ok := s.role.(AppUserModelIDProvider); ok {
+		if err := setAppUserModelID(hwnd, provider.AppUserModelID()); err != nil {
+			User32DLL.NewProc("DestroyWindow").Call(hwnd)
+			User32DLL.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(s.class)), instance)
+			return err
+		}
+		s.hasAppID = true
 	}
 	s.hwnd.Store(hwnd)
 	uiHosts.Store(hwnd, s)
+	if _, ok := s.role.(FramelessWindowConfigurator); ok {
+		// CreateWindow already calculated the standard frame before the HWND
+		// was registered. Recalculate the custom client area before first show.
+		User32DLL.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, 0, 0,
+			SwpNoSize|SwpNoMove|SwpNoZOrder|SwpNoActivate|SwpFrameChanged)
+	}
 	if s.usesNativeFrame() {
 		s.ApplyWindowFrame()
 	}
@@ -274,11 +299,7 @@ func (s *Surface) EnvironmentCompleted(code webviewloader.HRESULT, environment *
 		return 0
 	}
 	defer options.Release()
-	if err = options.Call(Wv2ControllerOptsPutIsInPrivateModeEnabled, 1); err != nil {
-		s.ready <- err
-		return 0
-	}
-	if err = options.PutText(Wv2ControllerOptsPutProfileName, "AsterhandQuickInput"); err != nil {
+	if err = s.configureProfile(options); err != nil {
 		s.ready <- err
 		return 0
 	}
@@ -339,6 +360,10 @@ func (s *Surface) controllerCompleted(code uintptr, value *ComRef) uintptr {
 	var rect NativeRect
 	User32DLL.NewProc("GetClientRect").Call(s.hwnd.Load(), uintptr(unsafe.Pointer(&rect)))
 	_ = s.controller.Call(Wv2ControllerPutBounds, uintptr(unsafe.Pointer(&rect)))
+	if err := s.createHitWindow(); err != nil {
+		s.ready <- err
+		return 0
+	}
 	s.initialized = true
 	return 0
 }
@@ -416,7 +441,7 @@ func (s *Surface) finishClose() {
 		s.closeError = i18n.Err("err.quickinput.browser_cleaning")
 	}
 	User32DLL.NewProc("KillTimer").Call(s.hwnd.Load(), TimerSurfaceClose)
-	User32DLL.NewProc("DestroyWindow").Call(s.hwnd.Load())
+	s.destroyWindow(s.hwnd.Load())
 }
 
 func (s *Surface) dispose() {
@@ -437,10 +462,18 @@ func (s *Surface) dispose() {
 	WtsDLL.NewProc("WTSUnRegisterSessionNotification").Call(s.hwnd.Load())
 	if hwnd := s.hwnd.Swap(0); hwnd != 0 {
 		uiHosts.Delete(hwnd)
-		User32DLL.NewProc("DestroyWindow").Call(hwnd)
+		s.destroyWindow(hwnd)
 	}
 	User32DLL.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(s.class)), s.instance)
 	s.ReleaseWindowIcons()
+}
+
+func (s *Surface) destroyWindow(hwnd uintptr) {
+	if s.hasAppID {
+		_ = setAppUserModelID(hwnd, "")
+		s.hasAppID = false
+	}
+	User32DLL.NewProc("DestroyWindow").Call(hwnd)
 }
 
 func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
@@ -479,6 +512,11 @@ func surfaceWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uin
 // ExecuteWindowEvent dispatches a Win32 message through the current role's
 // WindowEventHandler (or DefWindowProcW when none is implemented).
 func (s *Surface) ExecuteWindowEvent(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
+	if cfg, ok := s.role.(FramelessWindowConfigurator); ok {
+		if result, handled := s.framelessEvent(cfg.FramelessWindow(), hwnd, message, wParam, lParam); handled {
+			return result
+		}
+	}
 	if handler, ok := s.role.(WindowEventHandler); ok {
 		return handler.HandleWindowEvent(s, hwnd, message, wParam, lParam)
 	}

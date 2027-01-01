@@ -1,7 +1,7 @@
-export function browserActions(browser = globalThis) {
-  return {
-    confirm:message => browser.confirm(message),
-    prompt:message => browser.prompt(message),
-    copy:text => browser.navigator.clipboard.writeText(text),
-  };
+import {createConfirmDialog} from "./platform/confirm-dialog.mjs";
+import {copyText} from "./platform/clipboard.mjs";
+
+export function browserActions() {
+  const dialog = createConfirmDialog();
+  return {confirm: dialog.confirm, copy: copyText, dispose: dialog.dispose};
 }

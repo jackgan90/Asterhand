@@ -122,8 +122,9 @@ func (r *Registry) Snapshot() (Catalog, error) {
 	return cloneCatalog(r.catalog), nil
 }
 
+// Only directory edits advance the revision. Completing pending run cleanup
+// persists bookkeeping without invalidating pages or the deletion receipt.
 func (r *Registry) save(next Catalog) error {
-	next.Revision = model.ID()
 	b, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
@@ -196,6 +197,7 @@ func (r *Registry) saveLocked(change Mutation, objectRevision string, identity *
 	}
 	command.Revision = model.ID()
 	next.Commands = append(next.Commands, command)
+	next.Revision = model.ID()
 	if identity != nil {
 		result, _ := json.Marshal(CommandReference{ID: command.ID, Revision: command.Revision})
 		next.Publication = &operations.Publication{Identity: *identity, Result: result}
@@ -208,6 +210,9 @@ func (r *Registry) saveLocked(change Mutation, objectRevision string, identity *
 	}
 	if err := r.cleanupPending(); err != nil {
 		return SaveResult{}, err
+	}
+	if identity != nil {
+		return SaveResult{ID: command.ID}, nil
 	}
 	return SaveResult{Catalog: cloneCatalog(r.catalog), ID: command.ID}, nil
 }
@@ -242,20 +247,24 @@ func (r *Registry) deleteLocked(id, revision string, identity *operations.Identi
 	if identity != nil && revision != next.Commands[i].Revision {
 		return Catalog{}, problem("conflict", "err.localcmd.delete_conflict")
 	}
+	next.Revision = model.ID()
 	next.PendingCleanup = append(next.PendingCleanup, id)
 	next.Commands = slices.Delete(next.Commands, i, i+1)
 	if identity != nil {
-		result, _ := json.Marshal(CommandReference{ID: id, Deleted: true})
+		result, _ := json.Marshal(CommandReference{ID: id, Deleted: true, Revision: next.Revision})
 		next.Publication = &operations.Publication{Identity: *identity, Result: result}
 	}
 	if err := r.save(next); err != nil {
 		return Catalog{}, err
 	}
 	if err := r.completePublication(); err != nil {
-		return cloneCatalog(r.catalog), err
+		return Catalog{Revision: next.Revision}, err
 	}
 	if err := r.cleanupPending(); err != nil {
 		return Catalog{}, err
+	}
+	if identity != nil {
+		return Catalog{Revision: next.Revision}, nil
 	}
 	return cloneCatalog(r.catalog), nil
 }

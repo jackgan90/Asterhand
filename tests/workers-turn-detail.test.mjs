@@ -116,6 +116,10 @@ test("P2/P3: failed turn paginates partial output, prompt loadRest preserves scr
   assert.equal(answerAfter.scrollTop, 310, "partial output scrollTop must not reset to 0 on loadRest");
 
   const css = readFileSync(new URL("../web/workers.css", import.meta.url), "utf8");
+  const desktop = readFileSync(new URL("../web/management-workers.css", import.meta.url), "utf8");
+  assert.ok(desktop.includes(".workers-workspace .worker-rich-block.worker-prompt-block { max-height: 200px; }"));
+  assert.ok(desktop.includes(".workers-workspace .worker-rich-block.worker-answer-block { max-height: min(460px, 50vh); }"));
+  assert.doesNotMatch(desktop, /\.worker-(?:code-block|rich-block|logs-box)[^{]*\{[^}]*overscroll-behavior/);
   const richIdx = css.indexOf(".worker-rich-block {");
   const promptIdx = css.indexOf(".worker-rich-block.worker-prompt-block { max-height: 160px; }");
   const answerIdx = css.indexOf(".worker-rich-block.worker-answer-block { max-height: 340px; }");
@@ -299,7 +303,7 @@ test("fourth-review regression: concurrent loadRest arriving after log expiry re
 
 test("Web turn logs show structured tool_status and exit_code only for Codex turns, keeping ACP non-zero exit clean", async () => {
   const {workersPanel} = await import("../web/workers-panel.mjs");
-  const {setLocale, getLocale} = await import("../web/i18n.mjs");
+  const {setLocale, getLocale} = await import("../web/sharedweb/i18n.mjs");
   const prevLocale = getLocale();
   setLocale("zh-CN");
   try {

@@ -1,31 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {setLocale} from "../web/i18n.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
 import {tick, descendants, deferred} from "./web-fixture.mjs";
 import {page} from "./web-page-fixture.mjs";
 
 setLocale("zh-CN");
 
 test("credential card toggles states, saves via /api/settings/credential, confirms before clearing", async t => {
-  let confirmResult = false;
   let hasKey = true;
+  let credentialRevision = "credential-first";
   const ui = await page(t, (path, body) => {
     if (path === "/api/settings" && !body) {
       return {
         config: {node_id:"local", name:"Node", endpoint:"", peer_listen:"", agent_runtime:"openclaw", llm:{provider:"deepseek", model:"deepseek/deepseek-flash", credential_ref:"deepseek"}, projects:[]},
-        revision: "rev-1", has_key: hasKey, home: "home",
+        revision: "rev-1", has_key: hasKey, credential_revision: credentialRevision, home: "home",
         runtimes: [{id:"openclaw", name:"OpenClaw", providers:["deepseek"]}],
         providers: [{id:"deepseek", name:"DeepSeek", models:["deepseek/deepseek-flash"]}],
       };
     }
     if (path === "/api/settings/credential") {
       hasKey = !body.delete;
-      return {has_key:hasKey, revision:"rev-2", ready:false};
+      credentialRevision = hasKey ? "credential-second" : "credential-cleared";
+      return {has_key:hasKey, revision:"rev-1", credential_revision:credentialRevision, ready:false};
     }
     if (path === "/api/probe") return {state:"not_run"};
   }, () => {});
-  globalThis.confirm = () => confirmResult;
 
   ui.select("#settings-open").fire("click");
   await tick();
@@ -45,19 +45,21 @@ test("credential card toggles states, saves via /api/settings/credential, confir
   ui.select("#credential-save").fire("click");
   await tick(); await tick();
   const saveReq = ui.requests.find(r => r.path === "/api/settings/credential");
-  assert.deepEqual(saveReq.body, {key:"sk-replaced"});
+  assert.deepEqual(saveReq.body, {key:"sk-replaced", expected_credential_revision:"credential-first"});
   assert.equal(ui.select("#credential-view").hidden, false);
   assert.equal(ui.requests.filter(r => r.path === "/api/probe" && r.options.method === "POST").length, 0);
 
   // Clear cancelled does not POST; confirmed deletes credential and enters uncancelled edit mode.
   ui.select("#credential-clear").fire("click");
+  ui.choose("cancel");
   await tick();
   assert.equal(ui.requests.filter(r => r.path === "/api/settings/credential").length, 1);
 
-  confirmResult = true;
   ui.select("#credential-clear").fire("click");
+  ui.choose("confirm");
   await tick(); await tick();
-  assert.deepEqual(ui.requests.filter(r => r.path === "/api/settings/credential").at(-1).body, {delete:true});
+  assert.deepEqual(ui.requests.filter(r => r.path === "/api/settings/credential").at(-1).body,
+    {delete:true, expected_credential_revision:"credential-second"});
   assert.equal(ui.select("#credential-view").hidden, true);
   assert.equal(ui.select("#credential-edit").hidden, false);
   assert.equal(ui.select("#credential-cancel").hidden, true);

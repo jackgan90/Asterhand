@@ -1,13 +1,14 @@
 import {hotkeyRecorder, sameBinding} from "./hotkey-recorder.mjs";
-import {localizeError, localizeMessage, t} from "./i18n.mjs";
-import {editorOperation, newOperationID} from "./live-editors.mjs";
-import {createRequestGuard} from "./settings-async.mjs";
+import {localizeError, localizeMessage, t} from "./sharedweb/i18n.mjs";
+import {editingSession, editorOperation, newOperationID} from "./sharedassets/live-editors.mjs";
+import {createRequestGuard, settingsAttached} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
 
 const failure = code => Object.assign(new Error(code), {code});
 const select = name => document.querySelector("#capture-" + name);
 
-export function captureSettings({api, post, listen, session, editors}) {
+/** @param {any} options */
+export function captureSettings({api, post, listen, session, editors, draftChanged}) {
   const dialog = /** @type {HTMLDialogElement} */ (document.querySelector("#settings"));
   const form = /** @type {HTMLFormElement} */ (select("form"));
   const fields = /** @type {any} */ (form.elements);
@@ -20,7 +21,8 @@ export function captureSettings({api, post, listen, session, editors}) {
   const reset = /** @type {HTMLButtonElement} */ (select("reset"));
   let current, base, message, saving, pending, starting = false;
   const recordingGuard = createRequestGuard(session), readGuard = createRequestGuard(session);
-  let refreshRequested = false;
+  let refreshRequested = false, editVersion = 0;
+  const lifetime = editingSession();
   const recorder = hotkeyRecorder({
     prefix:"capture", fields, post, listen, run:startRecording,
     onRecorded:binding => save({binding}, {recorded:true}),
@@ -219,7 +221,8 @@ export function captureSettings({api, post, listen, session, editors}) {
   listen(retry, "click", () => submit({enabled:base.enabled}));
 
   const editor = editors.register({
-    target:() => dialog.open && base && current?.hotkey_available && current.registration !== "config_invalid" ?
+    editingSession: lifetime,
+    target:() => base && current?.hotkey_available && current.registration !== "config_invalid" ?
       {kind:"settings", settings:"capture", baseline_revision:base.revision} : null,
     ownsInput:target => form.contains(target),
     busy, read,
@@ -229,6 +232,8 @@ export function captureSettings({api, post, listen, session, editors}) {
         throw failure("invalid_parameters");
       }
       fill(value);
+      editVersion++;
+      draftChanged?.();
       message = null;
       paint();
     },
@@ -240,13 +245,27 @@ export function captureSettings({api, post, listen, session, editors}) {
     readGuard.invalidate();
     starting = refreshRequested = false;
     saving = null;
+    lifetime.end();
     editor.invalidate();
     void recorder.endRecording();
   }
   listen(dialog, "close", stop);
   return {
-    open:() => refresh(true),
-    refreshIfOpen:() => dialog.open && refresh(),
+    open() {
+      lifetime.begin();
+      return refresh(true);
+    },
+    refreshIfOpen:() => settingsAttached(dialog) && refresh(),
+    endRecording: recorder.endRecording,
+    closeState: () => ({
+      dirty: Boolean(dirty()), recording: recorder.active(),
+      pending: Boolean(saving || pending || starting), revision: [base?.revision, editVersion].join("/"),
+      save: stale() ? undefined : async () => {
+        try { await save(read()); return !dirty(); }
+        catch { return false; }
+      },
+    }),
+    dispose() { stop(); editor.dispose(); },
     relocalize() { paint(); recorder.paintRecordStatus(); },
     stop,
   };

@@ -41,6 +41,9 @@ func (a *App) infoFor(locale string) map[string]any {
 		"restart_required":    a.peerListenRestartRequired(c.PeerListen),
 		"peer_listen_state":   listenState,
 	}
+	if a.Input != nil {
+		out["webview2_version"] = a.Input.Status().RuntimeVersion
+	}
 	if listenState == peerListenStateDegraded && listenErr != "" {
 		out["peer_listen_error"] = listenErr
 	}

@@ -1,4 +1,4 @@
-import {getLocale, localizeMessage, t} from "./i18n.mjs";
+import {getLocale, localizeMessage, t} from "./sharedweb/i18n.mjs";
 
 /**
  * @typedef {import("../types/settings.d.ts").ApiError} ApiError

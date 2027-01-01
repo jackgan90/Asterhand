@@ -9,7 +9,34 @@ import (
 	"testing"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	ipc "github.com/jackgan90/Asterhand/internal/managementipc"
 )
+
+func TestManagementHarnessPolicyConflict(t *testing.T) {
+	n, _, _ := setupM1WorkerNode(t, &stubWorkerAdapter{})
+	revision := n.app.Harnesses.Status().Revision
+	body := []byte(`{"harness_id":"codex","collab_worker_enabled":false,"expected_revision":"stale"}`)
+	res := httptest.NewRecorder()
+	n.app.harnessesAPI(res, httptest.NewRequest(http.MethodPost, "/api/harnesses/policy", bytes.NewReader(body)))
+	var response map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	m := ipc.Message{Op: "harnesses.policy_save", Payload: body}
+	_, err := n.app.managementSettings(t.Context(), m)
+	if err == nil {
+		t.Fatal("management policy update accepted stale revision")
+	}
+	rejected := n.app.managementFailure(m, err)
+	if res.Code != http.StatusConflict || rejected["status"] != http.StatusConflict ||
+		response["code"] != "revision_conflict" || rejected["code"] != response["code"] ||
+		response["message_key"] != "err.harnesses.revision_conflict" || rejected["message_key"] != response["message_key"] {
+		t.Fatalf("mismatched policy failure: HTTP %d %v IPC %v", res.Code, response, rejected)
+	}
+	if n.app.Harnesses.Status().Revision != revision {
+		t.Fatal("rejected update changed policy")
+	}
+}
 
 func TestDesktopPanelSettingIsOnSupportedWebCardsWithReviewCapability(t *testing.T) {
 	n, _, _ := setupM1WorkerNode(t, &stubWorkerAdapter{})

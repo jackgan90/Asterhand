@@ -18,6 +18,6 @@ type DiagnosticInspect struct {
 	ID string `json:"diagnostic_id,omitempty"`
 }
 type DesktopOpen struct {
-	View    string `json:"view" description:"settings or logs"`
-	Command string `json:"command_id,omitempty"`
+	View    string `json:"view" enum:"settings,logs" description:"settings focuses this command in Management Center, logs opens its independent log window"`
+	Command string `json:"command_id"`
 }

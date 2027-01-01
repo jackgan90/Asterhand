@@ -63,8 +63,23 @@ func (e *windowsExecution) Close() error {
 }
 
 func (e *windowsExecution) Wait(ctx context.Context) (ExitEvidence, error) {
-	if err := userprocess.WaitJobDrained(ctx, e.job, 20*time.Millisecond); err != nil {
+	const poll = 20 * time.Millisecond
+	if err := userprocess.WaitJobDrained(ctx, e.job, poll); err != nil {
 		return ExitEvidence{}, err
+	}
+	// Job accounting can reach zero before the root handle is signaled.
+	// Only then is the exit code final, even when the script returned 259.
+	for {
+		status, err := windows.WaitForSingleObject(e.process, uint32(poll.Milliseconds()))
+		if err != nil {
+			return ExitEvidence{}, err
+		}
+		if status == windows.WAIT_OBJECT_0 {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return ExitEvidence{}, err
+		}
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(e.process, &code); err != nil {

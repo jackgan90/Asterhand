@@ -16,7 +16,7 @@ await mkdir(output,{recursive:true});
 const fixture=`
 import {localCommands} from '/local-commands.mjs';
 import {newGraph} from '/graph-model.mjs';
-import {setLocale,applyI18n} from '/i18n.mjs';
+import {setLocale,applyI18n} from '/sharedweb/i18n.mjs';
 setLocale('zh-CN');applyI18n();
 let catalog={revision:'r1',commands:Array.from({length:35},(_,i)=>({id:'c'+i,revision:'v1',name:'build_'+String(i).padStart(2,'0'),graph:newGraph()}))};
 window.fixture={sizes:[],confirm:true,reads:0,errors:[]};
@@ -49,7 +49,7 @@ const server=createServer(async(request,response)=>{
     if(url.pathname==='/selection-fixture.mjs'){response.setHeader('Content-Type','text/javascript');response.end(fixture);return;}
     const root=path.join(repo,'web'),file=path.resolve(root,'.'+decodeURIComponent(url.pathname));
     if(!file.startsWith(root+path.sep)){response.writeHead(403).end();return;}
-    response.setHeader('Content-Type',file.endsWith('.css')?'text/css':'text/javascript');response.end(await readFile(file));
+    response.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.svg')?'image/svg+xml':'text/javascript');response.end(await readFile(file));
   } catch {response.writeHead(404).end();}
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

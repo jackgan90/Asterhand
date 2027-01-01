@@ -156,7 +156,12 @@ func openDesktopLog(t *testing.T, h *logwindow.ManagedHost, id string, anchor *h
 
 func waitLogHidden(t *testing.T, hwnd uintptr) {
 	t.Helper()
-	webviewhost.User32DLL.NewProc("PostMessageW").Call(hwnd, 0x0010, 0, 0)
+	webviewhost.User32DLL.NewProc("PostMessageW").Call(hwnd, webviewhost.WmClose, 0, 0)
+	waitLogInvisible(t, hwnd)
+}
+
+func waitLogInvisible(t *testing.T, hwnd uintptr) {
+	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for {
 		visible, _, _ := webviewhost.User32DLL.NewProc("IsWindowVisible").Call(hwnd)
@@ -242,7 +247,7 @@ failed:
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
-	waitLogHidden(t, hwnd)
+	closeFailedLogByCaption(t, hwnd)
 	next := openDesktopLog(t, h, id, nil)
 	if next == hwnd {
 		t.Fatal("failed surface reused")
@@ -252,6 +257,45 @@ failed:
 	case <-time.After(16 * time.Second):
 		t.Fatal("replacement did not initialize")
 	}
+}
+
+// The profile failure leaves no WebView. Exercise the actual top-level hit
+// test and native close button without injecting system-wide mouse input.
+func closeFailedLogByCaption(t *testing.T, hwnd uintptr) {
+	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	user := webviewhost.User32DLL
+	previous, _, _ := user.NewProc("SetThreadDpiAwarenessContext").Call(^uintptr(3))
+	if previous != 0 {
+		defer user.NewProc("SetThreadDpiAwarenessContext").Call(previous)
+	}
+	dpi, _, _ := user.NewProc("GetDpiForWindow").Call(hwnd)
+	var rect webviewhost.NativeRect
+	user.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+	if dpi == 0 || rect.Right == 0 {
+		t.Fatal("no failure shell bounds")
+	}
+	point := func(x, y int32) uintptr { return uintptr(uint16(x)) | uintptr(uint16(y))<<16 }
+	y := webviewhost.Scaled(18, uint32(dpi))
+	x := rect.Right - webviewhost.Scaled(23, uint32(dpi))
+	hit := func(clientX int32, want uintptr) {
+		p := webviewhost.NativePoint{X: clientX, Y: y}
+		user.NewProc("ClientToScreen").Call(hwnd, uintptr(unsafe.Pointer(&p)))
+		got, _, _ := user.NewProc("SendMessageW").Call(hwnd, webviewhost.WmNCHitTest, 0, point(p.X, p.Y))
+		if got != want {
+			t.Fatalf("failure shell WM_NCHITTEST x=%d: got %d want %d", clientX, got, want)
+		}
+	}
+	hit(rect.Right/2, 2)                                   // HTCAPTION
+	hit(rect.Right-webviewhost.Scaled(69, uint32(dpi)), 2) // no maximize button on the placeholder
+	hit(x, webviewhost.HtClient)
+	for _, msg := range []uintptr{webviewhost.WmMouseMove, webviewhost.WmLButtonDown, webviewhost.WmLButtonUp} {
+		if ok, _, err := user.NewProc("PostMessageW").Call(hwnd, msg, 0, point(x, y)); ok == 0 {
+			t.Fatalf("post close button message %#x: %v", msg, err)
+		}
+	}
+	waitLogInvisible(t, hwnd)
 }
 
 func TestManagedLogFollowsRealMonitors(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 
 func (s *Surface) PageURL() string {
 	if s.role == nil {
-		return SurfaceURL
+		return ""
 	}
 	return s.role.PageURL(s)
 }
@@ -30,6 +30,11 @@ func (s *Surface) configureContent() error {
 		controller.Release()
 		if err != nil {
 			return err
+		}
+	}
+	if _, ok := s.role.(AdditionalObjectsHandler); ok {
+		if err := allowExternalDrop(s.controller); err != nil {
+			return i18n.Wrap("err.desktop.drop_invalid", nil, err)
 		}
 	}
 	settings, err := s.core.Object(Wv2CoreGetSettings)
@@ -161,14 +166,23 @@ func (s *Surface) receiveMessage(_ uintptr, args *ComRef) uintptr {
 	if err != nil || current != s.PageURL() {
 		return 0
 	}
-	message, err := args.BoundedText(Wv2WebMessageGetWebMessageJSON, 128*1024)
-	if err == nil && len(message) <= 128*1024 {
-		if s.role != nil {
-			s.role.HandleMessage(s, message)
+	limit := s.messageLimit()
+	message, err := args.BoundedText(Wv2WebMessageGetWebMessageJSON, limit)
+	if err != nil {
+		return 0
+	}
+	if handler, ok := s.role.(AdditionalObjectsHandler); ok {
+		paths, err := additionalFiles(args, limit-len(message))
+		if err != nil || len(paths) > 0 {
+			handler.HandleAdditionalObjects(s, message, paths, err)
+			return 0
 		}
-		if s.onMessage != nil {
-			s.onMessage(message)
-		}
+	}
+	if s.role != nil {
+		s.role.HandleMessage(s, message)
+	}
+	if s.onMessage != nil {
+		s.onMessage(message)
 	}
 	return 0
 }
@@ -192,7 +206,7 @@ func (s *Surface) resourceRequested(_ uintptr, args *ComRef) uintptr {
 	if server, ok := s.role.(ResourceServer); ok {
 		body, mime, status = server.ServeResource(s, method, uri)
 	} else {
-		body, mime, status = InputResource(method, uri)
+		body, mime, status = []byte("403"), "text/plain", 403
 	}
 	streamPointer, _, _ := ShlwapiDLL.NewProc("SHCreateMemStream").Call(uintptr(unsafe.Pointer(&body[0])), uintptr(len(body)))
 	if streamPointer == 0 {
@@ -204,7 +218,7 @@ func (s *Surface) resourceRequested(_ uintptr, args *ComRef) uintptr {
 	*(*uintptr)(unsafe.Pointer(&stream)) = streamPointer
 	defer stream.Release()
 	reason, _ := windows.UTF16PtrFromString("Response")
-	policy := InputCSP
+	policy := "default-src 'none'"
 	if overrider, ok := s.role.(CSPOverrider); ok {
 		policy = overrider.ContentSecurityPolicy()
 	}

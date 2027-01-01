@@ -15,12 +15,14 @@ import (
 )
 
 const (
-	InputHostExecutable    = "AsterhandInputHost.exe"
-	InputHostManifest      = "input-host.json"
-	RecorderExecutable     = "AsterhandRecorder.exe"
-	RecorderManifest       = "recorder.json"
-	MediaDecoderExecutable = "AsterhandMediaDecoder.exe"
-	MediaDecoderManifest   = "media-decoder.json"
+	ManagementHostExecutable = "AsterhandManagementHost.exe"
+	ManagementHostManifest   = "management-host.json"
+	InputHostExecutable      = "AsterhandInputHost.exe"
+	InputHostManifest        = "input-host.json"
+	RecorderExecutable       = "AsterhandRecorder.exe"
+	RecorderManifest         = "recorder.json"
+	MediaDecoderExecutable   = "AsterhandMediaDecoder.exe"
+	MediaDecoderManifest     = "media-decoder.json"
 )
 
 // Identity is the schema-1 manifest written beside each verified helper binary.
@@ -76,6 +78,14 @@ func (k ErrorKeys) withDefaults() ErrorKeys {
 		k.IntegrityFailed = d.IntegrityFailed
 	}
 	return k
+}
+
+// VerifyManagementHost binds the management GUI to this node build. Keep the
+// returned read guard open until process creation completes.
+func VerifyManagementHost(directory, version, source string) (*os.File, error) {
+	return VerifyHelper(directory, version, source, ManagementHostManifest, ManagementHostExecutable, ErrorKeys{
+		Wrap: "err.management.bundle_invalid",
+	})
 }
 
 // VerifyInputHost opens AsterhandInputHost.exe, verifies input-host.json and

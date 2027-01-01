@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {setLocale} from "../web/i18n.mjs";
-import {createPanelTurn} from "../web/desktop-panel-turn.mjs";
-import {createPanelMarkdown} from "../web/desktop-panel-markdown.mjs";
-import {renderWorkerMarkdownBlock} from "../web/workers-markdown.mjs";
-import {desktopPanelElements, mountDesktopPanel} from "../web/desktop-panel-app.mjs";
+import {setLocale} from "../web/sharedweb/i18n.mjs";
+import {createPanelTurn} from "../web/panel/desktop-panel-turn.mjs";
+import {createPanelMarkdown} from "../web/panel/desktop-panel-markdown.mjs";
+import {renderWorkerMarkdownBlock} from "../web/sharedweb/workers-markdown.mjs";
+import {desktopPanelElements, mountDesktopPanel} from "../web/panel/desktop-panel-app.mjs";
 
 function createFakeDOM() {
   const makeNode = (tag = "div", id = "") => {

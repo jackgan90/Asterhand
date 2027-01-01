@@ -1,6 +1,6 @@
-import {localizeMessage, t} from "./i18n.mjs";
+import {localizeMessage, t} from "./sharedweb/i18n.mjs";
 import {nodeGroup} from "./node-group.mjs";
-import {$, node} from "./ui.mjs";
+import {$, node} from "./sharedweb/ui.mjs";
 
 export function displayNodeName(info, fallback = "") {
   if (info?.name_default) return t("common.default_node_name");
@@ -20,7 +20,7 @@ function remotePermission(peer) {
   return peer.online ? access : t("web.device.remote_cached", {access});
 }
 
-export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged}) {
+export function nodeController({api, post, session, guarded, notice, actions, listen, infoChanged, devicesChanged = (_devices, _requests) => {}, inlineGroup = false}) {
   /** @type {any} */
   let info;
   /** @type {any[]} */
@@ -38,7 +38,7 @@ export function nodeController({api, post, session, guarded, notice, actions, li
   const sel = s => /** @type {HTMLSelectElement} */ ($(s));
   const btn = s => /** @type {HTMLButtonElement} */ ($(s));
   const group = nodeGroup({
-    post, session, listen, guarded, actions,
+    post, session, listen, guarded, actions, inline: inlineGroup,
     refresh:() => refreshPeers({waitPeers:false}),
   });
 
@@ -94,11 +94,12 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const detail = chat?.available === false ? localizeMessage(chat.message_key, chat.message_args, chat.detail || "") : "";
     el("#node-summary").textContent = [t(choice.online ? "web.node.online" : "web.node.offline"),
       choice.endpoint, choice.online ? detail : ""].filter(Boolean).join(" · ");
-    el('[data-tab-target="hotkey"]').hidden = Boolean(info.development);
+    devicesChanged(devices, group.requests());
     el("#local-network").hidden = !choice.local;
     el("#peer-permissions").hidden = Boolean(choice.local);
     const remote = el("#peer-remote-access");
-    remote.textContent = remotePermission(choice);
+    if (inlineGroup) el("#outbound-access").hidden = Boolean(choice.local);
+    remote.textContent = remotePermission(choice) || (inlineGroup ? t("web.management.unknown_access") : "");
     remote.hidden = !remote.textContent;
     if (choice.local) {
       const toggle = inp("#network-switch");
@@ -188,9 +189,9 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     ]);
     if (!scope?.active || generation !== snapshotGeneration) return;
     info = nextInfo;
-    infoChanged?.();
-    paint();
+    infoChanged?.(info);
     group.update(view, !switching && info.peer_listen_state === "listening");
+    paint();
     if (Array.isArray(cached)) applyCachedPeers(cached);
     const live = startLiveProbe(scope);
     if (waitPeers) await live;
@@ -208,7 +209,7 @@ export function nodeController({api, post, session, guarded, notice, actions, li
       snapshotGeneration++;
       mutationVersion++;
       info = result;
-      infoChanged?.();
+      infoChanged?.(info);
       void guarded(() => refreshPeers());
     } finally {
       if (scope.active) {
@@ -225,9 +226,13 @@ export function nodeController({api, post, session, guarded, notice, actions, li
     const revoke = access === "revoke";
     const approvalOnly = approval !== undefined;
     const same = access === permission(peer);
+    const groupID = group.id();
+    const confirm = revoke ? t("web.node.revoke_confirm", {name}) :
+      !same && access === "execute" ? t("web.device.confirm_tools", {name}) : "";
     if ((approvalOnly ? !same || access !== "execute" || approval === Boolean(peer.allow_approve) : same) ||
-        (revoke && !actions.confirm(t("web.node.revoke_confirm", {name}))) ||
-        (!same && access === "execute" && !actions.confirm(t("web.device.confirm_tools", {name})))) {
+        (confirm && !await actions.confirm(confirm)) || !scope.active || saving ||
+        selected !== peer.id || groupID !== group.id() ||
+        !peers.some(p => !p.revoked && p.id === peer.id && p.revision === peer.revision)) {
       paint();
       return;
     }
@@ -238,7 +243,7 @@ export function nodeController({api, post, session, guarded, notice, actions, li
       allow_approve:access === "execute" && (approval ?? true)};
     paint();
     try {
-      if (revoke) await post("/api/group/remove", {...target, group_id:group.id()});
+      if (revoke) await post("/api/group/remove", {...target, group_id:groupID});
       else {
         const updated = await post("/api/peers", saving);
         if (!scope.active) return;

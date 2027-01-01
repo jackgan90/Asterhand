@@ -60,6 +60,9 @@ export interface CaptureBridgeMessage extends HostMessageBase {
 }
 
 export interface CommandLogHostMessage extends HostMessageBase {
+  platform?: import("./window-state").Platform;
+  chrome?: import("./window-state").WindowChrome;
+  window_state?: "normal" | "maximized";
   command_id?: string;
   run_id?: string;
   theme?: string;

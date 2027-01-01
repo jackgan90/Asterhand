@@ -21,7 +21,7 @@ pwsh -NoProfile -File scripts/test-quick-input.ps1 -Go go -OutputDirectory ./out
 - [操作序列测试](../../../../tests/web-interactions.test.mjs)、[节点设置](../../../../tests/web-node-settings.test.mjs)、[设置并发](../../../../tests/web-settings-concurrency.test.mjs)检查页面不再发起旧任务请求、设置保存、页面离开与恢复及写入中断边界。
 - [桌面设置测试](../../../../tests/desktop-settings.test.mjs)：录制租约开始/取消/轮询的异步交错，以及保存在途时恢复、operation_id 对账/复用与旧完成不释放新事务互斥。
 - [桥测试](../../../../tests/quick-input-bridge.test.mjs)：ready/init、草稿修订、IME 快照顺序、主题、字节上限、隐藏及订阅释放；[文本测试](../../../../tests/quick-input.test.mjs)保留 Unicode 与选区边界。
-- [主 Web 资源测试](../../../../internal/app/web_assets_test.go)从 HTML 入口追踪静态 import 闭包，对每个内嵌模块检查 GET/HEAD、精确内容、JavaScript MIME 和 nosniff；[浮层资源测试](../../../../internal/webviewhost/surface_assets_windows_test.go)检查实际闭包全部通过原生 GET 白名单，并拒绝未知路径、外源和写入。
+- [主 Web 资源测试](../../../../internal/app/web_assets_test.go)从 HTML 入口追踪静态 import 闭包，对每个内嵌模块检查 GET/HEAD、精确内容、JavaScript MIME 和 nosniff；[浮层资源测试](../../../../internal/inputassets/surface_assets_windows_test.go)检查实际闭包全部通过原生 GET 白名单，并拒绝未知路径、外源和写入。
 
 模拟 DOM 不计为真实浏览器证据。Go 默认跳过需要交互桌面的测试；显式 Desktop 后仍区分视觉输出、成本循环等另需参数的 skipped 项。[原有快捷输入验证](../global-hotkey-quick-input/validation.md)中的隐藏 CPU 预算和物理 IME、多屏/DPI 等未验证边界保持原结论。
 

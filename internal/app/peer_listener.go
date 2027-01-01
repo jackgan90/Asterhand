@@ -144,13 +144,13 @@ func (a *App) attachPeerListener(ctx context.Context, remote net.Listener, inlin
 		a.peerListenErr = err.Error()
 		a.peerListenMu.Unlock()
 		_ = srv.Close()
-		a.notifyRefresh()
+		a.notifyRefresh("nodes")
 		return true
 	}
 	if inlineServe {
 		log.Printf("%s", i18n.T(i18n.Effective(), "err.app.peer_listen_recovered_log", map[string]string{"addr": addr}))
 		a.requestPeerSync()
-		a.notifyRefresh()
+		a.notifyRefresh("nodes")
 		return serve()
 	}
 

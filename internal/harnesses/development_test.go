@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackgan90/Asterhand/internal/automation/core"
 	"github.com/jackgan90/Asterhand/internal/devnodes"
 )
 
@@ -78,9 +79,26 @@ func TestDevelopmentWorkerPolicy(t *testing.T) {
 		check("A")
 		write("C/home/harnesses.json", enabled)
 		check("A", "C")
+		t.Run("stale confirmation", func(t *testing.T) {
+			in.ExpectedRevision = original
+			updated, err := s.UpdatePolicy(UpdatePolicyInput{HarnessID: HarnessCodex, ManualPath: &os.Args[0]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.UpdatePolicy(in)
+			var conflict *core.Error
+			if !errors.As(err, &conflict) || conflict.Code != "revision_conflict" {
+				t.Fatalf("expected revision conflict after policy edit: %v", err)
+			}
+			if s.Status().Revision != updated.Revision || open().state.Harnesses[HarnessCodex].CollabWorkerEnabled {
+				t.Fatal("stale confirmation changed worker policy")
+			}
+			in.ExpectedRevision = updated.Revision
+		})
 		if _, err := s.UpdatePolicy(in); err != nil {
 			t.Fatal(err)
 		}
+		in.ExpectedRevision = ""
 		if _, err := s.IsWorkerAccessEnabled(HarnessCodex, AccessWorkspaceWrite); err == nil {
 			t.Fatal("enabling a worker also enabled write access")
 		}

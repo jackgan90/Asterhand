@@ -1,5 +1,5 @@
-import {t} from './i18n.mjs';
-import {node} from './ui.mjs';
+import {t} from './sharedweb/i18n.mjs';
+import {node} from './sharedweb/ui.mjs';
 
 export const zoomLimits = {min: 0.4, max: 2};
 // Saved coordinates are 0-8000. While editing, steps may also move left of or

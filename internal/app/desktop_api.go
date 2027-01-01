@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/i18n"
@@ -37,27 +38,52 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/desktop/shortcut" {
-		a.desktopShortcutAPI(w, r, reqLocale)
+		serveDesktopToggleAPI(a, w, r, reqLocale, a.shortcutSpec())
 		return
 	}
 	if r.URL.Path == "/api/desktop/autostart" {
-		a.desktopAutoStartAPI(w, r, reqLocale)
+		serveDesktopToggleAPI(a, w, r, reqLocale, a.autostartSpec())
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	action, ok := desktopPosts[r.URL.Path]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	s, _ := a.authorize(r)
+	result, err := a.changeDesktop(r.Context(), action, reqLocale, func(dst any) error { return readDesktop(w, r, dst) }, s.csrf, s.expires)
+	if err != nil {
+		a.sendDesktopError(w, reqLocale, err)
+		return
+	}
+	send(w, http.StatusOK, result)
+}
+
+var desktopPosts = map[string]string{
+	"/api/desktop/settings":         "settings_save",
+	"/api/desktop/check":            "hotkey_check",
+	"/api/desktop/locale":           "locale_save",
+	"/api/desktop/retry":            "retry",
+	"/api/desktop/recording/start":  "record_start",
+	"/api/desktop/recording/poll":   "record_poll",
+	"/api/desktop/recording/cancel": "record_cancel",
+}
+
+func (a *App) changeDesktop(ctx context.Context, action, reqLocale string, decode func(any) error, owner string, expires time.Time) (any, error) {
 	var result any
 	var err error
-	switch r.URL.Path {
-	case "/api/desktop/settings":
+	switch action {
+	case "settings_save":
 		var change quickinput.Change
-		if err = readDesktop(w, r, &change); err == nil {
+		if err = decode(&change); err == nil {
 			var st quickinput.Status
-			st, err = a.Input.Apply(r.Context(), change)
+			st, err = a.Input.Apply(ctx, change)
 			if err == nil {
-				a.notifyRefresh()
+				a.notifyRefresh("settings")
 				a.updateDesktopAppearance(st)
 				outLocale := reqLocale
 				if change.Locale != nil {
@@ -66,20 +92,20 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 				result = desktopView(st).Localize(outLocale)
 			}
 		}
-	case "/api/desktop/locale":
+	case "locale_save":
 		var change quickinput.LocaleChange
-		if err = readDesktop(w, r, &change); err == nil {
+		if err = decode(&change); err == nil {
 			var st quickinput.Status
-			st, err = a.Input.SetLocale(r.Context(), change)
+			st, err = a.Input.SetLocale(ctx, change)
 			if err == nil {
-				a.notifyRefresh()
+				a.notifyRefresh("settings")
 				a.updateDesktopAppearance(st)
 				result = desktopView(st).Localize(st.EffectiveLocale)
 			}
 		}
-	case "/api/desktop/check":
+	case "hotkey_check":
 		var raw json.RawMessage
-		if err = readDesktop(w, r, &raw); err == nil {
+		if err = decode(&raw); err == nil {
 			input, decodeErr := automation.Decode[automation.HotkeyCheck](raw)
 			if decodeErr != nil {
 				err = desktopErr(http.StatusBadRequest, "err.quickinput.hotkey_action")
@@ -92,51 +118,44 @@ func (a *App) desktopAPI(w http.ResponseWriter, r *http.Request) {
 				result = desktopView(a.Input.Status()).Localize(reqLocale)
 			}
 		}
-	case "/api/desktop/retry":
+	case "retry":
 		var input struct{}
-		if err = readDesktop(w, r, &input); err == nil {
+		if err = decode(&input); err == nil {
 			var st quickinput.Status
 			st, err = a.Input.Retry()
 			if err == nil {
 				result = desktopView(st).Localize(reqLocale)
 			}
 		}
-	case "/api/desktop/recording/start", "/api/desktop/recording/poll", "/api/desktop/recording/cancel":
-		result, err = a.desktopRecordingAPI(w, r)
+	case "record_start", "record_poll", "record_cancel":
+		result, err = a.desktopRecording(action, decode, owner, expires)
 	default:
-		w.WriteHeader(http.StatusNotFound)
-		return
+		return nil, i18n.Err("err.management.protocol")
 	}
-	if err != nil {
-		a.sendDesktopError(w, reqLocale, err)
-		return
-	}
-	send(w, http.StatusOK, result)
+	return result, err
 }
 
-func (a *App) desktopRecordingAPI(w http.ResponseWriter, r *http.Request) (any, error) {
-	if r.URL.Path == "/api/desktop/recording/start" {
+func (a *App) desktopRecording(action string, decode func(any) error, owner string, expires time.Time) (any, error) {
+	if action == "record_start" {
 		var input struct {
 			Page string `json:"page_id"`
 		}
-		if err := readDesktop(w, r, &input); err != nil {
+		if err := decode(&input); err != nil {
 			return nil, err
 		}
-		s, _ := a.authorize(r)
 		if len(input.Page) < 8 || len(input.Page) > 100 {
 			return nil, desktopErr(http.StatusBadRequest, "err.app.invalid_page_id")
 		}
-		return a.Input.StartRecording(s.csrf+":"+input.Page, s.expires)
+		return a.Input.StartRecording(owner+":"+input.Page, expires)
 	}
 	var input struct {
 		Page string `json:"page_id"`
 		ID   string `json:"recording_id"`
 	}
-	if err := readDesktop(w, r, &input); err != nil {
+	if err := decode(&input); err != nil {
 		return nil, err
 	}
-	s, _ := a.authorize(r)
-	return a.Input.Recording(input.ID, s.csrf+":"+input.Page, r.URL.Path == "/api/desktop/recording/cancel")
+	return a.Input.Recording(input.ID, owner+":"+input.Page, action == "record_cancel")
 }
 
 type localizableStatus[S any] interface {
@@ -174,21 +193,27 @@ func serveDesktopToggleAPI[S localizableStatus[S]](a *App, w http.ResponseWriter
 		payload[spec.field] = spec.status().Localize(reqLocale)
 		send(w, status, payload)
 	}
-	if a.Stopping() || !spec.ready {
-		sendErr(spec.stoppingErr())
+	out, err := setDesktopToggle(a, r.Context(), reqLocale, func(dst any) error { return readDesktop(w, r, dst) }, spec)
+	if err != nil {
+		sendErr(err)
 		return
+	}
+	send(w, http.StatusOK, out)
+}
+
+func setDesktopToggle[S localizableStatus[S]](a *App, ctx context.Context, reqLocale string, decode func(any) error, spec desktopToggleHandler[S]) (any, error) {
+	if a.Stopping() || !spec.ready {
+		return nil, spec.stoppingErr()
 	}
 	var req struct {
 		Operation string `json:"operation_id"`
 		Enabled   *bool  `json:"enabled"`
 	}
-	if err := readDesktop(w, r, &req); err != nil {
-		sendErr(err)
-		return
+	if err := decode(&req); err != nil {
+		return nil, err
 	}
 	if req.Enabled == nil {
-		sendErr(spec.invalidErr())
-		return
+		return nil, spec.invalidErr()
 	}
 	authorize := func() error {
 		if a.Stopping() {
@@ -196,16 +221,16 @@ func serveDesktopToggleAPI[S localizableStatus[S]](a *App, w http.ResponseWriter
 		}
 		return nil
 	}
-	st, err := spec.set(r.Context(), req.Operation, *req.Enabled, authorize)
+	st, err := spec.set(ctx, req.Operation, *req.Enabled, authorize)
 	if err != nil {
-		sendErr(err)
-		return
+		return nil, err
 	}
-	send(w, http.StatusOK, st.Localize(reqLocale))
+	a.notifyRefresh("settings")
+	return st.Localize(reqLocale), nil
 }
 
-func (a *App) desktopShortcutAPI(w http.ResponseWriter, r *http.Request, reqLocale string) {
-	serveDesktopToggleAPI(a, w, r, reqLocale, desktopToggleHandler[launch.ShortcutStatus]{
+func (a *App) shortcutSpec() desktopToggleHandler[launch.ShortcutStatus] {
+	return desktopToggleHandler[launch.ShortcutStatus]{
 		field:  "shortcut",
 		ready:  a.Shortcut != nil,
 		status: a.shortcutStatus,
@@ -225,11 +250,11 @@ func (a *App) desktopShortcutAPI(w http.ResponseWriter, r *http.Request, reqLoca
 			}
 			return 0, false
 		},
-	})
+	}
 }
 
-func (a *App) desktopAutoStartAPI(w http.ResponseWriter, r *http.Request, reqLocale string) {
-	serveDesktopToggleAPI(a, w, r, reqLocale, desktopToggleHandler[launch.AutoStartStatus]{
+func (a *App) autostartSpec() desktopToggleHandler[launch.AutoStartStatus] {
+	return desktopToggleHandler[launch.AutoStartStatus]{
 		field:  "autostart",
 		ready:  a.AutoStart != nil,
 		status: a.autoStartStatus,
@@ -249,10 +274,10 @@ func (a *App) desktopAutoStartAPI(w http.ResponseWriter, r *http.Request, reqLoc
 			}
 			return 0, false
 		},
-	})
+	}
 }
 
-func (a *App) sendDesktopError(w http.ResponseWriter, reqLocale string, err error) {
+func desktopErrorStatus(err error) int {
 	status := http.StatusServiceUnavailable
 	var inputError *quickinput.Error
 	var registrationError *quickinput.RegistrationError
@@ -262,6 +287,11 @@ func (a *App) sendDesktopError(w http.ResponseWriter, reqLocale string, err erro
 	if errors.As(err, &registrationError) && registrationError.Code == "conflict" {
 		status = http.StatusConflict
 	}
+	return status
+}
+
+func (a *App) sendDesktopError(w http.ResponseWriter, reqLocale string, err error) {
+	status := desktopErrorStatus(err)
 	payload := errorPayload(reqLocale, err)
 	payload["desktop"] = desktopView(a.Input.Status()).Localize(reqLocale)
 	send(w, status, payload)

@@ -17,7 +17,7 @@ import {
   shouldWrapCommand,
   validateAnswers,
   workspaceFolderName,
-} from '../web/worker-interaction-model.mjs';
+} from '../web/sharedassets/worker-interaction-model.mjs';
 import {createWorkersInteractionsController} from '../web/workers-interactions.mjs';
 import {workerActionView} from '../internal/quickinput/assets/worker-action.mjs';
 

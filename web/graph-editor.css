@@ -65,4 +65,4 @@
 .graph-editor[data-fullscreen=true] .graph-body{flex:1;height:auto}
 @media (max-width:860px){.graph-body{grid-template-columns:1fr;height:auto}.graph-viewport{height:420px}.graph-inspector{max-height:none}}
 /* The dialog's backdrop filter would otherwise contain the fixed editor. */
-dialog:has(.graph-editor[data-fullscreen=true]){width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0;backdrop-filter:none;animation:none}
+#local-commands[data-graph-expanded=true]{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0;backdrop-filter:none;animation:none}

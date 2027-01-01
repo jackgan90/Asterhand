@@ -253,9 +253,9 @@ func (r *logRuntime) event(event logRuntimeEvent) {
 		if !entry.failed {
 			for request, pending := range r.pending {
 				if pending.entry == entry {
-					if request == entry.firstRequest && role.visible.Load() {
+					if request == entry.firstRequest {
 						// createWindow already showed and painted this request's
-						// native shell. No browser work belongs in its ACK path.
+						// native shell. A user close before this ACK must stick.
 						delete(r.pending, request)
 						r.reply(request, nil)
 					} else {

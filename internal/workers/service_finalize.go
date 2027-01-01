@@ -227,4 +227,7 @@ func (s *Service) releaseTurnLocks(rt *runningTurn) {
 		syncAndClear()
 	}
 	s.mu.Unlock()
+	// ActiveTurnsSnapshot must no longer include this runner. A turn needing
+	// reconciliation remains visible through the persisted non-terminal list.
+	s.notifyActiveTurnsChanged()
 }

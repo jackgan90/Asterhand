@@ -195,8 +195,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'packaging\start.ps1') -Destination $start
     & $start -NoBrowser
     Assert ('--quiet' -in $launcherInvocation.Arguments -and '--no-browser' -in $launcherInvocation.Arguments) 'Script lost NoBrowser or quiet mode.'
+    & $start -NoWindow
+    Assert (($launcherInvocation.Arguments -join ' ') -eq '--quiet --no-browser') 'NoWindow must start silently.'
+    & $start -Browser
+    Assert (($launcherInvocation.Arguments -join ' ') -eq '--quiet --browser') 'Explicit browser choice was lost.'
+    Expect-Failure { & $start -Browser -NoWindow } 'either -Browser or -NoWindow'
     & $start
-    Assert ('--quiet' -in $launcherInvocation.Arguments -and '--no-browser' -notin $launcherInvocation.Arguments) 'Normal startup must open the browser.'
+    Assert (($launcherInvocation.Arguments -join ' ') -eq '--quiet') 'Normal startup must open the management center.'
     $launcherInvocation.ExitCode = 1
     Expect-Failure { & $start } 'launcher.log and error.log'
     $checks.Add('start-script-forwarding-wait-and-error-reporting')

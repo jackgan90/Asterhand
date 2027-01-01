@@ -11,11 +11,12 @@ import (
 	"image/png"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"github.com/jackgan90/Asterhand/internal/recording"
 )
 
-const Origin = "https://screen-capture.asterhand.invalid"
+const Origin = inputassets.CaptureOrigin
 const maxFramePixels = 1 << 25
 
 // Display aliases recording.Display so capture and recording share identical

@@ -43,10 +43,19 @@ async function requestGroup(page) {
   await page.locator("#group-cancel").waitFor();
 }
 
+async function confirmChange(page, endpoint) {
+  const dialog = page.locator("dialog.management-confirm[open]");
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST"),
+    dialog.locator('button[data-choice="confirm"]').click(),
+  ]);
+  assert.equal(response.status(), 200, endpoint);
+}
+
 async function leave(page) {
   await page.locator("#nodes button").first().click();
-  page.once("dialog", dialog => dialog.accept());
   await page.locator("#group-leave").click();
+  await confirmChange(page, "/api/group/leave");
   await page.locator("#group-open").waitFor();
 }
 
@@ -72,8 +81,8 @@ async function checkThemes(page) {
 
 async function revoke(page) {
   await page.locator("#peer-revoke").waitFor();
-  page.once("dialog", dialog => dialog.accept());
   await page.locator("#peer-revoke").click();
+  await confirmChange(page, "/api/group/remove");
   await page.locator("#peer-permissions").waitFor({state:"hidden"});
 }
 
@@ -182,8 +191,8 @@ try {
   await b.setViewportSize({width:390, height:820});
   assert.equal(await b.locator("body").evaluate(body => body.scrollWidth <= window.innerWidth), true);
   await b.screenshot({path:path.join(output, "paired-mobile.png"), fullPage:true});
-  b.once("dialog", dialog => dialog.accept());
   await b.locator("#peer-access").selectOption("execute");
+  await confirmChange(b, "/api/peers");
   await b.locator("#peer-access:not(:disabled)").waitFor();
   assert.equal(await b.locator("#peer-access").inputValue(), "execute");
   const approval = b.locator("#peer-approve");

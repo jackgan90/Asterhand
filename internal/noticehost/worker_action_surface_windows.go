@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	notifwire "github.com/jackgan90/Asterhand/internal/notifications/wire"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
@@ -34,7 +35,11 @@ type workerActionSurface struct {
 // webviewhost.SurfaceRole & extension interfaces.
 func (a *workerActionSurface) TitleKey() string { return "brand.worker_action_window_title" }
 func (a *workerActionSurface) PageURL(*webviewhost.Surface) string {
-	return webviewhost.SurfaceOrigin + "/quick-input/worker-action.html"
+	return inputassets.SurfaceOrigin + "/quick-input/worker-action.html"
+}
+func (*workerActionSurface) ContentSecurityPolicy() string { return inputassets.InputCSP }
+func (*workerActionSurface) ServeResource(_ *webviewhost.Surface, method, uri string) ([]byte, string, int) {
+	return inputassets.InputResource(method, uri)
 }
 func (a *workerActionSurface) ProfileDir(s *webviewhost.Surface) string {
 	return filepath.Join(s.Home(), "notification-profile")

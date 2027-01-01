@@ -12,9 +12,7 @@ import (
 func (t *Tray) handleIconEvent(event uint32) {
 	switch event {
 	case wmDoubleClick, ninKeySelect:
-		if !t.options.State().Stopping {
-			t.openWeb()
-		}
+		t.openManagement()
 	case wmContextMenu:
 		t.showMenu()
 	case ninBalloonClick:
@@ -53,10 +51,16 @@ func (t *Tray) openApprovals() {
 	}()
 }
 
-func (t *Tray) openWeb() {
-	if err := t.options.OpenWeb(); err != nil {
-		Error(err.Error(), t.options.LogDirectory)
+func (t *Tray) openManagement() {
+	if t.options.State().Stopping {
+		return
 	}
+	// A cold WebView2 launch must not block the tray message pump.
+	go func() {
+		if err := t.options.OpenManagement(); err != nil && !t.options.State().Stopping {
+			Error(err.Error(), t.options.LogDirectory)
+		}
+	}()
 }
 
 func menuItem(menu, flags, id uintptr, text string) {
@@ -73,7 +77,7 @@ func (t *Tray) populateMenu(menu uintptr) {
 	if state.Stopping {
 		flags = 1
 	}
-	menuItem(menu, flags, menuOpen, i18n.T(loc, "desktop.tray.open_web"))
+	menuItem(menu, flags, menuOpen, i18n.T(loc, "desktop.tray.open_management"))
 	if t.options.Input != nil {
 		input := t.options.Input.InputStatus()
 		inputFlags := flags
@@ -116,6 +120,10 @@ func (t *Tray) showMenu() {
 	command, _, _ := trackPopupMenu.Call(menu, 0x100|0x2, uintptr(cursor.X), uintptr(cursor.Y), 0, hwnd, 0)
 	// The null message lets Windows dismiss the next menu normally (Shell rule).
 	postMessage.Call(hwnd, 0, 0, 0)
+	t.handleMenuCommand(command)
+}
+
+func (t *Tray) handleMenuCommand(command uintptr) {
 	switch command {
 	case menuInbox, menuWorkspace:
 		t.openWorkspace(command == menuInbox)
@@ -128,7 +136,7 @@ func (t *Tray) showMenu() {
 			}
 		}()
 	case menuOpen:
-		t.openWeb()
+		t.openManagement()
 	case menuLogs:
 		if err := Open(t.options.LogDirectory); err != nil {
 			Error(err.Error(), "")

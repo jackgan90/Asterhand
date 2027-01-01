@@ -80,9 +80,10 @@ window.loaded = true;
 async function setup(page, mode, canvas = false, windows = false) {
   await page.route('**/*', async route => {
     const file = new URL(route.request().url()).pathname.slice(1);
-    if (file === 'web/i18n-runtime.mjs') {
-      const body = await readFile(new URL('i18n-runtime.mjs', web));
-      return route.fulfill({body, contentType: 'text/javascript; charset=utf-8', headers: {'Content-Security-Policy': csp}});
+    if (file === 'web/sharedassets/i18n-runtime.mjs' || file === 'web/sharedassets/tokens.css') {
+      const body = await readFile(new URL(file.slice('web/'.length), web));
+      const type = file.endsWith('.css') ? 'text/css' : 'text/javascript';
+      return route.fulfill({body, contentType: type + '; charset=utf-8', headers: {'Content-Security-Policy': csp}});
     }
     if (!/^(?:capture[-a-z]*|i18n(?:-catalog)?)\.(?:html|css|mjs)$/.test(file)) return route.abort();
     const type = {html: 'text/html', css: 'text/css', mjs: 'text/javascript'}[file.split('.')[1]];

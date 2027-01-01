@@ -73,6 +73,7 @@ export function domFixture() {
   document.createTextNode = text => ({textContent:text});
   document.getElementById = id => document.querySelector("#"+id);
   document.documentElement = {dataset:{}};
+  document.body = document.createElement("body");
   for (const id of ["#target", "#project", "#desktop-key", "#capture-key", "#locale-select", "#settings-locale"]) select(id).tagName = "SELECT";
   for (const [id, names] of Object.entries({
     "#desktop-form":["ctrl","alt","shift","key","enabled","theme"],

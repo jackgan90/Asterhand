@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
 )
 
@@ -61,7 +62,7 @@ func TestNativeTextThemeSnapshotAndIsolation(t *testing.T) {
 		t.Fatal("wrong-generation message changed draft")
 	}
 	evaluate(t, s, `location.href='https://example.invalid/'; true`)
-	if value := evaluate(t, s, `location.href`); value != strconv.Quote(webviewhost.SurfaceURL) {
+	if value := evaluate(t, s, `location.href`); value != strconv.Quote(inputassets.SurfaceURL) {
 		t.Fatal("external navigation allowed", value)
 	}
 	evaluate(t, s, `window.__network='pending';fetch('https://example.invalid/').then(()=>window.__network='allowed').catch(()=>window.__network='blocked');true`)

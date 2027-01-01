@@ -146,3 +146,77 @@ func trayViewportHeight(t *testing.T, s *quickInputSurface) float64 {
 	}
 	return height
 }
+
+// Capture the client size before WM_SIZE can reposition the restored window.
+// Checking the final WebView bounds alone misses a flash of the expanded chat.
+type quickRevealObserver struct {
+	*quickInputRole
+	ready, premature    bool
+	restored, activated float64
+}
+
+func (r *quickRevealObserver) HandleMessage(s *webviewhost.Surface, raw string) {
+	if m, err := DecodeBridgeMessage(raw); err == nil && m.Kind == "input_ready" &&
+		r.pendingReveal != nil && r.pendingReveal.id == m.ID {
+		r.ready = !r.inputExpanded
+	}
+	r.quickInputRole.HandleMessage(s, raw)
+}
+
+func (r *quickRevealObserver) HandleWindowEvent(s *webviewhost.Surface, hwnd uintptr, msg uint32, w, l uintptr) uintptr {
+	var sample *float64
+	switch {
+	case msg == webviewhost.WmSize && w == 0:
+		sample = &r.restored
+	case msg == webviewhost.WmActivate && w&0xffff != 0:
+		sample = &r.activated
+	}
+	if sample != nil && *sample == 0 {
+		r.premature = r.premature || !r.ready
+		var rect webviewhost.NativeRect
+		webviewhost.User32DLL.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&rect)))
+		dpi, _, _ := webviewhost.User32DLL.NewProc("GetDpiForWindow").Call(hwnd)
+		*sample = float64(rect.Bottom-rect.Top) * webviewhost.BaseDPI / float64(dpi)
+	}
+	return r.quickInputRole.HandleWindowEvent(s, hwnd, msg, w, l)
+}
+
+func TestNativeChatOpenQuickInputFrames(t *testing.T) {
+	if os.Getenv("ASTERHAND_CHAT_GATE") != "1" {
+		t.Skip("explicit desktop gate required")
+	}
+	if os.Getenv("ASTERHAND_CHAT_GATE_CHILD") != "1" {
+		runChatGateAtMedium(t)
+		return
+	}
+	for _, state := range []string{"covered", "minimized"} {
+		t.Run(state, func(t *testing.T) {
+			s := mentionSurface(t)
+			activateShortcutFixture(t, s)
+			want := trayViewportHeight(t, s)
+			evaluate(t, s, `document.querySelector('#chat-expand').click();true`)
+			waitChatScript(t, s, `!document.querySelector('#chat-panel').hidden && innerHeight>400`)
+			cover := shortcutCoverWindow(t, s)
+			if state == "minimized" {
+				surfaceSync(t, s, func() { webviewhost.User32DLL.NewProc("ShowWindow").Call(s.HWND(), 6) })
+			}
+			requireShortcutForeground(t, s, cover)
+			if before := experienceState(t, s); !before.visible || before.minimized != (state == "minimized") {
+				t.Fatalf("unexpected initial window state: %+v", before)
+			}
+			probe := &quickRevealObserver{quickInputRole: s.role}
+			surfaceSync(t, s, func() { s.SetRole(probe) })
+			if err := s.showInput(nil, hostipc.OpenQuickInput); err != nil {
+				t.Fatal(err)
+			}
+			waitChatScript(t, s, `document.hasFocus() && document.activeElement.id==='input' &&
+				document.querySelector('#chat-panel').hidden && innerHeight<400`)
+			surfaceSync(t, s, func() { s.SetRole(s.role) })
+			requireShortcutForeground(t, s, s.HWND())
+			t.Logf("compact %.1f DIP, first resize %.1f, first activation %.1f", want, probe.restored, probe.activated)
+			if !probe.ready || probe.premature || math.Abs(probe.restored-want) > 1 || math.Abs(probe.activated-want) > 1 {
+				t.Fatalf("expected compact input_ready before resize and activation, ready=%t premature=%t", probe.ready, probe.premature)
+			}
+		})
+	}
+}

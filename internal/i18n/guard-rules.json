@@ -4,7 +4,9 @@
     "cmd/asterhand",
     "cmd/asterhand-launcher",
     "cmd/asterhand-input-host",
+    "cmd/asterhand-management-host",
     "cmd/asterhand-media-decoder",
+    "internal/activation",
     "internal/app",
     "internal/automation",
     "internal/buildinfo",
@@ -20,14 +22,19 @@
     "internal/harnesses",
     "internal/hotkey",
     "internal/inputhost",
+    "internal/inputassets",
     "internal/launch",
     "internal/llm",
     "internal/localcommands",
     "internal/logwindow",
+    "internal/management",
+    "internal/managementhost",
+    "internal/managementipc",
     "internal/mediadecoder",
     "internal/noticehost",
     "internal/notifications/wire",
     "internal/platform/bundleverify",
+    "internal/platform/filedialog",
     "internal/platform/privatedirs",
     "internal/platform/sandbox",
     "internal/platform/shellopen",
@@ -51,8 +58,9 @@
     "internal/executor/chatbridge"
   ],
   "html_checked_files": [
+    "web/management.html",
     "web/index.html",
-    "web/desktop-panel.html",
+    "web/panel/desktop-panel.html",
     "internal/quickinput/assets/index.html",
     "internal/quickinput/assets/capture.html",
     "internal/quickinput/assets/command-log.html",
@@ -62,8 +70,8 @@
   "excluded_paths": [
     "internal/prompt/",
     "plugins/",
-    "web/i18n-catalog.mjs",
-    "web/desktop-panel-bootstrap-catalog.mjs",
+    "web/sharedweb/i18n-catalog.mjs",
+    "web/panel/desktop-panel-bootstrap-catalog.mjs",
     "internal/quickinput/assets/i18n-catalog.mjs",
     "internal/quickinput/assets/vendor/"
   ],
@@ -109,7 +117,7 @@
     {"kind": "call", "name": "prompt", "arg_indices": [0]},
     {"kind": "call", "name": "notice", "arg_indices": [0]},
     {"kind": "call", "name": "say", "arg_indices": [0]},
-    {"kind": "attribute_call", "name": "setAttribute", "attributes": ["aria-label", "title", "placeholder"]}
+    {"kind": "attribute_call", "name": "setAttribute", "attributes": ["aria-label", "aria-description", "title", "placeholder"]}
   ],
   "go_desktop_ui_sinks": [
     {"kind": "func", "name": "menuItem", "arg_indices": [3]},

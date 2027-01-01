@@ -96,10 +96,14 @@ type Worker struct {
 	DetailsOmitted               []string              `json:"details_omitted,omitempty" description:"Field names omitted from this worker view (for example role_hint or warnings) to keep the response within budget; stored worker configuration is unchanged"`
 }
 
-// ServiceHooks allows the parent application to participate in retention
-// lifecycle points and inject OS-sandboxed read-only command execution without
+// ServiceHooks allows the parent application to observe turn and retention
+// lifecycles and inject OS-sandboxed read-only command execution without
 // introducing circular or cross-layer package dependencies.
 type ServiceHooks struct {
+	// ActiveTurnsChanged signals a turn lifecycle change or a completed control
+	// request. Progress, commentary and other streaming events do not trigger it.
+	ActiveTurnsChanged func()
+
 	// BeforePruneTerminalTurns runs before terminal turn summaries older than
 	// SummaryRetention are deleted. It may reconcile pending non-terminal
 	// receipts using expired turn records and return turn IDs whose summaries

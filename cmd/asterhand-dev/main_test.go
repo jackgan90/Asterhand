@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -73,6 +74,14 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeCLIManagementHost(t *testing.T, dir, source string) {
+	t.Helper()
+	const body = "management fixture"
+	writeFile(t, filepath.Join(dir, "AsterhandManagementHost.exe"), body)
+	writeFile(t, filepath.Join(dir, "management-host.json"), fmt.Sprintf(
+		`{"schema":1,"version":"1.0.0","source_sha256":%q,"sha256":"%x"}`, source, sha256.Sum256([]byte(body))))
 }
 
 func TestCLIVersionAndCacheSubcommands(t *testing.T) {
@@ -182,13 +191,18 @@ func TestCLIAppCacheAndGoToolchainSubcommands(t *testing.T) {
 	writeFile(t, filepath.Join(appDir, "asterhand.exe"), "bin-data")
 	writeFile(t, filepath.Join(appDir, "input-host.json"), `{"schema":1,"version":"1.0.0","source_sha256":"`+src+`"}`)
 
+	if _, stderr, code := runCLI(t, bin, "", nil, "cache", "app-receipt", "--dir", appDir, "--source", src, "--dep-key", dep); code == 0 || stderr == "" {
+		t.Fatal("app-receipt accepted old build without a management host")
+	}
+	writeCLIManagementHost(t, appDir, src)
+
 	// app-receipt + verify-digests + app-save + app-find
 	receiptJSON, stderr, code := runCLI(t, bin, "", nil, "cache", "app-receipt", "--dir", appDir, "--source", src, "--dep-key", dep)
 	if code != 0 {
 		t.Fatalf("app-receipt failed: %s", stderr)
 	}
 	stdout, stderr, code := runCLI(t, bin, receiptJSON, nil, "cache", "verify-digests", "--root", appDir)
-	if code != 0 || decodeJSONMap(t, stdout)["verified_count"].(float64) != 2 {
+	if code != 0 || decodeJSONMap(t, stdout)["verified_count"].(float64) != 4 {
 		t.Fatalf("verify-digests failed: code=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
 	_, stderr, code = runCLI(t, bin, "", nil, "cache", "app-save", "--workspace", ws, "--dir", appDir, "--max-entries", "5")
@@ -371,9 +385,6 @@ func TestCLILaunchStartEndToEndWindows(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(nodeExe), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	// Copy the currently executing test binary as installDir/versions/v1/asterhand.exe
 	// so GetRunningNodeContext performs real Win32 OpenProcess + QueryFullProcessImageName checks.
@@ -392,7 +403,8 @@ func TestCLILaunchStartEndToEndWindows(t *testing.T) {
 	)
 	writeFile(t, filepath.Join(dataDir, "config.json"), fmt.Sprintf(`{"node_id":%q}`, nodeID))
 	writeFile(t, filepath.Join(dataDir, "web-login.token"), token)
-	instBytes, _ := json.Marshal(map[string]any{"schema": 1, "data": dataDir, "executable": nodeExe})
+	writeCLIManagementHost(t, filepath.Dir(nodeExe), digest)
+	instBytes, _ := json.Marshal(map[string]any{"schema": 1, "version": "1.0.0", "data": dataDir, "executable": nodeExe})
 	// Write installation.json with UTF-8 BOM (matching PowerShell 5.1 Set-Content -Encoding UTF8) to exercise BOM stripping end-to-end.
 	bomInstBytes := append([]byte{0xEF, 0xBB, 0xBF}, instBytes...)
 	if err := os.WriteFile(filepath.Join(installDir, "installation.json"), bomInstBytes, 0o644); err != nil {
@@ -446,7 +458,9 @@ func TestCLILaunchStartEndToEndWindows(t *testing.T) {
 		t.Fatalf("unexpected launch start output: %+v", res)
 	}
 
-	// Mismatched digest fails.
+	// Keep the helper valid for the intended build so we exercise the live
+	// /api/info digest check independently of pre-launch verification.
+	writeCLIManagementHost(t, filepath.Dir(nodeExe), strings.Repeat("2", 64))
 	_, stderr, code = runCLI(t, bin, "", nil, "launch", "start",
 		"--install-dir", installDir,
 		"--expected-source", strings.Repeat("2", 64),

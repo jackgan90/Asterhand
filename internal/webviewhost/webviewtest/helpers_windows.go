@@ -32,7 +32,8 @@ func init() {
 }
 
 // Evaluate runs a JavaScript snippet via ICoreWebView2::ExecuteScript.
-// ExecuteScript is test-only; the product bridge exposes no script execution.
+// Arbitrary script evaluation is test-only. The production drop bridge
+// installs a fixed listener and never accepts script source from callers.
 func Evaluate(t *testing.T, s *webviewhost.Surface, script string) string {
 	t.Helper()
 	result := make(chan string, 1)

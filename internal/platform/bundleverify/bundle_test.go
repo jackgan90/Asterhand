@@ -33,8 +33,9 @@ func writeBundleFixture(t *testing.T, dir, exe, manifestName, version, source st
 	}
 }
 
-func TestVerifyAllThreeHelpersIndependentlyAndLocked(t *testing.T) {
+func TestVerifyHelpersIndependentlyAndLocked(t *testing.T) {
 	dir := t.TempDir()
+	writeBundleFixture(t, dir, ManagementHostExecutable, ManagementHostManifest, "v1", "src1", []byte("management-bin"))
 	writeBundleFixture(t, dir, InputHostExecutable, InputHostManifest, "v1", "src1", []byte("host-bin"))
 	writeBundleFixture(t, dir, RecorderExecutable, RecorderManifest, "v1", "src1", []byte("rec-bin"))
 	writeBundleFixture(t, dir, MediaDecoderExecutable, MediaDecoderManifest, "v1", "src1", []byte("dec-bin"))
@@ -46,6 +47,7 @@ func TestVerifyAllThreeHelpersIndependentlyAndLocked(t *testing.T) {
 		wrapKey  string
 		verify   func(string, string, string) (*os.File, error)
 	}{
+		{"management-host", ManagementHostExecutable, ManagementHostManifest, "err.management.bundle_invalid", VerifyManagementHost},
 		{"input-host", InputHostExecutable, InputHostManifest, "", VerifyInputHost},
 		{"recorder", RecorderExecutable, RecorderManifest, "err.quickinput.recorder_bundle_invalid", VerifyRecorder},
 		{"media-decoder", MediaDecoderExecutable, MediaDecoderManifest, "err.chatimage.decoder_bundle_invalid", VerifyMediaDecoder},

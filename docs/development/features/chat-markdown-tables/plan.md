@@ -14,7 +14,7 @@
 ## 范围
 
 - **本次实现**：
-  - **独立 GFM 管道表格模块**：新增 [chat-table.mjs](../../../../internal/quickinput/assets/chat-table.mjs) 并登记到 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 静态资源白名单。
+  - **独立 GFM 管道表格模块**：新增 [chat-table.mjs](../../../../internal/quickinput/assets/chat-table.mjs) 并登记到 [surface_resources.go](../../../../internal/inputassets/surface_resources.go) 静态资源白名单。
   - **标准语法与单元格内容**：
     - 识别表头行 + 分隔/对齐行（支持 `---`、`:---`、`:---:`、`---:`）+ 连续数据行；支持可选首尾 `|`、转义竖线 `\|`、缺列补空与多列截断。
     - 消费 [chat-markup.mjs](../../../../internal/quickinput/assets/chat-markup.mjs) 产出的 token 流，仅在普通文本 token 内切分列，天然保护单元格内的行内代码（含 `` `a | b` `` 与 GFM 转义 `` `a \| b` ``）及行内 KaTeX 数学公式（含 `$|x|$` 与 `$\|v\|$`）。
@@ -42,7 +42,7 @@
 
 - **实施步骤**：
   1. 编写本计划并同步更新 Web 需求与设计文档。
-  2. 新增 [chat-table.mjs](../../../../internal/quickinput/assets/chat-table.mjs) 实现 GFM 表格行切分、分隔行校验、安全 DOM 构建与单元格预算，并在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 白名单登记。
+  2. 新增 [chat-table.mjs](../../../../internal/quickinput/assets/chat-table.mjs) 实现 GFM 表格行切分、分隔行校验、安全 DOM 构建与单元格预算，并在 [surface_resources.go](../../../../internal/inputassets/surface_resources.go) 白名单登记。
   3. 更新 [chat-renderer.mjs](../../../../internal/quickinput/assets/chat-renderer.mjs) 接入按行组块与表格识别、单元格内白名单 `<br>` 及富文本标记阈值调整；更新 [chat.css](../../../../internal/quickinput/assets/chat.css) 增加表格容器、列宽折行、对齐与双主题/高对比度样式。
   4. 新增前端单元测试 [chat-table.test.mjs](../../../../tests/chat-table.test.mjs) 与原生 WebView2 表格渲染/溢出/双主题测试，运行全套相关测试、国际化守卫与文档链接核对。
 - **必须更新的领域文档及实质内容**：
@@ -50,7 +50,7 @@
   - [Web 设计](../../../web/design.md)：更新“回复与历史”与“组件、安全与可扩展性”，补充 `chat-table.mjs` 职责、安全边界、窄窗口排版策略、以及更新后的富文本标记与表格资源预算。
   - [开发路线图](../../roadmap.md) 与 [文档导航](../../../README.md)：登记本功能计划入口及当前验证状态。
 - **契约、配置、安装、测试和用户说明变化**：
-  - 在 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 资源白名单新增 `chat-table.mjs`，在双语词表新增 `quickinput.render.table_label` / `quickinput.render.copy_table` 并同步生成前端词表；无 API、配置或安装器变化。
+  - 在 [surface_resources.go](../../../../internal/inputassets/surface_resources.go) 资源白名单新增 `chat-table.mjs`，在双语词表新增 `quickinput.render.table_label` / `quickinput.render.copy_table` 并同步生成前端词表；无 API、配置或安装器变化。
 - **日常操作与自动化覆盖一致性**：
   - 依据 [日常操作覆盖清单](../../../automation/coverage.md#聊天与节点)，Markdown 表格渲染属于纯前端展示增强，不新增或改变业务操作；结构化消息原文读取继续由公共 `messages_list` / `messages_get` 提供。
 

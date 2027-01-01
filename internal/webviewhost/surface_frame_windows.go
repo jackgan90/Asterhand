@@ -10,7 +10,7 @@ const (
 	dwmCornerRound            = 2  // DWMWCP_ROUND
 )
 
-// Theme line colors as COLORREF (0x00BBGGRR), matching --line in input.css.
+// Theme line colors as COLORREF (0x00BBGGRR), matching --line in sharedassets/tokens.css.
 var frameColors = map[string]uint32{"star": 0x005e4735, "frost": 0x00e3ccb5}
 
 // SetWindowAttribute applies a uint32 DWM attribute to hwnd when supported.
@@ -42,5 +42,17 @@ func (s *Surface) ApplyFrameColor() {
 	if !ok {
 		color = frameColors["star"]
 	}
-	SetWindowAttribute(s.hwnd.Load(), dwmBorderColor, color)
+	s.nativeBorder = nil
+	if SetWindowAttribute(s.hwnd.Load(), dwmBorderColor, color) {
+		s.nativeBorder = &color
+	}
+}
+
+// NativeBorderColor reports the last color successfully set on this HWND.
+// DWMWA_BORDER_COLOR is a set-only attribute in dwmapi.h. Call on the STA.
+func (s *Surface) NativeBorderColor() (uint32, bool) {
+	if s.nativeBorder == nil {
+		return 0, false
+	}
+	return *s.nativeBorder, true
 }

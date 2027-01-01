@@ -52,7 +52,7 @@ func (r *quickInputRole) bridgeMessage(s *webviewhost.Surface, raw string) {
 			r.inputExpanded = m.Expanded
 			if r.pendingReveal != nil {
 				// Draft switching and cached command choices may each resize.
-				// Position the hidden viewport once, at the final measurement.
+				// Position the viewport once, at the final measurement.
 				r.height = m.Height
 				return
 			}

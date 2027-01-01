@@ -312,7 +312,7 @@ test("Workers panel preserves polling after transient selectWorker error and sup
 test("displays localized memory-disabled badge for read_only workers and omits it for default", async () => {
   const byId = installFakeDOM();
   const {workersPanel} = await import("../web/workers-panel.mjs");
-  const {setLocale} = await import("../web/i18n.mjs");
+  const {setLocale} = await import("../web/sharedweb/i18n.mjs");
 
   const wDis = {worker_id: "w_dis", alias: "mem-off-reviewer", harness_id: "codex", access_mode: "read_only", memory_mode: "disabled", state: "idle", workspace_root: "F:\\proj"};
   const wDef = {worker_id: "w_def", alias: "mem-on-reviewer", harness_id: "codex", access_mode: "read_only", memory_mode: "default", state: "idle", workspace_root: "F:\\proj"};

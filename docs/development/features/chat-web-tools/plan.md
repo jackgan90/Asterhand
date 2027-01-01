@@ -30,7 +30,7 @@
 
 [简体中文](../../../../internal/i18n/locales/zh-CN.json)与[英文](../../../../internal/i18n/locales/en-US.json)源词典各 1271 行，每种语言保留一份完整目录。Go 嵌入、语言键一致性检查和前端生成均以整份目录为输入。维持现有单源结构可保持加载契约与完整的语言键校验。
 
-[Web 词典](../../../../web/i18n-catalog.mjs)与[快捷输入词典](../../../../internal/quickinput/assets/i18n-catalog.mjs)由 `node scripts/sync-i18n.mjs` 生成，按[工程规范](../../../../AGENTS.md)归为生成产物。
+[Web 词典](../../../../web/sharedweb/i18n-catalog.mjs)与[快捷输入词典](../../../../internal/quickinput/assets/i18n-catalog.mjs)由 `node scripts/sync-i18n.mjs` 生成，按[工程规范](../../../../AGENTS.md)归为生成产物。
 
 ## 工程验证
 

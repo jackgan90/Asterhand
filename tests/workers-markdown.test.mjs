@@ -1,19 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {getLocale, setLocale} from "../web/i18n.mjs";
+import {getLocale, setLocale} from "../web/sharedweb/i18n.mjs";
 import {
   MAX_WORKER_COPY_BYTES,
   MAX_WORKER_RICH_TEXT_LENGTH,
   renderWorkerMarkdownBlock,
-} from "../web/workers-markdown.mjs";
+} from "../web/sharedweb/workers-markdown.mjs";
 import {createTurnTimeline} from "../web/workers-timeline.mjs";
 import {
   MAX_CELL_BREAKS,
   MAX_MESSAGE_TABLE_CELLS,
   MAX_TABLE_COLS,
   MAX_TABLE_ROWS,
-} from "../web/markdown-table.mjs";
+} from "../web/sharedassets/markdown-table.mjs";
 import {RenderNode, rendererDocument, withClass} from "./chat-renderer-fixture.mjs";
 
 function byTag(root, tag) {
@@ -350,7 +350,7 @@ test("timeline renders prompt/answer/partial tables across 32 KiB+ loadRest, kee
 });
 
 test("shared markdown.css and workers.css preserve table bar button reset, forced-colors, and heading scoping", () => {
-  const mdCss = readFileSync(new URL("../web/markdown.css", import.meta.url), "utf8");
+  const mdCss = readFileSync(new URL("../web/sharedassets/markdown.css", import.meta.url), "utf8");
   const workersCss = readFileSync(new URL("../web/workers.css", import.meta.url), "utf8");
 
   assert.ok(mdCss.includes(".md-table-block"), "shared markdown.css defines table block");

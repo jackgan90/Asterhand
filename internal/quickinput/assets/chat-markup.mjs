@@ -1,1 +1,1 @@
-export {markupTokens} from '../../../web/markdown-markup.mjs';
+export {markupTokens} from '../../../web/sharedassets/markdown-markup.mjs';

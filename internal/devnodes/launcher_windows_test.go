@@ -97,6 +97,21 @@ $decoderIdentity.sha256=(Get-FileHash $decoder).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText($decoderManifest, ($decoderIdentity | ConvertTo-Json))
 if (-not (Test-DevMediaDecoder $build $digest)) { throw 'valid media decoder rejected' }
 if (-not (Test-DevInputHost $build $digest)) { throw 'valid host rejected' }
+$management=Join-Path $build 'AsterhandManagementHost.exe'
+$managementManifest=Join-Path $build 'management-host.json'
+[IO.File]::WriteAllText($management,'management fixture')
+if (Test-DevInputHost $build $digest -WithManagement) { throw 'missing management manifest accepted' }
+$managementIdentity=$bundle.Clone()
+$managementIdentity.sha256=(Get-FileHash $management).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($managementManifest, ($managementIdentity | ConvertTo-Json))
+if (-not (Test-DevInputHost $build $digest -WithManagement)) { throw 'valid desktop bundle rejected' }
+$managementIdentity.source_sha256=$digest.Substring(0,16)+('d'*48)
+[IO.File]::WriteAllText($managementManifest, ($managementIdentity | ConvertTo-Json))
+if (Test-DevInputHost $build '' -WithManagement) { throw 'mixed management host accepted' }
+$managementIdentity.source_sha256=$digest
+[IO.File]::WriteAllText($managementManifest, ($managementIdentity | ConvertTo-Json))
+[IO.File]::Delete($management)
+if (Test-DevInputHost $build '' -WithManagement) { throw 'missing management host accepted' }
 [IO.File]::WriteAllText($decoder,'modified decoder')
 if (Test-DevMediaDecoder $build '') { throw 'modified media decoder accepted standalone' }
 if (Test-DevInputHost $build '') { throw 'modified media decoder accepted' }
@@ -192,9 +207,18 @@ $bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-Fil
 [IO.File]::WriteAllText("$OutputDirectory/recorder.json", ($bundle | ConvertTo-Json))
 [IO.File]::WriteAllText('changed.txt','changed during host build')
 '@)
+[IO.File]::WriteAllText('scripts/build-management-host.ps1', @'
+param($Go,$OutputDirectory,$SourceDigest)
+$binary=Join-Path $OutputDirectory 'AsterhandManagementHost.exe'
+[IO.File]::WriteAllText($binary,'management fixture')
+$bundle=@{schema=1;version='example';source_sha256=$SourceDigest;sha256=(Get-FileHash $binary).Hash.ToLowerInvariant()}
+[IO.File]::WriteAllText("$OutputDirectory/management-host.json", ($bundle | ConvertTo-Json))
+'@)
 $prior=New-FixtureBuild (Get-SourceFingerprint $repo)
 try { Get-DevBuild; throw 'source change accepted' }
 catch { if ($_.Exception.Message -notlike 'Source changed during the build*') { throw } }
+if (-not (Test-Path -LiteralPath "$prior/AsterhandManagementHost.exe")) { throw 'management host build did not run' }
+if (Test-Path -LiteralPath "$prior/management-host.json") { throw 'dirty management host record retained' }
 if (Test-Path -LiteralPath "$prior/input-host.json") { throw 'dirty host record retained' }
 if (Test-Path -LiteralPath "$prior/media-decoder.json") { throw 'dirty decoder record retained' }
 if (-not (Test-Path -LiteralPath "$prior/application.sha256")) { throw 'valid application receipt removed' }
@@ -206,6 +230,7 @@ func TestDevelopmentLauncherHeadlessDecoderBuildAndReuse(t *testing.T) {
 [void][IO.Directory]::CreateDirectory('internal/buildinfo')
 [IO.File]::WriteAllText('internal/buildinfo/buildinfo.go','const Version = "example"')
 $Headless=$true
+[IO.File]::WriteAllText('scripts/build-management-host.ps1', 'throw "headless build must never invoke build-management-host.ps1"')
 [IO.File]::WriteAllText('scripts/build-input-host.ps1', 'throw "headless build must never invoke build-input-host.ps1 or MSVC"')
 [IO.File]::WriteAllText('scripts/build-media-decoder.ps1', @'
 param($Go,$OutputDirectory,$SourceDigest)
@@ -219,7 +244,9 @@ $build=New-FixtureBuild $digest
 $got=Get-DevBuild
 if ($got -ne (Join-Path $build 'asterhand.exe')) { throw "unexpected executable: $got" }
 if (-not (Test-DevMediaDecoder $build $digest)) { throw 'headless build did not produce valid media decoder' }
-if (Test-Path -LiteralPath "$build/AsterhandInputHost.exe") { throw 'headless build unexpectedly created input host' }
+foreach ($file in 'AsterhandInputHost.exe','input-host.json','AsterhandManagementHost.exe','management-host.json') {
+    if (Test-Path -LiteralPath (Join-Path $build $file)) { throw "headless build unexpectedly created $file" }
+}
 
 # Corrupt media-decoder.json causes -UseRunningBuild to reject the running headless build.
 $UseRunningBuild=$true
@@ -256,6 +283,14 @@ foreach ($build in @($old,$legacy6,$legacy)) {
 [IO.File]::WriteAllText("$old/recorder.json",[IO.File]::ReadAllText("$old/input-host.json"))
 [IO.File]::WriteAllText("$old/AsterhandMediaDecoder.exe",'1'*64)
 [IO.File]::WriteAllText("$old/media-decoder.json",[IO.File]::ReadAllText("$old/input-host.json"))
+$desktop10=New-FixtureBuild ('a'*64)
+$desktopBundle=@{schema=1;version='example';source_sha256=('a'*64);sha256=(Get-FileHash "$desktop10/asterhand.exe").Hash.ToLowerInvariant()}
+foreach ($helper in 'InputHost','ManagementHost','Recorder','MediaDecoder') {
+    [IO.File]::WriteAllText("$desktop10/Asterhand$helper.exe",'a'*64)
+}
+foreach ($manifest in 'input-host','management-host','recorder','media-decoder') {
+    [IO.File]::WriteAllText("$desktop10/$manifest.json",($desktopBundle | ConvertTo-Json))
+}
 $pinned=New-FixtureBuild ('2'*64)
 $extra=New-FixtureBuild ('3'*64)
 $invalid=New-FixtureBuild ('4'*64)
@@ -274,7 +309,9 @@ try {
         if (-not $caught -or -not (Test-Path $old)) { throw 'cleaned a locked group' }
     } finally { $lock.Dispose() }
     & ./scripts/dev-nodes.ps1 -Group fixture -Action Clean
-    if ((Test-Path $old) -or (Test-Path $headless4) -or (Test-Path $legacy6) -or (Test-Path $legacy)) { throw 'old builds not cleared' }
+    foreach ($path in @($desktop10,$old,$headless4,$legacy6,$legacy)) {
+        if (Test-Path $path) { throw "old build not cleared: $path" }
+    }
     foreach ($path in @($current,$pinned,$extra,$invalid,$recent,$newest)) {
         if (-not (Test-Path "$path/asterhand.exe") -or -not (Test-Path "$path/application.sha256")) {
             throw "removed protected build $path"

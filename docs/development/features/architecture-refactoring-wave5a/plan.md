@@ -4,14 +4,14 @@
 
 延续 [Wave 4C 桌面宿主内核解耦、前端领域分包与输入宿主零业务依赖重构](../architecture-refactoring-wave4c/plan.md)，本轮重构聚焦前端架构与工程安全网，在不引入任何构建产物与运行期 npm 依赖的前提下分两步实施：
 - **Step 1（前端状态建模、异步原语收敛、原位 DOM 复用与 `pagehide` 生命周期治理）**：
-  - 快捷输入持续聊天抽离 [chat-state.mjs](../../../../internal/quickinput/assets/chat-state.mjs)，将分散于 `chat-ui.mjs`、`chat-viewport.mjs`、`chat-reconcile.mjs` 与 `chat-submission.mjs` 的零散状态收敛为六个职责清晰的域切片（`selection`、`submission`、`history`、`draft`、`media`、`connection`），提供统一的状态切换与复位契约（`resetForNewDraft`、`resetForConversationSwitch`、`resetForDestinationSwitch`、`resetForAccessDenied`、`resetTopicView`、`hideForReuse`、`showFromReuse`、`dispose`），并将 `chat-state.mjs` 登记至 [surface_resources.go](../../../../internal/webviewhost/surface_resources.go) 白名单与测试 [surface_assets_windows_test.go](../../../../internal/webviewhost/surface_assets_windows_test.go)；
+  - 快捷输入持续聊天抽离 [chat-state.mjs](../../../../internal/quickinput/assets/chat-state.mjs)，将分散于 `chat-ui.mjs`、`chat-viewport.mjs`、`chat-reconcile.mjs` 与 `chat-submission.mjs` 的零散状态收敛为六个职责清晰的域切片（`selection`、`submission`、`history`、`draft`、`media`、`connection`），提供统一的状态切换与复位契约（`resetForNewDraft`、`resetForConversationSwitch`、`resetForDestinationSwitch`、`resetForAccessDenied`、`resetTopicView`、`hideForReuse`、`showFromReuse`、`dispose`），并将 `chat-state.mjs` 登记至 [surface_resources.go](../../../../internal/inputassets/surface_resources.go) 白名单与测试 [surface_assets_windows_test.go](../../../../internal/inputassets/surface_assets_windows_test.go)；
   - 统一桌面浮层与快捷输入页面的 `pagehide` 销毁边界（`chat-ui.mjs`、`input.js`、`command-ui.mjs`、`command-log.mjs`、`notification.mjs`、`worker-action.mjs`、`capture-bridge.mjs`、`live-input.mjs`），严格区分**窗口隐藏复用（hide-and-reuse）**与**页面真实退出（`pagehide`）**：隐藏仅暂停轮询、计时器、观测与动画并保留草稿及 DOM 复用，仅在 `pagehide` 或显式 `dispose()` 释放事件监听、桥订阅与挂起代次；
   - Web 设置层抽离共享异步原语 [settings-async.mjs](../../../../web/settings-async.mjs)（导出 `createRequestGuard`、`isRevisionConflict`、`createSerialQueue`、`createSettingsTracker`）并纳入 [web/embed.go](../../../../web/embed.go)，将 12 个设置与观测控制器（`capture-settings.mjs`、`credential-settings.mjs`、`desktop-settings.mjs`、`desktop-toggle.mjs`、`harnesses-settings.mjs`、`node-settings.mjs`、`roles-actions.mjs`、`roles-form-state.mjs`、`roles-settings.mjs`、`settings-feedback.mjs`、`tool-settings.mjs`、`web-search-settings.mjs`、`workers-panel.mjs`）统一收敛至同一代次守卫、修订冲突判定与串行队列实现；
   - [workers-panel.mjs](../../../../web/workers-panel.mjs) 改造左侧协作者列表为按 `worker_id` 索引的原位 DOM 复用（`listEntries` + `reconcileChildren`），轮询与批量归档刷新时原位更新状态徽章、工作区名与选中态，保持键盘焦点与 `listEl.scrollTop` 不丢失；保留与基线一致的两级清理语义——普通 `#coding-workers` 弹窗关闭（`close`）清理轮询计时器、`pendingRefresh`、管理选择态与交互卡片，而 `stop()` / `pagehide` 进一步令在途 `listGuard`/`loadGuard` 请求失效并重置 `refreshing`/`lastWorkersSig` 与关窗状态；
   - 新增前端单元测试 [chat-state.test.mjs](../../../../tests/chat-state.test.mjs)、[settings-async.test.mjs](../../../../tests/settings-async.test.mjs) 与 [workers-panel-dom-reuse.test.mjs](../../../../tests/workers-panel-dom-reuse.test.mjs)，并扩充 [chat-viewport.test.mjs](../../../../tests/chat-viewport.test.mjs) 与 [web-interactions.test.mjs](../../../../tests/web-interactions.test.mjs)。
 - **Step 2（零构建 `.mjs + 域分 .d.ts / JSDoc + tsc --noEmit` 静态类型检查与 CI 接入）**：
   - 根目录新增 [package.json](../../../../package.json)（`"private": true`、`"type": "module"`、`"scripts": { "typecheck": "tsc --noEmit" }`）与确定性 [package-lock.json](../../../../package-lock.json)（`lockfileVersion: 3`），锁定仅用于开发与 CI 静态检查的 `typescript@5.9.3`；
-  - 根目录新增 [tsconfig.json](../../../../tsconfig.json)，在不输出任何 `.js` 构建产物、不修改冻结模块 [markdown-render.mjs](../../../../web/markdown-render.mjs) 的前提下，全量检查 `web/**/*.mjs`、`web/app.js`、`internal/quickinput/assets/**/*.mjs` 与 `internal/quickinput/assets/input.js`，**禁止使用任何 `// @ts-nocheck` 绕过检查**；
+  - 根目录新增 [tsconfig.json](../../../../tsconfig.json)，在不输出任何 `.js` 构建产物、不修改冻结模块 [markdown-render.mjs](../../../../web/sharedassets/markdown-render.mjs) 的前提下，全量检查 `web/**/*.mjs`、`web/app.js`、`internal/quickinput/assets/**/*.mjs` 与 `internal/quickinput/assets/input.js`，**禁止使用任何 `// @ts-nocheck` 绕过检查**；
   - 在 `types/` 下按领域组织类型契约文件（拒绝单体 `global.d.ts`）：[chat.d.ts](../../../../types/chat.d.ts)、[workers.d.ts](../../../../types/workers.d.ts)、[settings.d.ts](../../../../types/settings.d.ts)、[ipc.d.ts](../../../../types/ipc.d.ts)，并通过 `types/shims/` 声明文件向调用方提供第三方 KaTeX、生成词表/编码表及冻结 `markdown-render.mjs` 的精确签名；
   - 在核心与重构 `.mjs` 模块中补充高信噪比 JSDoc 注释（`@typedef`、`@param`、`@returns`、`@type`），并消除全部静态类型与空值收缩错误；
   - 将 `npm ci` 与 `npm run typecheck` 接入 [.github/workflows/ci.yml](../../../../.github/workflows/ci.yml) 的 `windows-default` 门禁。
@@ -27,7 +27,7 @@
   - [开发治理需求](../../requirements.md)：`DEV-02`（代码/测试/文档同一交付单元）、`DEV-04`（800 行提醒与 1000/100 行软约束）、`DEV-10`（长期文档版本控制链接零死链）、`DEV-11`（区分已验证与环境边界）。
 - 硬约束与不变量：
   - 保持零构建原生 `.mjs` ESM 直接嵌入 Go（`web/embed.go`、`internal/quickinput/assets/embed.go`），不生成 `.js` 编译产物；
-  - 不改动冻结的共享安全渲染器 [markdown-render.mjs](../../../../web/markdown-render.mjs)，不破坏 `scripts/sync-i18n.mjs`、`scripts/check-i18n.ps1`、`scripts/verify-frontend-assets.mjs` 与 `tests/automation-coverage.test.mjs`；
+  - 不改动冻结的共享安全渲染器 [markdown-render.mjs](../../../../web/sharedassets/markdown-render.mjs)，不破坏 `scripts/sync-i18n.mjs`、`scripts/check-i18n.ps1`、`scripts/verify-frontend-assets.mjs` 与 `tests/automation-coverage.test.mjs`；
   - `node_modules/` 保持 Git 忽略（`.gitignore`）并被 [dependency-tools.ps1](../../../../scripts/dependency-tools.ps1) 的 `Get-SourceFingerprint` 自动排除，不影响可复现源码指纹。
 
 ## 3. 设计要点与核心决策
@@ -64,7 +64,7 @@
 - `tsconfig.json` 核心编译选项：
   - 启用 `allowJs: true`、`checkJs: true`、`noEmit: true`、`alwaysStrict: true`、`strictNullChecks: true`、`strictFunctionTypes: true`、`strictBindCallApply: true`、`noImplicitThis: true`、`skipLibCheck: true`；
   - 显式设置 `noImplicitAny: false` 与 `useUnknownInCatchVariables: false`：在不对近百个未重构的存量原生 `.mjs` 模块机械堆砌 `@param {any}` 样板的前提下，对全仓一等 `.mjs`/`.js` 强制执行空值与 DOM 收缩、属性访问、函数签名、参数 arity 与 `this` 绑定检查，同时在核心与重构模块中通过 `types/*.d.ts` 与 JSDoc 落实完整领域类型契约；
-  - 采用 `moduleResolution: "node"` 配合 `rootDirs: [".", "./types/shims"]`：TypeScript 在解析相对 `.mjs` 导入时优先在 `rootDirs` 中命中 `types/shims/` 下的声明文件（`.d.mts`），从而为第三方打包文件 `vendor/katex/katex.mjs`、确定性生成文件 `i18n-catalog.mjs`/`legacy-log-tables.mjs` 以及冻结的 `web/markdown-render.mjs` 向全部调用方提供精确类型签名，且完全不触碰第三方目录（保持 `scripts/verify-frontend-assets.mjs` 校验通过）与冻结源文件。
+  - 采用 `moduleResolution: "node"` 配合 `rootDirs: [".", "./types/shims"]`：TypeScript 在解析相对 `.mjs` 导入时优先在 `rootDirs` 中命中 `types/shims/` 下的声明文件（`.d.mts`），从而为第三方打包文件 `vendor/katex/katex.mjs`、确定性生成文件 `i18n-catalog.mjs`/`legacy-log-tables.mjs` 以及冻结的 `web/sharedassets/markdown-render.mjs` 向全部调用方提供精确类型签名，且完全不触碰第三方目录（保持 `scripts/verify-frontend-assets.mjs` 校验通过）与冻结源文件。
 - 领域类型划分（均位于 `types/`）：
   - [types/chat.d.ts](../../../../types/chat.d.ts)：聊天会话、轮次、消息块、活动与审批、历史页、`ChatState` 六切片、草稿与编辑器适配接口；
   - [types/workers.d.ts](../../../../types/workers.d.ts)：与 Go 权威 JSON 结构（[internal/workers/types.go](../../../../internal/workers/types.go)、[internal/workers/service_turns.go](../../../../internal/workers/service_turns.go)、[internal/app/workers_query_api.go](../../../../internal/app/workers_query_api.go)）严格对齐的 `WorkerInfo`、`WorkerSummary`、`WorkerVCSSnapshot`、`WorkerTurnListItem`、`WorkerTurn`、`WorkerLogEntry`（去除宽泛 `[key: string]: any` 兜底索引，确保拼写错误在 `tsc --noEmit` 暴露），以及交互提问/选项与面板列表项缓存类型；
@@ -78,7 +78,7 @@
 ### 4.1 文件规模审计
 - 全部 98 个受改动/新建非文档文件（`.mjs`/`.js`/`.d.ts`/`.d.mts`/`.go`/`.yml`/`.json`）均**严格低于 800 物理行提醒值**，最大文件为 [chat-ui.mjs](../../../../internal/quickinput/assets/chat-ui.mjs)（699 行）、[chat-state.test.mjs](../../../../tests/chat-state.test.mjs)（667 行）与 [workers-panel.mjs](../../../../web/workers-panel.mjs)（666 行），零文件接近或超过 1000 行软上限；
 - 全部新增与核心重构模块（[chat-state.mjs](../../../../internal/quickinput/assets/chat-state.mjs) 389 行、[settings-async.mjs](../../../../web/settings-async.mjs) 167 行、[types/chat.d.ts](../../../../types/chat.d.ts) 283 行、[types/workers.d.ts](../../../../types/workers.d.ts) 237 行、[types/settings.d.ts](../../../../types/settings.d.ts) 168 行、[types/ipc.d.ts](../../../../types/ipc.d.ts) 111 行）均按单一领域职责内聚；其中全新模块 `chat-state.mjs` 与 `settings-async.mjs` 内全部函数均 `<= 100` 行；
-- [web/markdown-render.mjs](../../../../web/markdown-render.mjs) 保持零改动；生成词表 `i18n-catalog.mjs`、编码表 `legacy-log-tables.mjs` 与第三方 `vendor/katex/` 属于明确排除的生成/第三方代码。
+- [web/sharedassets/markdown-render.mjs](../../../../web/sharedassets/markdown-render.mjs) 保持零改动；生成词表 `i18n-catalog.mjs`、编码表 `legacy-log-tables.mjs` 与第三方 `vendor/katex/` 属于明确排除的生成/第三方代码。
 
 ### 4.2 函数规模审计（基线 `fe0a7d4` → Wave 5A）
 
@@ -104,7 +104,7 @@
 | 既有闭包增长 | [tool-settings.mjs](../../../../web/tool-settings.mjs) | `toolSettings` | 223 → 228 (+5) | 迁移至 `createRequestGuard`/`isRevisionConflict` 与强类型 DOM 标注 |
 | 既有闭包增长 | [chat-submission.mjs](../../../../internal/quickinput/assets/chat-submission.mjs) | `createChatSubmission` | 214 → 223 (+9) | 接入 `chat-state.mjs` 切片与补充 JSDoc 契约 |
 | 既有闭包增长 | [input.js](../../../../internal/quickinput/assets/input.js) | `inputEditor` | 208 → 215 (+7) | 补充 `pagehide` 销毁与 `ChatEditorAdapter` 类型标注 |
-| 既有闭包增长 | [i18n-runtime.mjs](../../../../web/i18n-runtime.mjs) | `createI18nRuntime` | 157 → 173 (+16) | 为 `t`/`localizeMessage`/`localizeError` 添加 JSDoc 签名（纯注释增长） |
+| 既有闭包增长 | [i18n-runtime.mjs](../../../../web/sharedassets/i18n-runtime.mjs) | `createI18nRuntime` | 157 → 173 (+16) | 为 `t`/`localizeMessage`/`localizeError` 添加 JSDoc 签名（纯注释增长） |
 | 既有闭包增长 | [app.js](../../../../web/app.js) | `mountApp` | 162 → 165 (+3) | 补充登录表单与连接徽章 DOM 窄化，并消除 `harnesses.stop()` 重复调用 |
 | 既有闭包增长 | [roles-settings.mjs](../../../../web/roles-settings.mjs) | `rolesSettings` | 156 → 164 (+8) | 迁移至 `createRequestGuard` 并补充空值守卫 |
 | 既有闭包增长 | [log-pane.mjs](../../../../internal/quickinput/assets/log-pane.mjs) | `logPane` | 140 → 147 (+7) | 补充 `dispose()` 清理与 DOM 窄化 |
@@ -119,7 +119,7 @@
 
 验收条件：
 1. `npm run typecheck`（`tsc --noEmit`）全量检查输出 **0 错误**，且无任何一等 `.mjs`/`.js` 文件使用 `// @ts-nocheck`。
-2. `web/markdown-render.mjs` 保持零改动，`node_modules/` 保持未追踪且不污染 `git status`，`Get-SourceFingerprint` 正常通过。
+2. `web/sharedassets/markdown-render.mjs` 保持零改动，`node_modules/` 保持未追踪且不污染 `git status`，`Get-SourceFingerprint` 正常通过。
 3. 动态全量 Node 单元测试（`tests/*.test.mjs`，含 `automation-coverage.test.mjs`、`chat-state.test.mjs`、`settings-async.test.mjs`、`workers-panel-dom-reuse.test.mjs`、`web-interactions.test.mjs`）零失败。
 4. 四层 i18n 守卫（`scripts/check-i18n.ps1`）与前端第三方资源完整性校验（`scripts/verify-frontend-assets.mjs`）全部通过。
 5. `go vet ./...`、受影响 Go 包测试（`./web/...`、`./internal/webviewhost/...`、`./internal/inputhost/...`、`./internal/quickinput/...`、`./internal/i18n/...`、`./internal/archcheck/...`）与 Linux 交叉编译（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...`）全部通过。

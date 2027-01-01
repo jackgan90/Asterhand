@@ -7,4 +7,4 @@ export {
   MAX_TABLE_ROWS,
   parseTableAt,
   renderTable,
-} from '../../../web/markdown-table.mjs';
+} from '../../../web/sharedassets/markdown-table.mjs';

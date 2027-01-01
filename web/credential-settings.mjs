@@ -1,7 +1,7 @@
-import {localizeError, localizeMessage, t} from "./i18n.mjs";
+import {localizeError, localizeMessage, t} from "./sharedweb/i18n.mjs";
 import {createRequestGuard, isRevisionConflict} from "./settings-async.mjs";
 import {setText, setTone} from "./settings-feedback.mjs";
-import {$} from "./ui.mjs";
+import {$} from "./sharedweb/ui.mjs";
 
 const probeKeys = {
   not_run: "web.settings.probe.not_run",
@@ -37,11 +37,13 @@ export function credentialSettings({
   const probeStatusEl = $("#probe-status");
 
   let editing = false;
+  let editCredentialRevision;
   let saving = false;
   let mutationSent = false;
   /** @type {any} */
   let lastProbe = null;
   let probeTimer;
+  let visible = true, refreshNeeded = false, editVersion = 0;
   const openGuard = createRequestGuard(session);
   const probeGuard = createRequestGuard(session);
   const mutationGuard = createRequestGuard(session);
@@ -74,7 +76,16 @@ export function credentialSettings({
     paintCard();
   }
 
+  function setVisible(next) {
+    if (next === visible) return;
+    visible = next;
+    clearTimeout(probeTimer);
+    if (visible && (refreshNeeded || lastProbe?.state === "running")) void refreshProbe();
+  }
+
   async function refreshProbe() {
+    refreshNeeded = !visible;
+    if (!visible) return;
     const scope = session();
     const generation = probeGuard.next();
     const dialogGen = openGuard.current();
@@ -84,7 +95,7 @@ export function credentialSettings({
       if (!probeGuard.isAlive(scope, generation) || !openGuard.isAlive(scope, dialogGen)) return;
       lastProbe = result;
       paintProbe();
-      if (result.state === "running") {
+      if (visible && result.state === "running") {
         probeTimer = setTimeout(() => { void refreshProbe(); }, 1500);
       }
     } catch (error) {
@@ -127,6 +138,7 @@ export function credentialSettings({
         const baseline = getBaseline();
         if (baseline) {
           baseline.has_key = Boolean(res.has_key);
+          baseline.credential_revision = res.credential_revision;
           if (res.revision && baseline.revision && res.revision !== baseline.revision) {
             needReload = true;
           } else if (res.revision) {
@@ -135,6 +147,7 @@ export function credentialSettings({
         }
         if (inputEl) inputEl.value = "";
         editing = false;
+        editCredentialRevision = undefined;
         succeeded = true;
         onCredentialChange?.();
       });
@@ -146,8 +159,10 @@ export function credentialSettings({
       }
     } catch (error) {
       if (!stillActive()) return;
-      if (isRevisionConflict(error)) {
+      if (isRevisionConflict(error, "err.app.credential_conflict")) {
         await reloadBaseline();
+        if (!stillActive()) return;
+        editCredentialRevision = getBaseline()?.credential_revision;
         setText(statusEl, t("web.settings.conflict_reloaded"));
       } else {
         setText(statusEl, localizeError(error));
@@ -164,19 +179,34 @@ export function credentialSettings({
 
   async function saveKey() {
     const key = inputEl?.value.trim() || "";
-    if (!key) return;
-    await mutateCredential({key});
+    const baseline = getBaseline();
+    if (!key || !baseline) return;
+    await mutateCredential({key, expected_credential_revision: editCredentialRevision ?? baseline.credential_revision});
   }
 
   async function clearKey() {
     const baseline = getBaseline();
     if (saving || !baseline?.has_key) return;
-    if (!confirm(t("web.settings.model.key_clear_confirm"))) return;
-    await mutateCredential({delete: true});
+    const scope = session(), generation = openGuard.current();
+    const revision = baseline.revision, edit = editVersion, mutation = mutationGuard.current();
+    const credential = baseline.credential_revision;
+    const target = baseline.config?.node_id, provider = baseline.config?.llm?.provider;
+    if (!await confirm(t("web.settings.model.key_clear_confirm"))) return;
+    const latest = getBaseline();
+    if (!openGuard.isAlive(scope, generation) || !isDialogOpen() || editing || editVersion !== edit ||
+        saving || mutationGuard.current() !== mutation || !latest?.has_key || latest.revision !== revision ||
+        latest.config?.node_id !== target || latest.config?.llm?.provider !== provider) return;
+    if (latest.credential_revision !== credential) {
+      setText(statusEl, t("web.settings.conflict_reloaded"));
+      setTone(statusEl, "error");
+      return;
+    }
+    await mutateCredential({delete: true, expected_credential_revision: credential});
   }
 
   function cancelEdit() {
     if (saving && mutationSent) return;
+    editCredentialRevision = undefined;
     if (saving && !mutationSent) {
       mutationGuard.invalidate();
       saving = false;
@@ -192,6 +222,7 @@ export function credentialSettings({
   if (replaceBtn) {
     listen(replaceBtn, "click", () => {
       editing = true;
+      editCredentialRevision = getBaseline()?.credential_revision;
       setText(statusEl, "");
       setTone(statusEl, "");
       paintCard();
@@ -203,6 +234,8 @@ export function credentialSettings({
   }
   if (inputEl) {
     listen(inputEl, "input", () => {
+      editVersion++;
+      editCredentialRevision ??= getBaseline()?.credential_revision;
       if (saveBtn) saveBtn.disabled = saving || !inputEl.value.trim();
       if (statusEl?.textContent) {
         setText(statusEl, "");
@@ -244,6 +277,7 @@ export function credentialSettings({
   }
 
   function open() {
+    editCredentialRevision = undefined;
     clearTimeout(probeTimer);
     probeGuard.invalidate();
     openGuard.invalidate();
@@ -258,7 +292,16 @@ export function credentialSettings({
     return refreshProbe();
   }
 
-  function sync() {
+  function sync({probeStale = false} = {}) {
+    if (probeStale) {
+      // A late GET for the previous model or key must not restore its result.
+      probeGuard.invalidate();
+      clearTimeout(probeTimer);
+      lastProbe = null;
+      setText(probeStatusEl, "");
+      setTone(probeStatusEl, "");
+      void refreshProbe();
+    }
     paintCard();
   }
 
@@ -279,5 +322,8 @@ export function credentialSettings({
     paintProbe();
   }
 
-  return {open, sync, stop, relocalize, refreshProbe};
+  return {
+    open, sync, stop, relocalize, refreshProbe, setVisible,
+    closeState: () => ({sensitive: Boolean(inputEl?.value), pending: saving, revision: editVersion}),
+  };
 }

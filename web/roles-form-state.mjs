@@ -1,4 +1,4 @@
-import {t, localizeError, hasKey} from "./i18n.mjs";
+import {t, localizeError, hasKey} from "./sharedweb/i18n.mjs";
 import {isRevisionConflict} from "./settings-async.mjs";
 
 export function roleErrorText(error) {

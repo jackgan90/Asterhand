@@ -8,11 +8,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Monitor describes a display work area, effective DPI, and GDI device name.
+// Monitor describes a display, its work area, effective DPI, and GDI device name.
 type Monitor struct {
-	Work WindowBounds
-	DPI  uint32
-	Name string
+	Bounds WindowBounds
+	Work   WindowBounds
+	DPI    uint32
+	Name   string
 }
 
 // MonitorDetails queries work area, DPI, and device name for an HMONITOR.
@@ -32,7 +33,7 @@ func MonitorDetails(monitor uintptr) (Monitor, bool) {
 	if int32(hr) < 0 || x == 0 {
 		x = BaseDPI
 	}
-	return Monitor{Work: info.Work, DPI: x, Name: windows.UTF16ToString(info.Device[:])}, true
+	return Monitor{Bounds: info.Monitor, Work: info.Work, DPI: x, Name: windows.UTF16ToString(info.Device[:])}, true
 }
 
 // ForegroundMonitor returns the HMONITOR of the foreground window or cursor.

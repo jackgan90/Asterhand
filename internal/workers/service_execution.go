@@ -23,6 +23,7 @@ func (s *Service) awaitTurnExecution(rt *runningTurn, w *Worker, t *Turn, adapte
 		})
 	}
 	s.notifyWaiters(t.ID)
+	s.notifyActiveTurnsChanged()
 
 	wallDur := rt.wallClock
 	if wallDur <= 0 {

@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title data-i18n="brand.log_window_title"></title><link rel="stylesheet" href="input.css"><link rel="stylesheet" href="command-log.css"></head>
+<html lang="en" data-maximized="false" data-controls-position="right"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="brand.log_window_title"></title>
+<link rel="stylesheet" href="../../../web/sharedassets/tokens.css">
+<link rel="stylesheet" href="../../../web/sharedassets/desktop-chrome.css">
+<link rel="stylesheet" href="command-log.css"></head>
 <body><main>
-  <header>
+  <header id="log-titlebar" class="desktop-titlebar" data-height="compact">
     <div class="log-title"><strong id="log-name"></strong><span id="log-state" role="status"></span><span id="log-elapsed"></span></div>
-    <button id="log-stop" class="log-stop" hidden data-i18n="common.command.stop_all"></button>
+    <div id="log-drag" aria-hidden="true"></div>
+    <button id="log-stop" type="button" class="log-stop" hidden data-i18n="common.command.stop_all"></button>
     <details id="log-menu" class="log-menu">
       <summary data-i18n-title="common.command.more" data-i18n-aria-label="common.command.more"></summary>
       <div class="log-menu-panel">
@@ -14,6 +18,18 @@
         </select></label>
       </div>
     </details>
+    <div id="log-controls" class="desktop-controls">
+      <button type="button" id="log-minimize" data-action="minimize">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg>
+      </button>
+      <button type="button" id="log-maximize" data-action="maximize_toggle">
+        <svg class="maximize" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10"/></svg>
+        <svg class="restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 3h8v8H1zM3 3V1h8v8H9"/></svg>
+      </button>
+      <button type="button" id="log-close" data-action="close">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1 1 10 10M1 11 11 1"/></svg>
+      </button>
+    </div>
   </header>
   <p id="log-warning" role="status" hidden></p>
   <section id="log-graph" hidden>
@@ -28,4 +44,9 @@
   <p id="log-empty" role="status" hidden></p>
   <p id="log-limit" role="status" hidden data-i18n="common.command.pane_limit"></p>
   <div id="log-columns" data-mode="merged"></div>
-</main><script type="module" src="command-log.mjs"></script></body></html>
+</main>
+<div id="log-resize-grips" class="desktop-resize-grips" aria-hidden="true">
+  <div class="grip-w"></div><div class="grip-e"></div><div class="grip-n"></div><div class="grip-s"></div>
+  <div class="grip-nw"></div><div class="grip-ne"></div><div class="grip-sw"></div><div class="grip-se"></div>
+</div>
+<script type="module" src="command-log.mjs"></script></body></html>

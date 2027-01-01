@@ -1,5 +1,5 @@
-import {t} from './i18n.mjs';
-import {node} from './ui.mjs';
+import {t} from './sharedweb/i18n.mjs';
+import {node} from './sharedweb/ui.mjs';
 
 // Right-hand panel for the selected script step. Inputs are created once and
 // only refilled on selection, so unsaved values, focus and selection survive

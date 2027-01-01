@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {logGraphView, runLogSelection, paneKey} from '../internal/quickinput/assets/log-graph.mjs';
 import {logPane} from '../internal/quickinput/assets/log-pane.mjs';
-import {canLaunch, summaryParts} from '../web/command-run.mjs';
+import {canLaunch, summaryParts} from '../web/sharedassets/command-run.mjs';
 import {domFixture, descendants, deferred, tick} from './web-fixture.mjs';
 
 const record = (id, sequence = 1) => ({run_id:id, round_id:'round', sequence, started_at:'2026-11-03T00:00:00Z', phase:'running', elapsed_seconds:1,

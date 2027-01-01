@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {apiClient} from "../web/api-client.mjs";
 import {harnessesSettings} from "../web/harnesses-settings.mjs";
-import {getLocale, setLocale, t as translate} from "../web/i18n.mjs";
+import {getLocale, setLocale, t as translate} from "../web/sharedweb/i18n.mjs";
 import {deferred, domFixture, tick} from "./web-fixture.mjs";
 
 async function fixture(t, development = true, id = "codex") {
@@ -21,9 +21,9 @@ async function fixture(t, development = true, id = "codex") {
     ...(id === "antigravity" ? {desktop_panel_enabled:false, desktop_panel_review_supported:false} : {}),
     collab_worker_enabled:false, allow_workspace_write:false, mcp_observed:"conflict",
   };
-  const status = () => ({development, harnesses:[structuredClone(harness)]});
+  const status = () => ({development, revision:server.revision, harnesses:[structuredClone(harness)]});
   const requests = [], notices = [];
-  const server = {nodes:[]};
+  const server = {nodes:[], revision:"r1"};
   const client = apiClient({fetch:async (path, options) => {
     if (path === "/api/harnesses/status") {
       const snapshot = status();
@@ -34,6 +34,9 @@ async function fixture(t, development = true, id = "codex") {
     const body = JSON.parse(options.body);
     requests.push(body);
     await server.write?.promise;
+    if (body.expected_revision && server.revision !== body.expected_revision) {
+      return {ok:false, status:409, json:async () => ({code:"revision_conflict"})};
+    }
     if (body.collab_worker_enabled && server.nodes.length &&
         JSON.stringify(body.confirmed_nodes) !== JSON.stringify(server.nodes)) {
       return {ok:false, status:409, json:async () => ({
@@ -83,7 +86,7 @@ test("test nodes only offer local worker settings and save a path without reconc
   await toggle(worker);
   assert.equal(write.parentElement.hidden, true);
   assert.deepEqual(requests, [
-    {harness_id:"codex", collab_worker_enabled:true},
+    {harness_id:"codex", collab_worker_enabled:true, expected_revision:"r1"},
     {harness_id:"codex", allow_workspace_write:true},
     {harness_id:"codex", manual_path:"D:/programs/codex.exe"},
     {harness_id:"codex", collab_worker_enabled:false},
@@ -134,8 +137,29 @@ test("confirm only the displayed peers and ask again if the set changes during t
   assert.equal(worker.checked, true);
   assert.equal(write.parentElement.hidden, false);
   assert.equal(write.checked, false);
-  const enable = {harness_id:"codex", collab_worker_enabled:true};
+  const enable = {harness_id:"codex", collab_worker_enabled:true, expected_revision:"r1"};
   assert.deepEqual(requests, [enable, {...enable, confirmed_nodes:["A"]}, {...enable, confirmed_nodes:["A", "C"]}]);
+});
+
+for (const refresh of [false, true]) test(`worker consent expires on policy revision change (refresh=${refresh})`, async t => {
+  const {server, harness, requests, toggle, worker, modal, select, panel} = await fixture(t);
+  server.nodes = ["A"];
+  await toggle(worker);
+  assert.equal(modal.open, true);
+  server.revision = "r2";
+  if (refresh) await panel.open();
+  select("#harness-confirm-enable").fire("click");
+  await tick();
+  assert.equal(harness.collab_worker_enabled, false);
+  assert.equal(modal.open, true);
+  const enable = {harness_id:"codex", collab_worker_enabled:true};
+  const first = {...enable, expected_revision:"r1"};
+  const next = {...enable, expected_revision:"r2"};
+  assert.deepEqual(requests, [first, ...refresh ? [] : [{...first, confirmed_nodes:["A"]}], next]);
+  select("#harness-confirm-enable").fire("click");
+  await tick();
+  assert.deepEqual(requests.at(-1), {...next, confirmed_nodes:["A"]});
+  assert.equal(harness.collab_worker_enabled, true);
 });
 
 test("closing settings abandons pending or late confirmations and frees the mutation queue", async t => {

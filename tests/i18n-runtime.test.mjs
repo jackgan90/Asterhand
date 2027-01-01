@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {desktopSettings} from "../web/desktop-settings.mjs";
-import {applyI18n, getLocale, hasKey, onLocaleChange, setLocale, t} from "../web/i18n.mjs";
+import {applyI18n, getLocale, hasKey, onLocaleChange, setLocale, t} from "../web/sharedweb/i18n.mjs";
 import {localeController, resolveWebLocale} from "../web/locale-controller.mjs";
 import {nodeSettings} from "../web/node-settings.mjs";
 import {

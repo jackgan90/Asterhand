@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackgan90/Asterhand/internal/inputassets"
 	"github.com/jackgan90/Asterhand/internal/quickinput/hostipc"
 	"github.com/jackgan90/Asterhand/internal/webviewhost"
 	"github.com/jackgan90/Asterhand/internal/webviewhost/webviewtest"
@@ -22,13 +23,13 @@ func TestCaptureResourceOrigin(t *testing.T) {
 	const id = "capture-1234"
 	c := &captureSurface{id: id, frame: Frame{mime: "image/png", pixels: []byte{8}}}
 	const epoch = "page-1234"
-	for _, name := range []string{"capture.html?epoch=" + epoch, "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "i18n.mjs", "web/i18n-runtime.mjs", "frame-" + epoch} {
+	for _, name := range []string{"capture.html?epoch=" + epoch, "capture-bridge.mjs", "capture-overlay.mjs", "capture.css", "i18n.mjs", "web/sharedassets/i18n-runtime.mjs", "frame-" + epoch} {
 		if data, _, status := c.resource("GET", Origin+"/"+name, epoch); status != 200 || len(data) == 0 {
 			t.Fatal(name)
 		}
 	}
 	for _, url := range []string{
-		webviewhost.SurfaceURL,
+		inputassets.SurfaceURL,
 		Origin + "/input.js",
 		Origin + "/frame-" + id,
 		Origin + "/frame-" + epoch + "?x",
@@ -36,8 +37,8 @@ func TestCaptureResourceOrigin(t *testing.T) {
 		Origin + "/capture.html?epoch=other",
 		Origin + "/web/app.js",
 		Origin + "/web/i18n.mjs",
-		Origin + "/web/worker-interaction-model.mjs",
-		Origin + "/web/i18n-runtime.mjs?x",
+		Origin + "/web/sharedassets/worker-interaction-model.mjs",
+		Origin + "/web/sharedassets/i18n-runtime.mjs?x",
 	} {
 		if _, _, status := c.resource("GET", url, epoch); status != 403 {
 			t.Fatal(url)
@@ -47,7 +48,7 @@ func TestCaptureResourceOrigin(t *testing.T) {
 	if _, _, status := c.resource("GET", Origin+"/frame-"+epoch, epoch); status != 403 {
 		t.Fatal("expired frame")
 	}
-	if _, _, status := c.resource("GET", Origin+"/web/i18n-runtime.mjs", epoch); status != 403 {
+	if _, _, status := c.resource("GET", Origin+"/web/sharedassets/i18n-runtime.mjs", epoch); status != 403 {
 		t.Fatal("closed capture surface allowed shared i18n-runtime.mjs")
 	}
 }

@@ -133,3 +133,20 @@ test('G4 js_ui_sinks configuration dynamically drives JS sink detection', () => 
   assert.ok(errors.some((err) => err.includes('Connection restored')));
   assert.ok(errors.some((err) => err.includes('Disk space low')));
 });
+
+test("management entry rejects hardcoded navigation, title and unknown translation keys", async () => {
+  const rules = JSON.parse(await readFile(new URL("../internal/i18n/guard-rules.json", import.meta.url)));
+  const html = "web/management.html";
+  assert.ok(rules.html_checked_files.includes(html));
+  const {errors} = checkHtmlTemplate(html,
+    '<nav>Devices</nav><button title="Open chat" data-i18n="web.management.unknown_key"></button>',
+    rules.html_allowed_literals, new Set());
+  for (const expected of ["unbound HTML text", "missing data-i18n-title", "unknown i18n key"]) {
+    assert.ok(errors.some(error => error.includes(expected)), expected);
+  }
+  const script = checkJsSource("web/shell/workbench.mjs",
+    'rail.setAttribute("aria-description", "Switch page"); t("web.management.badge_unknown");',
+    new Set(), rules.js_ui_sinks);
+  assert.ok(script.errors.some(error => error.includes("Switch page")));
+  assert.ok(script.errors.some(error => error.includes("web.management.badge_unknown")));
+});

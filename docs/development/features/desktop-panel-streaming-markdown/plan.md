@@ -15,7 +15,7 @@
 
 ## 规模与职责
 
-[流式 Markdown 视图](../../../../web/desktop-panel-markdown.mjs)独立负责结构复用和逐帧更新。[吐字控制器](../../../../web/desktop-panel-stream.mjs)的 `createAdaptiveTextStreamer`（106 行）和[轮次视图](../../../../web/desktop-panel-turn.mjs)的 `createPanelTurn`（119 行）分别管理动画帧与轮次请求的生命周期，保留各自的取消、状态和收尾逻辑，避免调用方同时维护两份状态。
+[流式 Markdown 视图](../../../../web/panel/desktop-panel-markdown.mjs)独立负责结构复用和逐帧更新。[吐字控制器](../../../../web/panel/desktop-panel-stream.mjs)的 `createAdaptiveTextStreamer`（106 行）和[轮次视图](../../../../web/panel/desktop-panel-turn.mjs)的 `createPanelTurn`（119 行）分别管理动画帧与轮次请求的生命周期，保留各自的取消、状态和收尾逻辑，避免调用方同时维护两份状态。
 
 [内嵌面板浏览器测试](../../../../tests/workers-desktop-panel-browser.mjs)约 940 行。原有跨轮滚动用例约 105 行，集中控制模拟主机回包、时钟和同一滚动容器，需要在一次连续操作中验证日志失败前后的状态。新的分段显示检查放在[交互测试](../../../../tests/desktop-panel-ux-browser.mjs)独立函数中，复用原有宿主和协作者切换场景（159 行）。[轮次视图测试](../../../../tests/desktop-panel-turn-ui.test.mjs)保留共用的模拟 DOM 工厂（188 行，节点创建函数 142 行），让文本节点和父子关系在同一棵树上同步维护。各文件均低于 1000 行。
 
@@ -28,7 +28,7 @@ node --test tests/desktop-panel*.test.mjs tests/workers-markdown.test.mjs tests/
 npm run typecheck
 node scripts/verify-frontend-assets.mjs
 pwsh -NoProfile -File ./scripts/check-i18n.ps1
-go test -count=1 ./web
+go test -count=1 ./web/panel
 ~~~
 
 桌面验收时用两个宿主分别观察窄侧栏长命令表、代码与连续段落，比较实时和历史展示，检查切换协作者后无残留。

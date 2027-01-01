@@ -198,6 +198,7 @@ func (s *Service) bumpCollabCallerEpochLocked(harnessID string) uint64 {
 
 type UpdatePolicyInput struct {
 	HarnessID           string   `json:"harness_id"`
+	ExpectedRevision    string   `json:"expected_revision,omitempty"`
 	GeneralToolsEnabled *bool    `json:"general_tools_enabled,omitempty"`
 	CollabCallerEnabled *bool    `json:"collab_caller_enabled,omitempty"`
 	DesktopPanelEnabled *bool    `json:"desktop_panel_enabled,omitempty"`
@@ -255,6 +256,10 @@ func (s *Service) updatePolicy(in UpdatePolicyInput) (StatusView, error) {
 		return StatusView{}, core.Fail("invalid_parameters", "Unknown harness_id")
 	}
 	s.mu.Lock()
+	if in.ExpectedRevision != "" && in.ExpectedRevision != s.state.Revision {
+		s.mu.Unlock()
+		return StatusView{}, &core.Error{Code: "revision_conflict", MessageKey: "err.harnesses.revision_conflict"}
+	}
 	p := s.state.Harnesses[in.HarnessID]
 	wasCollabCaller := p.CollabCallerEnabled
 	wasCred := p.CredentialHash != ""

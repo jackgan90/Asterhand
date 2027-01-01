@@ -2,12 +2,11 @@ package app
 
 import (
 	"context"
-	"net/url"
 
+	"github.com/jackgan90/Asterhand/internal/activation"
 	"github.com/jackgan90/Asterhand/internal/localcommands"
 	"github.com/jackgan90/Asterhand/internal/notifications"
 	notifwire "github.com/jackgan90/Asterhand/internal/notifications/wire"
-	"github.com/jackgan90/Asterhand/internal/platform/shellopen"
 	"github.com/jackgan90/Asterhand/internal/quickinput"
 	"github.com/jackgan90/Asterhand/internal/workers"
 )
@@ -131,12 +130,12 @@ func (a *App) wireWorkerNotifications() {
 		a.Notifications.SetWorkerInteractions(buildNotificationWorkerInteractions(details))
 		a.notifyWorkers()
 	})
-	a.Notifications.SetWorkerActionHandler(func(act notifications.WorkerActionEvent) {
-		_, _ = a.Workers.DecideInteractionHuman(act.RequestID, workers.InteractionDecision{
-			Decision: act.Decision,
-			Text:     act.Text,
-			Answers:  act.Answers,
-		})
+	a.Notifications.SetWorkerActionHandler(a.handleWorkerNotification)
+}
+
+func (a *App) handleWorkerNotification(act notifications.WorkerActionEvent) {
+	_, _ = a.decideInteractionHuman(workerDecisionRequest{
+		RequestID: act.RequestID, Decision: act.Decision, Text: act.Text, Answers: act.Answers,
 	})
 }
 
@@ -144,34 +143,26 @@ func (a *App) openNotification(ctx context.Context, card notifications.Card) str
 	if a.Stopping() {
 		return "err.app.node_stopping"
 	}
-	var err error
 	if card.Count > 0 {
-		address := a.Address()
-		if address == "" {
-			return "err.app.web_not_ready"
+		if err := a.openManagement(activation.Target{View: "commands"}); err != nil {
+			return "err.management.unavailable"
 		}
-		fragment := url.Values{"login": {a.loginToken}, "commands": {""}}
-		err = shellopen.Open("http://" + address + "/#" + fragment.Encode())
-	} else {
-		if _, e := a.Commands.Get(card.CommandID); e != nil {
-			return "err.localcmd.deleted_refresh"
-		}
-		if a.Commands.Run(card.CommandID, card.RunID) == nil {
-			return "err.localcmd.run_changed"
-		}
-		if a.CommandLogs == nil {
-			return "err.localcmd.log_window_failed"
-		}
-		err = a.CommandLogs.Open(quickinput.WithLogRun(ctx, card.RunID), card.CommandID)
-	}
-	if err == nil {
 		return ""
 	}
-	// Notifications never display raw native errors, paths or credential URLs.
-	return "err.localcmd.log_window_failed"
+	if _, err := a.Commands.Get(card.CommandID); err != nil {
+		return "err.localcmd.deleted_refresh"
+	}
+	if a.Commands.Run(card.CommandID, card.RunID) == nil {
+		return "err.localcmd.run_changed"
+	}
+	if a.CommandLogs == nil || a.CommandLogs.Open(quickinput.WithLogRun(ctx, card.RunID), card.CommandID) != nil {
+		return "err.localcmd.log_window_failed"
+	}
+	return ""
 }
 
 func (a *App) updateDesktopAppearance(st quickinput.Status) {
+	a.updateManagementAppearance(st)
 	if a.CommandLogs != nil {
 		a.CommandLogs.Update(st.Desired.Theme, st.EffectiveLocale)
 	}

@@ -1,4 +1,5 @@
 import {TERMINAL_STATES} from "./sharedweb/workers-timeline-format.mjs";
+import {createActionLogModel} from "./sharedweb/workers-action-log.mjs";
 import {appendLogs, readTurnLogs} from "./workers-turn-logs.mjs";
 import {applyTextContinuation, createTextPageState, markTextPageExpired, sameTextPageContent} from "./sharedweb/workers-text-page.mjs";
 
@@ -70,9 +71,11 @@ function loadInitialDetail(api, item, d) {
           : Promise.resolve(null),
       ]);
       d.turn = res.turn || item;
-      d.logs = Array.isArray(res.entries) ? res.entries : [];
-      d.lastSeq = d.logs.length ? (d.logs[d.logs.length - 1].seq || 0) : 0;
-      d.logsHasMore = Boolean(res.has_more);
+      d.logs = [];
+      d.lastSeq = 0;
+      d.actionLog = createActionLogModel();
+      d.logRev = 0;
+      appendLogs(d, res.entries, res.has_more);
       d.result = createTextPageState(res.result);
       if (prompt) d.prompt = createTextPageState(prompt);
       d.loaded = true;
@@ -96,6 +99,8 @@ export function createTurnDetails({api, guarded, render}) {
       d = {
         turn: null,
         logs: [],
+        actionLog: createActionLogModel(),
+        logRev: 0,
         lastSeq: 0,
         logsHasMore: false,
         logsLoading: false,

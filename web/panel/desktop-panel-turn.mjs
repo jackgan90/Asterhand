@@ -1,10 +1,12 @@
 import {node} from "../sharedweb/ui.mjs";
 import {t} from "../sharedweb/i18n.mjs";
 import {renderWorkerMarkdownBlock} from "../sharedweb/workers-markdown.mjs";
-import {TERMINAL_STATES, formatDuration, formatLogTime, formatTurnTime, stateTone, turnStateLabel} from "../sharedweb/workers-timeline-format.mjs";
+import {TERMINAL_STATES, formatDuration, formatTurnTime, stateTone, turnStateLabel} from "../sharedweb/workers-timeline-format.mjs";
 import {applyTextContinuation, createTextPageState, resolveTextPageNoticeKey} from "../sharedweb/workers-text-page.mjs";
 import {createTurnStreamState, harnessDisplayName} from "./desktop-panel-state.mjs";
-import {createAdaptiveTextStreamer, isToolGroupEntry, summarizeToolGroup} from "./desktop-panel-stream.mjs";
+import {createAdaptiveTextStreamer} from "./desktop-panel-stream.mjs";
+import {actionPresentationPhase} from "../sharedweb/workers-action-log.mjs";
+import {createTimelineBlockManager, renderInlineEvent} from "./desktop-panel-events.mjs";
 import {createPanelMarkdown} from "./desktop-panel-markdown.mjs";
 
 /**
@@ -12,6 +14,7 @@ import {createPanelMarkdown} from "./desktop-panel-markdown.mjs";
  * @typedef {import("../../types/workers.d.ts").PanelCommentary} PanelCommentary
  * @typedef {import("../../types/workers.d.ts").PanelDetailView} PanelDetailView
  * @typedef {import("../../types/workers.d.ts").PanelTurnView} PanelTurnView
+ * @typedef {import("../../types/workers.d.ts").WorkerActionItem} WorkerActionItem
  * @typedef {import("../../types/workers.d.ts").WorkerLogEntry} WorkerLogEntry
  * @typedef {import("../../types/workers.d.ts").WorkerTextPageState} WorkerTextPageState
  * @typedef {import("../../types/workers.d.ts").WorkerTurnListItem} WorkerTurnListItem
@@ -138,220 +141,14 @@ function panelText(turnID, part, hooks, onLoaded) {
 }
 
 /**
- * @param {WorkerLogEntry} entry
- * @param {PanelCommentary | undefined} commentary
- * @param {Record<string, any>} copyOptions
- */
-function renderEvent(entry, commentary, copyOptions) {
-  const row = node("div", null, "event");
-  row.dataset.seq = String(entry.seq);
-  const when = node("time", formatLogTime(entry.timestamp));
-  if (entry.kind === "commentary") {
-    row.classList.add("commentary");
-    row.append(node("small", t("web.desktop_panel.commentary")), when,
-      renderWorkerMarkdownBlock(commentary?.text || entry.summary || "", "", copyOptions));
-    if (commentary?.truncated || (entry.truncated && !commentary)) {
-      row.append(node("small", t("web.desktop_panel.truncated")));
-    }
-  } else {
-    const state = entry.tool_status || "";
-    row.dataset.tone = state === "failed" || entry.exit_code ? "error" : stateTone(state);
-    const tag = node("code", entry.kind || "tool");
-    if (state) tag.append(document.createTextNode(" · " + turnStateLabel(state)));
-    if (typeof entry.exit_code === "number") {
-      tag.append(document.createTextNode(" · " + t("web.desktop_panel.exit", {code: String(entry.exit_code)})));
-    }
-    row.append(tag, when, node("pre", entry.summary || ""));
-  }
-  return row;
-}
-
-/**
- * Collapsible container for a consecutive run of non-commentary tool-call log
- * entries. Collapsed by default; preserves open state across incremental polls
- * and runtime locale switches.
- */
-function createToolGroup() {
-  const details = /** @type {HTMLDetailsElement} */ (node("details", null, "tool-group"));
-  const summary = node("summary", null, "tool-group-summary");
-  const caret = node("span", null, "tool-group-caret");
-  caret.setAttribute("aria-hidden", "true");
-  const label = node("span", null, "tool-group-label");
-  summary.append(caret, label);
-  const body = node("div", null, "tool-group-body");
-  details.append(summary, body);
-  /** @type {Array<{row: HTMLElement, entry: WorkerLogEntry}>} */
-  const items = [];
-
-  function syncTooltip() {
-    summary.title = t(details.open ? "web.desktop_panel.tool_group_collapse" : "web.desktop_panel.tool_group_expand");
-  }
-
-  /** @param {boolean} terminal */
-  function refresh(terminal) {
-    const meta = summarizeToolGroup(items.map(x => x.entry), {terminal});
-    if (meta.tone) details.dataset.tone = meta.tone;
-    else delete details.dataset.tone;
-    const text = t(meta.key, meta.args);
-    if (label.textContent !== text) label.textContent = text;
-    syncTooltip();
-  }
-
-  /**
-   * @param {HTMLElement} row
-   * @param {WorkerLogEntry} entry
-   */
-  function appendItem(row, entry) {
-    items.push({row, entry});
-    body.append(row);
-  }
-
-  /** @param {Array<{row: HTMLElement, entry: WorkerLogEntry}>} incoming */
-  function prependItems(incoming) {
-    if (!incoming.length) return;
-    const frag = document.createDocumentFragment();
-    for (const item of incoming) frag.append(item.row);
-    body.prepend(frag);
-    items.unshift(...incoming);
-  }
-
-  /**
-   * @param {(entry: WorkerLogEntry) => HTMLElement} renderRow
-   * @param {boolean} terminal
-   */
-  function relocalize(renderRow, terminal) {
-    for (const item of items) {
-      const next = renderRow(item.entry);
-      item.row.replaceWith(next);
-      item.row = next;
-    }
-    refresh(terminal);
-  }
-
-  details.ontoggle = syncTooltip;
-  syncTooltip();
-  return {details, body, items, appendItem, prependItems, refresh, relocalize};
-}
-
-/**
- * Merges consecutive tool-call groups after an inline row between them is pruned.
- * @param {Array<{kind: "row", row: HTMLElement, entry: WorkerLogEntry, commentary?: PanelCommentary} | {kind: "group", group: ReturnType<typeof createToolGroup>}>} blocks
- * @param {boolean} terminal
- */
-function mergeAdjacentToolGroups(blocks, terminal) {
-  for (let i = 1; i < blocks.length; ) {
-    const prev = blocks[i - 1], curr = blocks[i];
-    if (prev.kind === "group" && curr.kind === "group") {
-      if (curr.group.details.open) prev.group.details.open = true;
-      for (const item of curr.group.items) prev.group.appendItem(item.row, item.entry);
-      curr.group.details.remove();
-      blocks.splice(i, 1);
-      prev.group.refresh(terminal);
-    } else {
-      i++;
-    }
-  }
-}
-
-/**
- * Appends new log entries into the ordered timeline block list, coalescing
- * consecutive tool calls into collapsible groups.
- * @param {HTMLElement} list
- * @param {Array<{kind: "row", row: HTMLElement, entry: WorkerLogEntry, commentary?: PanelCommentary} | {kind: "group", group: ReturnType<typeof createToolGroup>}>} blocks
- * @param {Map<string, {row: HTMLElement, entry: WorkerLogEntry}>} summaryRows
- * @param {Array<{entry: WorkerLogEntry, commentary: PanelCommentary | undefined}>} entries
- * @param {(entry: WorkerLogEntry, commentary?: PanelCommentary) => HTMLElement} makeRow
- * @param {boolean} terminal
- */
-function appendEventBlocks(list, blocks, summaryRows, entries, makeRow, terminal) {
-  /** @type {Set<ReturnType<typeof createToolGroup>>} */
-  const dirty = new Set();
-  const frag = document.createDocumentFragment();
-  for (const {entry, commentary} of entries) {
-    const row = makeRow(entry, commentary);
-    if (isToolGroupEntry(entry)) {
-      const last = blocks.at(-1);
-      if (last && last.kind === "group") {
-        last.group.appendItem(row, entry);
-        dirty.add(last.group);
-      } else {
-        const group = createToolGroup();
-        group.appendItem(row, entry);
-        blocks.push({kind: "group", group});
-        frag.append(group.details);
-        dirty.add(group);
-      }
-    } else {
-      if (entry.kind === "commentary" && !commentary && entry.item_id) {
-        summaryRows.set(entry.item_id, {row, entry});
-      }
-      blocks.push({kind: "row", row, entry, commentary});
-      frag.append(row);
-    }
-  }
-  for (const group of dirty) group.refresh(terminal);
-  if (frag.childElementCount) list.append(frag);
-}
-
-/**
- * Prepends older log entries before existing timeline blocks, merging across
- * the boundary when both sides are tool groups.
- * @param {HTMLElement} list
- * @param {Array<{kind: "row", row: HTMLElement, entry: WorkerLogEntry, commentary?: PanelCommentary} | {kind: "group", group: ReturnType<typeof createToolGroup>}>} blocks
- * @param {Map<string, {row: HTMLElement, entry: WorkerLogEntry}>} summaryRows
- * @param {Array<{entry: WorkerLogEntry, commentary: PanelCommentary | undefined}>} entries
- * @param {(entry: WorkerLogEntry, commentary?: PanelCommentary) => HTMLElement} makeRow
- * @param {boolean} terminal
- */
-function prependEventBlocks(list, blocks, summaryRows, entries, makeRow, terminal) {
-  /** @type {typeof blocks} */
-  const incoming = [];
-  for (const {entry, commentary} of entries) {
-    const row = makeRow(entry, commentary);
-    if (isToolGroupEntry(entry)) {
-      const last = incoming.at(-1);
-      if (last && last.kind === "group") last.group.appendItem(row, entry);
-      else {
-        const group = createToolGroup();
-        group.appendItem(row, entry);
-        incoming.push({kind: "group", group});
-      }
-    } else {
-      if (entry.kind === "commentary" && !commentary && entry.item_id) {
-        summaryRows.set(entry.item_id, {row, entry});
-      }
-      incoming.push({kind: "row", row, entry, commentary});
-    }
-  }
-  const lastIncoming = incoming.at(-1);
-  const firstExisting = blocks[0];
-  if (lastIncoming?.kind === "group" && firstExisting?.kind === "group") {
-    firstExisting.group.prependItems(lastIncoming.group.items);
-    firstExisting.group.refresh(terminal);
-    incoming.pop();
-  }
-  if (!incoming.length) return;
-  const frag = document.createDocumentFragment();
-  for (const block of incoming) {
-    if (block.kind === "group") {
-      block.group.refresh(terminal);
-      frag.append(block.group.details);
-    } else {
-      frag.append(block.row);
-    }
-  }
-  list.prepend(frag);
-  blocks.unshift(...incoming);
-}
-
-/**
  * Log & commentary view for a single turn, backed by the pure stream reducer.
- * Keeps `commentary` and `steer` inline while folding consecutive tool calls
- * behind a default-collapsed disclosure row.
+ * Keeps `commentary` and `steer` inline while folding consecutive logical
+ * actions behind a default-collapsed "Actions" disclosure row.
  * @param {string} turnID
  * @param {Record<string, any>} hooks
+ * @param {() => string} [getHarnessID]
  */
-function panelEvents(turnID, hooks) {
+function panelEvents(turnID, hooks, getHarnessID = () => "") {
   const stream = createTurnStreamState();
   const area = disclosure("web.workers.logs_heading", "events");
   const list = node("div");
@@ -366,10 +163,12 @@ function panelEvents(turnID, hooks) {
 
   /** @type {Map<string, {row: HTMLElement, entry: WorkerLogEntry}>} */
   const summaryRows = new Map();
-  /** @type {Array<{kind: "row", row: HTMLElement, entry: WorkerLogEntry, commentary?: PanelCommentary} | {kind: "group", group: ReturnType<typeof createToolGroup>}>} */
-  const blocks = [];
-  let terminal = false;
-  const makeRow = (entry, commentary) => renderEvent(entry, commentary, hooks.copyOptions);
+  let turnState = "";
+  let hasMoreForward = false;
+  let renderedPhase = actionPresentationPhase(turnState, hasMoreForward);
+  const stateOpts = () => ({turnState, hasMoreForward, harnessID: getHarnessID() || ""});
+  const makeInlineRow = (entry, commentary) => renderInlineEvent(entry, commentary, hooks.copyOptions);
+  const timeline = createTimelineBlockManager(list, summaryRows, makeInlineRow);
 
   /** @param {string[] | null | undefined} ids */
   function syncAnswerItemIDs(ids) {
@@ -377,16 +176,7 @@ function panelEvents(turnID, hooks) {
     if (!added.length) return;
     const drop = new Set(added);
     for (const id of drop) summaryRows.delete(id);
-    let removed = false;
-    for (let i = blocks.length - 1; i >= 0; i--) {
-      const block = blocks[i];
-      if (block.kind === "row" && block.entry.item_id && drop.has(block.entry.item_id)) {
-        block.row.remove();
-        blocks.splice(i, 1);
-        removed = true;
-      }
-    }
-    if (removed) mergeAdjacentToolGroups(blocks, terminal);
+    timeline.removeAnswerItems(drop, stateOpts());
   }
 
   /** @param {PanelActivity | null | undefined} activity */
@@ -396,9 +186,9 @@ function panelEvents(turnID, hooks) {
     for (const {itemID, commentary} of updated) {
       const old = summaryRows.get(itemID);
       if (!old) continue;
-      const replacement = makeRow(old.entry, commentary);
+      const replacement = makeInlineRow(old.entry, commentary);
       old.row.replaceWith(replacement);
-      const slot = blocks.find(b => b.kind === "row" && b.row === old.row);
+      const slot = timeline.blocks.find(b => b.kind === "row" && b.row === old.row);
       if (slot && slot.kind === "row") { slot.row = replacement; slot.commentary = commentary; }
       summaryRows.delete(itemID);
     }
@@ -409,10 +199,9 @@ function panelEvents(turnID, hooks) {
     if (hooks.disposed()) return false;
     const applied = stream.applyLogPage(page, {earlier});
     const pinned = follow && (applied.tail || applied.renderable.length > 0) && hooks.scrolling.nearEnd();
-    if (earlier) prependEventBlocks(list, blocks, summaryRows, applied.renderable, makeRow, terminal);
-    else appendEventBlocks(list, blocks, summaryRows, applied.renderable, makeRow, terminal);
+    const mutated = timeline.applyEntries(applied.renderable, stateOpts());
     if (applied.tail) more.hidden = !applied.earlierBeforeSeq;
-    if (pinned) hooks.scrolling.jump();
+    if (pinned && (applied.tail || mutated)) hooks.scrolling.jump();
     return applied.hasMoreForward;
   }
 
@@ -434,27 +223,27 @@ function panelEvents(turnID, hooks) {
     if (stream.markFinalGap()) gap.hidden = false;
   }
 
-  function setTerminal(nextTerminal) {
-    const flag = Boolean(nextTerminal);
-    if (terminal === flag) return;
-    terminal = flag;
-    for (const block of blocks) if (block.kind === "group") block.group.refresh(terminal);
+  /**
+   * @param {string} nextTurnState
+   * @param {boolean} [nextHasMoreForward]
+   */
+  function setTurnState(nextTurnState, nextHasMoreForward = hasMoreForward) {
+    const nextState = String(nextTurnState || "");
+    const nextMore = Boolean(nextHasMoreForward);
+    const nextPhase = actionPresentationPhase(nextState, nextMore);
+    turnState = nextState;
+    hasMoreForward = nextMore;
+    if (nextPhase === renderedPhase) return;
+    renderedPhase = nextPhase;
+    timeline.refreshAll(stateOpts(), false);
   }
 
   function relocalize() {
-    for (const block of blocks) {
-      if (block.kind === "group") { block.group.relocalize(entry => makeRow(entry), terminal); continue; }
-      const next = makeRow(block.entry, block.commentary);
-      block.row.replaceWith(next);
-      if (block.entry.item_id && summaryRows.has(block.entry.item_id)) {
-        summaryRows.set(block.entry.item_id, {row: next, entry: block.entry});
-      }
-      block.row = next;
-    }
+    timeline.refreshAll(stateOpts(), true);
   }
 
   return {
-    area, syncAnswerItemIDs, load, merge, finish, setTerminal, relocalize,
+    area, syncAnswerItemIDs, load, merge, finish, setTurnState, relocalize,
     get seq() { return stream.commentSeq; },
     confirmed: (state, id) => stream.isPreviewConfirmed(state, id),
   };
@@ -572,7 +361,7 @@ export function createPanelTurn(item, hooks) {
   const preview = node("span", item.prompt_preview || t("web.workers.turn_no_prompt_preview"));
   preview.title = preview.textContent || "";
   title.append(number, preview, stamp);
-  const logs = panelEvents(id, hooks), liveView = panelLiveView(hooks), issue = node("p", null, "issue");
+  const logs = panelEvents(id, hooks, () => detail?.turn?.harness_id || hooks.harnessID?.() || ""), liveView = panelLiveView(hooks), issue = node("p", null, "issue");
   // Retire the preview with the answer, even if log pagination stalls or fails.
   const prompt = panelText(id, "prompt", hooks), answer = panelText(id, "answer", hooks, liveView.finish);
   const vcs = disclosure("web.workers.vcs_heading", "vcs"), snapshots = node("div");
@@ -622,7 +411,7 @@ export function createPanelTurn(item, hooks) {
       opened = true;
       update({...item, state: turn.state, service_tier: turn.service_tier ?? item.service_tier, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
       hooks.onDetail(id, next);
-      logs.setTerminal(terminal);
+      logs.setTurnState(turn.state, true);
       logs.syncAnswerItemIDs(turn.answer_item_ids);
       logs.merge(next.activity);
       renderIssue(turn);
@@ -643,9 +432,10 @@ export function createPanelTurn(item, hooks) {
         }
         if (hooks.disposed()) return;
       }
-      const atEnd = follow && root.open && hooks.scrolling.nearEnd();
+      const atEndBeforeFinalize = follow && root.open && hooks.scrolling.nearEnd();
+      logs.setTurnState(turn.state, more);
       liveView.render(turn, next.activity, logs.confirmed(turn.state, next.activity?.preview_id));
-      if (atEnd) hooks.scrolling.jump();
+      if (atEndBeforeFinalize) hooks.scrolling.jump();
       if (terminal && root.open) await logs.finish(turn.latest_commentary_seq, follow);
       done = terminal && root.open && !more;
     } finally {

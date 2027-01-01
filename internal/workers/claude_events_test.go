@@ -311,3 +311,40 @@ func TestFinal1ClaudeWrongSessionFramesDroppedBeforeMutatingActive(t *testing.T)
 		t.Fatal("timed out waiting for matching session result to finish turn")
 	}
 }
+
+func TestClaudeToolResultFailureAndContentRedaction(t *testing.T) {
+	proc := newPipeFakeProc()
+	defer proc.finish()
+	var events []AdapterEvent
+	sess := &claudeSession{
+		proc:      proc,
+		sessionID: "cl_sid_tr",
+		active: &claudeActiveTurn{
+			turnID:    "clt_tr",
+			sessionID: "cl_sid_tr",
+			done:      make(chan TurnOutcome, 1),
+			onEvent: func(ev AdapterEvent) {
+				events = append(events, ev)
+			},
+		},
+	}
+
+	sess.handleLine(proc, `{"type":"assistant","session_id":"cl_sid_tr","message":{"id":"m1","content":[{"type":"tool_use","id":"tu_ok","name":"Read","input":{"file_path":"README.md"}},{"type":"tool_use","id":"tu_err","name":"Bash","input":{"command":"go test ./..."}}]}}`)
+	sess.handleLine(proc, `{"type":"user","session_id":"cl_sid_tr","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_ok","is_error":false,"content":"SECRET_FILE_LINE_SHOULD_NOT_APPEAR"},{"type":"tool_result","tool_use_id":"tu_err","is_error":true,"content":[{"type":"text","text":"SECRET_ERROR_STDERR_TOKEN=sk-12345"}]}]}}`)
+
+	var okDone, errDone bool
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, "SECRET_FILE_LINE") || strings.Contains(ev.Summary, "SECRET_ERROR_STDERR") || strings.Contains(ev.Summary, "sk-12345") {
+			t.Fatalf("Claude tool_result content leaked into event summary: %+v", ev)
+		}
+		if ev.ItemID == "tu_ok" && ev.Kind == "tool" && ev.ToolStatus == "completed" && ev.Summary == "Read README.md" {
+			okDone = true
+		}
+		if ev.ItemID == "tu_err" && ev.Kind == "command" && ev.ToolStatus == "failed" && ev.Summary == "Bash: go test ./..." {
+			errDone = true
+		}
+	}
+	if !okDone || !errDone {
+		t.Fatalf("expected structured completed & failed Claude tool_result events (ok=%v err=%v), got %+v", okDone, errDone, events)
+	}
+}

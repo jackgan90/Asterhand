@@ -395,8 +395,21 @@ func TestPanelAGYVisibleDeltaToCommentaryAndFinal(t *testing.T) {
 			events = append(events, entry)
 		}
 	}
-	if len(events) != 3 || events[0].ItemID != first.PreviewID || events[1].ToolStatus != "running" || events[2].ToolStatus != "completed" || events[2].ExitCode == nil || *events[2].ExitCode != 2 {
+	if len(events) != 3 || events[0].ItemID != first.PreviewID || events[1].ToolStatus != "running" || events[2].ToolStatus != "failed" || events[2].ExitCode == nil || *events[2].ExitCode != 2 {
 		t.Fatalf("commentary and tool logs: %+v", events)
+	}
+}
+
+func TestPanelPreviewSurvivesAutoApprovalRunningEvent(t *testing.T) {
+	var preview panelPreview
+	preview.observe(AdapterEvent{Kind: "delta", ItemID: "msg-1", VisibleDelta: "Streaming draft"})
+	preview.observe(AdapterEvent{Kind: "approval_auto", ItemID: "review:r1", ToolStatus: "running", Summary: "Codex Guardian reviewing: go test"})
+	if preview.id != "msg-1" || preview.text.String() != "Streaming draft" {
+		t.Fatalf("approval_auto running event must not clear active preview, got id=%q text=%q", preview.id, preview.text.String())
+	}
+	preview.observe(AdapterEvent{Kind: "command", ItemID: "cmd-1", ToolStatus: "running", Summary: "go test"})
+	if preview.id != "" || preview.text.Len() != 0 {
+		t.Fatalf("tool running event must still clear active preview, got id=%q text=%q", preview.id, preview.text.String())
 	}
 }
 

@@ -86,6 +86,7 @@ var resources = map[string]bool{
 	"sharedweb/i18n-catalog.mjs":                true,
 	"sharedweb/i18n.mjs":                        true,
 	"sharedweb/ui.mjs":                          true,
+	"sharedweb/workers-action-log.mjs":          true,
 	"sharedweb/workers-context.mjs":             true,
 	"sharedweb/workers-markdown.mjs":            true,
 	"sharedweb/workers-text-page.mjs":           true,

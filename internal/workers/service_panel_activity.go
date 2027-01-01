@@ -18,7 +18,7 @@ type panelPreview struct {
 }
 
 func (p *panelPreview) observe(ev AdapterEvent) {
-	if ev.ToolStatus == "running" || ev.Phase == "final_answer" || ev.Kind == "final_answer" {
+	if (ev.ToolStatus == "running" && ev.Kind != "approval_auto") || ev.Phase == "final_answer" || ev.Kind == "final_answer" {
 		*p = panelPreview{}
 		return
 	}

@@ -232,15 +232,15 @@ func (s *Service) evaluateApprovalAutoPolicy(turnID string, effWorker Worker, re
 		return InteractionDecision{}, false
 	}
 	if risk.HardDeny {
-		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Blocked escalation (%s): %s", req.ToolName, strings.Join(risk.Reasons, "; ")))
+		s.appendInteractionLogWithMeta(turnID, "approval_denied", "", "failed", fmt.Sprintf("Blocked escalation (%s): %s", req.ToolName, strings.Join(risk.Reasons, "; ")))
 		return InteractionDecision{Decision: DecisionDeny, Message: strings.Join(risk.Reasons, "; "), Actor: "policy"}, true
 	}
 	if effWorker.ApprovalMode == ApprovalModeStrictDeny {
-		s.appendInteractionLog(turnID, "approval_denied", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmpty(req.Summary, req.ToolName)))
+		s.appendInteractionLogWithMeta(turnID, "approval_denied", "", "failed", fmt.Sprintf("Strict-deny policy blocked approval request (%s)", firstNonEmpty(req.Summary, req.ToolName)))
 		return InteractionDecision{Decision: DecisionCancelTurn, Message: "Approval rejected under strict_deny approval_mode", Actor: "policy"}, true
 	}
 	if effWorker.SessionAutoApprove && !risk.HardRedline && !req.ScopeIncomplete {
-		s.appendInteractionLog(turnID, "approval_auto", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmpty(req.ToolName, "action"), firstNonEmpty(req.Summary, truncateSummary(req.Command, 120))))
+		s.appendInteractionLogWithMeta(turnID, "approval_auto", "", "completed", fmt.Sprintf("Session auto-approved %s: %s", firstNonEmpty(req.ToolName, "action"), firstNonEmpty(req.Summary, truncateSummary(req.Command, 120))))
 		return InteractionDecision{Decision: DecisionAllowOnce, Actor: "policy"}, true
 	}
 	return InteractionDecision{}, false
@@ -348,7 +348,7 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 	s.syncTurnInteractionStateLocked(turnID, rt, "", "", now, false)
 	s.mu.Unlock()
 
-	s.appendInteractionLog(turnID, waitState, progressMsg)
+	s.appendInteractionLogWithMeta(turnID, waitState, reqID, waitState, progressMsg)
 	s.notifyWaiters(turnID)
 	s.notifyInteractionsChanged()
 
@@ -364,7 +364,11 @@ func (s *Service) handleTurnInteraction(ctx context.Context, rt *runningTurn, w 
 		}
 	}
 
-	s.appendInteractionLog(turnID, "interaction_resolved", formatDecisionLog(req, dec))
+	resolvedStatus := "completed"
+	if dec.Decision == DecisionDeny || dec.Decision == DecisionCancelTurn {
+		resolvedStatus = "failed"
+	}
+	s.appendInteractionLogWithMeta(turnID, "interaction_resolved", reqID, resolvedStatus, formatDecisionLog(req, dec))
 	s.notifyWaiters(turnID)
 	s.notifyInteractionsChanged()
 	return dec, nil
@@ -499,8 +503,9 @@ func (s *Service) escalateInteractionToHuman(requestID, turnID, note string) boo
 	}
 	pi.view.VisibleToHuman = true
 	pi.view.EscalateAt = nil
-	if trimmed := truncateSummary(strings.TrimSpace(note), 1000); trimmed != "" {
-		pi.view.EscalationNote = trimmed
+	trimmedNote := truncateSummary(strings.TrimSpace(note), 1000)
+	if trimmedNote != "" {
+		pi.view.EscalationNote = trimmedNote
 	}
 	pi.mu.Unlock()
 	pi.stopEscalationTimer()
@@ -509,6 +514,11 @@ func (s *Service) escalateInteractionToHuman(requestID, turnID, note string) boo
 	s.mu.Lock()
 	s.syncTurnInteractionStateLocked(turnID, nil, "", "", now, false)
 	s.mu.Unlock()
+	logMsg := "Escalated question to human"
+	if trimmedNote != "" {
+		logMsg += ": " + truncateSummary(trimmedNote, 160)
+	}
+	s.appendInteractionLogWithMeta(turnID, "input_escalated", requestID, TurnWaitingInput, logMsg)
 	s.notifyWaiters(turnID)
 	s.notifyInteractionsChanged()
 	return true
@@ -536,17 +546,29 @@ func (s *Service) pendingForTurn(turnID string) *InteractionView {
 }
 
 func (s *Service) appendInteractionLog(turnID, kind, summary string) {
+	s.appendInteractionLogWithMeta(turnID, kind, "", "", summary)
+}
+
+func (s *Service) appendInteractionLogWithMeta(turnID, kind, itemID, toolStatus, summary string) {
 	_, _ = s.store.AppendLog(turnID, LogEntry{
-		Timestamp: s.now().UTC(),
-		Kind:      kind,
-		Summary:   truncateSummary(summary, 500),
+		Timestamp:  s.now().UTC(),
+		Kind:       kind,
+		ItemID:     strings.TrimSpace(itemID),
+		ToolStatus: strings.TrimSpace(toolStatus),
+		Summary:    truncateSummary(summary, 500),
 	})
 }
 
 func formatDecisionLog(req InteractionRequest, dec InteractionDecision) string {
 	if req.Kind == InteractionInput {
-		if dec.Decision == DecisionCancelTurn {
-			return fmt.Sprintf("Input cancelled (%s)", dec.Actor)
+		switch dec.Decision {
+		case DecisionCancelTurn:
+			return fmt.Sprintf("Input cancelled (%s)", firstNonEmpty(dec.Actor, "system"))
+		case DecisionDeny:
+			if dec.Actor == "timeout" {
+				return "Input timed out"
+			}
+			return fmt.Sprintf("Input declined by %s", firstNonEmpty(dec.Actor, "user"))
 		}
 		if hasSecretQuestion(req.Questions) {
 			return fmt.Sprintf("Input answered by %s (secret redacted)", firstNonEmpty(dec.Actor, "user"))

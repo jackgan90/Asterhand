@@ -1,8 +1,11 @@
+import {createActionLogModel, isPanelActionEntry, summarizeActionGroup} from "../sharedweb/workers-action-log.mjs";
+
 /**
- * Pure tool-group summarization and adaptive-velocity progressive text reveal
+ * Pure action-group summarization and adaptive-velocity progressive text reveal
  * for the shared desktop collaboration panel. Zero DOM dependencies.
  *
  * @typedef {import("../../types/workers.d.ts").WorkerLogEntry} WorkerLogEntry
+ * @typedef {import("../../types/workers.d.ts").WorkerActionItem} WorkerActionItem
  */
 
 const MIN_STREAM_RATE = 22;
@@ -12,75 +15,43 @@ const MAX_FRAME_DT_SEC = 0.08;
 const DEFAULT_INITIAL_SNAP_CHARS = 160;
 
 /**
- * Reports whether a renderable log entry belongs inside a collapsible tool-call
- * output group rather than inline prose (`commentary` / `steer`).
+ * Reports whether a renderable log entry belongs inside a collapsible action
+ * group rather than inline prose (`commentary` / `steer`) or omitted metadata.
  * @param {WorkerLogEntry | null | undefined} entry
  * @returns {boolean}
  */
 export function isToolGroupEntry(entry) {
-  if (!entry) return false;
-  return entry.kind !== "commentary" && entry.kind !== "steer";
+  return isPanelActionEntry(entry);
 }
 
 /**
- * Summarizes a consecutive group of tool-call log entries into a single
- * localized header state. Deduplicates start/complete transitions sharing an
- * `item_id` and clears orphaned running states once the turn reaches terminal.
- * @param {WorkerLogEntry[]} entries
- * @param {{terminal?: boolean}} [options]
+ * Summarizes a group of logical actions (or raw log entries, which are merged
+ * by category-namespaced `item_id` first) into a localized "Actions" header.
+ * @param {Array<WorkerActionItem | WorkerLogEntry>} entries
+ * @param {{turnState?: string, hasMoreForward?: boolean, terminal?: boolean}} [options]
  */
-export function summarizeToolGroup(entries, {terminal = false} = {}) {
-  const list = Array.isArray(entries) ? entries : [];
-  /** @type {Map<string, {running: boolean, failed: boolean}>} */
-  const byItem = new Map();
-  let unkeyedRunning = 0;
-  let unkeyedFailed = 0;
-  for (const entry of list) {
-    if (!entry) continue;
-    const isFailed = entry.tool_status === "failed" || (typeof entry.exit_code === "number" && entry.exit_code !== 0);
-    const isRunning = entry.tool_status === "running";
-    if (entry.item_id && (entry.tool_status || typeof entry.exit_code === "number")) {
-      byItem.set(entry.item_id, {running: isRunning, failed: isFailed});
-    } else if (!entry.item_id) {
-      if (isRunning) unkeyedRunning++;
-      if (isFailed) unkeyedFailed++;
-    }
+export function summarizeToolGroup(entries, {turnState = "", hasMoreForward = false, terminal = false} = {}) {
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  /** @type {WorkerActionItem[]} */
+  let actions;
+  if (list.length > 0 && "firstSeq" in list[0] && "rawStatus" in list[0]) {
+    actions = /** @type {WorkerActionItem[]} */ (list);
+  } else {
+    const model = createActionLogModel();
+    model.ingest(/** @type {WorkerLogEntry[]} */ (list));
+    actions = model.items();
   }
-  let running = unkeyedRunning;
-  let failed = unkeyedFailed;
-  for (const status of byItem.values()) {
-    if (status.running) running++;
-    if (status.failed) failed++;
-  }
-  if (terminal) running = 0;
-  const count = list.length;
-  if (running > 0) {
-    return {
-      count,
-      running,
-      failed,
-      tone: "running",
-      key: count === 1 ? "web.desktop_panel.tool_group_running_one" : "web.desktop_panel.tool_group_running",
-      args: {count: String(count)},
-    };
-  }
-  if (failed > 0) {
-    return {
-      count,
-      running,
-      failed,
-      tone: "error",
-      key: count === 1 ? "web.desktop_panel.tool_group_failed_one" : "web.desktop_panel.tool_group_failed",
-      args: {count: String(count), failed: String(failed)},
-    };
-  }
+  const effectiveTurnState = turnState || (terminal ? "completed" : "");
+  const meta = summarizeActionGroup(actions, {turnState: effectiveTurnState, hasMoreForward});
   return {
-    count,
-    running,
-    failed,
-    tone: "",
-    key: count === 1 ? "web.desktop_panel.tool_group_one" : "web.desktop_panel.tool_group",
-    args: {count: String(count)},
+    count: meta.count,
+    running: meta.active,
+    active: meta.active,
+    failed: meta.failed,
+    tone: meta.tone,
+    key: meta.key,
+    activityKey: meta.activityKey,
+    args: meta.args,
   };
 }
 

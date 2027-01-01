@@ -1,4 +1,5 @@
 import {TERMINAL_STATES} from "../sharedweb/workers-timeline-format.mjs";
+import {isPanelMetaOnlyEntry} from "../sharedweb/workers-action-log.mjs";
 import {hasSecretQuestions, interactionQuestions} from "../sharedassets/worker-interaction-model.mjs";
 
 /**
@@ -293,8 +294,8 @@ export function createTurnStreamState() {
       if (earlier ? entry.seq >= beforeSeq : entry.seq <= lastSeq) continue;
       lastSeq = Math.max(lastSeq, entry.seq);
       // Skip final-answer summaries (shown once in the authoritative result
-      // section below) and internal reasoning traces.
-      if (entry.phase === "final_answer" || entry.kind === "final_answer" || entry.kind === "reasoning") continue;
+      // section below), internal reasoning traces, and pure approval_mode metadata.
+      if (isPanelMetaOnlyEntry(entry)) continue;
       if (entry.item_id && answerItemIDs.has(entry.item_id)) continue;
       const commentary = entry.item_id ? comments.get(entry.item_id) : undefined;
       if (entry.kind === "commentary" && !commentary && entry.item_id) {

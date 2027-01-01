@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/platform/textcodec"
@@ -246,35 +247,197 @@ func parseCodexInspectTurnsResponse(raw json.RawMessage) ([]NativeTurnRecord, er
 	return out, nil
 }
 
-func parseCodexGuardianWarning(params json.RawMessage) (string, bool) {
+func parseCodexGuardianWarning(params json.RawMessage) (summary string, isEcho bool, ok bool) {
 	var p struct {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(params, &p) != nil || strings.TrimSpace(p.Message) == "" {
-		return "", false
+		return "", false, false
 	}
-	return truncateSummary(p.Message, 240), true
+	return truncateSummary(p.Message, 240), isCodexGuardianReviewEcho(p.Message), true
 }
 
-func parseCodexAutoApprovalReview(params json.RawMessage) (string, bool) {
-	var p struct {
-		Review struct {
-			Status    string `json:"status"`
-			RiskLevel string `json:"riskLevel"`
-			Rationale string `json:"rationale"`
-		} `json:"review"`
+func isCodexGuardianReviewEcho(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	const prefix = "automatic approval review "
+	if !strings.HasPrefix(lower, prefix) {
+		return false
 	}
+	rest := strings.TrimSpace(lower[len(prefix):])
+	for _, verdict := range []string{"approved", "denied", "aborted", "timed out", "timedout", "timed_out", "completed"} {
+		if strings.HasPrefix(rest, verdict) {
+			tail := rest[len(verdict):]
+			if tail == "" || tail[0] == ' ' || tail[0] == '(' || tail[0] == ':' || tail[0] == ',' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func codexReviewItemID(reviewID string) string {
+	id := strings.TrimSpace(reviewID)
+	if id == "" {
+		return ""
+	}
+	return "review:" + id
+}
+
+type codexGuardianAction struct {
+	Type        string   `json:"type"`
+	Command     string   `json:"command"`
+	Program     string   `json:"program"`
+	Files       []string `json:"files"`
+	Target      string   `json:"target"`
+	Protocol    string   `json:"protocol"`
+	Host        string   `json:"host"`
+	Port        int      `json:"port"`
+	Server      string   `json:"server"`
+	ToolName    string   `json:"toolName"`
+	Permissions *struct {
+		FileSystem json.RawMessage `json:"fileSystem"`
+		Network    json.RawMessage `json:"network"`
+	} `json:"permissions"`
+}
+
+type codexAutoApprovalReviewNotification struct {
+	TurnID        string               `json:"turnId"`
+	ReviewID      string               `json:"reviewId"`
+	StartedAtMs   int64                `json:"startedAtMs"`
+	CompletedAtMs int64                `json:"completedAtMs"`
+	Action        *codexGuardianAction `json:"action"`
+	Review        struct {
+		Status            string `json:"status"`
+		RiskLevel         string `json:"riskLevel"`
+		UserAuthorization string `json:"userAuthorization"`
+		Rationale         string `json:"rationale"`
+	} `json:"review"`
+}
+
+func summarizeCodexGuardianAction(act *codexGuardianAction) string {
+	if act == nil {
+		return ""
+	}
+	switch act.Type {
+	case "command":
+		return compactOneLine(act.Command, 120)
+	case "execve":
+		return compactOneLine(act.Program, 120)
+	case "applyPatch":
+		paths := make([]string, 0, len(act.Files))
+		for _, f := range act.Files {
+			if p := strings.TrimSpace(f); p != "" {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) == 0 {
+			return "applyPatch"
+		}
+		if len(paths) > 4 {
+			return fmt.Sprintf("%s +%d", strings.Join(paths[:4], ", "), len(paths)-4)
+		}
+		return strings.Join(paths, ", ")
+	case "networkAccess":
+		if host := strings.TrimSpace(act.Host); host != "" {
+			prefix := strings.TrimSpace(act.Protocol)
+			if prefix != "" {
+				prefix += "://"
+			}
+			if act.Port > 0 {
+				return fmt.Sprintf("%s%s:%d", prefix, host, act.Port)
+			}
+			return prefix + host
+		}
+		if target := strings.TrimSpace(act.Target); target != "" {
+			if u, err := url.Parse(target); err == nil && u.Scheme != "" && u.Host != "" {
+				return truncateSummary(u.Scheme+"://"+u.Host+u.Path, 120)
+			}
+			return compactOneLine(target, 120)
+		}
+		return "networkAccess"
+	case "mcpToolCall":
+		name := strings.Trim(strings.TrimSpace(act.Server)+"/"+strings.TrimSpace(act.ToolName), "/")
+		if name == "" {
+			return "mcpToolCall"
+		}
+		return truncateSummary(name, 120)
+	case "writeStdin":
+		return "stdin"
+	case "requestPermissions":
+		if act.Permissions != nil {
+			hasFS := len(act.Permissions.FileSystem) > 0 && string(act.Permissions.FileSystem) != "null"
+			hasNet := len(act.Permissions.Network) > 0 && string(act.Permissions.Network) != "null"
+			switch {
+			case hasFS && hasNet:
+				return "filesystem/network permissions"
+			case hasFS:
+				return "filesystem permissions"
+			case hasNet:
+				return "network permissions"
+			}
+		}
+		return "permissions"
+	default:
+		return ""
+	}
+}
+
+func mapCodexAutoReviewToolStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "inprogress", "in_progress", "running":
+		return "running"
+	case "denied", "timedout", "timed_out", "aborted", "failed", "error":
+		return "failed"
+	default:
+		return "completed"
+	}
+}
+
+func parseCodexAutoApprovalStarted(params json.RawMessage) (turnID, reviewID, summary string, ok bool) {
+	var p codexAutoApprovalReviewNotification
+	if len(params) > 0 && json.Unmarshal(params, &p) != nil {
+		return "", "", "", false
+	}
+	target := summarizeCodexGuardianAction(p.Action)
+	if target != "" {
+		summary = "Codex Guardian reviewing: " + target
+	} else {
+		summary = "Codex Guardian reviewing approval request..."
+	}
+	return strings.TrimSpace(p.TurnID), strings.TrimSpace(p.ReviewID), summary, true
+}
+
+func parseCodexAutoApprovalCompleted(params json.RawMessage) (turnID, reviewID, toolStatus, summary string, ok bool) {
+	var p codexAutoApprovalReviewNotification
 	if json.Unmarshal(params, &p) != nil {
-		return "", false
+		return "", "", "", "", false
 	}
-	msg := fmt.Sprintf("Codex Guardian review %s", firstNonEmpty(p.Review.Status, "completed"))
-	if p.Review.RiskLevel != "" {
-		msg += " (risk: " + p.Review.RiskLevel + ")"
+	status := firstNonEmpty(strings.TrimSpace(p.Review.Status), "completed")
+	msg := "Codex Guardian review " + status
+	meta := make([]string, 0, 2)
+	if risk := strings.TrimSpace(p.Review.RiskLevel); risk != "" {
+		meta = append(meta, "risk: "+risk)
 	}
-	if strings.TrimSpace(p.Review.Rationale) != "" {
-		msg += ": " + truncateSummary(p.Review.Rationale, 160)
+	if auth := strings.TrimSpace(p.Review.UserAuthorization); auth != "" {
+		meta = append(meta, "auth: "+auth)
 	}
-	return msg, true
+	if len(meta) > 0 {
+		msg += " (" + strings.Join(meta, ", ") + ")"
+	}
+	target := summarizeCodexGuardianAction(p.Action)
+	rationale := truncateSummary(p.Review.Rationale, 160)
+	switch {
+	case target != "" && rationale != "":
+		msg += ": " + target + " — " + rationale
+	case target != "":
+		msg += ": " + target
+	case rationale != "":
+		msg += ": " + rationale
+	}
+	if p.StartedAtMs > 0 && p.CompletedAtMs > p.StartedAtMs {
+		msg += fmt.Sprintf(" (%dms)", p.CompletedAtMs-p.StartedAtMs)
+	}
+	return strings.TrimSpace(p.TurnID), strings.TrimSpace(p.ReviewID), mapCodexAutoReviewToolStatus(status), msg, true
 }
 
 func buildCodexCompletedNativeItem(item codexThreadItem) (NativeItem, bool) {

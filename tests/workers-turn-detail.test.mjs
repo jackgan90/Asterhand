@@ -301,35 +301,51 @@ test("fourth-review regression: concurrent loadRest arriving after log expiry re
   }
 });
 
-test("Web turn logs show structured tool_status and exit_code only for Codex turns, keeping ACP non-zero exit clean", async () => {
+test("Web turn logs merge actions by item_id across all 4 harnesses, strip legacy ACP suffixes, and reuse DOM across terminal/answer/locale changes", async () => {
   const {workersPanel} = await import("../web/workers-panel.mjs");
   const {setLocale, getLocale} = await import("../web/sharedweb/i18n.mjs");
   const prevLocale = getLocale();
   setLocale("zh-CN");
   try {
-    // 1. Codex turn: initial running + incremental completed with exit_code=1 rendered cleanly without duplicate exit text.
+    // 1. Codex turn: same item_id running -> failed updates in-place (1 row),
+    //    then terminal transition + answer arrival + locale switch all preserve the exact logBox & row DOM nodes.
     const byIdCodex = installFakeDOM();
     const wCodex = {worker_id: "w_codex", alias: "codex-web", harness_id: "codex", access_mode: "read_only", state: "running", workspace_root: "F:\\proj"};
-    const tCodex = {turn_id: "t_codex", worker_id: "w_codex", harness_id: "codex", turn_seq: 1, state: "running", started_at: "2026-11-21T09:00:00Z"};
+    let tState = "running";
+    let resultObj = null;
     let codexCalls = 0;
     const codexPanel = workersPanel({
       api: async (url) => {
-        if (url.startsWith("/api/workers/list")) return {items: [wCodex]};
-        if (url.startsWith("/api/workers/get")) return {worker: wCodex, turns: [tCodex]};
+        if (url.startsWith("/api/workers/list")) return {items: [{...wCodex, state: tState === "completed" ? "idle" : "running"}]};
+        if (url.startsWith("/api/workers/get")) {
+          return {worker: {...wCodex, state: tState === "completed" ? "idle" : "running"}, turns: [{turn_id: "t_codex", worker_id: "w_codex", harness_id: "codex", turn_seq: 1, state: tState, started_at: "2026-11-21T09:00:00Z"}]};
+        }
         if (url.startsWith("/api/workers/logs")) {
           codexCalls++;
+          const turn = {turn_id: "t_codex", worker_id: "w_codex", harness_id: "codex", turn_seq: 1, state: tState, started_at: "2026-11-21T09:00:00Z"};
           if (codexCalls === 1) {
             return {
-              turn: tCodex,
-              entries: [{seq: 1, kind: "command", summary: "go test ./...", tool_status: "running"}],
+              turn,
+              entries: [
+                {seq: 1, item_id: "cmd-1", kind: "command", summary: "go test ./...", tool_status: "running", timestamp: "2026-11-21T09:00:01Z"},
+                {seq: 2, item_id: "review:r1", kind: "approval_auto", summary: "Codex Guardian reviewing: go test", tool_status: "running", timestamp: "2026-11-21T09:00:02Z"},
+              ],
               has_more: false,
+              result: resultObj,
             };
           }
-          return {
-            turn: tCodex,
-            entries: [{seq: 2, kind: "command", summary: "go test ./... (42ms)", tool_status: "failed", exit_code: 1}],
-            has_more: false,
-          };
+          if (codexCalls === 2) {
+            return {
+              turn,
+              entries: [
+                {seq: 3, item_id: "review:r1", kind: "approval_auto", summary: "Codex Guardian review approved (risk: low) (15ms)", tool_status: "completed", timestamp: "2026-11-21T09:00:02.015Z"},
+                {seq: 4, item_id: "cmd-1", kind: "command", summary: "go test ./... (42ms)", tool_status: "failed", exit_code: 1, timestamp: "2026-11-21T09:00:03Z"},
+              ],
+              has_more: false,
+              result: resultObj,
+            };
+          }
+          return {turn, entries: [], has_more: false, result: resultObj};
         }
         throw new Error("unexpected url " + url);
       },
@@ -338,26 +354,128 @@ test("Web turn logs show structured tool_status and exit_code only for Codex tur
       session: () => ({active: true}),
       notice: () => {},
     });
-    await codexPanel.open();
-    const codexDetail = byIdCodex.get("workers-detail");
-    assert.match(codexDetail.textContent, /command · 运行中/);
-    await codexPanel.refreshIfOpen();
-    assert.match(codexDetail.textContent, /command · 失败 · 退出码 1/);
-    assert.doesNotMatch(codexDetail.textContent, /\(exit 1\)/);
-    codexPanel.stop();
 
-    // 2. ACP (AGY) turn: summary already includes "(exit 1)"; Web logs must NOT append structured exit_code again.
-    const byIdAgy = installFakeDOM();
-    const wAgy = {worker_id: "w_agy", alias: "agy-web", harness_id: "antigravity", access_mode: "read_only", state: "idle", workspace_root: "F:\\proj"};
-    const tAgy = {turn_id: "t_agy", worker_id: "w_agy", harness_id: "antigravity", turn_seq: 1, state: "completed", started_at: "2026-11-21T09:00:00Z"};
-    const agyPanel = workersPanel({
+    try {
+      await codexPanel.open();
+      const codexDetail = byIdCodex.get("workers-detail");
+      const logBox = codexDetail.querySelector(".worker-logs-box");
+      assert.equal(logBox.children.length, 2);
+      const cmdRow = logBox.children[0];
+      const revRow = logBox.children[1];
+      assert.equal(cmdRow.dataset.tone, "warn");
+      assert.equal(revRow.dataset.tone, "warn");
+      assert.match(cmdRow.textContent, /command · 运行中/);
+
+      // Manual scroll up (not pinned)
+      logBox.scrollHeight = 400;
+      logBox.scrollTop = 90;
+
+      // Poll 2: same item_ids complete (row count stays 2!) -> must update in-place & keep scrollTop=90.
+      await codexPanel.refreshIfOpen();
+      assert.equal(codexDetail.querySelector(".worker-logs-box"), logBox, "logBox node must survive in-place same-ID update");
+      assert.equal(logBox.children.length, 2, "merged actions must NOT add duplicate rows");
+      assert.equal(logBox.children[0], cmdRow, "command row DOM node must be updated in place");
+      assert.equal(logBox.children[1], revRow, "auto-review row DOM node must be updated in place");
+      assert.equal(cmdRow.dataset.tone, "error");
+      assert.equal(revRow.dataset.tone, "ok");
+      assert.match(cmdRow.textContent, /command · 失败 · 退出码 1/);
+      assert.doesNotMatch(cmdRow.textContent, /\(exit 1\)/);
+      assert.equal(logBox.scrollTop, 90, "manual scrollTop must be preserved on in-place update");
+      assert.match(codexDetail.querySelector(".worker-turn-logs").children[0].textContent, /运行日志 · 2/);
+
+      // Poll 3: turn becomes completed + result answer arrives -> bodyContent rebuilds, MUST still reuse logBox & rows!
+      tState = "completed";
+      resultObj = {text: "Final answer body", complete: true};
+      await codexPanel.refreshIfOpen();
+      assert.equal(codexDetail.querySelector(".worker-logs-box"), logBox, "logBox must be reused across terminal + answer rebuild");
+      assert.equal(logBox.children[0], cmdRow, "cmdRow must survive terminal + answer rebuild");
+      assert.equal(logBox.children[1], revRow, "revRow must survive terminal + answer rebuild");
+      assert.equal(logBox.scrollTop, 90, "manual scrollTop must survive terminal + answer rebuild");
+
+      // Locale switch -> relocalize must reuse logBox & rows, translate tags, AND preserve manual scrollTop without detaching v.el!
+      setLocale("en-US");
+      codexPanel.relocalize();
+      assert.equal(codexDetail.querySelector(".worker-logs-box"), logBox, "logBox must survive locale switch");
+      assert.equal(logBox.children[0], cmdRow, "cmdRow must survive locale switch");
+      assert.equal(logBox.scrollTop, 90, "manual scrollTop must survive runtime locale switch");
+      assert.match(cmdRow.textContent, /command · Failed · Exit 1/);
+      assert.match(codexDetail.querySelector(".worker-turn-logs").children[0].textContent, /Execution logs · 2/);
+    } finally {
+      codexPanel.stop();
+    }
+
+    // 2. AGY / DSH / Claude turns all render unified structured status & tones, and legacy ACP "(exit 1)" suffix is stripped cleanly.
+    setLocale("zh-CN");
+    for (const harness of ["antigravity", "deepseek-harness", "claude-code"]) {
+      const byIdH = installFakeDOM();
+      const wH = {worker_id: "w_" + harness, alias: harness + "-web", harness_id: harness, access_mode: "read_only", state: "idle", workspace_root: "F:\\proj"};
+      const tH = {turn_id: "t_" + harness, worker_id: wH.worker_id, harness_id: harness, turn_seq: 1, state: "completed", started_at: "2026-11-21T09:00:00Z"};
+      const entries = harness === "claude-code"
+        ? [
+          {seq: 1, item_id: "tu_1", kind: "command", summary: "Bash: go test", tool_status: "running", timestamp: "2026-11-21T09:00:00.000Z"},
+          {seq: 2, item_id: "tu_1", kind: "command", summary: "Bash: go test", tool_status: "failed", timestamp: "2026-11-21T09:00:00.250Z"},
+        ]
+        : [
+          {seq: 1, item_id: "tc_1", kind: "command", summary: "Set-Content foo", tool_status: "running", timestamp: "2026-11-21T09:00:00.000Z"},
+          {seq: 2, item_id: "tc_1", kind: "command", summary: "Set-Content foo (exit 1)", tool_status: "completed", exit_code: 1, timestamp: "2026-11-21T09:00:00.250Z"},
+        ];
+      const hPanel = workersPanel({
+        api: async (url) => {
+          if (url.startsWith("/api/workers/list")) return {items: [wH]};
+          if (url.startsWith("/api/workers/get")) return {worker: wH, turns: [tH]};
+          if (url.startsWith("/api/workers/logs")) return {turn: tH, entries, has_more: false};
+          throw new Error("unexpected url " + url);
+        },
+        post: async () => ({}),
+        listen: (t, e, cb) => t.addEventListener(e, cb),
+        session: () => ({active: true}),
+        notice: () => {},
+      });
+      try {
+        await hPanel.open();
+        const detail = byIdH.get("workers-detail");
+        const box = detail.querySelector(".worker-logs-box");
+        assert.equal(box.children.length, 1, `${harness}: start and end must merge into 1 row`);
+        assert.equal(box.children[0].dataset.tone, "error", `${harness}: failed row must carry error tone`);
+        assert.match(box.children[0].textContent, /command · 失败/);
+        if (harness !== "claude-code") {
+          assert.match(box.children[0].textContent, /退出码 1/);
+          assert.doesNotMatch(box.children[0].textContent, /\(exit 1\)/, `${harness}: legacy (exit 1) suffix must not duplicate structured exit code`);
+        }
+        assert.match(box.children[0].textContent, /\(250ms\)/, `${harness}: elapsed duration should be computed from start/end timestamps`);
+      } finally {
+        hPanel.stop();
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test("Web turn logs preserve Claude multi-block commentary sharing item_id and skip row traversal on idle polls", async () => {
+  const {workersPanel} = await import("../web/workers-panel.mjs");
+  const {buildTurnLogs, syncLogsInPlace} = await import("../web/workers-turn-logs.mjs");
+  const {createActionLogModel} = await import("../web/sharedweb/workers-action-log.mjs");
+  const {setLocale, getLocale} = await import("../web/sharedweb/i18n.mjs");
+  const prevLocale = getLocale();
+  setLocale("zh-CN");
+  try {
+    // 1. Claude multi-block commentary sharing msg1 MUST NOT collapse in Web log view.
+    const byId = installFakeDOM();
+    const w = {worker_id: "w_claude_multi", alias: "claude-multi", harness_id: "claude-code", access_mode: "read_only", state: "idle", workspace_root: "F:\\proj"};
+    const turn = {turn_id: "t_claude_multi", worker_id: w.worker_id, harness_id: "claude-code", turn_seq: 1, state: "completed", started_at: "2026-11-21T09:00:00Z"};
+    const panel = workersPanel({
       api: async (url) => {
-        if (url.startsWith("/api/workers/list")) return {items: [wAgy]};
-        if (url.startsWith("/api/workers/get")) return {worker: wAgy, turns: [tAgy]};
+        if (url.startsWith("/api/workers/list")) return {items: [w]};
+        if (url.startsWith("/api/workers/get")) return {worker: w, turns: [turn]};
         if (url.startsWith("/api/workers/logs")) {
           return {
-            turn: tAgy,
-            entries: [{seq: 1, kind: "command", summary: "Set-Content foo (exit 1)", tool_status: "completed", exit_code: 1}],
+            turn,
+            entries: [
+              {seq: 1, item_id: "msg1", kind: "commentary", summary: "first"},
+              {seq: 2, item_id: "tool1", kind: "read", tool_status: "completed", summary: "Read x"},
+              {seq: 3, item_id: "msg1", kind: "commentary", summary: "second"},
+            ],
             has_more: false,
           };
         }
@@ -368,11 +486,56 @@ test("Web turn logs show structured tool_status and exit_code only for Codex tur
       session: () => ({active: true}),
       notice: () => {},
     });
-    await agyPanel.open();
-    const agyDetail = byIdAgy.get("workers-detail");
-    assert.match(agyDetail.textContent, /Set-Content foo \(exit 1\)/);
-    assert.doesNotMatch(agyDetail.textContent, /退出码 1|Exit 1/);
-    agyPanel.stop();
+    try {
+      await panel.open();
+      const box = byId.get("workers-detail").querySelector(".worker-logs-box");
+      assert.equal(box.children.length, 3, "Claude multi-block commentary must render all 3 rows without swallowing second block");
+      assert.match(box.children[0].textContent, /first/);
+      assert.match(box.children[1].textContent, /Read x/);
+      assert.match(box.children[2].textContent, /second/);
+    } finally {
+      panel.stop();
+    }
+
+    // 2. Idle poll over 50 static rows performs 0 logRowMap.get() lookups while still updating load-more button state.
+    installFakeDOM();
+    const d = {
+      turn: {turn_id: "t_50", state: "running"},
+      logs: Array.from({length: 50}, (_, i) => ({
+        seq: i + 1,
+        item_id: `cmd_${i + 1}`,
+        kind: "command",
+        summary: `cmd ${i + 1}`,
+        tool_status: "completed",
+        exit_code: 0,
+      })),
+      actionLog: createActionLogModel(),
+      logRev: 0,
+      lastSeq: 50,
+      logsHasMore: true,
+      logsLoading: false,
+    };
+    const view = buildTurnLogs("t_50", d, d.turn, () => {}, null, 0);
+    assert.equal(view.logBox.children.length, 50);
+
+    let mapGets = 0;
+    const origGet = view.logRowMap.get.bind(view.logRowMap);
+    view.logRowMap.get = key => { mapGets++; return origGet(key); };
+
+    // Idle sync with no new rows and same phase -> 0 row lookups.
+    syncLogsInPlace("t_50", view, d, () => {}, {turnState: "running", localeRev: 0});
+    assert.equal(mapGets, 0, "idle poll must skip row traversal completely");
+
+    // Toggle logsLoading / logsHasMore without new rows -> still 0 row lookups, button updates cleanly.
+    d.logsLoading = true;
+    syncLogsInPlace("t_50", view, d, () => {}, {turnState: "running", localeRev: 0});
+    assert.equal(mapGets, 0, "loading-flag update must not traverse rows");
+    assert.equal(view.logMoreBtn.disabled, true);
+
+    d.logsHasMore = false;
+    syncLogsInPlace("t_50", view, d, () => {}, {turnState: "running", localeRev: 0});
+    assert.equal(mapGets, 0, "clearing hasMore on running turn must not traverse rows");
+    assert.equal(view.logMoreBtn, null);
   } finally {
     setLocale(prevLocale);
   }

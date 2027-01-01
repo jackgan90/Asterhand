@@ -30,19 +30,21 @@ type codexSession struct {
 }
 
 type codexActiveTurn struct {
-	turnID           string
-	items            []NativeItem
-	deltas           map[string]*strings.Builder
-	itemPaths        map[string][]string
-	handledQuestions map[string]bool
-	onEvent          func(AdapterEvent)
-	onInteraction    InteractionHandler
-	turnCtx          context.Context
-	turnCancel       context.CancelFunc
-	done             chan TurnOutcome
-	doneOnce         sync.Once
-	blockedCode      string
-	blockedMsg       string
+	turnID             string
+	items              []NativeItem
+	deltas             map[string]*strings.Builder
+	itemPaths          map[string][]string
+	handledQuestions   map[string]bool
+	activeReviews      map[string]struct{}
+	guardianEchoBudget int
+	onEvent            func(AdapterEvent)
+	onInteraction      InteractionHandler
+	turnCtx            context.Context
+	turnCancel         context.CancelFunc
+	done               chan TurnOutcome
+	doneOnce           sync.Once
+	blockedCode        string
+	blockedMsg         string
 }
 
 func newCodexSession(proc workerProcess, spec ThreadOpenSpec) *codexSession {
@@ -493,15 +495,11 @@ func (s *codexSession) emitActiveEvent(ev AdapterEvent) {
 func (s *codexSession) handleNotification(method string, params json.RawMessage) {
 	switch method {
 	case "guardianWarning":
-		if summary, ok := parseCodexGuardianWarning(params); ok {
-			s.emitActiveEvent(AdapterEvent{Kind: "approval_auto", Summary: summary})
-		}
+		s.handleGuardianWarningNotification(params)
 	case "item/autoApprovalReview/started":
-		s.emitActiveEvent(AdapterEvent{Kind: "approval_auto", Summary: "Codex Guardian reviewing approval request..."})
+		s.handleAutoApprovalStartedNotification(params)
 	case "item/autoApprovalReview/completed":
-		if summary, ok := parseCodexAutoApprovalReview(params); ok {
-			s.emitActiveEvent(AdapterEvent{Kind: "approval_auto", Summary: summary})
-		}
+		s.handleAutoApprovalCompletedNotification(params)
 	case "item/agentMessage/delta":
 		s.handleAgentDeltaNotification(params)
 	case "item/started":
@@ -515,6 +513,81 @@ func (s *codexSession) handleNotification(method string, params json.RawMessage)
 			s.emitActiveEvent(AdapterEvent{Kind: "delta", Bytes: len(params)})
 		}
 	}
+}
+
+func (s *codexSession) handleGuardianWarningNotification(params json.RawMessage) {
+	summary, isEcho, ok := parseCodexGuardianWarning(params)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	at := s.active
+	if at != nil {
+		if isEcho && len(at.activeReviews) > 0 && at.guardianEchoBudget > 0 {
+			at.guardianEchoBudget--
+			s.mu.Unlock()
+			return
+		}
+		if at.onEvent != nil {
+			at.onEvent(AdapterEvent{Kind: "approval_auto", Summary: summary})
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *codexSession) handleAutoApprovalStartedNotification(params json.RawMessage) {
+	turnID, reviewID, summary, ok := parseCodexAutoApprovalStarted(params)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	at := s.active
+	if at != nil && (at.turnID == "" || at.turnID == turnID) {
+		if reviewID != "" {
+			if at.activeReviews == nil {
+				at.activeReviews = map[string]struct{}{}
+			}
+			if _, exists := at.activeReviews[reviewID]; !exists {
+				at.activeReviews[reviewID] = struct{}{}
+				at.guardianEchoBudget++
+			}
+		}
+		if at.onEvent != nil {
+			at.onEvent(AdapterEvent{
+				Kind:       "approval_auto",
+				ItemID:     codexReviewItemID(reviewID),
+				ToolStatus: "running",
+				Summary:    summary,
+			})
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *codexSession) handleAutoApprovalCompletedNotification(params json.RawMessage) {
+	turnID, reviewID, toolStatus, summary, ok := parseCodexAutoApprovalCompleted(params)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	at := s.active
+	if at != nil && (at.turnID == "" || at.turnID == turnID) {
+		if reviewID != "" && at.activeReviews != nil {
+			delete(at.activeReviews, reviewID)
+			if at.guardianEchoBudget > len(at.activeReviews) {
+				at.guardianEchoBudget = len(at.activeReviews)
+			}
+		}
+		if at.onEvent != nil {
+			at.onEvent(AdapterEvent{
+				Kind:       "approval_auto",
+				ItemID:     codexReviewItemID(reviewID),
+				ToolStatus: toolStatus,
+				Summary:    summary,
+			})
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *codexSession) handleAgentDeltaNotification(params json.RawMessage) {

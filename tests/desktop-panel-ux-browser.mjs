@@ -197,6 +197,45 @@ async function checkStreamingMarkdown(page, view, append) {
   await checkPanelCopy(view, view.locator(".result"));
 }
 
+async function checkRunningRowComputedColor(page, group, seq) {
+  const iframeHandle = await page.locator("iframe").elementHandle();
+  try {
+    const contentFrame = await iframeHandle?.contentFrame();
+    assert.ok(contentFrame, "panel iframe contentFrame missing");
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(next => window.notify({theme: next}), theme);
+      await contentFrame.waitForFunction(expected => document.documentElement.style.colorScheme === expected, theme);
+      const colors = await group.evaluate((el, targetSeq) => {
+        const probe = colorExpr => {
+          const tmp = document.createElement("span");
+          tmp.style.color = colorExpr;
+          document.body.append(tmp);
+          const resolved = getComputedStyle(tmp).color;
+          tmp.remove();
+          return resolved;
+        };
+        const row = el.querySelector(`.event[data-seq="${targetSeq}"]`);
+        return {
+          fg: probe("var(--fg)"),
+          muted: probe("var(--muted)"),
+          warn: probe("var(--warn)"),
+          row: getComputedStyle(row).color,
+          code: getComputedStyle(row.querySelector("code")).color,
+          pre: getComputedStyle(row.querySelector("pre")).color,
+          time: getComputedStyle(row.querySelector("time")).color,
+        };
+      }, seq);
+      assert.notEqual(colors.fg, colors.warn, `${theme}: foreground and warn colors must be distinct`);
+      assert.equal(colors.row, colors.warn, `${theme}: running action row must compute to var(--warn)`);
+      assert.equal(colors.code, colors.warn, `${theme}: running action tag must compute to var(--warn)`);
+      assert.equal(colors.pre, colors.warn, `${theme}: running action summary must compute to var(--warn)`);
+      assert.equal(colors.time, colors.muted, `${theme}: running action time must stay muted`);
+    }
+  } finally {
+    await iframeHandle?.dispose();
+  }
+}
+
 async function checkToolGroupToneIsolation(page, group) {
   assert.equal(await group.getAttribute("data-tone"), "error");
   const iframeHandle = await page.locator("iframe").elementHandle();
@@ -231,25 +270,23 @@ async function checkToolGroupToneIsolation(page, group) {
           warn: probe("var(--warn)"),
           danger: probe("var(--danger)"),
           summary: getComputedStyle(el.querySelector(".tool-group-summary")).color,
-          runningRow: rowColor(2),
+          okRow: rowColor(2),
           reviewRow: rowColor(3),
-          okRow: rowColor(4),
+          failedRow: rowColor(5),
           approvedRow: rowColor(6),
-          failedRow: rowColor(7),
         };
       });
       assert.notEqual(colors.fg, colors.danger, `${theme}: foreground and danger colors must be distinct`);
-      assert.equal(colors.summary, colors.danger, `${theme}: failed tool-group summary must stay red`);
+      assert.equal(colors.summary, colors.danger, `${theme}: failed action-group summary must stay red`);
       assert.equal(colors.failedRow.row, colors.danger, `${theme}: failed command row must stay red`);
       assert.equal(colors.failedRow.code, colors.danger, `${theme}: failed command tag must stay red`);
       assert.equal(colors.failedRow.pre, colors.danger, `${theme}: failed command summary must stay red`);
-      assert.equal(colors.okRow.row, colors.ok, `${theme}: completed command row must stay green`);
-      assert.equal(colors.runningRow.row, colors.warn, `${theme}: running command row must stay warn color`);
+      assert.equal(colors.okRow.row, colors.ok, `${theme}: merged completed command row must stay green`);
       for (const [label, sample] of [["reviewing", colors.reviewRow], ["approved", colors.approvedRow]]) {
-        assert.equal(sample.row, colors.fg, `${theme}: approval_auto (${label}) must inherit default foreground`);
-        assert.equal(sample.code, colors.fg, `${theme}: approval_auto (${label}) tag must inherit default foreground`);
-        assert.equal(sample.pre, colors.fg, `${theme}: approval_auto (${label}) summary must inherit default foreground`);
-        assert.equal(sample.time, colors.muted, `${theme}: approval_auto (${label}) time must stay muted`);
+        assert.equal(sample.row, colors.fg, `${theme}: unkeyed approval_auto (${label}) must inherit default foreground`);
+        assert.equal(sample.code, colors.fg, `${theme}: unkeyed approval_auto (${label}) tag must inherit default foreground`);
+        assert.equal(sample.pre, colors.fg, `${theme}: unkeyed approval_auto (${label}) summary must inherit default foreground`);
+        assert.equal(sample.time, colors.muted, `${theme}: unkeyed approval_auto (${label}) time must stay muted`);
       }
     }
   } finally {
@@ -352,34 +389,38 @@ export async function checkPanelUXPolish(page, mountHost) {
     },
   });
 
-  // 1. Commentary is immediately visible; consecutive tool calls are collapsed by default.
+  // 1. Commentary is immediately visible; consecutive merged actions are collapsed by default.
   await view.getByText("阶段说明正文保持直接可见。").waitFor();
   const group = view.locator("details.tool-group");
   await group.waitFor();
-  assert.equal(await group.evaluate(el => el.open), false, "tool group must be collapsed by default");
-  await group.locator(".tool-group-label").getByText("工具调用 · 3 条").waitFor();
+  assert.equal(await group.evaluate(el => el.open), false, "action group must be collapsed by default");
+  await group.locator(".tool-group-label").getByText("动作 · 2").waitFor();
   assert.equal(await view.getByText("Codex Guardian reviewing approval request...").isVisible(), false);
 
-  // Clicking the dropdown summary expands tool calls, and subsequent polls preserve open state.
+  // Clicking the dropdown summary expands actions, and subsequent polls preserve open state.
   await group.locator("summary").click();
   assert.equal(await group.evaluate(el => el.open), true);
+  assert.equal(await group.locator(".event").count(), 2, "cmd-1 running+completed must render as 1 merged row");
   await view.getByText("Codex Guardian reviewing approval request...").waitFor();
 
   logs = [...logs, {seq: 5, item_id: "cmd-2", kind: "command", summary: "npm run typecheck", tool_status: "running"}];
   progress = "step-2";
   await page.evaluate(() => window.notify());
-  await group.locator(".tool-group-label").getByText("工具调用 · 4 条 · 运行中").waitFor();
+  await group.locator(".tool-group-label").getByText("动作 · 3 · 正在执行命令").waitFor();
   assert.equal(await group.evaluate(el => el.open), true, "poll append must preserve expanded state");
+  assert.equal(await group.locator('.event[data-seq="5"]').getAttribute("data-tone"), "warn");
+  await checkRunningRowComputedColor(page, group, 5);
 
-  // Failed tool calls mark the group summary and the failed row red without
-  // leaking var(--danger) to sibling approval_auto rows or successful rows.
+  // Failed action updates the same row (data-seq="5") from warn to error in place without
+  // leaking var(--danger) to sibling unkeyed approval_auto rows or successful rows.
   logs = [
     ...logs,
     {seq: 6, kind: "approval_auto", summary: "Automatic approval review approved (risk: low): Auto-review returned a low-risk allow decision."},
     {seq: 7, item_id: "cmd-2", kind: "command", summary: "npm run typecheck (120ms)", tool_status: "failed", exit_code: 1},
   ];
   await page.evaluate(() => window.notify());
-  await group.locator(".tool-group-label").getByText("工具调用 · 6 条 · 1 项失败").waitFor();
+  await group.locator(".tool-group-label").getByText("动作 · 4 · 1 项失败").waitFor();
+  assert.equal(await group.locator(".event").count(), 4, "cmd-2 completion must update in place without adding a duplicate row");
   await checkToolGroupToneIsolation(page, group);
 
   // 2. Working indicator shows animated 3-dot element and keeps the same DOM node across progress polls.

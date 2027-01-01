@@ -223,7 +223,7 @@ func (s *acpSession) recordReadOnlyDenial(active *acpActiveTurn, callID string, 
 	onEvent := active.onEvent
 	s.mu.Unlock()
 	if onEvent != nil {
-		onEvent(AdapterEvent{Kind: "permission_denied", ItemID: callID, Summary: message})
+		onEvent(AdapterEvent{Kind: "permission_denied", ItemID: callID, Summary: message, ToolStatus: "failed"})
 	}
 }
 

@@ -217,6 +217,6 @@ func (s *Service) updateReplyEscalationLocked(pi *pendingInteraction, in ReplyIn
 		logMessage += ": " + truncateSummary(note, 160)
 	}
 	s.syncTurnInteractionStateLocked(in.TurnID, nil, progress, "", now, false)
-	s.appendInteractionLog(in.TurnID, kind, logMessage)
+	s.appendInteractionLogWithMeta(in.TurnID, kind, res.RequestID, TurnWaitingInput, logMessage)
 	return nil
 }

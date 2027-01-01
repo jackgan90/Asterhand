@@ -149,6 +149,65 @@ export interface WorkerLogEntry {
   truncated?: boolean;
 }
 
+export interface WorkerActionItem {
+  key: string;
+  itemID: string;
+  firstSeq: number;
+  lastSeq: number;
+  kind: string;
+  kindSeq: number;
+  kindPrimary: boolean;
+  phase: string;
+  phaseSeq: number;
+  rawStatus: string;
+  statusSeq: number;
+  exitCode: number | null;
+  exitCodeSeq: number;
+  startedAt: string;
+  startedAtSeq: number;
+  updatedAt: string;
+  updatedAtSeq: number;
+  baseSummary: string;
+  baseSummarySeq: number;
+  baseSummaryPrimary: boolean;
+  startSummary: string;
+  startSummarySeq: number;
+  resultSummary: string;
+  resultSeq: number;
+  failureSummary: string;
+  failureSeq: number;
+  failureExplicit: boolean;
+  interactionBase: string;
+  interactionBaseSeq: number;
+  interactionProgress: string;
+  interactionProgressSeq: number;
+  interactionResult: string;
+  interactionResultSeq: number;
+  truncated: boolean;
+  summary: string;
+  rev: number;
+  seenSeqs: Set<number>;
+}
+
+export interface WorkerActionPresentation {
+  effectiveStatus: string;
+  statusLabel: string;
+  tone: string;
+  exitCode: number | null;
+  timeText: string;
+  displaySummary: string;
+}
+
+export interface WorkerActionGroupSummary {
+  count: number;
+  active: number;
+  failed: number;
+  tone: string;
+  key: string;
+  activityKey: string;
+  args: Record<string, string>;
+}
+
 export interface WorkerResultPageResponse {
   text?: string;
   complete?: boolean;

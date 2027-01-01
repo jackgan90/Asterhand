@@ -49,19 +49,107 @@ func summarizeACPToolCall(title string, rawInput json.RawMessage) string {
 }
 
 func extractACPToolFailure(contentRaw, rawOutput json.RawMessage) string {
-	if txt := extractACPContentText(contentRaw); txt != "" {
-		return firstLine(txt, 140)
-	}
+	candidates := make([]string, 0, 3)
 	if len(rawOutput) > 0 {
 		var obj struct {
 			Error   string `json:"error"`
 			Message string `json:"message"`
-			Stderr  string `json:"stderr"`
 		}
 		if json.Unmarshal(rawOutput, &obj) == nil {
-			if msg := firstNonEmpty(obj.Error, obj.Message, obj.Stderr); msg != "" {
-				return firstLine(msg, 140)
+			if msg := strings.TrimSpace(obj.Error); msg != "" {
+				candidates = append(candidates, msg)
 			}
+			if msg := strings.TrimSpace(obj.Message); msg != "" {
+				candidates = append(candidates, msg)
+			}
+		}
+	}
+	if txt := extractACPContentText(contentRaw); txt != "" {
+		candidates = append(candidates, txt)
+	}
+	for _, raw := range candidates {
+		if safe := safeACPFailureDiagnostic(raw); safe != "" {
+			return safe
+		}
+	}
+	return ""
+}
+
+func containsSensitiveFailureText(s string) bool {
+	lower := strings.ToLower(s)
+	for _, marker := range []string{
+		"api_key", "apikey", "api key",
+		"token", "secret", "password", "passwd",
+		"authorization", "bearer ", "private key",
+		"-----begin ", "cookie", "credential",
+		"sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-", "akia", "aws_secret",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	if idx := strings.Index(lower, "://"); idx >= 0 {
+		rest := lower[idx+3:]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			rest = rest[:slash]
+		}
+		if strings.Contains(rest, "@") {
+			return true
+		}
+	}
+	return false
+}
+
+func safeACPFailureDiagnostic(raw string) string {
+	line := firstLine(raw, 140)
+	if line == "" || containsSensitiveFailureText(line) {
+		return ""
+	}
+	lower := strings.ToLower(line)
+	if start := strings.Index(lower, "[sandbox:"); start >= 0 {
+		if endRel := strings.IndexByte(lower[start:], ']'); endRel > 0 {
+			inner := lower[start+len("[sandbox:") : start+endRel]
+			for _, entry := range []struct {
+				needle string
+				label  string
+			}{
+				{"read-only", "sandbox: read-only mode"},
+				{"permission denied", "sandbox: permission denied"},
+				{"access denied", "sandbox: access denied"},
+				{"operation not permitted", "sandbox: operation not permitted"},
+				{"network", "sandbox: network blocked"},
+				{"timed out", "sandbox: timed out"},
+				{"timeout", "sandbox: timed out"},
+				{"policy", "sandbox: blocked by policy"},
+				{"denied", "sandbox: denied"},
+				{"blocked", "sandbox: blocked"},
+			} {
+				if strings.Contains(inner, entry.needle) {
+					return entry.label
+				}
+			}
+			return "sandbox error"
+		}
+		return ""
+	}
+	for _, entry := range []struct {
+		needle string
+		label  string
+	}{
+		{"permission check failed", "permission check failed"},
+		{"permission denied", "permission denied"},
+		{"access denied", "access denied"},
+		{"operation not permitted", "operation not permitted"},
+		{"read-only file system", "read-only file system"},
+		{"read-only mode", "read-only mode"},
+		{"blocked by policy", "blocked by policy"},
+		{"approval denied", "approval denied"},
+		{"user declined", "user declined"},
+		{"not allowed", "not allowed"},
+		{"timed out", "timed out"},
+	} {
+		if strings.Contains(lower, entry.needle) {
+			return entry.label
 		}
 	}
 	return ""

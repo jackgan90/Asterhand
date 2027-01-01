@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
@@ -186,10 +187,10 @@ func TestDeepSeekAdapterToolCallSummariesAndFailureReason(t *testing.T) {
 	}
 	defer func() { _ = adapter.CloseThread(h) }()
 
-	var summaries []string
+	var events []AdapterEvent
 	_, done, err := adapter.StartTurn(context.Background(), h, TurnStartSpec{Prompt: "test"}, func(ev AdapterEvent) {
 		if ev.Summary != "" {
-			summaries = append(summaries, ev.Kind+":"+ev.Summary)
+			events = append(events, ev)
 		}
 	})
 	if err != nil {
@@ -199,23 +200,128 @@ func TestDeepSeekAdapterToolCallSummariesAndFailureReason(t *testing.T) {
 	if out.State != TurnCompleted {
 		t.Fatalf("expected completed, got %s", out.State)
 	}
-	joined := strings.Join(summaries, "\n")
-	for _, want := range []string{
-		`tool:read C:\repo\alpha.txt`,
-		`tool:read C:\repo\alpha.txt (completed)`,
-		`edit:write C:\repo\forbidden.txt`,
-		`edit:write C:\repo\forbidden.txt (failed: Error: [sandbox: file access denied under read-only mode])`,
-		`command:pwsh: Set-Content -Path write_probe.txt -Value OK`,
-		`command:pwsh: Set-Content -Path write_probe.txt -Value OK (completed)`,
-		`command:pwsh: Set-Content -Path denied.txt -Value BAD`,
-		`command:pwsh: Set-Content -Path denied.txt -Value BAD (exit 1)`,
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("expected %q in logs:\n%s", want, joined)
+	var summaries []string
+	var sawReadDone, sawWriteFail, sawPwshDone, sawPwshExit1 bool
+	for _, ev := range events {
+		summaries = append(summaries, ev.Kind+":"+ev.Summary)
+		switch {
+		case ev.ItemID == "tc_read" && ev.ToolStatus == "completed":
+			sawReadDone = ev.Summary == `read C:\repo\alpha.txt`
+		case ev.ItemID == "tc_write" && ev.ToolStatus == "failed":
+			sawWriteFail = ev.Summary == `write C:\repo\forbidden.txt (sandbox: read-only mode)`
+		case ev.ItemID == "tc_pwsh" && ev.ToolStatus == "completed":
+			sawPwshDone = ev.Summary == `pwsh: Set-Content -Path write_probe.txt -Value OK`
+		case ev.ItemID == "tc_pwsh_fail" && ev.ToolStatus == "failed" && ev.ExitCode != nil && *ev.ExitCode == 1:
+			sawPwshExit1 = ev.Summary == `pwsh: Set-Content -Path denied.txt -Value BAD`
 		}
+	}
+	joined := strings.Join(summaries, "\n")
+	if !sawReadDone || !sawWriteFail || !sawPwshDone || !sawPwshExit1 {
+		t.Fatalf("missing structured ACP tool completion assertions: read=%v writeFail=%v pwshDone=%v pwshExit1=%v\nevents=%+v",
+			sawReadDone, sawWriteFail, sawPwshDone, sawPwshExit1, events)
+	}
+	if strings.Contains(joined, "(completed)") || strings.Contains(joined, "(exit 1)") {
+		t.Fatalf("ACP summaries must not duplicate structured status/exit suffixes:\n%s", joined)
 	}
 	if strings.Contains(joined, "DO_NOT_LOG_THIS_BODY") || strings.Contains(joined, "SECRET_FILE_BODY") {
 		t.Fatalf("tool log summaries must not leak file body contents:\n%s", joined)
+	}
+}
+
+func TestACPNativeFailureRedactsSensitiveContentAndProgress(t *testing.T) {
+	s, turn, onEvent, finish := startPanelTestTurn(t, harnesses.HarnessCodex, harnesses.HarnessAntigravity, "")
+	active := &acpActiveTurn{
+		turnID: "native-redact", onEvent: onEvent, acceptedSent: true,
+		toolKinds: map[string]string{}, toolTitles: map[string]string{}, toolRawInputs: map[string]json.RawMessage{},
+	}
+	active.dispatched.Store(true)
+	session := &acpSession{adapter: &acpWorkerAdapter{dialect: &antigravityACPDialect{}}, active: active, sessionID: "sid"}
+	emit := func(update string) {
+		session.handleSessionUpdate(nil, json.RawMessage(`{"sessionId":"sid","update":`+update+`}`))
+	}
+
+	assertProgressClean := func(step string, badTokens ...string) {
+		t.Helper()
+		turnNow, err := s.store.GetTurn(turn.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range badTokens {
+			if strings.Contains(turnNow.Progress, bad) {
+				t.Fatalf("%s: turn.progress leaked sensitive text %q: %q", step, bad, turnNow.Progress)
+			}
+		}
+	}
+
+	// 1. Generic Error: prefix carrying API key secret must be redacted.
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"curl","toolCallId":"tc_err_secret"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_err_secret","content":[{"content":{"text":"Error: invalid API key provided: sk-secret-99999"}}]}`)
+	assertProgressClean("generic Error", "sk-secret-99999")
+
+	// 2. Structured rawOutput.error/message carrying secrets or non-diagnostic payloads must be redacted.
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"deploy","toolCallId":"tc_raw_secret"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_raw_secret","rawOutput":{"error":"Bearer tok_secret_abc","message":"UNSAFE_PAYLOAD_MARKER"}}`)
+	assertProgressClean("rawOutput secret", "tok_secret_abc", "UNSAFE_PAYLOAD_MARKER")
+
+	// 3. Ordinary file/command first line on native failure must not leak.
+	emit(`{"sessionUpdate":"tool_call","kind":"read","title":"read secret.env","toolCallId":"tc_plain_secret"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_plain_secret","content":[{"content":{"text":"SUPER_SECRET_FIRST_LINE_123\nline2"}}]}`)
+	assertProgressClean("plain first line", "SUPER_SECRET_FIRST_LINE_123")
+
+	// 4. Sandbox brackets with signed URLs across ALL THREE candidate sources (rawOutput.error, rawOutput.message, content)
+	//    must map to fixed safe diagnostic categories and never echo raw URLs or signature params.
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"fetch1","toolCallId":"tc_sb_err"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_sb_err","rawOutput":{"error":"Error: [sandbox: access denied for https://files.invalid/read?sig=CANARY_ERR]"}}`)
+	assertProgressClean("sandbox rawOutput.error", "CANARY_ERR", "files.invalid")
+
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"fetch2","toolCallId":"tc_sb_msg"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_sb_msg","rawOutput":{"message":"[sandbox: blocked https://files.invalid/put?sig=CANARY_MSG]"}}`)
+	assertProgressClean("sandbox rawOutput.message", "CANARY_MSG", "files.invalid")
+
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"fetch3","toolCallId":"tc_sb_content"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_sb_content","content":[{"content":{"text":"Error: [sandbox: write blocked for https://files.invalid/obj?sig=CANARY_CONTENT]"}}]}`)
+	assertProgressClean("sandbox content", "CANARY_CONTENT", "files.invalid")
+
+	// 5. Safe permission diagnostic still surfaces cleanly without raw command echo.
+	emit(`{"sessionUpdate":"tool_call","kind":"execute","title":"pwsh","toolCallId":"tc_perm"}`)
+	emit(`{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"tc_perm","content":[{"content":{"text":"permission check failed for unsandboxed \"echo SAFE_CMD\": denied"}}]}`)
+	assertProgressClean("permission check", "SAFE_CMD")
+
+	finish()
+	_, _, _, _ = s.Wait(context.Background(), turn.ID, "", 5*time.Second)
+
+	logs, _, err := s.store.ReadLogs(turn.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden := []string{
+		"sk-secret-99999", "tok_secret_abc", "UNSAFE_PAYLOAD_MARKER",
+		"SUPER_SECRET_FIRST_LINE_123", "SAFE_CMD",
+		"CANARY_ERR", "CANARY_MSG", "CANARY_CONTENT", "files.invalid",
+	}
+	sawPerm, sawSBErr, sawSBMsg, sawSBContent := false, false, false, false
+	for _, entry := range logs {
+		for _, bad := range forbidden {
+			if strings.Contains(entry.Summary, bad) {
+				t.Fatalf("log leaked sensitive text %q: %+v", bad, entry)
+			}
+		}
+		if entry.ItemID == "tc_perm" && entry.ToolStatus == "failed" && strings.Contains(entry.Summary, "(permission check failed)") {
+			sawPerm = true
+		}
+		if entry.ItemID == "tc_sb_err" && entry.ToolStatus == "failed" && strings.Contains(entry.Summary, "(sandbox: access denied)") {
+			sawSBErr = true
+		}
+		if entry.ItemID == "tc_sb_msg" && entry.ToolStatus == "failed" && strings.Contains(entry.Summary, "(sandbox: blocked)") {
+			sawSBMsg = true
+		}
+		if entry.ItemID == "tc_sb_content" && entry.ToolStatus == "failed" && strings.Contains(entry.Summary, "(sandbox: blocked)") {
+			sawSBContent = true
+		}
+	}
+	if !sawPerm || !sawSBErr || !sawSBMsg || !sawSBContent {
+		t.Fatalf("missing normalized diagnostics in logs: perm=%v sbErr=%v sbMsg=%v sbContent=%v\nlogs=%+v",
+			sawPerm, sawSBErr, sawSBMsg, sawSBContent, logs)
 	}
 }
 

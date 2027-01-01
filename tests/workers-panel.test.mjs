@@ -82,11 +82,18 @@ test("live polling appends log entries in-place without jumping scrollTop back t
           })),
         };
       }
-      // Incremental after_seq=10
-      assert.match(url, /after_seq=10/);
+      // Incremental after_seq=10: appends step-11 and updates existing step-10 in place
+      if (pollPhase === 2) {
+        assert.match(url, /after_seq=10/);
+        return {
+          turn: tRun,
+          entries: [{seq: 11, item_id: "cmd-11", timestamp: "2026-11-21T09:00:02Z", kind: "command", summary: "step-11", tool_status: "running"}],
+        };
+      }
+      assert.match(url, /after_seq=11/);
       return {
         turn: tRun,
-        entries: [{seq: 11, timestamp: "2026-11-21T09:00:02Z", kind: "command", summary: "step-11"}],
+        entries: [{seq: 12, item_id: "cmd-11", timestamp: "2026-11-21T09:00:03Z", kind: "command", summary: "step-11", tool_status: "completed", exit_code: 0}],
       };
     }
     throw new Error("unexpected url " + url);
@@ -109,7 +116,7 @@ test("live polling appends log entries in-place without jumping scrollTop back t
   // User manually scrolls down to read mid-log (not at bottom: scrollHeight=400, clientHeight=200, scrollTop=120).
   logBoxBefore.scrollTop = 120;
 
-  // Next poll arrives with entry 11.
+  // Next poll arrives with running entry 11.
   pollPhase = 2;
   byId.get("workers-refresh").click();
   await new Promise(r => setTimeout(r, 20));
@@ -118,6 +125,18 @@ test("live polling appends log entries in-place without jumping scrollTop back t
   assert.equal(logBoxAfter, logBoxBefore, "log box DOM node should be preserved in-place");
   assert.equal(logBoxAfter.children.length, 11);
   assert.equal(logBoxAfter.scrollTop, 120, "manual scrollTop must not jump back to 0");
+  const row11 = logBoxAfter.children[10];
+  assert.equal(row11.dataset.tone, "warn");
+
+  // Poll 3 completes cmd-11 with unchanged row count (11) -> updates same row DOM node & preserves manual scrollTop.
+  pollPhase = 3;
+  byId.get("workers-refresh").click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(detailEl.querySelector(".worker-logs-box"), logBoxBefore);
+  assert.equal(logBoxAfter.children.length, 11, "same-item completion must not append a duplicate row");
+  assert.equal(logBoxAfter.children[10], row11, "same-item completion must update the existing row DOM node in place");
+  assert.equal(row11.dataset.tone, "ok");
+  assert.equal(logBoxAfter.scrollTop, 120, "in-place update without row growth must keep manual scrollTop");
 
   // Wheel event at scroll boundary (or non-scrollable area) must be prevented so outer page never scrolls;
   // wheel event inside a scrollable pane that still has room must NOT be prevented.

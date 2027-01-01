@@ -361,6 +361,146 @@ func TestCodexAdapterStreamingDeltaNotificationsRefreshHeartbeat(t *testing.T) {
 	}
 }
 
+func TestCodexAutoApprovalReviewLifecycleAndGuardianEchoBudget(t *testing.T) {
+	var events []AdapterEvent
+	sess := &codexSession{
+		active: &codexActiveTurn{
+			turnID: "nt1",
+			deltas: map[string]*strings.Builder{},
+			onEvent: func(ev AdapterEvent) {
+				events = append(events, ev)
+			},
+		},
+	}
+
+	// 1. Wrong turnId and empty turnId are ignored once at.turnID is known.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"other","reviewId":"r_wrong","action":{"type":"command","command":"echo wrong"}}`))
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"","reviewId":"r_empty_turn","action":{"type":"command","command":"echo empty"}}`))
+	if len(events) != 0 {
+		t.Fatalf("wrong/empty turnId review notifications must be ignored, got %+v", events)
+	}
+
+	// 2. Single review r1 with duplicate started: must NOT inflate echo budget past 1.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt1","reviewId":"r1","startedAtMs":1000,"action":{"type":"command","command":"go test ./internal/workers"}}`))
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt1","reviewId":"r1","startedAtMs":1000,"action":{"type":"command","command":"go test ./internal/workers"}}`))
+	// First matching echo consumes the sole budget (1 -> 0) and is suppressed.
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review approved (risk: low, authorization: high): safe test"}`))
+	// Second echo BEFORE r1 completes proves duplicate started did not grant a 2nd suppression budget.
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review approved (risk: low): extra warning must stay"}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"r1","startedAtMs":1000,"completedAtMs":1180,"action":{"type":"command","command":"go test ./internal/workers"},"review":{"status":"approved","riskLevel":"low","userAuthorization":"high","rationale":"safe test"}}`))
+
+	// 3. writeStdin review r2 never logs stdin content and completes WITHOUT echo -> budget clamps back to 0.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt1","reviewId":"r2","startedAtMs":1050,"action":{"type":"writeStdin","stdin":"SECRET_PASSWORD_INPUT","cwd":"F:\\proj","processId":"p1","approvalId":"a1"}}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"r2","startedAtMs":1050,"completedAtMs":1250,"action":{"type":"writeStdin","stdin":"SECRET_PASSWORD_INPUT","cwd":"F:\\proj","processId":"p1","approvalId":"a1"},"review":{"status":"denied","riskLevel":"high","userAuthorization":"low","rationale":"blocked stdin"}}`))
+
+	// 4. Active review r3 receives a degradation warning BEFORE the real result echo:
+	//    degradation warning MUST be preserved AND must NOT consume the echo budget; normal git command stays untouched.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt1","reviewId":"r3","startedAtMs":2000,"action":{"type":"command","command":"git diff -u C:\\repo\\src\\curl.go"}}`))
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review unavailable; falling back"}`))
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review approved (risk: low): diff ok"}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"r3","startedAtMs":2000,"completedAtMs":2120,"action":{"type":"command","command":"git diff -u C:\\repo\\src\\curl.go"},"review":{"status":"approved","riskLevel":"low","userAuthorization":"high","rationale":"safe diff"}}`))
+
+	// 5. networkAccess prefers structured protocol://host[:port], or extracts scheme://host/path via net/url without userinfo/query/fragment.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt1","reviewId":"r4","startedAtMs":3000,"action":{"type":"networkAccess","target":"https://u:NETPASS42@api.invalid/v1?token=NETTOK42#frag=NETFRAG42"}}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"r4","startedAtMs":3000,"completedAtMs":3050,"action":{"type":"networkAccess","protocol":"https","host":"api.invalid","port":8443,"target":"https://u:NETPASS42@api.invalid:8443/v1?token=NETTOK42"},"review":{"status":"denied","riskLevel":"high"}}`))
+
+	// 6. Two consecutive completions missing reviewId must use empty ItemID ("") so they do not collide on "review:".
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"","action":{"type":"applyPatch","files":["a.go","b.go"]},"review":{"status":"approved","riskLevel":"low"}}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt1","reviewId":"","action":{"type":"mcpToolCall","server":"srv","toolName":"run"},"review":{"status":"timedOut","riskLevel":"medium"}}`))
+
+	if len(events) != 13 {
+		t.Fatalf("expected 13 structured review events, got %d: %+v", len(events), events)
+	}
+	// r1 start + dup start + 2nd un-suppressed echo + complete
+	if events[0].ItemID != "review:r1" || events[0].ToolStatus != "running" || !strings.Contains(events[0].Summary, "go test ./internal/workers") {
+		t.Fatalf("unexpected r1 start: %+v", events[0])
+	}
+	if events[2].ItemID != "" || !strings.Contains(events[2].Summary, "extra warning must stay") {
+		t.Fatalf("duplicate started inflated guardian echo budget: expected 2nd echo preserved at events[2], got %+v", events[2])
+	}
+	if events[3].ItemID != "review:r1" || events[3].ToolStatus != "completed" || !strings.Contains(events[3].Summary, "auth: high") || !strings.Contains(events[3].Summary, "(180ms)") {
+		t.Fatalf("unexpected r1 complete: %+v", events[3])
+	}
+	// r2 writeStdin start/complete
+	if events[5].ItemID != "review:r2" || events[5].ToolStatus != "failed" || !strings.Contains(events[5].Summary, "stdin") {
+		t.Fatalf("unexpected r2 complete: %+v", events[5])
+	}
+	// r3: degradation warning preserved during active review, real echo suppressed, git command verbatim.
+	if events[6].ItemID != "review:r3" || !strings.Contains(events[6].Summary, `git diff -u C:\repo\src\curl.go`) {
+		t.Fatalf("unexpected r3 start: %+v", events[6])
+	}
+	if events[7].ItemID != "" || !strings.Contains(events[7].Summary, "falling back") {
+		t.Fatalf("degradation warning during active review must be preserved, got %+v", events[7])
+	}
+	if events[8].ItemID != "review:r3" || events[8].ToolStatus != "completed" || !strings.Contains(events[8].Summary, `git diff -u C:\repo\src\curl.go`) {
+		t.Fatalf("expected real result echo suppressed and r3 complete at events[8], got %+v", events[8])
+	}
+	// r4 networkAccess uses net/url origin+path (no userinfo/query/fragment) and structured host:port when present.
+	if events[9].ItemID != "review:r4" || events[9].Summary != "Codex Guardian reviewing: https://api.invalid/v1" {
+		t.Fatalf("unexpected r4 start: %+v", events[9])
+	}
+	if events[10].ItemID != "review:r4" || events[10].ToolStatus != "failed" || !strings.Contains(events[10].Summary, "https://api.invalid:8443") {
+		t.Fatalf("unexpected r4 complete: %+v", events[10])
+	}
+	for i, ev := range events {
+		for _, secret := range []string{"SECRET_PASSWORD_INPUT", "NETPASS42", "NETTOK42", "NETFRAG42"} {
+			if strings.Contains(ev.Summary, secret) {
+				t.Fatalf("events[%d] leaked %q: %+v", i, secret, ev)
+			}
+		}
+	}
+	// Unkeyed completions use "" (never "review:").
+	if events[11].ItemID != "" || events[11].ToolStatus != "completed" || !strings.Contains(events[11].Summary, "a.go, b.go") {
+		t.Fatalf("unexpected unkeyed applyPatch complete: %+v", events[11])
+	}
+	if events[12].ItemID != "" || events[12].ToolStatus != "failed" || !strings.Contains(events[12].Summary, "srv/run") {
+		t.Fatalf("unexpected unkeyed mcp complete: %+v", events[12])
+	}
+}
+
+func TestCodexAutoApprovalReviewParallelBudgetClamp(t *testing.T) {
+	var events []AdapterEvent
+	sess := &codexSession{
+		active: &codexActiveTurn{
+			turnID: "nt_par",
+			deltas: map[string]*strings.Builder{},
+			onEvent: func(ev AdapterEvent) {
+				events = append(events, ev)
+			},
+		},
+	}
+
+	// Parallel reviews r1 & r2: r1 completes without echo -> budget clamps 2 -> 1 (non-zero len(activeReviews)).
+	// r2 matching echo is suppressed (1 -> 0); extra matching warning while r2 is active MUST be preserved;
+	// after r2 completes, standalone warning MUST be preserved.
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt_par","reviewId":"r1","startedAtMs":1000,"action":{"type":"command","command":"go test ./internal/workers"}}`))
+	sess.handleNotification("item/autoApprovalReview/started", json.RawMessage(`{"turnId":"nt_par","reviewId":"r2","startedAtMs":1020,"action":{"type":"command","command":"git checkout -b fix=42"}}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt_par","reviewId":"r1","startedAtMs":1000,"completedAtMs":1060,"action":{"type":"command","command":"go test ./internal/workers"},"review":{"status":"approved","riskLevel":"low"}}`))
+	// r2 normal echo suppressed (consumes clamped budget 1 -> 0).
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review approved (risk: low): r2 suppressed"}`))
+	// Extra matching warning while r2 is STILL active proves budget was clamped from 2 -> 1.
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review denied (risk: high): extra warning kept"}`))
+	sess.handleNotification("item/autoApprovalReview/completed", json.RawMessage(`{"turnId":"nt_par","reviewId":"r2","startedAtMs":1020,"completedAtMs":1100,"action":{"type":"command","command":"git checkout -b fix=42"},"review":{"status":"approved","riskLevel":"low"}}`))
+	// Standalone warning with no active review is preserved.
+	sess.handleNotification("guardianWarning", json.RawMessage(`{"threadId":"th1","message":"Automatic approval review unavailable; falling back"}`))
+
+	if len(events) != 6 {
+		t.Fatalf("expected 6 events (r1 start, r2 start, r1 complete, extra warning, r2 complete, standalone warning), got %d: %+v", len(events), events)
+	}
+	if events[1].Summary != "Codex Guardian reviewing: git checkout -b fix=42" {
+		t.Fatalf("command summary must stay verbatim without regex mangling, got %+v", events[1])
+	}
+	if events[3].ItemID != "" || !strings.Contains(events[3].Summary, "extra warning kept") {
+		t.Fatalf("expected clamped extra warning preserved at events[3], got %+v", events[3])
+	}
+	if events[4].ItemID != "review:r2" || events[4].ToolStatus != "completed" {
+		t.Fatalf("expected r2 complete at events[4], got %+v", events[4])
+	}
+	if events[5].ItemID != "" || !strings.Contains(events[5].Summary, "falling back") {
+		t.Fatalf("expected standalone degradation warning preserved at events[5], got %+v", events[5])
+	}
+}
+
 func TestCodexAdapterPanelStreamingToolsAndPermissionsDetails(t *testing.T) {
 	var events []AdapterEvent
 	sess := &codexSession{

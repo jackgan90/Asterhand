@@ -78,9 +78,7 @@ func (s *claudeSession) handleLine(proc workerProcess, line string) {
 		if sessionMismatch {
 			return
 		}
-		if claudeMessageHasToolResult(env.Message) {
-			s.emit(AdapterEvent{Kind: "progress", Summary: "Tool completed; waiting for model..."})
-		}
+		s.handleUserToolResults(proc, env.Message)
 	case "result":
 		if sessionMismatch {
 			return
@@ -145,7 +143,22 @@ func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage,
 			s.emit(AdapterEvent{Kind: "progress", ItemID: msg.ID, Summary: "Thinking..."})
 		case "tool_use":
 			kind, summary := summarizeClaudeToolUse(b.Name, b.Input)
-			s.emit(AdapterEvent{Kind: kind, ItemID: b.ID, Summary: summary})
+			id := strings.TrimSpace(b.ID)
+			if id != "" {
+				s.mu.Lock()
+				if s.proc == proc && s.active != nil {
+					if s.active.toolKinds == nil {
+						s.active.toolKinds = map[string]string{}
+					}
+					if s.active.toolSummaries == nil {
+						s.active.toolSummaries = map[string]string{}
+					}
+					s.active.toolKinds[id] = kind
+					s.active.toolSummaries[id] = summary
+				}
+				s.mu.Unlock()
+			}
+			s.emit(AdapterEvent{Kind: kind, ItemID: id, Summary: summary, ToolStatus: "running"})
 		case "text":
 			txt := strings.TrimSpace(b.Text)
 			if txt == "" {
@@ -165,6 +178,40 @@ func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage,
 			s.emit(AdapterEvent{Kind: "commentary", ItemID: item.ItemID, Summary: truncateSummary(txt, 160), Item: &item})
 		}
 	}
+}
+
+func (s *claudeSession) handleUserToolResults(proc workerProcess, raw json.RawMessage) {
+	results := extractClaudeToolResults(raw)
+	if len(results) == 0 {
+		return
+	}
+	for _, tr := range results {
+		if tr.ToolUseID == "" {
+			continue
+		}
+		kind, summary := "tool", "Tool"
+		s.mu.Lock()
+		if s.proc == proc && s.active != nil {
+			if k := s.active.toolKinds[tr.ToolUseID]; k != "" {
+				kind = k
+			}
+			if sum := s.active.toolSummaries[tr.ToolUseID]; sum != "" {
+				summary = sum
+			}
+		}
+		s.mu.Unlock()
+		status := "completed"
+		if tr.IsError {
+			status = "failed"
+		}
+		s.emit(AdapterEvent{
+			Kind:       kind,
+			ItemID:     tr.ToolUseID,
+			Summary:    summary,
+			ToolStatus: status,
+		})
+	}
+	s.emit(AdapterEvent{Kind: "progress", Summary: "Tool completed; waiting for model..."})
 }
 
 func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError, explicitNotError bool, resultText string, errList []string, sessionMatch bool) {

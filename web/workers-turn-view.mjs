@@ -92,7 +92,7 @@ function textSection(heading, page, id, part, actions) {
   return frag;
 }
 
-function bodyContent(item, id, d, actions) {
+function bodyContent(item, id, d, actions, existingLogs, localeRev) {
   const {isBusy, onAction, loadMoreLogs} = actions;
   const trn = d.turn || item;
   const busy = isBusy();
@@ -144,7 +144,7 @@ function bodyContent(item, id, d, actions) {
     out.push(node("h4", t("web.workers.partial_heading")), renderTextBlock(trn.partial_output, "worker-answer-block", actions));
   }
 
-  const logs = buildTurnLogs(id, d, trn, loadMoreLogs);
+  const logs = buildTurnLogs(id, d, trn, loadMoreLogs, existingLogs, localeRev);
   out.push(logs.logsDetails);
   return {nodes: out, ...logs};
 }
@@ -160,7 +160,7 @@ function createTurnListView(listEl, actions) {
   let orderSig = "";
   const views = new Map();
 
-  function renderItem(item, id, open, d, dayKey, langKey, force) {
+  function renderItem(item, id, open, d, dayKey, langKey, localeRev, force) {
     let v = views.get(id);
     if (!v) {
       const el = node("div", null, "worker-turn-item");
@@ -168,7 +168,11 @@ function createTurnListView(listEl, actions) {
       row.type = "button";
       row.addEventListener("click", () => toggle(id));
       el.append(row);
-      v = {el, row, body: null, rowSig: "", bodySig: "", logsDetails: null, logBox: null, logCount: 0, logSummary: null, logMoreBtn: null};
+      v = {
+        el, row, body: null, rowSig: "", bodySig: "",
+        logsDetails: null, logEmpty: null, logBox: null, logCount: 0, logSummary: null, logMoreBtn: null,
+        logRowMap: null, logItemRevs: null, logRenderedRev: -1, logRenderedPhase: "", logRenderedLocaleRev: -1,
+      };
       views.set(id, v);
     }
     const rowSig = `${item.turn_seq || 0}|${item.turn_seq_derived ? 1 : 0}|${item.state}|${item.prompt_preview || ""}|${item.elapsed_seconds || 0}|${item.started_at || ""}|${open ? 1 : 0}|${dayKey}|${langKey}`;
@@ -184,16 +188,23 @@ function createTurnListView(listEl, actions) {
         v.body = null;
         v.bodySig = "";
         v.logsDetails = null;
+        v.logEmpty = null;
         v.logBox = null;
         v.logSummary = null;
         v.logMoreBtn = null;
+        v.logRowMap = null;
+        v.logItemRevs = null;
+        v.logRenderedRev = -1;
+        v.logRenderedPhase = "";
+        v.logRenderedLocaleRev = -1;
         v.el.replaceChildren(v.row);
       }
       return;
     }
+    const trn = d.turn || item;
     const bodySig = bodySignature(item, d, langKey, isBusy);
     if (!force && v.body && bodySig === v.bodySig) {
-      syncLogsInPlace(id, v, d, loadMoreLogs);
+      syncLogsInPlace(id, v, d, loadMoreLogs, {turnState: trn.state || "", harnessID: trn.harness_id || item.harness_id || "", localeRev});
       return;
     }
     const prevLog = v.logBox;
@@ -201,7 +212,8 @@ function createTurnListView(listEl, actions) {
     const prevLogTop = prevLog ? prevLog.scrollTop : 0;
     const prevPromptTop = v.body?.querySelector?.(".worker-prompt-block")?.scrollTop || 0;
     const prevAnswerTop = v.body?.querySelector?.(".worker-answer-block")?.scrollTop || 0;
-    const built = bodyContent(item, id, d, actions);
+    const existingLogs = v.logsDetails ? v : null;
+    const built = bodyContent(item, id, d, actions, existingLogs, localeRev);
     const body = v.body || node("div", null, "worker-turn-detail");
     body.replaceChildren(...built.nodes);
     if (!v.body) {
@@ -210,15 +222,46 @@ function createTurnListView(listEl, actions) {
     }
     v.bodySig = bodySig;
     v.logsDetails = built.logsDetails;
+    v.logEmpty = built.logEmpty;
     v.logBox = built.logBox;
     v.logSummary = built.logSummary;
     v.logMoreBtn = built.logMoreBtn;
-    v.logCount = d.logs.length;
+    v.logRowMap = built.logRowMap;
+    v.logItemRevs = built.logItemRevs;
+    v.logCount = built.logCount;
+    v.logRenderedRev = built.logRenderedRev;
+    v.logRenderedPhase = built.logRenderedPhase;
+    v.logRenderedLocaleRev = built.logRenderedLocaleRev;
     const promptPre = body.querySelector?.(".worker-prompt-block");
     if (promptPre) promptPre.scrollTop = prevPromptTop;
     const answerPre = body.querySelector?.(".worker-answer-block");
     if (answerPre) answerPre.scrollTop = prevAnswerTop;
     if (v.logBox) v.logBox.scrollTop = prevLog && !prevPinned ? prevLogTop : v.logBox.scrollHeight;
+  }
+
+  function syncChildrenOrder(container, desired) {
+    const cur = container.children || [];
+    if (cur.length === desired.length) {
+      let same = true;
+      for (let i = 0; i < desired.length; i++) {
+        if (cur[i] !== desired[i]) { same = false; break; }
+      }
+      if (same) return;
+    }
+    if (typeof container.insertBefore !== "function") {
+      container.replaceChildren(...desired);
+      return;
+    }
+    const keep = new Set(desired);
+    for (let i = cur.length - 1; i >= 0; i--) {
+      if (!keep.has(cur[i])) cur[i].remove();
+    }
+    for (let i = 0; i < desired.length; i++) {
+      const target = desired[i];
+      if (container.children[i] !== target) {
+        container.insertBefore(target, container.children[i] || null);
+      }
+    }
   }
 
   return function renderList(items, expanded, details, localeRev, force) {
@@ -230,14 +273,14 @@ function createTurnListView(listEl, actions) {
       const item = items[i];
       const id = item.turn_id;
       ids[i] = id;
-      renderItem(item, id, expanded.has(id), details.get(id), dayKey, langKey, force);
+      renderItem(item, id, expanded.has(id), details.get(id), dayKey, langKey, localeRev, force);
     }
     const sig = ids.join("|");
-    if (force || sig !== orderSig) {
+    if (sig !== orderSig || (listEl.children?.length || 0) !== n) {
       orderSig = sig;
       const els = new Array(n);
       for (let i = 0; i < n; i++) els[i] = views.get(ids[i]).el;
-      listEl.replaceChildren(...els);
+      syncChildrenOrder(listEl, els);
     }
     if (views.size > n) {
       const keep = new Set(ids);

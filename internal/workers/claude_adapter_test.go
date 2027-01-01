@@ -256,15 +256,23 @@ func TestClaudeAdapterStreamLifecycleAndModelRespawn(t *testing.T) {
 	if len(events) < 4 {
 		t.Fatalf("expected structured events, got %+v", events)
 	}
+	foundToolStart := false
+	foundToolEnd := false
 	foundToolDone := false
 	for _, ev := range events {
+		if ev.ItemID == "tu_1" && ev.Kind == "tool" && ev.ToolStatus == "running" && ev.Summary == "Read main.go" {
+			foundToolStart = true
+		}
+		if ev.ItemID == "tu_1" && ev.Kind == "tool" && ev.ToolStatus == "completed" && ev.Summary == "Read main.go" {
+			foundToolEnd = true
+		}
 		if ev.Kind == "progress" && ev.Summary == "Tool completed; waiting for model..." {
 			foundToolDone = true
-			break
 		}
 	}
-	if !foundToolDone {
-		t.Fatalf("expected tool_result progress refresh event, got %+v", events)
+	if !foundToolStart || !foundToolEnd || !foundToolDone {
+		t.Fatalf("expected Claude tool start/end + progress events (start=%v end=%v prog=%v), got %+v",
+			foundToolStart, foundToolEnd, foundToolDone, events)
 	}
 
 	// Turn 2 reuses resident process

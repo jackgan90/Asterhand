@@ -419,13 +419,13 @@ test("createPanelTurn collapses consecutive tool calls by default, preserves exp
     turn.root.open = true;
     await turn.refresh();
 
-    // 1. Logs container has inline commentary + single collapsed tool-group (3 entries).
+    // 1. Logs container has inline commentary + single collapsed action group (cmd1 merged + unkeyed review = 2 actions).
     const eventsArea = turn.root.querySelectorAll(".events")[0];
     const groups = eventsArea.querySelectorAll(".tool-group");
     assert.equal(groups.length, 1);
-    assert.equal(groups[0].open, false, "tool group must default to collapsed");
-    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "工具调用 · 3 条");
-    assert.equal(groups[0].querySelectorAll(".event").length, 3);
+    assert.equal(groups[0].open, false, "action group must default to collapsed");
+    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "动作 · 2");
+    assert.equal(groups[0].querySelectorAll(".event").length, 2);
 
     // 2. Working indicator renders persistent 3-dot element without ellipsis in text.
     const liveDots = turn.root.querySelectorAll(".live-dots")[0];
@@ -434,7 +434,7 @@ test("createPanelTurn collapses consecutive tool calls by default, preserves exp
     assert.equal(liveDots.getAttribute("aria-hidden"), "true");
     assert.equal(liveHead.children[0].textContent, "Codex 正在处理");
 
-    // Expand tool group, append another running tool, and change turn.progress ->
+    // Expand action group, append another running tool, and change turn.progress ->
     // open state and .live-dots DOM identity must both survive.
     groups[0].open = true;
     logEntries = [
@@ -443,16 +443,16 @@ test("createPanelTurn collapses consecutive tool calls by default, preserves exp
     ];
     turnProgress = "running cmd 2";
     await turn.refresh();
-    assert.equal(groups[0].open, true, "incremental poll must keep user-expanded tool group open");
-    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "工具调用 · 4 条 · 运行中");
+    assert.equal(groups[0].open, true, "incremental poll must keep user-expanded action group open");
+    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "动作 · 3 · 正在执行命令");
     assert.equal(groups[0].dataset.tone, "running");
     assert.equal(turn.root.querySelectorAll(".live-dots")[0], liveDots, ".live-dots DOM node must stay persistent");
 
-    // Locale switch re-translates both tool-group summary and working label in place while keeping open state.
+    // Locale switch re-translates both action-group summary and working label in place while keeping open state.
     setLocale("en-US");
     turn.relocalize();
     assert.equal(groups[0].open, true);
-    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "Tool calls · 4 · Running");
+    assert.equal(groups[0].querySelectorAll(".tool-group-label")[0].textContent, "Actions · 3 · Running command");
     assert.equal(liveHead.children[0].textContent, "Codex is working");
     assert.equal(turn.root.querySelectorAll(".live-dots")[0], liveDots);
 
@@ -490,12 +490,12 @@ test("createPanelTurn collapses consecutive tool calls by default, preserves exp
     turnState = "completed";
     answerItemIDs = ["c2"];
     await turn.refresh();
-    // Pruning c2 merges group(cmd1..cmd2) + group(cmd3), AND terminal clears orphaned running status on cmd2.
+    // Pruning c2 merges group(cmd1, review, cmd2) + group(cmd3), AND terminal clears orphaned running status on cmd2.
     const afterMerge = eventsArea.querySelectorAll(".tool-group");
     assert.equal(afterMerge.length, 2);
     assert.equal(afterMerge[1].open, true);
     assert.equal(afterMerge[1].dataset.tone, undefined);
-    assert.equal(afterMerge[1].querySelectorAll(".tool-group-label")[0].textContent, "Tool calls · 5");
+    assert.equal(afterMerge[1].querySelectorAll(".tool-group-label")[0].textContent, "Actions · 4");
 
     turn.dispose();
   } finally {

@@ -56,6 +56,12 @@ class FakeElement {
     this.parentElement = null;
   }
   replaceChildren(...nodes) {
+    const resetScroll = el => {
+      if (!el || typeof el !== "object") return;
+      el.scrollTop = 0;
+      for (const c of el.children || []) resetScroll(c);
+    };
+    for (const old of this.children) resetScroll(old);
     this._text = "";
     this.children = [];
     this.scrollTop = 0;

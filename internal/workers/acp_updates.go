@@ -3,7 +3,6 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -216,23 +215,24 @@ func (u acpSessionUpdate) emitToolCall(onEvent func(AdapterEvent), acceptEv *Ada
 
 func (u acpSessionUpdate) emitToolUpdate(onEvent func(AdapterEvent), kind, label string) {
 	if onEvent != nil && (u.Status == "completed" || u.Status == "failed") {
-		summary := label + " (" + u.Status + ")"
+		status := u.Status
+		summary := label
 		var code *int
 		if kind == "command" {
 			code = extractACPExitCode(u.Content)
 		}
 		if u.Status == "failed" {
 			if reason := extractACPToolFailure(u.Content, u.RawOutput); reason != "" {
-				summary = label + " (failed: " + reason + ")"
+				summary = label + " (" + reason + ")"
 			}
 		} else if code != nil && *code != 0 {
-			summary = label + " (exit " + strconv.Itoa(*code) + ")"
+			status = "failed"
 		}
 		onEvent(AdapterEvent{
 			Kind:       kind,
 			ItemID:     u.ToolCallID,
 			Summary:    truncateSummary(summary, 200),
-			ToolStatus: u.Status,
+			ToolStatus: status,
 			ExitCode:   code,
 		})
 	}

@@ -53,6 +53,8 @@ type claudeActiveTurn struct {
 	sessionID     string
 	acceptedSent  bool
 	items         []NativeItem
+	toolKinds     map[string]string
+	toolSummaries map[string]string
 	onEvent       func(AdapterEvent)
 	onInteraction InteractionHandler
 	turnCtx       context.Context

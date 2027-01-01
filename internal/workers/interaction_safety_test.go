@@ -752,3 +752,116 @@ func TestHumanAllowSessionRaceWithCancelNeverLeaksGrant(t *testing.T) {
 		}
 	})
 }
+
+func TestInteractionLogLifecycleTimeoutDeclineSecretAndAutoEscalation(t *testing.T) {
+	// 1. formatDecisionLog distinguishes answer / timeout / decline / cancel (including secret questions).
+	secretReq := InteractionRequest{
+		Kind:      InteractionInput,
+		Summary:   "Enter token",
+		Questions: []InteractionQuestion{{ID: "tok", Question: "Enter token", IsSecret: true}},
+	}
+	if got := formatDecisionLog(secretReq, InteractionDecision{Decision: DecisionDeny, Actor: "timeout"}); got != "Input timed out" {
+		t.Fatalf("secret timeout misformatted: %q", got)
+	}
+	if got := formatDecisionLog(secretReq, InteractionDecision{Decision: DecisionDeny, Actor: "human"}); got != "Input declined by human" {
+		t.Fatalf("secret decline misformatted: %q", got)
+	}
+	if got := formatDecisionLog(secretReq, InteractionDecision{Decision: DecisionCancelTurn, Actor: "policy"}); got != "Input cancelled (policy)" {
+		t.Fatalf("secret cancel misformatted: %q", got)
+	}
+	if got := formatDecisionLog(secretReq, InteractionDecision{Decision: DecisionAnswer, Actor: "human", Text: "sk-hidden"}); got != "Input answered by human (secret redacted)" {
+		t.Fatalf("secret answer misformatted: %q", got)
+	}
+
+	// 2. End-to-end auto-escalation + timeout logs share the same reqID and accurate ToolStatus.
+	adapter := &interactiveFakeAdapter{
+		harnessID: harnesses.HarnessCodex,
+		run: func(ctx context.Context, spec TurnStartSpec, onEvent func(AdapterEvent)) TurnOutcome {
+			_, _ = spec.OnInteraction(ctx, InteractionRequest{
+				Kind:      InteractionInput,
+				ToolName:  "requestUserInput",
+				Summary:   "Which port?",
+				Questions: []InteractionQuestion{{ID: "p", Question: "Which port?"}},
+			})
+			return TurnOutcome{
+				State: TurnCompleted,
+				Items: []NativeItem{{ItemID: "f", Type: "agentMessage", Phase: "final_answer", Text: "done"}},
+			}
+		},
+	}
+	svc, ws := setupInteractiveTestService(t, harnesses.HarnessCodex, adapter)
+	svc.SetBudgets(Budgets{
+		WallClockTimeout:   5 * time.Second,
+		StallTimeout:       5 * time.Second,
+		InputCallerGrace:   30 * time.Millisecond,
+		InteractionTimeout: 250 * time.Millisecond,
+	})
+	w, err := svc.Create(context.Background(), CreateInput{
+		OperationID: "op_int_life_c", HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws,
+		AccessMode: harnesses.AccessWorkspaceWrite, ApprovalMode: ApprovalModeAskHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := svc.Send(context.Background(), SendInput{
+		OperationID: "op_int_life_s", WorkerID: w.ID, Prompt: "ask port",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the 30ms caller grace timer to auto-escalate to human WITHOUT calling Wait
+	// (which marks caller observation and extends the grace period).
+	escDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(escDeadline) {
+		if len(svc.ListHumanInteractions()) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(svc.ListHumanInteractions()) == 0 {
+		t.Fatal("expected question to auto-escalate to human after InputCallerGrace")
+	}
+	var doneTurn Turn
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var wErr error
+		doneTurn, _, _, wErr = svc.Wait(context.Background(), turn.ID, "", time.Until(deadline))
+		if wErr != nil {
+			t.Fatalf("Wait failed: %v", wErr)
+		}
+		if IsTurnTerminal(doneTurn.State) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if doneTurn.State != TurnCompleted {
+		t.Fatalf("expected completed turn after timeout fallback, got state=%s", doneTurn.State)
+	}
+	_, entries, _, err := svc.ReadLogs(turn.ID, "", 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reqID string
+	var sawWait, sawEscalated, sawTimeout bool
+	for _, e := range entries {
+		switch e.Kind {
+		case TurnWaitingInput:
+			if e.ItemID != "" && e.ToolStatus == TurnWaitingInput {
+				reqID = e.ItemID
+				sawWait = true
+			}
+		case "input_escalated":
+			if e.ItemID == reqID && reqID != "" && e.ToolStatus == TurnWaitingInput {
+				sawEscalated = true
+			}
+		case "interaction_resolved":
+			if e.ItemID == reqID && reqID != "" && e.ToolStatus == "failed" && e.Summary == "Input timed out" {
+				sawTimeout = true
+			}
+		}
+	}
+	if !sawWait || !sawEscalated || !sawTimeout {
+		t.Fatalf("expected linked waiting_input + auto input_escalated + failed timeout resolved (wait=%v esc=%v to=%v), logs=%+v",
+			sawWait, sawEscalated, sawTimeout, entries)
+	}
+}

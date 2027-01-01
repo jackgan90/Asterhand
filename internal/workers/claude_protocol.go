@@ -134,24 +134,39 @@ func buildClaudeWorkerEnv(spec ThreadOpenSpec) []string {
 	return applyReadOnlyGitEnv(spec.AccessMode, spec.WorkspaceRoot, spec.NodeHome, env)
 }
 
-func claudeMessageHasToolResult(raw json.RawMessage) bool {
+type claudeToolResultBlock struct {
+	ToolUseID string
+	IsError   bool
+}
+
+func extractClaudeToolResults(raw json.RawMessage) []claudeToolResultBlock {
 	if len(raw) == 0 {
-		return false
+		return nil
 	}
 	var msg struct {
 		Content []struct {
-			Type string `json:"type"`
+			Type      string `json:"type"`
+			ToolUseID string `json:"tool_use_id"`
+			IsError   bool   `json:"is_error"`
 		} `json:"content"`
 	}
 	if json.Unmarshal(raw, &msg) != nil {
-		return false
+		return nil
 	}
+	var out []claudeToolResultBlock
 	for _, b := range msg.Content {
 		if b.Type == "tool_result" {
-			return true
+			out = append(out, claudeToolResultBlock{
+				ToolUseID: strings.TrimSpace(b.ToolUseID),
+				IsError:   b.IsError,
+			})
 		}
 	}
-	return false
+	return out
+}
+
+func claudeMessageHasToolResult(raw json.RawMessage) bool {
+	return len(extractClaudeToolResults(raw)) > 0
 }
 
 func isClaudeMessageStart(line string) bool {

@@ -1,5 +1,7 @@
 # 文档导航
 
+[编程协作者动作生命周期原地更新与双端统一展示](development/features/worker-action-lifecycle-display/plan.md)（已完成并验收）统一四家受控协作者（Codex、AGY、DSH、Claude Code）与人工交互的结构化动作生命周期事件，沉淀跨端共享动作归并模块 `web/sharedweb/workers-action-log.mjs`，让桌面协作侧栏（「动作 / Actions」去重计数与运行中当前动作前置透出）与桌面管理中心/Web 界面（「运行日志」原地更新、四家统一状态标签与红/绿/黄着色）呈现一致的单行原位演化体验。
+
 [桌面管理中心与统一窗口体系](development/features/desktop-management-center/plan.md)（已完成 M1–M5 开发，待用户验收）将原浏览器管理页演进为独立非提权桌面管理窗口（`AsterhandManagementHost.exe`、类型化 `managementipc`、单实例激活与平级桌面工作台），同步统一独立日志窗主题标题栏并预留 macOS 跨平台契约与未来文件传输入口；架构取舍见 [Web ADR-003](web/adr/003-desktop-management-center.md) 与 [安装 ADR-017](installation/adr/017-management-host-process-and-activation.md)，验证边界见[验证说明](development/features/desktop-management-center/validation.md)。
 
 [Codex 协作者速度档位](development/features/codex-worker-service-tiers/plan.md)通过 `capabilities.service_tiers`、`harnesses_models` 与 `workers_create`/`workers_send` 的 `service_tier` 支持 Worker 默认速度与单轮临时覆盖。

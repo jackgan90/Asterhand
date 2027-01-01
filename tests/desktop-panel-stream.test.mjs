@@ -8,67 +8,86 @@ import {
   summarizeToolGroup,
 } from "../web/panel/desktop-panel-stream.mjs";
 
-test("isToolGroupEntry keeps commentary and steer inline and groups tool/activity entries", () => {
+test("isToolGroupEntry keeps commentary and steer inline, omits approval_mode, and groups actions", () => {
   assert.equal(isToolGroupEntry({seq: 1, kind: "commentary"}), false);
   assert.equal(isToolGroupEntry({seq: 2, kind: "steer"}), false);
-  for (const kind of ["command", "edit", "mcp", "search", "tool", "read", "approval_auto", "plan", "system", ""]) {
-    assert.equal(isToolGroupEntry({seq: 3, kind}), true, `expected ${kind || "<empty>"} to group`);
+  assert.equal(isToolGroupEntry({seq: 3, kind: "approval_mode"}), false);
+  assert.equal(isToolGroupEntry({seq: 4, kind: "final_answer"}), false);
+  assert.equal(isToolGroupEntry({seq: 5, kind: "reasoning"}), false);
+  for (const kind of ["command", "edit", "mcp", "search", "tool", "read", "approval_auto", "approval_denied", "waiting_approval", "waiting_input", "plan", "system", ""]) {
+    assert.equal(isToolGroupEntry({seq: 6, kind}), true, `expected ${kind || "<empty>"} to group`);
   }
   assert.equal(isToolGroupEntry(null), false);
 });
 
-test("summarizeToolGroup tracks item_id lifecycle, auto-approval noise, failures, and terminal cleanup", () => {
-  // Running command + Guardian auto-approval messages -> still running.
+test("summarizeToolGroup deduplicates actions by item_id, surfaces current activity, and cleans terminal state", () => {
+  // Running command + Guardian auto-approval review -> 2 merged actions (both active), latest is approval_auto.
   const whileRunning = summarizeToolGroup([
     {seq: 1, item_id: "cmd-1", kind: "command", tool_status: "running", summary: "pwsh"},
-    {seq: 2, kind: "approval_auto", summary: "Codex Guardian reviewing..."},
+    {seq: 2, item_id: "review:r1", kind: "approval_auto", tool_status: "running", summary: "Codex Guardian reviewing..."},
   ]);
   assert.equal(whileRunning.count, 2);
-  assert.equal(whileRunning.running, 1);
+  assert.equal(whileRunning.running, 2);
   assert.equal(whileRunning.tone, "running");
-  assert.equal(whileRunning.key, "web.desktop_panel.tool_group_running");
+  assert.equal(whileRunning.key, "web.desktop_panel.action_group_running_multi");
+  assert.equal(whileRunning.activityKey, "web.desktop_panel.action_activity_approval_auto");
 
-  // Single running entry uses singular key.
+  // Single running command uses singular key + command activity.
   const singleRunning = summarizeToolGroup([{seq: 1, item_id: "cmd-1", kind: "command", tool_status: "running"}]);
-  assert.equal(singleRunning.key, "web.desktop_panel.tool_group_running_one");
+  assert.equal(singleRunning.key, "web.desktop_panel.action_group_running_one");
+  assert.equal(singleRunning.activityKey, "web.desktop_panel.action_activity_command");
 
-  // Matching completed event with exit 0 clears running state for cmd-1.
+  // Matching completed events merge into 2 logical actions (1 command + 1 review).
   const afterComplete = summarizeToolGroup([
     {seq: 1, item_id: "cmd-1", kind: "command", tool_status: "running", summary: "pwsh"},
-    {seq: 2, kind: "approval_auto", summary: "Codex Guardian reviewing..."},
-    {seq: 3, kind: "approval_auto", summary: "Approved"},
+    {seq: 2, item_id: "review:r1", kind: "approval_auto", tool_status: "running", summary: "Codex Guardian reviewing..."},
+    {seq: 3, item_id: "review:r1", kind: "approval_auto", tool_status: "completed", summary: "Approved"},
     {seq: 4, item_id: "cmd-1", kind: "command", tool_status: "completed", exit_code: 0, summary: "pwsh"},
   ]);
-  assert.equal(afterComplete.count, 4);
+  assert.equal(afterComplete.count, 2);
   assert.equal(afterComplete.running, 0);
   assert.equal(afterComplete.failed, 0);
   assert.equal(afterComplete.tone, "");
-  assert.equal(afterComplete.key, "web.desktop_panel.tool_group");
-  assert.deepEqual(afterComplete.args, {count: "4"});
+  assert.equal(afterComplete.key, "web.desktop_panel.action_group");
+  assert.deepEqual(afterComplete.args, {count: "2"});
 
-  // Non-zero exit code marks failure count and error tone.
+  // Non-zero exit code marks failure count and error tone with merged action count = 2.
   const withFailure = summarizeToolGroup([
     {seq: 1, item_id: "cmd-1", kind: "command", tool_status: "running"},
     {seq: 2, item_id: "cmd-1", kind: "command", tool_status: "completed", exit_code: 1},
     {seq: 3, item_id: "edit-1", kind: "edit", tool_status: "completed"},
   ]);
+  assert.equal(withFailure.count, 2);
   assert.equal(withFailure.failed, 1);
   assert.equal(withFailure.tone, "error");
-  assert.equal(withFailure.key, "web.desktop_panel.tool_group_failed");
-  assert.deepEqual(withFailure.args, {count: "3", failed: "1"});
+  assert.equal(withFailure.key, "web.desktop_panel.action_group_failed");
+  assert.deepEqual(withFailure.args, {count: "2", failed: "1"});
 
   // Single failed entry uses singular failure key.
   const singleFailed = summarizeToolGroup([{seq: 1, kind: "command", tool_status: "failed"}]);
-  assert.equal(singleFailed.key, "web.desktop_panel.tool_group_failed_one");
+  assert.equal(singleFailed.key, "web.desktop_panel.action_group_failed_one");
 
-  // Terminal turn clears orphaned running entries so header does not stay stuck on Running.
+  // reconciliation_required does NOT clear running state; settled terminal turn DOES.
+  const stillReconciling = summarizeToolGroup(
+    [{seq: 1, item_id: "cmd-orphan", kind: "command", tool_status: "running"}],
+    {turnState: "reconciliation_required", hasMoreForward: false},
+  );
+  assert.equal(stillReconciling.running, 1);
+  assert.equal(stillReconciling.tone, "running");
+
+  const drainingTerminal = summarizeToolGroup(
+    [{seq: 1, item_id: "cmd-orphan", kind: "command", tool_status: "running"}],
+    {turnState: "completed", hasMoreForward: true},
+  );
+  assert.equal(drainingTerminal.running, 1);
+
   const orphanedOnTerminal = summarizeToolGroup(
     [{seq: 1, item_id: "cmd-orphan", kind: "command", tool_status: "running"}],
-    {terminal: true},
+    {turnState: "completed", hasMoreForward: false},
   );
   assert.equal(orphanedOnTerminal.running, 0);
   assert.equal(orphanedOnTerminal.tone, "");
-  assert.equal(orphanedOnTerminal.key, "web.desktop_panel.tool_group_one");
+  assert.equal(orphanedOnTerminal.key, "web.desktop_panel.action_group_one");
 });
 
 test("snapCodePointBoundary never splits UTF-16 surrogate pairs", () => {

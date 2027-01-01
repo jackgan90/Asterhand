@@ -1,5 +1,7 @@
 # 开发路线图
 
+[编程协作者动作生命周期原地更新与双端统一展示](features/worker-action-lifecycle-display/plan.md)（已完成并验收）对齐 Codex、Antigravity（AGY）、DeepSeek Harness（DSH）与 Claude Code 四家协作者及公共人工审批/提问的结构化动作生命周期字段（含 Codex `autoApprovalReview` `reviewId` 合并与精确 `guardianWarning` 去重、ACP 退出码与安全脱敏、Claude `tool_result` 完成态），在 `web/sharedweb/workers-action-log.mjs` 沉淀双端共享的按 `firstSeq` 定位原地动作归并模型，将桌面协作侧栏升级为去重后的「动作 / Actions」折叠摘要（运行中前置透出当前动作）并同步桌面管理中心/Web 界面的原地 DOM 复用、四家统一状态标签与红/绿/黄状态着色。
+
 [桌面管理中心与统一窗口体系](features/desktop-management-center/plan.md)（**已完成 M1–M5 实现、工程验证、联合审查收敛与 Windows 本机用户验收**）将原浏览器 Web 管理页重构为独立非提权桌面管理窗口（`AsterhandManagementHost.exe` + `management-host.json`、类型化 `managementipc`、`internal/activation` 单实例激活、零构建原生 ESM 微内核与左侧 Navigation Rail 平级工作台），同步统一独立日志窗口星核/霜蓝主题标题栏、保留显式 `--browser` 兼容并预留 6 项 macOS 跨平台契约与未来「节点间文件传输」一级入口槽位；决策见 [Web ADR-003](../web/adr/003-desktop-management-center.md) 与 [安装 ADR-017](../installation/adr/017-management-host-process-and-activation.md)。
 
 [Codex 协作者速度档位](features/codex-worker-service-tiers/plan.md)在能力画像中声明 `service_tiers`，统一模型目录的可下发速度档位，支持创建期默认与单轮临时覆盖。

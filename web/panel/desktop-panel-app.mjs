@@ -117,8 +117,9 @@ export function desktopPanelElements(doc = document) {
  * @param {PanelTransport} transport
  * @param {() => void} refresh
  * @param {(host: PanelHostInfo) => void} onHostInfo
+ * @param {(incremental: boolean) => void} onNodeCaps
  */
-function panelDirectory(dom, transport, refresh, onHostInfo) {
+function panelDirectory(dom, transport, refresh, onHostInfo, onNodeCaps) {
   const state = createDirectoryState();
 
   function showSelection(idBefore = state.selected() || dom.workers.value) {
@@ -156,6 +157,7 @@ function panelDirectory(dom, transport, refresh, onHostInfo) {
       const page = await transport.read({action: "workers", cursor});
       if (disposed()) return;
       if (page?.host) onHostInfo(page.host);
+      onNodeCaps(Boolean(page?.preview_incremental));
       for (const row of page.workers || []) {
         rows.push(row);
         seen.add(row.worker.worker_id);
@@ -213,7 +215,7 @@ function panelScroll({scroll, turns, latest}) {
  * Coordinates the selected worker's timeline, incremental detail polling,
  * overlap-safe head page merges, and scroll following.
  */
-function panelTimeline(dom, transport, input, error, copyOptions, {getHost, renderEmpty, win}) {
+function panelTimeline(dom, transport, input, error, copyOptions, {getHost, renderEmpty, win, supportsIncrementalPreview}) {
   const scrolling = panelScroll(dom);
   let generation = 0, selected = "", earliest = "", hasMore = false, lastList = "", visible = true;
   /** @type {PanelDetailView | null} */
@@ -274,6 +276,7 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
           disposed,
           copyOptions,
           win,
+          supportsIncrementalPreview,
           harnessID: () => entry?.worker.harness_id || "",
           error: reason => { if (!disposed()) error(reason); },
           onDetail: applyDetail,
@@ -366,7 +369,9 @@ function panelTimeline(dom, transport, input, error, copyOptions, {getHost, rend
     if (active) active.update(latest);
     if (active?.root.open) await active.refresh();
     else if (!detail || !TERMINAL_STATES.has(latest.state || "")) {
-      const summary = await read({action: "detail", turn_id: latest.turn_id});
+      const req = {action: "detail", turn_id: latest.turn_id};
+      if (supportsIncrementalPreview()) req.preview_mode = "skip";
+      const summary = await read(req);
       if (current === generation) applyDetail(latest.turn_id, summary);
     }
     if (current !== generation) return;
@@ -483,8 +488,10 @@ export function mountDesktopPanel({
   /** @type {"loading" | "empty" | "turns_empty" | "turns_empty_attention"} */
   let emptyMode = "loading";
   /** @type {PanelHostInfo} */
-  let hostInfo = {id: "", name: "", review_available: false};
+  let hostInfo = {id: "", name: "", review_available: false, preview_incremental: false};
+  let nodePreviewIncremental = false;
 
+  const supportsIncrementalPreview = () => Boolean(nodePreviewIncremental && hostInfo.preview_incremental);
   const visible = () => inView && !doc.hidden && !inline;
   const lostMessage = () => (hostInfo.name
     ? t("web.desktop_panel.lost_host", {host: hostInfo.name})
@@ -496,6 +503,7 @@ export function mountDesktopPanel({
       id: typeof next.id === "string" ? next.id : hostInfo.id,
       name: typeof next.name === "string" ? next.name : hostInfo.name,
       review_available: Boolean(next.review_available),
+      preview_incremental: Boolean(next.preview_incremental),
     };
   }
 
@@ -571,11 +579,12 @@ export function mountDesktopPanel({
       input.message(copyNotice);
     },
   };
-  const directory = panelDirectory(dom, transport, refresh, updateHostInfo);
+  const directory = panelDirectory(dom, transport, refresh, updateHostInfo, next => { nodePreviewIncremental = next; });
   const timeline = panelTimeline(dom, transport, input, error, copyOptions, {
     getHost: () => hostInfo,
     renderEmpty,
     win,
+    supportsIncrementalPreview,
   });
 
   /** @type {Set<string>} */
@@ -671,6 +680,7 @@ export function mountDesktopPanel({
     timeline.reset("");
     directory.clear();
     input.clear();
+    nodePreviewIncremental = false;
     doc.body.replaceChildren(node("p", t("web.desktop_panel.off"), "issue"));
   }
 

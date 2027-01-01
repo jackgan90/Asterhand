@@ -1,6 +1,103 @@
 import {renderWorkerMarkdownBlock} from "../sharedweb/workers-markdown.mjs";
 import {snapCodePointBoundary} from "./desktop-panel-stream.mjs";
 
+const SCROLL_SELECTORS = [".md-table-wrap", ".md-code pre"];
+const MAX_SCROLL_HANDOFF_ITEMS = 64;
+
+/**
+ * Captures horizontally scrolled table/code containers from a rendered DOM
+ * root (bounded to MAX_SCROLL_HANDOFF_ITEMS entries).
+ * @param {HTMLElement} container
+ * @returns {Array<{selector: string, index: number, scrollLeft: number, snippet: string}>}
+ */
+export function captureHorizontalScroll(container) {
+  /** @type {Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} */
+  const items = [];
+  for (const selector of SCROLL_SELECTORS) {
+    const nodes = container.querySelectorAll(selector);
+    for (let index = 0; index < nodes.length; index++) {
+      const el = nodes[index];
+      if (!el.scrollLeft) continue;
+      items.push({selector, index, scrollLeft: el.scrollLeft, snippet: el.textContent || ""});
+      if (items.length >= MAX_SCROLL_HANDOFF_ITEMS) return items;
+    }
+  }
+  return items;
+}
+
+/**
+ * Restores captured horizontal scroll positions onto matching blocks in
+ * `container` and returns any entries whose block is not yet present or complete.
+ * When `allowPrefixGrowth` is true (same-answer Load-the-rest re-renders), a
+ * block at the same position whose text grew from its prior prefix is matched
+ * and claimed so user adjustments survive across paginated boundaries.
+ * @param {HTMLElement} container
+ * @param {Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} items
+ * @param {Set<string>} [claimed]
+ * @param {{allowPrefixGrowth?: boolean, allowPartialPreview?: boolean}} [options]
+ */
+export function restoreHorizontalScroll(container, items, claimed = new Set(), {
+  allowPrefixGrowth = false,
+  allowPartialPreview = false,
+} = {}) {
+  if (!items.length) return [];
+  /** @type {Map<string, any>} */
+  const bySelector = new Map();
+  const remaining = [];
+  for (const item of items) {
+    const key = `${item.selector}#${item.index}`;
+    if (claimed.has(key)) continue;
+    let targets = bySelector.get(item.selector);
+    if (!targets) {
+      targets = container.querySelectorAll(item.selector);
+      bySelector.set(item.selector, targets);
+    }
+    const target = targets[item.index];
+    const targetText = target ? (target.textContent || "") : "";
+    const exact = Boolean(target) && targetText === item.snippet;
+    const grown = Boolean(target) && allowPrefixGrowth && Boolean(item.snippet) && targetText.startsWith(item.snippet);
+    if (exact || grown) {
+      target.scrollLeft = item.scrollLeft;
+      claimed.add(key);
+      continue;
+    }
+    const partial = Boolean(target) && allowPartialPreview && Boolean(targetText) && item.snippet.startsWith(targetText);
+    if (partial) {
+      target.scrollLeft = item.scrollLeft;
+      // Consume once page 1 actually scrolled so a user scrolling back to 0 is
+      // preserved on Load-the-rest; keep pending only if page 1 clamped to 0.
+      if (target.scrollLeft > 0) claimed.add(key);
+      else remaining.push(item);
+      continue;
+    }
+    remaining.push(item);
+  }
+  return remaining;
+}
+
+/**
+ * Applies a pending preview-to-answer scroll handoff across paginated result
+ * renders. Returns null once all items are restored, the answer completes or
+ * expires, or the answer text diverges from the preview.
+ * @param {{raw: string, items: Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} | null} handoff
+ * @param {HTMLElement} result
+ * @param {string} text
+ * @param {{complete?: boolean, expired?: boolean, claimed?: Set<string>}} [meta]
+ */
+export function applyScrollHandoff(handoff, result, text, {complete = true, expired = false, claimed = new Set()} = {}) {
+  if (!handoff || !handoff.raw || !handoff.items.length || !text) return null;
+  const aligned = complete
+    ? text.startsWith(handoff.raw)
+    : (text.startsWith(handoff.raw) || handoff.raw.startsWith(text));
+  if (!aligned) return null;
+  const remaining = restoreHorizontalScroll(result, handoff.items, claimed, {
+    allowPrefixGrowth: true,
+    allowPartialPreview: !complete,
+  });
+  if (!remaining.length || complete || expired) return null;
+  return {raw: handoff.raw, items: remaining};
+}
+
 // The shared renderer builds an inert snapshot only when the preview changes.
 // Reconcile its prefix with the live nodes once, then let animation frames
 // consume just the pending insertions and text runs, in reading order.
@@ -141,17 +238,17 @@ export function createPanelMarkdown(body, copyOptions) {
     return {text: plan.text, reflow: continued && !plan.text.startsWith(previous), reset, pending: previous === plan.text};
   }
 
-  // The result is always rendered from the node response. If it continues
-  // this exact preview, keep wide tables and code at the user's reading column.
-  function transferScroll(result, text) {
-    if (!raw || !text.startsWith(raw)) return;
-    for (const selector of [".md-table-wrap", ".md-code pre"]) {
-      const targets = result.querySelectorAll(selector);
-      body.querySelectorAll(selector).forEach((source, index) => {
-        if (source.scrollLeft && targets[index]) targets[index].scrollLeft = source.scrollLeft;
-      });
-    }
+  // Capture horizontally scrolled table/code blocks before clearing the preview
+  // so paginated answers can restore matching blocks across Load-the-rest pages.
+  function captureScrollHandoff() {
+    if (!raw) return null;
+    const items = captureHorizontalScroll(body);
+    return items.length ? {raw, items} : null;
   }
 
-  return {prepare, reveal, transferScroll, relocalize() { if (raw) prepare(raw, id, truncated, true); }};
+  function transferScroll(result, text) {
+    applyScrollHandoff(captureScrollHandoff(), result, text, {complete: true});
+  }
+
+  return {prepare, reveal, captureScrollHandoff, transferScroll, relocalize() { if (raw) prepare(raw, id, truncated, true); }};
 }

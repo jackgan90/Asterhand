@@ -2,7 +2,9 @@ package app
 
 import (
 	"slices"
+	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/workers"
@@ -209,11 +211,15 @@ func (a *App) panelWorkers(thread, cursor string) (any, error) {
 		page = append(page, entry)
 		remaining -= size
 	}
-	return map[string]any{"workers": page, "next_cursor": next}, nil
+	return map[string]any{"workers": page, "next_cursor": next, "preview_incremental": true}, nil
 }
 
-func (a *App) panelDetail(t workers.Turn, after int64, visible []string) (any, error) {
-	activity, err := a.Workers.PanelActivity(t.ID, after)
+func (a *App) panelDetail(t workers.Turn, after int64, previewMode, previewCursor string, visible []string) (any, error) {
+	activity, err := a.Workers.PanelActivity(t.ID, workers.PanelActivityOptions{
+		AfterCommentarySeq: after,
+		PreviewMode:        previewMode,
+		PreviewCursor:      previewCursor,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -300,31 +306,67 @@ func (v *panelDetailView) selectInteractions(pending []workers.InteractionDetail
 	}
 }
 
-// Reserve room for JSON escaping and the transport envelope. Keep the first
-// undelivered commentary available through the next after_commentary_seq.
+// Reserve room for JSON escaping and the transport envelope. Pack seq-indexed
+// commentaries first so one-shot commentaries are not truncated by a large
+// preview, then fit the largest UTF-8 preview prefix into the remaining budget
+// without injecting "..." or dropping bytes on incremental cursors.
 func (v *panelDetailView) fitActivity() {
 	const budget = automation.MaxResponse - (2 << 10)
-	activity := &v.Activity
-	comments := activity.Commentaries
-	activity.Commentaries = []workers.PanelCommentary{}
-	for serializedJSONBytes(v) > budget-(4<<10) && len(activity.Preview) > 0 {
-		activity.PreviewTruncated = true
-		if len(activity.Preview) <= 16 {
-			activity.Preview = ""
-			break
-		}
-		activity.Preview = truncateWaitText(activity.Preview, len(activity.Preview)/2)
-	}
+	origActivity := v.Activity
+	comments := origActivity.Commentaries
+
+	base := origActivity
+	base.Commentaries = []workers.PanelCommentary{}
+	base.TrimPreview(0)
+	v.Activity = base
 	left := budget - serializedJSONBytes(v)
+	packed := make([]workers.PanelCommentary, 0, len(comments))
 	for _, c := range comments {
-		if serializedJSONBytes(c)+1 > left && len(activity.Commentaries) > 0 {
+		size := serializedJSONBytes(c) + 1
+		if size > left && len(packed) > 0 {
 			break
 		}
-		if serializedJSONBytes(c)+1 > left {
+		if size > left {
 			c.Text = truncateWaitText(c.Text, 512)
 			c.Truncated = true
+			size = serializedJSONBytes(c) + 1
 		}
-		left -= serializedJSONBytes(c) + 1
-		activity.Commentaries = append(activity.Commentaries, c)
+		left -= size
+		packed = append(packed, c)
 	}
+
+	cand := origActivity
+	cand.Commentaries = packed
+	v.Activity = cand
+	if serializedJSONBytes(v) <= budget || len(origActivity.Preview) == 0 {
+		return
+	}
+
+	preview := origActivity.Preview
+	bounds := make([]int, 1, len(preview)+1)
+	bounds[0] = 0
+	for i := 0; i < len(preview); {
+		_, sz := utf8.DecodeRuneInString(preview[i:])
+		if sz <= 0 {
+			sz = 1
+		}
+		i += sz
+		if i < len(preview) {
+			bounds = append(bounds, i)
+		}
+	}
+	tooLarge := sort.Search(len(bounds), func(idx int) bool {
+		probe := *v
+		a := cand
+		a.TrimPreview(bounds[idx])
+		probe.Activity = a
+		return serializedJSONBytes(probe) > budget
+	})
+	best := 0
+	if tooLarge > 0 {
+		best = bounds[tooLarge-1]
+	}
+	bestActivity := cand
+	bestActivity.TrimPreview(best)
+	v.Activity = bestActivity
 }

@@ -322,7 +322,7 @@ func TestPanelDoesNotAttachUnrelatedTurns(t *testing.T) {
 			if _, err := s.PanelTurn("alpha", turn.ID); testErrCode(err) != "not_found" {
 				t.Fatalf("unexpected association: %v", err)
 			}
-			if a, err := s.PanelActivity(turn.ID, 0); err != nil || a.PreviewID != "" || a.Preview != "" {
+			if a, err := s.PanelActivity(turn.ID, PanelActivityOptions{}); err != nil || a.PreviewID != "" || a.Preview != "" {
 				t.Fatalf("unexpected live buffer: %+v err=%v", a, err)
 			}
 			finish()
@@ -349,7 +349,7 @@ func TestPanelAGYVisibleDeltaToCommentaryAndFinal(t *testing.T) {
 	}
 	activity := func(after int64) PanelActivity {
 		t.Helper()
-		a, err := s.PanelActivity(turn.ID, after)
+		a, err := s.PanelActivity(turn.ID, PanelActivityOptions{AfterCommentarySeq: after})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -618,5 +618,135 @@ func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 	var remaining int
 	if err := svc.store.db.QueryRow("SELECT count(*) FROM turn_panel_answer_items WHERE turn_id=?", agTurn.ID).Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatalf("trg_delete_panel_answer_items left %d orphan rows (err=%v)", remaining, err)
+	}
+}
+
+func TestPanelIncrementalPreviewMultiChunkSkipAndLegacy(t *testing.T) {
+	s, turn, emit, finish := startPanelTestTurn(t, harnesses.HarnessAntigravity, harnesses.HarnessCodex, "th-inc")
+	defer finish()
+
+	unit := "中文实时预览段落 `internal/workers/service_panel_activity.go`\n"
+	longBody := strings.Repeat(unit, (80<<10)/len(unit)+1)
+	emit(AdapterEvent{Kind: "delta", ItemID: "seg-1", VisibleDelta: longBody})
+
+	var assembled strings.Builder
+	cursor := ""
+	chunks := 0
+	for {
+		a, err := s.PanelActivity(turn.ID, PanelActivityOptions{
+			PreviewMode:   PanelPreviewModeIncremental,
+			PreviewCursor: cursor,
+		})
+		if err != nil {
+			t.Fatalf("chunk %d failed: %v", chunks, err)
+		}
+		if (chunks == 0 && a.PreviewDelta) || (chunks > 0 && !a.PreviewDelta) {
+			t.Fatalf("chunk %d unexpected PreviewDelta=%v", chunks, a.PreviewDelta)
+		}
+		if a.PreviewTruncated || a.PreviewCursor == "" {
+			t.Fatalf("unexpected truncation or empty cursor at chunk %d: %+v", chunks, a)
+		}
+		assembled.WriteString(a.Preview)
+		cursor = a.PreviewCursor
+		chunks++
+		if !a.PreviewHasMore {
+			break
+		}
+		if chunks > 16 {
+			t.Fatalf("too many chunks for 80 KiB body")
+		}
+	}
+	if chunks < 3 || assembled.String() != longBody {
+		t.Fatalf("expected >=3 chunks matching exact body: chunks=%d got=%d want=%d", chunks, assembled.Len(), len(longBody))
+	}
+
+	idle, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: cursor})
+	if err != nil || !idle.PreviewDelta || idle.Preview != "" || idle.PreviewCursor != cursor || idle.PreviewHasMore || idle.PreviewTruncated {
+		t.Fatalf("caught-up poll mismatch: %+v err=%v", idle, err)
+	}
+
+	skipped, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeSkip})
+	if err != nil || skipped.Preview != "" || skipped.PreviewID != "" || skipped.PreviewCursor != "" || skipped.PreviewDelta || skipped.PreviewHasMore || skipped.PreviewTruncated {
+		t.Fatalf("skip mode must omit preview: %+v err=%v", skipped, err)
+	}
+
+	legacy, err := s.PanelActivity(turn.ID, PanelActivityOptions{})
+	if err != nil || !legacy.PreviewTruncated || legacy.PreviewDelta || legacy.PreviewCursor != "" || legacy.PreviewHasMore || len(legacy.Preview) == 0 || len(legacy.Preview) > maxPanelPreviewChunkBytes {
+		t.Fatalf("legacy mode mismatch: len=%d %+v err=%v", len(legacy.Preview), legacy, err)
+	}
+}
+
+func TestPanelIncrementalPreviewSegmentResetValidationAndCap(t *testing.T) {
+	s, turn, emit, finish := startPanelTestTurn(t, harnesses.HarnessAntigravity, harnesses.HarnessCodex, "th-inc-cap")
+	defer finish()
+
+	// Same-ItemID restart after clear allocates a new segmentSeq and resets cleanly.
+	emit(AdapterEvent{Kind: "delta", ItemID: "seg-1", VisibleDelta: "initial-text"})
+	first, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental})
+	if err != nil || first.PreviewCursor == "" {
+		t.Fatalf("initial read failed: %+v err=%v", first, err)
+	}
+	emit(AdapterEvent{Kind: "command", ItemID: "cmd-1", ToolStatus: "running", Summary: "go test"})
+	cleared, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: first.PreviewCursor})
+	if err != nil || cleared.Preview != "" || cleared.PreviewID != "" || cleared.PreviewCursor != "" || cleared.PreviewDelta {
+		t.Fatalf("cleared segment mismatch: %+v err=%v", cleared, err)
+	}
+	emit(AdapterEvent{Kind: "delta", ItemID: "seg-1", VisibleDelta: "restarted-same-id"})
+	restarted, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: first.PreviewCursor})
+	if err != nil || restarted.PreviewDelta || restarted.Preview != "restarted-same-id" || restarted.PreviewCursor == "" || restarted.PreviewCursor == first.PreviewCursor {
+		t.Fatalf("stale cursor after same-ID restart must reset to offset 0: %+v err=%v", restarted, err)
+	}
+
+	// Empty ItemID segment receives monotonic segmentSeq and supports incremental continuation.
+	emit(AdapterEvent{Kind: "command", ItemID: "cmd-2", ToolStatus: "running", Summary: "go vet"})
+	emit(AdapterEvent{Kind: "delta", ItemID: "", VisibleDelta: "anon-1"})
+	a1, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental})
+	if err != nil || a1.PreviewDelta || a1.Preview != "anon-1" || a1.PreviewCursor == "" {
+		t.Fatalf("empty ItemID initial read failed: %+v err=%v", a1, err)
+	}
+	emit(AdapterEvent{Kind: "delta", ItemID: "", VisibleDelta: "-2"})
+	a2, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: a1.PreviewCursor})
+	if err != nil || !a2.PreviewDelta || a2.Preview != "-2" {
+		t.Fatalf("empty ItemID incremental read failed: %+v err=%v", a2, err)
+	}
+
+	// Invalid cursors/modes return invalid_parameters.
+	emit(AdapterEvent{Kind: "delta", ItemID: "utf8-seg", VisibleDelta: "中文测试"})
+	u1, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental})
+	if err != nil {
+		t.Fatal(err)
+	}
+	segPrefix, _, _ := strings.Cut(u1.PreviewCursor, ":")
+	for _, opts := range []PanelActivityOptions{
+		{PreviewMode: "unknown"},
+		{PreviewCursor: u1.PreviewCursor},
+		{PreviewMode: PanelPreviewModeSkip, PreviewCursor: u1.PreviewCursor},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: "bad"},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: "0:0"},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: segPrefix + ":-1"},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: segPrefix + ":+1"},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: segPrefix + ":1"},
+		{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: segPrefix + ":999"},
+	} {
+		if _, err := s.PanelActivity(turn.ID, opts); testErrCode(err) != "invalid_parameters" {
+			t.Fatalf("opts=%+v expected invalid_parameters, got %v", opts, err)
+		}
+	}
+
+	// True 2 MiB overflow only reports PreviewTruncated on the final chunk and at the end boundary.
+	emit(AdapterEvent{Kind: "delta", ItemID: "cap-seg", VisibleDelta: strings.Repeat("A", MaxResultBytes+128)})
+	firstCap, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental})
+	if err != nil || !firstCap.PreviewHasMore || firstCap.PreviewTruncated {
+		t.Fatalf("intermediate chunk of 2 MiB overflow must not report PreviewTruncated early: %+v err=%v", firstCap, err)
+	}
+	capSeg, _, _ := strings.Cut(firstCap.PreviewCursor, ":")
+	tailCur := capSeg + ":" + strings.Split(formatPreviewCursor(1, MaxResultBytes-16), ":")[1]
+	lastCap, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: tailCur})
+	if err != nil || !lastCap.PreviewDelta || lastCap.PreviewHasMore || !lastCap.PreviewTruncated || len(lastCap.Preview) != 16 {
+		t.Fatalf("final chunk of 2 MiB overflow must set PreviewTruncated=true: %+v err=%v", lastCap, err)
+	}
+	atEndCap, err := s.PanelActivity(turn.ID, PanelActivityOptions{PreviewMode: PanelPreviewModeIncremental, PreviewCursor: lastCap.PreviewCursor})
+	if err != nil || !atEndCap.PreviewDelta || atEndCap.Preview != "" || atEndCap.PreviewHasMore || !atEndCap.PreviewTruncated {
+		t.Fatalf("poll at 2 MiB end must keep PreviewTruncated=true: %+v err=%v", atEndCap, err)
 	}
 }

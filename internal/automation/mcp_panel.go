@@ -28,9 +28,10 @@ const (
 // PanelHostInfo exposes connection-level host identity and interactive
 // capabilities on panel_open and panel_read(action="workers") responses.
 type PanelHostInfo struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	ReviewAvailable bool   `json:"review_available"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	ReviewAvailable    bool   `json:"review_available"`
+	PreviewIncremental bool   `json:"preview_incremental,omitempty"`
 }
 
 type panelHostProfile struct {
@@ -282,9 +283,10 @@ func (h *MCPHost) panelHostInfo() (PanelHostInfo, bool) {
 	}
 	active := h.panel.active()
 	return PanelHostInfo{
-		ID:              h.panel.profile.CallerID,
-		Name:            h.panel.profile.HostName,
-		ReviewAvailable: active && h.panel.forms,
+		ID:                 h.panel.profile.CallerID,
+		Name:               h.panel.profile.HostName,
+		ReviewAvailable:    active && h.panel.forms,
+		PreviewIncremental: true,
 	}, active
 }
 
@@ -471,6 +473,19 @@ func decodePanelToolInput(name string, raw json.RawMessage) (PanelRequest, error
 		if !slices.Contains(panelReadActions, args.Action) {
 			return PanelRequest{}, Fail("invalid_parameters", "Unsupported panel read action")
 		}
+		if args.PreviewMode.Set || args.PreviewCursor.Set {
+			if args.Action != "detail" {
+				return PanelRequest{}, Fail("invalid_parameters", "Preview parameters are only supported for detail action")
+			}
+		}
+		if args.PreviewMode.Set && args.PreviewMode.Value != "incremental" && args.PreviewMode.Value != "skip" {
+			return PanelRequest{}, Fail("invalid_parameters", "Unsupported preview mode")
+		}
+		if args.PreviewCursor.Set {
+			if !args.PreviewMode.Set || args.PreviewMode.Value != "incremental" || args.PreviewCursor.Value == "" {
+				return PanelRequest{}, Fail("invalid_parameters", "Preview cursor requires incremental preview mode and a non-empty cursor")
+			}
+		}
 		return PanelRequest{
 			Action:             args.Action,
 			WorkerID:           args.WorkerID,
@@ -485,6 +500,8 @@ func decodePanelToolInput(name string, raw json.RawMessage) (PanelRequest, error
 			AfterSeq:           args.AfterSeq,
 			BeforeSeq:          args.BeforeSeq,
 			AfterCommentarySeq: args.AfterCommentarySeq,
+			PreviewMode:        args.PreviewMode.Value,
+			PreviewCursor:      args.PreviewCursor.Value,
 			OperationID:        args.OperationID,
 			VisibleRequests:    args.VisibleRequests,
 		}, nil
@@ -556,6 +573,8 @@ type PanelRequest struct {
 	AfterSeq           int64               `json:"after_seq,omitempty"`
 	BeforeSeq          int64               `json:"before_seq,omitempty"`
 	AfterCommentarySeq int64               `json:"after_commentary_seq,omitempty"`
+	PreviewMode        string              `json:"preview_mode,omitempty"`
+	PreviewCursor      string              `json:"preview_cursor,omitempty"`
 	OperationID        string              `json:"operation_id,omitempty"`
 	Text               string              `json:"text,omitempty"`
 	RequestID          string              `json:"request_id,omitempty"`
@@ -567,21 +586,23 @@ type PanelRequest struct {
 }
 
 type panelReadArgs struct {
-	Action             string   `json:"action" enum:"workers,turns,detail,logs,result,receipt"`
-	WorkerID           string   `json:"worker_id,omitempty"`
-	TurnID             string   `json:"turn_id,omitempty"`
-	BeforeTurnID       string   `json:"before_turn_id,omitempty"`
-	AttentionOnly      bool     `json:"attention_only,omitempty"`
-	Cursor             string   `json:"cursor,omitempty"`
-	Part               string   `json:"part,omitempty" enum:"answer,prompt"`
-	MaxBytes           int      `json:"max_bytes,omitempty"`
-	Limit              int      `json:"limit,omitempty"`
-	Tail               bool     `json:"tail,omitempty"`
-	AfterSeq           int64    `json:"after_seq,omitempty"`
-	BeforeSeq          int64    `json:"before_seq,omitempty"`
-	AfterCommentarySeq int64    `json:"after_commentary_seq,omitempty"`
-	OperationID        string   `json:"operation_id,omitempty"`
-	VisibleRequests    []string `json:"visible_requests,omitempty"`
+	Action             string         `json:"action" enum:"workers,turns,detail,logs,result,receipt"`
+	WorkerID           string         `json:"worker_id,omitempty"`
+	TurnID             string         `json:"turn_id,omitempty"`
+	BeforeTurnID       string         `json:"before_turn_id,omitempty"`
+	AttentionOnly      bool           `json:"attention_only,omitempty"`
+	Cursor             string         `json:"cursor,omitempty"`
+	Part               string         `json:"part,omitempty" enum:"answer,prompt"`
+	MaxBytes           int            `json:"max_bytes,omitempty"`
+	Limit              int            `json:"limit,omitempty"`
+	Tail               bool           `json:"tail,omitempty"`
+	AfterSeq           int64          `json:"after_seq,omitempty"`
+	BeforeSeq          int64          `json:"before_seq,omitempty"`
+	AfterCommentarySeq int64          `json:"after_commentary_seq,omitempty"`
+	PreviewMode        OptionalString `json:"preview_mode,omitempty,omitzero" enum:"incremental,skip"`
+	PreviewCursor      OptionalString `json:"preview_cursor,omitempty,omitzero"`
+	OperationID        string         `json:"operation_id,omitempty"`
+	VisibleRequests    []string       `json:"visible_requests,omitempty"`
 }
 
 type panelActionArgs struct {

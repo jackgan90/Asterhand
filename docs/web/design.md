@@ -292,13 +292,13 @@ GFM 管道表格与轻量安全 Markdown 渲染核心现已抽离为 `web/shared
 
 ## 桌面协作面板（Codex Desktop 与 Antigravity App）
 
-### 流式 Markdown
+### 流式 Markdown 与增量实时预览
 
-预览数据限于节点已提供的当前段（最多 16 KiB）。[侧栏 Markdown 视图](../../web/panel/desktop-panel-markdown.mjs)在正文、截断状态或语言变化时，使用共享 Markdown 渲染器在文档外生成结构。代码保护、表格解析、行内样式和超限回退与静态结果共用。原始 HTML 按文本处理，数学解析保持关闭。
+运行中实时预览采用[三方能力协商的增量同步机制](../development/features/desktop-panel-incremental-preview/plan.md)：节点 `panelWorkers` 与 MCP `PanelHostInfo` 同时声明 `preview_incremental: true` 后，前端按 `preview_mode: "incremental"` 与不透明游标 `preview_cursor`（`"<segmentSeq>:<byteOffset>"`）增量拉取当前活跃段（服务端内存缓冲上限对齐终答 `MaxResultBytes = 2 MiB`，单响应切片上限 `32 KiB` 并按整包预算无损回退游标，追平后静态轮询仅传空增量；折叠最新轮次时通过 `preview_mode: "skip"` 零字节跳过预览且不推进未展示游标）。未协商成功（任一方为旧版）时前端严格省略新字段，节点回退旧版全量快照语义并在超预算时如实标记 `preview_truncated`。单次 `refresh()` 在首请求外执行最多 8 步有界前向追赶（批次内合并渲染、受 `isVisible`/`root.open`/`disposed` 守卫、追赶中合并旁白后补刷日志并重新判定 `logs.confirmed()`、转终态立即进入终态收尾），未追平时由 `hasMore` 独立保持 450ms 快速轮询且不提前显示截断提示。[侧栏 Markdown 视图](../../web/panel/desktop-panel-markdown.mjs)在正文、截断状态或语言变化时，使用共享 Markdown 渲染器在文档外生成结构。代码保护、表格解析、行内样式和超限回退（超过 `65,536` UTF-16 码元或 `2,048` 标记时无损回退 `<pre class="md-plain-text">` 并以 `appendData` 增量追加）与静态结果共用。原始 HTML 按文本处理，数学解析保持关闭。
 
 视图复用已显示的行、单元格、代码容器和工具栏。自适应吐字按排版后的正文推进，行边界和代码框占一个显示位置，分隔语法与按钮文案不参与计速。动画帧只插入新节点或追加文字，不重新解析整篇。表格按列均分可用空间，单列至少 104 CSS 像素，长命令在格内折行，宽表局部横滚。某个表格或代码块在当前批次的内容全部显示后才启用其复制按钮，避免把尚未显示的内容复制出去。
 
-疑似表头从第一个未转义的列分隔符起暂存，分隔行列数匹配后直接进入网格。没有起始竖线的表头保留已显示的第一列文字，确认后原位改排。排除表格时恢复普通 Markdown。动画追上本批预览时仍可能收到后续文字，明确截断时立即展示未决尾部。换段或正文被重写时清理旧视图。阶段说明和结果以节点返回的实际内容静态展示，结果到达时同步移除预览，无需等待其余日志页。见[流式 Markdown 计划](../development/features/desktop-panel-streaming-markdown/plan.md)。
+疑似表头从第一个未转义的列分隔符起暂存，分隔行列数匹配后直接进入网格。没有起始竖线的表头保留已显示的第一列文字，确认后原位改排。排除表格时恢复普通 Markdown。动画追上本批预览时仍可能收到后续文字，仅在源预览抵达 `2 MiB` 截断末尾（或旧快照模式明确截断）时立即展示未决尾部并显示截断提示。换段（含清空后同 `ItemID` 重启触发的新 `segmentSeq`）或正文被重写时清理旧视图。阶段说明和结果以节点返回的实际内容静态展示，结果首屏到达时即同步移除预览，无需等待其余日志页或后续结果分页；清空预览前捕获有界（至多 64 项）已横滚表格/代码块快照，经双向前缀匹配与块正文校验恢复横滚位置，正式答案每次“加载剩余内容”重绘前先保留当前已显示块的实时横滚位置，重绘后优先恢复当前块位置再继续恢复尚未出现的预览交接项，不同源、完成或过期后立即释放快照。见[流式 Markdown 计划](../development/features/desktop-panel-streaming-markdown/plan.md)与[增量实时预览同步计划](../development/features/desktop-panel-incremental-preview/plan.md)。
 
 侧栏的提示词、阶段说明、预览与结果共用[复制逻辑](../../web/panel/desktop-panel-copy.mjs)。点击时在当前文档执行浏览器复制命令，仅在本次 `copy` 事件写入 `text/plain`，随即解除监听，保留原有选区和输入框内容。命令失败或事件未写入时再尝试异步剪贴板。两者都不可用时提示手动复制。沿用协作者单次 64 KiB 的 UTF-8 上限，不读剪贴板，不经 MCP 转发。
 

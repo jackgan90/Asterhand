@@ -3,11 +3,13 @@ import {t} from "../sharedweb/i18n.mjs";
 import {renderWorkerMarkdownBlock} from "../sharedweb/workers-markdown.mjs";
 import {TERMINAL_STATES, formatDuration, formatTurnTime, stateTone, turnStateLabel} from "../sharedweb/workers-timeline-format.mjs";
 import {applyTextContinuation, createTextPageState, resolveTextPageNoticeKey} from "../sharedweb/workers-text-page.mjs";
-import {createTurnStreamState, harnessDisplayName} from "./desktop-panel-state.mjs";
+import {createPreviewSyncState, createTurnStreamState, harnessDisplayName} from "./desktop-panel-state.mjs";
 import {createAdaptiveTextStreamer} from "./desktop-panel-stream.mjs";
 import {actionPresentationPhase} from "../sharedweb/workers-action-log.mjs";
 import {createTimelineBlockManager, renderInlineEvent} from "./desktop-panel-events.mjs";
-import {createPanelMarkdown} from "./desktop-panel-markdown.mjs";
+import {applyScrollHandoff, captureHorizontalScroll, createPanelMarkdown, restoreHorizontalScroll} from "./desktop-panel-markdown.mjs";
+
+const MAX_PREVIEW_CATCHUP_STEPS = 8;
 
 /**
  * @typedef {import("../../types/workers.d.ts").PanelActivity} PanelActivity
@@ -81,7 +83,7 @@ function showWorktree(container, turn) {
  * @param {string} turnID
  * @param {"prompt" | "answer"} part
  * @param {Record<string, any>} hooks
- * @param {(body: HTMLElement, text: string) => void} [onLoaded]
+ * @param {(body: HTMLElement, page: WorkerTextPageState, claimed: Set<string>) => void} [onLoaded]
  */
 function panelText(turnID, part, hooks, onLoaded) {
   const prompt = part === "prompt";
@@ -119,6 +121,7 @@ function panelText(turnID, part, hooks, onLoaded) {
       const res = await hooks.read({action: "result", part, turn_id: turnID, cursor: page?.nextCursor || ""});
       if (hooks.disposed()) return;
       const pinned = follow && hooks.scrolling.nearEnd();
+      const preservedScroll = !prompt && page ? captureHorizontalScroll(body) : [];
       if (!page) {
         page = createTextPageState(res);
         if (page && !page.text && page.partialOutput) {
@@ -128,9 +131,14 @@ function panelText(turnID, part, hooks, onLoaded) {
       } else {
         applyTextContinuation(page, res);
       }
-      if (page?.text) body.replaceChildren(renderWorkerMarkdownBlock(page.text, "", hooks.copyOptions));
+      /** @type {Set<string>} */
+      const claimed = new Set();
+      if (page?.text) {
+        body.replaceChildren(renderWorkerMarkdownBlock(page.text, "", hooks.copyOptions));
+        if (preservedScroll.length) restoreHorizontalScroll(body, preservedScroll, claimed, {allowPrefixGrowth: true});
+      }
       renderMeta();
-      if (page) onLoaded?.(body, page.text);
+      if (page) onLoaded?.(body, page, claimed);
       if (pinned) hooks.scrolling.jump();
     } finally {
       loading = more.disabled = false;
@@ -270,8 +278,10 @@ function panelLiveView(hooks) {
   root.append(head, body, truncated);
   root.hidden = body.hidden = truncated.hidden = true;
 
-  let lastHasText = false, lastHarness = "", lastTruncated = false, streaming = false;
+  let lastHasText = false, lastID = "", lastHarness = "", lastTruncated = false, hasMore = false, streaming = false;
   let settingTarget = false;
+  /** @type {{id: string, raw: string, items: Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} | null} */
+  let pendingHandoff = null;
   const streamer = createAdaptiveTextStreamer({
     now: () => (typeof win.performance?.now === "function" ? win.performance.now() : Date.now()),
     requestFrame: typeof win.requestAnimationFrame === "function" ? cb => win.requestAnimationFrame(cb) : null,
@@ -303,8 +313,10 @@ function panelLiveView(hooks) {
     if (truncated.textContent !== truncText) truncated.textContent = truncText;
   }
 
-  function clear() {
-    streaming = lastHasText = lastTruncated = false;
+  function clear(preserveHandoff = false) {
+    if (!preserveHandoff) pendingHandoff = null;
+    streaming = hasMore = lastHasText = lastTruncated = false;
+    lastID = "";
     root.hidden = body.hidden = truncated.hidden = true;
     markdown.prepare("", "", false);
     setTarget("", "");
@@ -312,26 +324,52 @@ function panelLiveView(hooks) {
 
   /**
    * @param {PanelTurnView} turn
-   * @param {PanelActivity | null | undefined} activity
-   * @param {boolean} confirmed
+   * @param {{id: string, text: string, hasMore: boolean, truncated: boolean} | null | undefined} previewState
+   * @param {boolean} [discardHandoff]
    */
-  function render(turn, activity, confirmed) {
-    const text = confirmed ? "" : (activity?.preview || "");
+  function render(turn, previewState, discardHandoff = false) {
+    const text = previewState?.text || "";
     const harness = harnessDisplayName(turn.harness_id || hooks.harnessID?.());
     const active = turn.state === "running" || turn.state === "prepared";
-    if (!text && !active) return clear();
+    const nonTerminal = !TERMINAL_STATES.has(turn.state || "");
+    hasMore = Boolean(nonTerminal && previewState?.hasMore);
+    if (discardHandoff) pendingHandoff = null;
+    if (!text) {
+      // Preserve a bounded scroll handoff if the server cleared the live preview
+      // right before committing TurnCompleted (e.g. ACP final_answer -> VCS snapshot).
+      if (!discardHandoff && lastHasText) {
+        const snap = markdown.captureScrollHandoff();
+        if (snap) pendingHandoff = {...snap, id: lastID};
+      }
+      if (!active) {
+        const keepHasMore = hasMore;
+        clear(Boolean(pendingHandoff));
+        hasMore = keepHasMore;
+        return;
+      }
+      root.hidden = false;
+      lastHasText = lastTruncated = false;
+      lastID = "";
+      lastHarness = harness;
+      markdown.prepare("", "", false);
+      updateHeading();
+      setTarget("", "");
+      streaming = false;
+      body.hidden = truncated.hidden = true;
+      return;
+    }
+    pendingHandoff = null;
     root.hidden = false;
-    lastHasText = Boolean(text);
+    lastHasText = true;
     lastHarness = harness;
-    lastTruncated = Boolean(text && activity?.preview_truncated);
-    const id = activity?.preview_id || "";
+    lastTruncated = Boolean(!hasMore && previewState?.truncated);
+    const id = previewState?.id || "";
+    lastID = id;
     const next = markdown.prepare(text, id, lastTruncated);
     updateHeading();
     const res = setTarget(next.text, id, next);
-    streaming = Boolean(text && (res.grew || res.active || next.pending));
-    if (!text) {
-      body.hidden = truncated.hidden = true;
-    } else if (!res.active) {
+    streaming = Boolean(res.grew || res.active || next.pending);
+    if (!res.active) {
       truncated.hidden = !lastTruncated;
     }
   }
@@ -339,13 +377,172 @@ function panelLiveView(hooks) {
   return {
     root,
     render,
-    finish(result, text) { markdown.transferScroll(result, text); clear(); },
+    finish() {
+      const liveSnap = markdown.captureScrollHandoff();
+      const handoff = liveSnap ? {...liveSnap, id: lastID} : pendingHandoff;
+      clear(false);
+      return handoff;
+    },
     relocalize() { updateHeading(); markdown.relocalize(); },
     setVisible: next => streamer.setVisible(next),
     snap: () => streamer.snap(),
-    dispose: () => streamer.dispose(),
-    get streaming() { return streaming || streamer.isAnimating(); },
+    dispose() { pendingHandoff = null; streamer.dispose(); },
+    get streaming() { return streaming || streamer.isAnimating() || hasMore; },
   };
+}
+
+/**
+ * Runs up to MAX_PREVIEW_CATCHUP_STEPS incremental detail reads within a
+ * single refresh pass when the server signals preview_has_more, coalescing
+ * rendering until the batch settles, loses forward progress, hides, fails, or ends.
+ */
+async function catchUpIncrementalPreview({
+  id, turn, previewState, prevCursor, deliveredChunk, follow,
+  hooks, logs, previewSync, canContinue, applyFrame,
+}) {
+  let currentTurn = turn;
+  let state = previewState;
+  let lastCursor = prevCursor;
+  let hadChunk = deliveredChunk;
+  let sawCommentary = false;
+  for (let step = 0; step < MAX_PREVIEW_CATCHUP_STEPS; step++) {
+    if (TERMINAL_STATES.has(currentTurn.state) || !canContinue() || !state.hasMore || !hadChunk ||
+        !state.cursor || state.cursor === lastCursor) {
+      break;
+    }
+    const reqCursor = state.cursor;
+    let next;
+    try {
+      next = await hooks.read({
+        action: "detail",
+        turn_id: id,
+        after_commentary_seq: logs.seq,
+        ...previewSync.nextRequest(true),
+      });
+    } catch (error) {
+      return {turn: currentTurn, previewState: state, sawCommentary, becameTerminal: false, error};
+    }
+    if (!canContinue()) break;
+    currentTurn = next.turn;
+    applyFrame(next, follow);
+    if (next.activity?.commentaries?.length) sawCommentary = true;
+    if (TERMINAL_STATES.has(currentTurn.state)) {
+      return {turn: currentTurn, previewState: state, sawCommentary, becameTerminal: true, error: null};
+    }
+    lastCursor = reqCursor;
+    hadChunk = Boolean(next.activity?.preview);
+    state = previewSync.apply(next.activity, logs.confirmed(currentTurn.state, next.activity?.preview_id), true);
+  }
+  return {turn: currentTurn, previewState: state, sawCommentary, becameTerminal: false, error: null};
+}
+
+/**
+ * Coordinates preview-to-answer horizontal scroll handoff across paginated
+ * result loads, retiring the live preview on first answer load.
+ */
+function createAnswerScrollHandoff(liveView, previewSync, isConfirmedCommentary) {
+  let captured = false;
+  /** @type {{raw: string, items: Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} | null} */
+  let handoff = null;
+  return {
+    get captured() { return captured; },
+    onLoaded(body, page, claimed) {
+      if (!captured) {
+        captured = true;
+        const cand = liveView.finish();
+        previewSync.reset();
+        handoff = cand && !(cand.id && isConfirmedCommentary(cand.id)) ? cand : null;
+      }
+      if (handoff) {
+        handoff = applyScrollHandoff(handoff, body, page.text, {
+          complete: page.complete,
+          expired: page.expired,
+          claimed,
+        });
+      }
+    },
+  };
+}
+
+/**
+ * Drains remaining forward log pages and finalizes a terminal turn row.
+ */
+async function finalizeTerminalTurn({turn, more, follow, root, hooks, logs, previewSync, liveView}) {
+  for (let extra = 0; more && extra < 20 && root.open && !hooks.disposed(); extra++) {
+    more = await logs.load(false, follow);
+  }
+  if (hooks.disposed()) return false;
+  const atEndBeforeFinalize = follow && root.open && hooks.scrolling.nearEnd();
+  logs.setTurnState(turn.state, more);
+  previewSync.reset();
+  liveView.render(turn, previewSync.snapshot(), true);
+  if (atEndBeforeFinalize) hooks.scrolling.jump();
+  if (root.open) await logs.finish(turn.latest_commentary_seq, follow);
+  return root.open && !more;
+}
+
+/**
+ * Executes one refresh cycle for an expanded turn: initial detail read,
+ * log/prompt/answer loading, bounded incremental preview catch-up, and
+ * error-resilient rendering of any already-committed preview chunks.
+ */
+async function runPanelTurnRefresh({
+  id, follow, root, hooks, logs, prompt, answer, previewSync, liveView, handoff,
+  isVisible, applyDetailFrame, onDone,
+}) {
+  const incremental = Boolean(hooks.supportsIncrementalPreview?.());
+  const prevCursor = previewSync.cursor;
+  const next = await hooks.read({
+    action: "detail", turn_id: id, after_commentary_seq: logs.seq, ...previewSync.nextRequest(incremental),
+  });
+  if (hooks.disposed()) return;
+  const terminal = applyDetailFrame(next, follow);
+  let [more] = await Promise.all([logs.load(false, follow), prompt.load(follow), terminal && answer.load(follow)]);
+  if (hooks.disposed()) return;
+  if (terminal) {
+    onDone(await finalizeTerminalTurn({turn: next.turn, more, follow, root, hooks, logs, previewSync, liveView}));
+    return;
+  }
+  let currentTurn = next.turn;
+  const prevPreviewID = previewSync.id;
+  let confirmed = logs.confirmed(currentTurn.state, next.activity?.preview_id);
+  let previewState = previewSync.apply(next.activity, confirmed, incremental);
+  let catchUpError = null;
+  if (incremental && previewState.hasMore && root.open && isVisible()) {
+    const caught = await catchUpIncrementalPreview({
+      id, turn: currentTurn, previewState, prevCursor, deliveredChunk: Boolean(next.activity?.preview), follow,
+      hooks, logs, previewSync, applyFrame: applyDetailFrame,
+      canContinue: () => root.open && isVisible() && !hooks.disposed() && Boolean(hooks.supportsIncrementalPreview?.()),
+    });
+    if (hooks.disposed()) return;
+    currentTurn = caught.turn;
+    previewState = caught.previewState;
+    catchUpError = caught.error;
+    if (caught.becameTerminal) {
+      const [termMore] = await Promise.all([logs.load(false, follow), answer.load(follow)]);
+      if (hooks.disposed()) return;
+      onDone(await finalizeTerminalTurn({turn: currentTurn, more: termMore, follow, root, hooks, logs, previewSync, liveView}));
+      return;
+    }
+    if (caught.sawCommentary && !catchUpError && root.open && isVisible()) {
+      try {
+        more = await logs.load(false, follow);
+        if (hooks.disposed()) return;
+        confirmed = logs.confirmed(currentTurn.state, previewState.id);
+        if (confirmed) previewState = previewSync.apply(null, true, incremental);
+      } catch (error) {
+        catchUpError = error;
+      }
+    }
+  }
+  if (!handoff.captured) {
+    const discardHandoff = confirmed || Boolean(prevPreviewID && logs.confirmed(currentTurn.state, prevPreviewID));
+    const atEndBeforeFinalize = follow && root.open && hooks.scrolling.nearEnd();
+    logs.setTurnState(currentTurn.state, more);
+    liveView.render(currentTurn, previewState, discardHandoff);
+    if (atEndBeforeFinalize) hooks.scrolling.jump();
+  }
+  if (catchUpError) throw catchUpError;
 }
 
 /**
@@ -361,15 +558,19 @@ export function createPanelTurn(item, hooks) {
   const preview = node("span", item.prompt_preview || t("web.workers.turn_no_prompt_preview"));
   preview.title = preview.textContent || "";
   title.append(number, preview, stamp);
-  const logs = panelEvents(id, hooks, () => detail?.turn?.harness_id || hooks.harnessID?.() || ""), liveView = panelLiveView(hooks), issue = node("p", null, "issue");
+  const logs = panelEvents(id, hooks, () => detail?.turn?.harness_id || hooks.harnessID?.() || "");
+  const liveView = panelLiveView(hooks), issue = node("p", null, "issue");
+  const previewSync = createPreviewSyncState();
+  const handoff = createAnswerScrollHandoff(liveView, previewSync, segID => logs.confirmed("", segID));
   // Retire the preview with the answer, even if log pagination stalls or fails.
-  const prompt = panelText(id, "prompt", hooks), answer = panelText(id, "answer", hooks, liveView.finish);
+  const prompt = panelText(id, "prompt", hooks);
+  const answer = panelText(id, "answer", hooks, handoff.onLoaded);
   const vcs = disclosure("web.workers.vcs_heading", "vcs"), snapshots = node("div");
   vcs.append(snapshots);
   issue.hidden = vcs.hidden = true;
   root.append(title, prompt.section, logs.area, liveView.root, answer.section, issue, vcs);
 
-  let reading = false, done = false, opened = false, snapKey = "";
+  let reading = false, done = false, opened = false, isVisible = true, snapKey = "";
   /** @type {PanelDetailView | undefined} */
   let detail;
 
@@ -378,10 +579,8 @@ export function createPanelTurn(item, hooks) {
     item = summary;
     title.dataset.tone = stateTone(summary.state || "");
     stamp.textContent = [
-      turnStateLabel(summary.state || ""),
-      summary.service_tier,
-      formatDuration(summary.elapsed_seconds),
-      formatTurnTime(summary.started_at),
+      turnStateLabel(summary.state || ""), summary.service_tier,
+      formatDuration(summary.elapsed_seconds), formatTurnTime(summary.started_at),
     ].filter(Boolean).join(" · ");
     if (!summary.prompt_preview) {
       preview.textContent = t("web.workers.turn_no_prompt_preview");
@@ -396,48 +595,37 @@ export function createPanelTurn(item, hooks) {
     issue.hidden = !issue.textContent;
   }
 
+  function applyDetailFrame(next, follow) {
+    const pinned = follow && hooks.scrolling.nearEnd();
+    const turn = next.turn;
+    detail = next;
+    const terminal = TERMINAL_STATES.has(turn.state);
+    if (!opened) logs.area.open = !terminal;
+    opened = true;
+    update({...item, state: turn.state, service_tier: turn.service_tier ?? item.service_tier, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
+    hooks.onDetail(id, next);
+    logs.setTurnState(turn.state, true);
+    logs.syncAnswerItemIDs(turn.answer_item_ids);
+    logs.merge(next.activity);
+    renderIssue(turn);
+    const sig = JSON.stringify([turn.baseline_vcs, turn.after_vcs]);
+    if (sig !== snapKey) {
+      snapKey = sig;
+      showWorktree(snapshots, turn);
+      vcs.hidden = snapshots.hidden;
+    }
+    if (pinned) hooks.scrolling.jump();
+    return terminal;
+  }
+
   async function refresh(follow = true) {
     if (!root.open || reading || done || hooks.disposed()) return;
     reading = true;
     try {
-      const next = await hooks.read({action: "detail", turn_id: id, after_commentary_seq: logs.seq});
-      if (hooks.disposed()) return;
-      // Sample scroll position immediately before each synchronous DOM mutation.
-      const pinned = follow && hooks.scrolling.nearEnd();
-      const turn = next.turn;
-      detail = next;
-      const terminal = TERMINAL_STATES.has(turn.state);
-      if (!opened) logs.area.open = !terminal;
-      opened = true;
-      update({...item, state: turn.state, service_tier: turn.service_tier ?? item.service_tier, elapsed_seconds: turn.elapsed_seconds ?? item.elapsed_seconds});
-      hooks.onDetail(id, next);
-      logs.setTurnState(turn.state, true);
-      logs.syncAnswerItemIDs(turn.answer_item_ids);
-      logs.merge(next.activity);
-      renderIssue(turn);
-      const sig = JSON.stringify([turn.baseline_vcs, turn.after_vcs]);
-      if (sig !== snapKey) {
-        snapKey = sig;
-        showWorktree(snapshots, turn);
-        vcs.hidden = snapshots.hidden;
-      }
-      if (pinned) hooks.scrolling.jump();
-      let [more] = await Promise.all([logs.load(false, follow), prompt.load(follow), terminal && answer.load(follow)]);
-      if (hooks.disposed()) return;
-      // Drain remaining forward log pages on terminal turns so rapid follow-ups
-      // do not strand trailing logs in a previous turn.
-      if (terminal) {
-        for (let extra = 0; more && extra < 20 && root.open && !hooks.disposed(); extra++) {
-          more = await logs.load(false, follow);
-        }
-        if (hooks.disposed()) return;
-      }
-      const atEndBeforeFinalize = follow && root.open && hooks.scrolling.nearEnd();
-      logs.setTurnState(turn.state, more);
-      liveView.render(turn, next.activity, logs.confirmed(turn.state, next.activity?.preview_id));
-      if (atEndBeforeFinalize) hooks.scrolling.jump();
-      if (terminal && root.open) await logs.finish(turn.latest_commentary_seq, follow);
-      done = terminal && root.open && !more;
+      await runPanelTurnRefresh({
+        id, follow, root, hooks, logs, prompt, answer, previewSync, liveView, handoff,
+        isVisible: () => isVisible, applyDetailFrame, onDone: nextDone => { done = nextDone; },
+      });
     } finally {
       reading = false;
     }
@@ -462,11 +650,8 @@ export function createPanelTurn(item, hooks) {
     else liveView.snap();
   };
   return {
-    root,
-    refresh,
-    update,
-    relocalize,
-    setVisible: next => liveView.setVisible(next),
+    root, refresh, update, relocalize,
+    setVisible(next) { isVisible = Boolean(next); liveView.setVisible(isVisible); },
     dispose: () => liveView.dispose(),
     get streaming() { return liveView.streaming; },
     get done() { return done; },

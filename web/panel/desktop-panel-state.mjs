@@ -347,6 +347,105 @@ export function createTurnStreamState() {
 }
 
 /**
+ * Pure per-turn live preview buffer & cursor reducer.
+ * Supports negotiated incremental sync (segment-versioned UTF-8 byte cursors)
+ * as well as strict legacy snapshot fallback when negotiation is absent.
+ */
+export function createPreviewSyncState() {
+  let id = "";
+  let text = "";
+  let cursor = "";
+  let hasMore = false;
+  let truncated = false;
+
+  function reset() {
+    id = "";
+    text = "";
+    cursor = "";
+    hasMore = false;
+    truncated = false;
+  }
+
+  /** @param {boolean} incremental */
+  function nextRequest(incremental) {
+    if (!incremental) return {};
+    return cursor
+      ? {preview_mode: "incremental", preview_cursor: cursor}
+      : {preview_mode: "incremental"};
+  }
+
+  /**
+   * @param {PanelActivity | null | undefined} activity
+   * @param {boolean} [confirmed]
+   * @param {boolean} [incremental]
+   */
+  function apply(activity, confirmed = false, incremental = false) {
+    if (confirmed || !activity) {
+      reset();
+      return snapshot();
+    }
+    const nextID = activity.preview_id || "";
+    const chunk = activity.preview || "";
+    const nextTruncated = Boolean(activity.preview_truncated);
+
+    if (!incremental) {
+      // Strict legacy snapshot mode: ignore any incremental fields so
+      // mismatched host/node pairs never hide truncation or spin catch-up.
+      if (!chunk && !nextID) {
+        reset();
+        return snapshot();
+      }
+      id = nextID;
+      text = chunk;
+      cursor = "";
+      hasMore = false;
+      truncated = nextTruncated;
+      return snapshot();
+    }
+
+    const isDelta = Boolean(activity.preview_delta);
+    const nextCursor = typeof activity.preview_cursor === "string" ? activity.preview_cursor : "";
+    const nextHasMore = Boolean(activity.preview_has_more);
+
+    if (!isDelta) {
+      if (!chunk && !nextID && !nextCursor && !nextHasMore) {
+        reset();
+        return snapshot();
+      }
+      id = nextID;
+      text = chunk;
+      cursor = nextCursor;
+      hasMore = nextHasMore;
+      truncated = nextTruncated;
+      return snapshot();
+    }
+
+    if (nextID) id = nextID;
+    if (chunk) text += chunk;
+    if (nextCursor) cursor = nextCursor;
+    hasMore = nextHasMore;
+    truncated = nextTruncated;
+    return snapshot();
+  }
+
+  function snapshot() {
+    return {id, text, cursor, hasMore, truncated};
+  }
+
+  return {
+    nextRequest,
+    apply,
+    reset,
+    snapshot,
+    get id() { return id; },
+    get text() { return text; },
+    get cursor() { return cursor; },
+    get hasMore() { return hasMore; },
+    get truncated() { return truncated; },
+  };
+}
+
+/**
  * Pure per-worker pending-action reconciler. Keeps lost-response operations
  * locked per worker so reconciliation checks the original operation ID.
  */

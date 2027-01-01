@@ -476,3 +476,120 @@ export async function checkPanelUXPolish(page, mountHost) {
   });
   assert.deepEqual(errors, []);
 }
+
+export async function checkIncrementalPreviewAndPaginatedScroll(page, mountHost) {
+  const table1 = "| 文件路径 | 模块 | 阶段 | 预算 | 说明 |\n|---|---|---|---|---|\n| `service_panel_activity.go` | workers | 预览 | 2MiB | 增量实时预览首表验证横向溢出 |\n\n";
+  const filler = "中文长输出正文用于跨越 32 KiB 预览分片以及 24 KiB 正式结果首屏边界。\n".repeat(420);
+  const table2 = "\n| 文件路径 | 模块 | 阶段 | 预算 | 状态 |\n|---|---|---|---|---|\n| `desktop-panel-markdown.mjs` | panel | 分页 | 64KiB | 第二页表格同样触发横向滚动并在续读后恢复 |\n";
+  const full = table1 + filler + table2;
+  const fullBuf = Buffer.from(full, "utf8");
+  assert.ok(fullBuf.length > 36000, `expected >36 KiB preview, got ${fullBuf.length}`);
+  const splitAt = table1.length + Math.floor(filler.length / 2);
+  const ansPage1 = full.slice(0, splitAt);
+  const ansPage2 = full.slice(splitAt);
+
+  let state = "running";
+  let detailCalls = [];
+  const {view, errors} = await mountHost(page, {
+    call({name, arguments: args}) {
+      if (name !== "panel_read") return {data: {ok: true}};
+      if (args.action === "workers") {
+        return {
+          data: {
+            preview_incremental: true,
+            host: {id: "antigravity", name: "Antigravity", review_available: false, preview_incremental: true},
+            workers: [{
+              worker: {worker_id: "w-inc", workspace_root: "F:/Asterhand", alias: "codex-inc", harness_id: "codex", access_mode: "read_only", state: state === "completed" ? "idle" : "running"},
+              summary: {turn_count: 1, turns_seconds: 12, wall_seconds: 12, attention_count: 0},
+              latest: {worker_id: "w-inc", turn_id: "t-inc", turn_seq: 1, prompt_preview: "增量长预览测试", started_at: "2027-01-01T12:00:00Z", state, elapsed_seconds: 12},
+            }],
+            next_cursor: "",
+          },
+        };
+      }
+      if (args.action === "turns") {
+        return {data: {turns: [{turn_id: "t-inc", turn_seq: 1, state, prompt_preview: "增量长预览测试"}], has_more: false}};
+      }
+      if (args.action === "detail") {
+        detailCalls.push(args);
+        if (state === "completed") {
+          return {
+            data: {
+              turn: {turn_id: "t-inc", worker_id: "w-inc", harness_id: "codex", state: "completed"},
+              activity: {preview: "", preview_id: "", preview_truncated: false, preview_revision: 0, commentaries: []},
+              interactions: [],
+            },
+          };
+        }
+        if (args.preview_mode === "skip") {
+          return {
+            data: {
+              turn: {turn_id: "t-inc", worker_id: "w-inc", harness_id: "codex", state: "running"},
+              activity: {preview: "", preview_id: "", preview_truncated: false, preview_revision: 0, commentaries: []},
+              interactions: [],
+            },
+          };
+        }
+        let start = 0;
+        let delta = false;
+        if (args.preview_cursor) {
+          const [, off] = String(args.preview_cursor).split(":");
+          start = Number(off);
+          delta = true;
+        }
+        let end = Math.min(fullBuf.length, start + 20000);
+        while (end > start && end < fullBuf.length && (fullBuf[end] & 0xc0) === 0x80) end--;
+        return {
+          data: {
+            turn: {turn_id: "t-inc", worker_id: "w-inc", harness_id: "codex", state: "running"},
+            activity: {
+              preview: fullBuf.subarray(start, end).toString("utf8"),
+              preview_id: "seg-long",
+              preview_delta: delta,
+              preview_cursor: `1:${end}`,
+              preview_has_more: end < fullBuf.length,
+              preview_truncated: false,
+              preview_revision: 1,
+              commentaries: [],
+            },
+            interactions: [],
+          },
+        };
+      }
+      if (args.action === "logs") return {data: {entries: [], has_more: false}};
+      if (args.action === "result") {
+        if (args.part === "prompt") return {data: {text: "增量长预览测试", complete: true}};
+        if (!args.cursor) return {data: {text: ansPage1, complete: false, next_cursor: String(Buffer.byteLength(ansPage1))}};
+        return {data: {text: ansPage2, complete: true}};
+      }
+      return {data: {}};
+    },
+  });
+
+  await view.locator(".live-body").getByText("第二页表格同样触发横向滚动并在续读后恢复").waitFor();
+  assert.ok(detailCalls.some(c => c.preview_mode === "incremental" && c.preview_cursor), "expected incremental cursor catch-up");
+  assert.equal(await view.locator(".live small[data-i18n='web.desktop_panel.truncated']").isVisible(), false, ">36 KiB preview must not show truncated notice");
+
+  const liveWraps = view.locator(".live-body .md-table-wrap");
+  assert.equal(await liveWraps.count(), 2);
+  await liveWraps.nth(0).evaluate(el => { el.scrollLeft = 42; });
+  await liveWraps.nth(1).evaluate(el => { el.scrollLeft = 64; });
+  assert.equal(await liveWraps.nth(0).evaluate(el => el.scrollLeft), 42, "table 1 must actually overflow horizontally");
+  assert.equal(await liveWraps.nth(1).evaluate(el => el.scrollLeft), 64, "table 2 must actually overflow horizontally");
+
+  state = "completed";
+  await page.evaluate(() => window.notify());
+  await view.locator(".result .md-table-wrap").first().waitFor();
+  assert.equal(await view.locator(".live").isVisible(), false);
+  const resWraps = view.locator(".result .md-table-wrap");
+  assert.equal(await resWraps.count(), 1);
+  assert.equal(await resWraps.nth(0).evaluate(el => el.scrollLeft), 42);
+
+  await resWraps.nth(0).evaluate(el => { el.scrollLeft = 70; });
+  await view.locator(".result button[data-i18n='web.workers.load_rest']").click();
+  await view.locator(".result").getByText("第二页表格同样触发横向滚动并在续读后恢复").waitFor();
+  assert.equal(await resWraps.count(), 2);
+  assert.equal(await resWraps.nth(0).evaluate(el => el.scrollLeft), 70);
+  assert.equal(await resWraps.nth(1).evaluate(el => el.scrollLeft), 64);
+  assert.deepEqual(errors, []);
+}

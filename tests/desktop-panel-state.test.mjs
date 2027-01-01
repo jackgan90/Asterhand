@@ -7,6 +7,7 @@ import {
   createActionReconciler,
   createDirectoryState,
   createPanelOperationID,
+  createPreviewSyncState,
   createTurnStreamState,
   harnessDisplayName,
   mergeTurnsHeadPage,
@@ -470,4 +471,93 @@ test("mountDesktopPanel hides initial Refreshing state on thread_required error 
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test("createPreviewSyncState handles incremental deltas, empty catch-up, zero-byte budget, resets, and strict legacy isolation", () => {
+  const sync = createPreviewSyncState();
+
+  // Legacy mode never emits preview_mode or preview_cursor, and ignores unexpected incremental fields.
+  assert.deepEqual(sync.nextRequest(false), {});
+  const leg = sync.apply({
+    preview_id: "m1",
+    preview: "legacy-chunk",
+    preview_delta: true,
+    preview_cursor: "1:12",
+    preview_has_more: true,
+    preview_truncated: true,
+  }, false, false);
+  assert.deepEqual(leg, {id: "m1", text: "legacy-chunk", cursor: "", hasMore: false, truncated: true});
+  assert.deepEqual(sync.nextRequest(false), {});
+
+  // Incremental mode starts without cursor and accumulates deltas across chunks.
+  sync.reset();
+  assert.deepEqual(sync.nextRequest(true), {preview_mode: "incremental"});
+  const first = sync.apply({
+    preview_id: "m2",
+    preview: "你好",
+    preview_delta: false,
+    preview_cursor: "1:6",
+    preview_has_more: true,
+    preview_truncated: false,
+  }, false, true);
+  assert.deepEqual(first, {id: "m2", text: "你好", cursor: "1:6", hasMore: true, truncated: false});
+  assert.deepEqual(sync.nextRequest(true), {preview_mode: "incremental", preview_cursor: "1:6"});
+
+  // Zero-byte budget chunk preserves accumulated text, cursor, and hasMore.
+  const zeroBudget = sync.apply({
+    preview_id: "m2",
+    preview: "",
+    preview_delta: true,
+    preview_cursor: "1:6",
+    preview_has_more: true,
+    preview_truncated: false,
+  }, false, true);
+  assert.deepEqual(zeroBudget, {id: "m2", text: "你好", cursor: "1:6", hasMore: true, truncated: false});
+
+  // Continuation appends cleanly; caught-up empty delta preserves buffer.
+  const second = sync.apply({
+    preview_id: "m2",
+    preview: "世界",
+    preview_delta: true,
+    preview_cursor: "1:12",
+    preview_has_more: false,
+    preview_truncated: false,
+  }, false, true);
+  assert.deepEqual(second, {id: "m2", text: "你好世界", cursor: "1:12", hasMore: false, truncated: false});
+  const idle = sync.apply({
+    preview_id: "m2",
+    preview: "",
+    preview_delta: true,
+    preview_cursor: "1:12",
+    preview_has_more: false,
+    preview_truncated: false,
+  }, false, true);
+  assert.deepEqual(idle, {id: "m2", text: "你好世界", cursor: "1:12", hasMore: false, truncated: false});
+
+  // Zero-byte initial reset on segment switch clears old text while retaining new cursor + hasMore.
+  const switchZero = sync.apply({
+    preview_id: "m2",
+    preview: "",
+    preview_delta: false,
+    preview_cursor: "2:0",
+    preview_has_more: true,
+    preview_truncated: false,
+  }, false, true);
+  assert.deepEqual(switchZero, {id: "m2", text: "", cursor: "2:0", hasMore: true, truncated: false});
+
+  // True 2 MiB end truncation flag propagates on terminal chunk.
+  const capped = sync.apply({
+    preview_id: "m2",
+    preview: "tail",
+    preview_delta: true,
+    preview_cursor: "2:4",
+    preview_has_more: false,
+    preview_truncated: true,
+  }, false, true);
+  assert.deepEqual(capped, {id: "m2", text: "tail", cursor: "2:4", hasMore: false, truncated: true});
+
+  // Confirmed commentary or cleared empty snapshot resets cleanly.
+  assert.deepEqual(sync.apply({preview_id: "m2", preview: "tail"}, true, true), {
+    id: "", text: "", cursor: "", hasMore: false, truncated: false,
+  });
 });

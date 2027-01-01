@@ -62,7 +62,7 @@ func (a *App) panelData(ctx context.Context, call automation.Call, thread string
 	}
 	switch in.Action {
 	case "detail":
-		return a.panelDetail(t, in.AfterCommentarySeq, in.VisibleRequests)
+		return a.panelDetail(t, in.AfterCommentarySeq, in.PreviewMode, in.PreviewCursor, in.VisibleRequests)
 	case "review":
 		return a.panelReview(ctx, call, t, in)
 	case "logs", "result":

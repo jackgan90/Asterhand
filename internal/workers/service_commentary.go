@@ -16,7 +16,7 @@ func (s *Service) recordCommentary(rt *runningTurn, itemID, text string, now tim
 	defer s.mu.Unlock()
 	if rt.preview != nil {
 		// Replace the live segment and append its commentary in one snapshot.
-		*rt.preview = panelPreview{}
+		rt.preview.clear()
 	}
 	rt.commentarySeq++
 	entry := CommentaryEntry{
@@ -49,7 +49,7 @@ func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string, a
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rt.preview != nil {
-		*rt.preview = panelPreview{}
+		rt.preview.clear()
 	}
 	if len(rt.commentaries) == 0 {
 		return

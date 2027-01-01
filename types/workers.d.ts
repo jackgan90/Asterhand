@@ -335,6 +335,7 @@ export interface PanelHostInfo {
   id: string;
   name: string;
   review_available: boolean;
+  preview_incremental?: boolean;
 }
 
 export interface PanelWorkerView {
@@ -375,6 +376,9 @@ export interface PanelCommentary {
 export interface PanelActivity {
   preview?: string;
   preview_id?: string;
+  preview_delta?: boolean;
+  preview_cursor?: string;
+  preview_has_more?: boolean;
   preview_truncated?: boolean;
   preview_revision?: number;
   commentaries?: PanelCommentary[];

@@ -1,5 +1,7 @@
 # 开发路线图
 
+[桌面协作面板增量实时预览同步](features/desktop-panel-incremental-preview/plan.md)（已完成实现、工程验证与独立代码审查收敛，待宿主实机用户验收）将桌面协作侧栏运行中实时预览由 `16 KiB` 全量重传升级为三方能力协商（节点 + MCP + 页面）驱动的 `2 MiB` 有界缓冲与段代次 UTF-8 游标增量同步，支持折叠态零字节跳过、旁白优先的 `64 KiB` 整包无损预算裁剪、前端批次合并渲染的有界前向追赶，以及长预览向分页正式答案重绘保活的横向滚动位置移交。
+
 [编程协作者动作生命周期原地更新与双端统一展示](features/worker-action-lifecycle-display/plan.md)（已完成并验收）对齐 Codex、Antigravity（AGY）、DeepSeek Harness（DSH）与 Claude Code 四家协作者及公共人工审批/提问的结构化动作生命周期字段（含 Codex `autoApprovalReview` `reviewId` 合并与精确 `guardianWarning` 去重、ACP 退出码与安全脱敏、Claude `tool_result` 完成态），在 `web/sharedweb/workers-action-log.mjs` 沉淀双端共享的按 `firstSeq` 定位原地动作归并模型，将桌面协作侧栏升级为去重后的「动作 / Actions」折叠摘要（运行中前置透出当前动作）并同步桌面管理中心/Web 界面的原地 DOM 复用、四家统一状态标签与红/绿/黄状态着色。
 
 [桌面管理中心与统一窗口体系](features/desktop-management-center/plan.md)（**已完成 M1–M5 实现、工程验证、联合审查收敛与 Windows 本机用户验收**）将原浏览器 Web 管理页重构为独立非提权桌面管理窗口（`AsterhandManagementHost.exe` + `management-host.json`、类型化 `managementipc`、`internal/activation` 单实例激活、零构建原生 ESM 微内核与左侧 Navigation Rail 平级工作台），同步统一独立日志窗口星核/霜蓝主题标题栏、保留显式 `--browser` 兼容并预留 6 项 macOS 跨平台契约与未来「节点间文件传输」一级入口槽位；决策见 [Web ADR-003](../web/adr/003-desktop-management-center.md) 与 [安装 ADR-017](../installation/adr/017-management-host-process-and-activation.md)。

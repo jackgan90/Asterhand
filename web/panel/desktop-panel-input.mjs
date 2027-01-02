@@ -367,7 +367,7 @@ function panelQuestions(dom, act, hooks) {
  * Coordinates write operations and lost-response reconciliation per worker.
  * @param {Record<string, any>} dom
  * @param {{transport: PanelTransport, refresh: () => void, disposed: () => boolean}} hooks
- * @param {{message: (text: string) => void, setMessageKey: (key: string) => void, render: () => void, clearDraft: (turnID: string) => void, selected: () => any}} controls
+ * @param {{message: (text: string) => void, setMessageKey: (key: string, options?: {clearOnTerminal?: boolean}) => void, render: () => void, clearDraft: (turnID: string) => void, selected: () => any}} controls
  */
 function panelActions(dom, {transport, refresh, disposed}, {message, setMessageKey, render, clearDraft, selected}) {
   const reconciler = createActionReconciler();
@@ -395,7 +395,9 @@ function panelActions(dom, {transport, refresh, disposed}, {message, setMessageK
         if (selected().turn_id !== request.turn_id) {
           message("");
         } else if (outcomeKey) {
-          setMessageKey(outcomeKey);
+          const clearOnTerminal = outcomeKey === "web.desktop_panel.stopped"
+            || (outcomeKey === "web.desktop_panel.submitted" && request.action !== "send");
+          setMessageKey(outcomeKey, {clearOnTerminal});
         } else {
           message(outcomeText);
         }
@@ -458,6 +460,7 @@ export function createPanelInput(dom, hooks) {
   let current = null;
   let busy = false;
   let activeMessageKey = "";
+  let activeMessageClearsOnTerminal = false;
 
   const actions = panelActions(dom, hooks, {
     message,
@@ -481,19 +484,43 @@ export function createPanelInput(dom, hooks) {
 
   function message(text) {
     activeMessageKey = "";
+    activeMessageClearsOnTerminal = false;
     applyNotice(text);
   }
 
-  /** @param {string} key */
-  function setMessageKey(key) {
+  function syncTerminalNotice() {
+    if (actions.locked || !activeMessageKey || !TERMINAL_STATES.has(target?.state || "")) return false;
+    if (activeMessageKey === "web.desktop_panel.submitted_tool_boundary") {
+      activeMessageKey = "web.desktop_panel.submitted_tool_boundary_ended";
+      activeMessageClearsOnTerminal = false;
+      return true;
+    }
+    if (activeMessageClearsOnTerminal) {
+      activeMessageKey = "";
+      activeMessageClearsOnTerminal = false;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * @param {string} key
+   * @param {{clearOnTerminal?: boolean}} [options]
+   */
+  function setMessageKey(key, {clearOnTerminal = false} = {}) {
     activeMessageKey = key || "";
+    activeMessageClearsOnTerminal = Boolean(activeMessageKey && clearOnTerminal);
+    syncTerminalNotice();
     applyNotice(activeMessageKey ? t(activeMessageKey) : "");
   }
 
   function render() {
     const locked = actions.locked;
     actions.sync();
-    if (!locked && activeMessageKey) applyNotice(t(activeMessageKey));
+    if (!locked) {
+      if (syncTerminalNotice() && !activeMessageKey) applyNotice("");
+      else if (activeMessageKey) applyNotice(t(activeMessageKey));
+    }
     questions.update(current, locked, target?.turn_id);
     const draft = target ? drafts.get(target.turn_id) : undefined;
     const composer = panelComposerState({target, worker, draft, locked, busy});
@@ -521,21 +548,24 @@ export function createPanelInput(dom, hooks) {
    */
   function update(latest, detail, nextWorker) {
     const changed = target?.turn_id !== latest?.turn_id || target?.worker_id !== nextWorker?.worker_id;
-    const ended = target?.state === "running" && TERMINAL_STATES.has(latest?.state || "");
+    const isTerminal = Boolean(latest && TERMINAL_STATES.has(latest.state || ""));
+    const ended = target?.state === "running" && isTerminal;
     worker = nextWorker || null;
     target = latest && nextWorker
       ? {...latest, worker_id: nextWorker.worker_id, archived: nextWorker.state === "closed", harness_id: nextWorker.harness_id}
       : null;
     current = detail || null;
     const wasBusy = busy;
-    busy = Boolean(nextWorker?.state === "running" && TERMINAL_STATES.has(latest?.state || ""));
+    busy = Boolean(nextWorker?.state === "running" && isTerminal);
     if (!actions.locked && wasBusy && !busy) message("");
     if (changed) {
       dom.draft.value = (latest && drafts.get(latest.turn_id)?.value) || "";
       if (!actions.locked) message("");
     }
     if (!actions.locked && busy) setMessageKey("web.desktop_panel.busy");
-    if (!actions.locked && ended && target && drafts.get(target.turn_id)?.steer) setMessageKey("web.desktop_panel.old");
+    if (!actions.locked && ended && target && drafts.get(target.turn_id)?.steer) {
+      setMessageKey("web.desktop_panel.old");
+    }
     render();
   }
 
@@ -575,6 +605,7 @@ export function createPanelInput(dom, hooks) {
     clear() {
       target = worker = current = null;
       activeMessageKey = "";
+      activeMessageClearsOnTerminal = false;
       actions.clear();
       questions.clear();
       drafts.clear();

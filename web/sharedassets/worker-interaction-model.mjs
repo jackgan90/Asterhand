@@ -39,9 +39,29 @@ export function classifyInteractionRisk(item) {
   };
 }
 
+const COMMAND_SUMMARY_PREFIXES = new Set([
+  "bash", "sh", "pwsh", "powershell", "cmd", "shell", "command", "readonly_exec",
+]);
+
+/**
+ * Reports whether `candidate` equals `command` or is its ellipsis-truncated prefix.
+ * @param {string} candidate
+ * @param {string} command
+ * @returns {boolean}
+ */
+function matchesCommandText(candidate, command) {
+  if (!candidate) return false;
+  if (candidate === command) return true;
+  if (candidate.endsWith("...") || candidate.endsWith("…")) {
+    const prefix = candidate.replace(/(?:\.\.\.|…)+$/, "").trimEnd();
+    return Boolean(prefix) && command.startsWith(prefix);
+  }
+  return false;
+}
+
 /**
  * Returns the approval summary only when it adds information beyond the
- * rendered command (preventing duplicate "truncated command + full command").
+ * rendered command (preventing duplicate "truncated/prefixed command + full command").
  * @param {Record<string, any> | null | undefined} item
  * @returns {string}
  */
@@ -50,10 +70,15 @@ export function distinctApprovalSummary(item) {
   if (!summary) return "";
   const command = typeof item?.command === "string" ? item.command.trim() : "";
   if (!command) return summary;
-  if (summary === command) return "";
-  if (summary.endsWith("...") || summary.endsWith("…")) {
-    const prefix = summary.replace(/(?:\.\.\.|…)+$/, "").trimEnd();
-    if (prefix && command.startsWith(prefix)) return "";
+  if (matchesCommandText(summary, command)) return "";
+  const colon = summary.indexOf(":");
+  if (colon > 0) {
+    const head = summary.slice(0, colon).trim().toLowerCase();
+    const rest = summary.slice(colon + 1).trim();
+    const toolName = typeof item?.tool_name === "string" ? item.tool_name.trim().toLowerCase() : "";
+    if (((toolName && head === toolName) || COMMAND_SUMMARY_PREFIXES.has(head)) && matchesCommandText(rest, command)) {
+      return "";
+    }
   }
   return summary;
 }

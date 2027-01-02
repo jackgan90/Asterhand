@@ -696,3 +696,201 @@ test("createPanelInput relocalizes tool_boundary steer notice in place and clear
     globalThis.document = prevDoc;
   }
 });
+
+test("createPanelInput updates tool_boundary notice and clears running steer/stop notices on terminal state while keeping follow-up sent", async () => {
+  const prevDoc = globalThis.document;
+  const makeEl = (tag = "div") => ({
+    tagName: tag.toUpperCase(),
+    textContent: "",
+    value: "",
+    placeholder: "",
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    dataset: {},
+    children: [],
+    setAttribute() {},
+    addEventListener() {},
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    append(...nodes) { this.children.push(...nodes); },
+  });
+  const dom = {
+    notice: makeEl("div"), message: makeEl("output"), retry: makeEl("button"), dismiss: makeEl("button"),
+    composer: makeEl("section"), noSteer: makeEl("p"), draft: makeEl("textarea"), stop: makeEl("button"),
+    send: makeEl("button"), questions: makeEl("section"), questionsSecret: makeEl("p"),
+    questionsMore: makeEl("p"), questionItems: makeEl("div"), reviewOutcome: makeEl("output"), pending: makeEl("span"),
+  };
+  globalThis.document = /** @type {any} */ ({createElement: tag => makeEl(tag)});
+  let writeResult = {status: "completed", delivery_mode: "tool_boundary"};
+  try {
+    setLocale("en-US");
+    const input = createPanelInput(dom, {
+      transport: {
+        connect: async () => {},
+        dispose() {},
+        read: async () => ({}),
+        write: async () => writeResult,
+        review: async () => ({status: "pending"}),
+      },
+      refresh() {},
+      visible: () => true,
+      disposed: () => false,
+      getHost: () => ({id: "codex", name: "Codex", review_available: true}),
+    });
+    const worker = {worker_id: "w1", harness_id: "claude-code", state: "running", supports_steer: true, workspace_root: "F:/Asterhand", access_mode: "read_only"};
+    const runningTurn = {turn_id: "t1", turn_seq: 1, state: "running"};
+    input.update(runningTurn, {turn: {...runningTurn, worker_id: "w1", harness_id: "claude-code"}, interactions: []}, worker);
+    dom.draft.value = "steer claude";
+    dom.draft.oninput();
+    dom.send.onclick();
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary"));
+
+    // Transition through waiting_approval -> completed updates notice to ended wording and relocalizes cleanly.
+    input.update({turn_id: "t1", turn_seq: 1, state: "waiting_approval"}, {turn: {turn_id: "t1", worker_id: "w1", harness_id: "claude-code", state: "waiting_approval"}, interactions: []}, worker);
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary"));
+    const doneTurn = {turn_id: "t1", turn_seq: 1, state: "completed"};
+    input.update(doneTurn, {turn: {...doneTurn, worker_id: "w1", harness_id: "claude-code"}, interactions: []}, {...worker, state: "idle"});
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary_ended"));
+    assert.doesNotMatch(dom.message.textContent, /Queued for the next tool boundary/i);
+    setLocale("zh-CN");
+    input.render();
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary_ended"));
+
+    // Follow-up send on an already completed turn keeps "submitted" until the next turn arrives.
+    writeResult = {status: "completed"};
+    dom.draft.value = "follow up";
+    dom.draft.oninput();
+    dom.send.onclick();
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted"));
+    input.update(doneTurn, {turn: {...doneTurn, worker_id: "w1", harness_id: "claude-code"}, interactions: []}, {...worker, state: "idle"});
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted"));
+
+    // Running Codex steer ("submitted") clears when turn reaches terminal state.
+    const t2Run = {turn_id: "t2", turn_seq: 2, state: "running"};
+    input.update(t2Run, {turn: {...t2Run, worker_id: "w1", harness_id: "codex"}, interactions: []}, {...worker, harness_id: "codex"});
+    dom.draft.value = "steer codex";
+    dom.draft.oninput();
+    dom.send.onclick();
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted"));
+    input.update({turn_id: "t2", turn_seq: 2, state: "completed"}, {turn: {turn_id: "t2", worker_id: "w1", harness_id: "codex", state: "completed"}, interactions: []}, {...worker, harness_id: "codex", state: "idle"});
+    assert.equal(dom.notice.hidden, true);
+    assert.equal(dom.message.textContent, "");
+  } finally {
+    setLocale("en-US");
+    globalThis.document = prevDoc;
+  }
+});
+
+test("createPanelInput clears or promotes notices when terminal poll beats cancel/steer receipt while preserving follow-up sent", async () => {
+  const prevDoc = globalThis.document;
+  const makeEl = (tag = "div") => ({
+    tagName: tag.toUpperCase(),
+    textContent: "",
+    value: "",
+    placeholder: "",
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    dataset: {},
+    children: [],
+    setAttribute() {},
+    addEventListener() {},
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    append(...nodes) { this.children.push(...nodes); },
+  });
+  const dom = {
+    notice: makeEl("div"), message: makeEl("output"), retry: makeEl("button"), dismiss: makeEl("button"),
+    composer: makeEl("section"), noSteer: makeEl("p"), draft: makeEl("textarea"), stop: makeEl("button"),
+    send: makeEl("button"), questions: makeEl("section"), questionsSecret: makeEl("p"),
+    questionsMore: makeEl("p"), questionItems: makeEl("div"), reviewOutcome: makeEl("output"), pending: makeEl("span"),
+  };
+  globalThis.document = /** @type {any} */ ({createElement: tag => makeEl(tag)});
+  /** @type {((value: any) => void) | null} */
+  let resolveWrite = null;
+  try {
+    setLocale("en-US");
+    const input = createPanelInput(dom, {
+      transport: {
+        connect: async () => {},
+        dispose() {},
+        read: async () => ({}),
+        write: () => new Promise(resolve => { resolveWrite = resolve; }),
+        review: async () => ({status: "pending"}),
+      },
+      refresh() {},
+      visible: () => true,
+      disposed: () => false,
+      getHost: () => ({id: "codex", name: "Codex", review_available: true}),
+    });
+
+    // 1. Cancel in-flight -> poll reports cancelled while locked -> cancel receipt resolves late.
+    const codexWorker = {worker_id: "w1", harness_id: "codex", state: "running", supports_steer: true, workspace_root: "F:/Asterhand", access_mode: "read_only"};
+    const t1Run = {turn_id: "t1", turn_seq: 1, state: "running"};
+    input.update(t1Run, {turn: {...t1Run, worker_id: "w1", harness_id: "codex"}, interactions: []}, codexWorker);
+    dom.stop.onclick();
+    assert.equal(dom.message.textContent, t("web.desktop_panel.sending"));
+    const t1Cancelled = {turn_id: "t1", turn_seq: 1, state: "cancelled"};
+    input.update(t1Cancelled, {turn: {...t1Cancelled, worker_id: "w1", harness_id: "codex"}, interactions: []}, {...codexWorker, state: "idle"});
+    assert.equal(dom.message.textContent, t("web.desktop_panel.sending"));
+    resolveWrite?.({status: "completed"});
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.notice.hidden, true);
+    assert.equal(dom.message.textContent, "");
+    input.update(t1Cancelled, {turn: {...t1Cancelled, worker_id: "w1", harness_id: "codex"}, interactions: []}, {...codexWorker, state: "idle"});
+    assert.equal(dom.notice.hidden, true);
+    assert.equal(dom.message.textContent, "");
+
+    // 2. Codex steer in-flight -> poll reports completed while locked -> steer receipt resolves late.
+    const t2Run = {turn_id: "t2", turn_seq: 2, state: "running"};
+    input.update(t2Run, {turn: {...t2Run, worker_id: "w1", harness_id: "codex"}, interactions: []}, codexWorker);
+    dom.draft.value = "late codex steer";
+    dom.draft.oninput();
+    dom.send.onclick();
+    assert.equal(dom.message.textContent, t("web.desktop_panel.sending"));
+    const t2Done = {turn_id: "t2", turn_seq: 2, state: "completed"};
+    input.update(t2Done, {turn: {...t2Done, worker_id: "w1", harness_id: "codex"}, interactions: []}, {...codexWorker, state: "idle"});
+    resolveWrite?.({status: "completed", delivery_mode: "rpc"});
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.notice.hidden, true);
+    assert.equal(dom.message.textContent, "");
+
+    // 3. Claude tool_boundary steer in-flight -> poll reports completed while locked -> receipt resolves directly to ended wording without intermediate flash.
+    const claudeWorker = {worker_id: "w2", harness_id: "claude-code", state: "running", supports_steer: true, workspace_root: "F:/Asterhand", access_mode: "read_only"};
+    const t3Run = {turn_id: "t3", turn_seq: 1, state: "running"};
+    input.update(t3Run, {turn: {...t3Run, worker_id: "w2", harness_id: "claude-code"}, interactions: []}, claudeWorker);
+    dom.draft.value = "late claude steer";
+    dom.draft.oninput();
+    dom.send.onclick();
+    const t3Done = {turn_id: "t3", turn_seq: 1, state: "completed"};
+    input.update(t3Done, {turn: {...t3Done, worker_id: "w2", harness_id: "claude-code"}, interactions: []}, {...claudeWorker, state: "idle"});
+    /** @type {string[]} */
+    const writes = [];
+    let stored = dom.message.textContent;
+    Object.defineProperty(dom.message, "textContent", {
+      get() { return stored; },
+      set(v) { writes.push(String(v)); stored = String(v); },
+      configurable: true,
+    });
+    resolveWrite?.({status: "completed", delivery_mode: "tool_boundary"});
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(writes, [t("web.desktop_panel.submitted_tool_boundary_ended")]);
+    assert.equal(dom.notice.hidden, false);
+
+    // 4. Follow-up send on already-completed turn keeps "submitted" until the next turn arrives.
+    dom.draft.value = "follow-up on t3";
+    dom.draft.oninput();
+    dom.send.onclick();
+    resolveWrite?.({status: "completed"});
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.notice.hidden, false);
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted"));
+    input.update(t3Done, {turn: {...t3Done, worker_id: "w2", harness_id: "claude-code"}, interactions: []}, {...claudeWorker, state: "idle"});
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted"));
+  } finally {
+    setLocale("en-US");
+    globalThis.document = prevDoc;
+  }
+});

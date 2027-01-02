@@ -99,7 +99,7 @@ func panelApprovalMessage(locale string, v workers.PanelApprovalDetails) string 
 		lines = append(lines, i18n.T(locale, "common.worker_action.scope_incomplete"))
 	}
 	for _, field := range []struct{ key, value string }{
-		{"web.desktop_panel.review_summary", v.Summary},
+		{"web.desktop_panel.review_summary", distinctPanelApprovalSummary(v.ToolName, v.Summary, v.Command)},
 		{"web.desktop_panel.review_reason", v.Reason},
 	} {
 		if field.value != "" {
@@ -107,4 +107,45 @@ func panelApprovalMessage(locale string, v workers.PanelApprovalDetails) string 
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func matchesCommandText(candidate, command string) bool {
+	if candidate == "" {
+		return false
+	}
+	if candidate == command {
+		return true
+	}
+	if strings.HasSuffix(candidate, "...") || strings.HasSuffix(candidate, "…") {
+		prefix := strings.TrimRight(candidate, ".…")
+		prefix = strings.TrimRight(prefix, " \t")
+		return prefix != "" && strings.HasPrefix(command, prefix)
+	}
+	return false
+}
+
+func distinctPanelApprovalSummary(toolName, rawSummary, rawCommand string) string {
+	summary := strings.TrimSpace(rawSummary)
+	if summary == "" {
+		return ""
+	}
+	command := strings.TrimSpace(rawCommand)
+	if command == "" {
+		return summary
+	}
+	if matchesCommandText(summary, command) {
+		return ""
+	}
+	if head, rest, ok := strings.Cut(summary, ":"); ok {
+		head = strings.ToLower(strings.TrimSpace(head))
+		rest = strings.TrimSpace(rest)
+		tool := strings.ToLower(strings.TrimSpace(toolName))
+		known := (tool != "" && head == tool) ||
+			head == "bash" || head == "sh" || head == "pwsh" || head == "powershell" ||
+			head == "cmd" || head == "shell" || head == "command" || head == "readonly_exec"
+		if known && matchesCommandText(rest, command) {
+			return ""
+		}
+	}
+	return summary
 }

@@ -158,6 +158,12 @@ test('worker-interaction-model pure helpers enforce shared thresholds, risk fact
   assert.equal(distinctApprovalSummary({summary: longCmd, command: longCmd}), '');
   assert.equal(distinctApprovalSummary({summary: longCmd.slice(0, 60) + ' ...', command: longCmd}), '');
   assert.equal(distinctApprovalSummary({summary: longCmd.slice(0, 60) + '…', command: longCmd}), '');
+  assert.equal(distinctApprovalSummary({tool_name: 'Bash', summary: `Bash: node -e "console.log('CC-PANEL-B2')"`, command: `node -e "console.log('CC-PANEL-B2')"`}), '');
+  assert.equal(distinctApprovalSummary({tool_name: 'Bash', summary: 'Bash: ' + longCmd.slice(0, 60) + '...', command: longCmd}), '');
+  assert.equal(distinctApprovalSummary({tool_name: 'execute', summary: 'pwsh: git status', command: 'git status'}), '');
+  assert.equal(distinctApprovalSummary({tool_name: 'run_command', summary: 'run_command: npm test', command: 'npm test'}), '');
+  assert.equal(distinctApprovalSummary({tool_name: 'Bash', summary: 'Build release: npm run build', command: 'npm run build'}), 'Build release: npm run build');
+  assert.equal(distinctApprovalSummary({tool_name: 'Bash', summary: 'Bash: ...', command: 'git status'}), 'Bash: ...');
   assert.equal(distinctApprovalSummary({summary: 'Run shutdown', command: 'shutdown /s /t 0'}), 'Run shutdown');
   assert.equal(distinctApprovalSummary({summary: 'Grant permissions', command: ''}), 'Grant permissions');
   assert.equal(distinctApprovalSummary({summary: '...', command: 'git status'}), '...');

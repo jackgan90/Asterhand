@@ -384,6 +384,9 @@ func TestPanelApprovesClaudeCodeDualHostContrast(t *testing.T) {
 			t.Fatalf("Claude native approval form missing %q:\n%s", want, formMsg)
 		}
 	}
+	if strings.Contains(formMsg, "Bash: touch outside.txt") {
+		t.Fatalf("Claude native approval form duplicated prefixed command summary:\n%s", formMsg)
+	}
 	waitPanelTurnReleased(t, a, "Claude completed under Codex", turnID)
 	if d := <-decided; d.Decision != workers.DecisionAllowOnce || d.Actor != "human" {
 		t.Fatalf("unexpected Claude decision: %+v", d)
@@ -507,5 +510,23 @@ func TestPanelClaudeAskUserQuestionDualHostReply(t *testing.T) {
 	waitPanelTurnReleased(t, a, "Antigravity AskUserQuestion done", agTurn)
 	if d := <-decided; !slices.Equal(d.Answers["q1"], []string{"Green"}) || !slices.Equal(d.Answers["q2"], []string{"ag free text"}) {
 		t.Fatalf("Antigravity AskUserQuestion answers mismatch: %+v", d)
+	}
+}
+
+func TestDistinctPanelApprovalSummary(t *testing.T) {
+	cmd := `node -e "console.log('CC-PANEL-B2')"`
+	for _, tc := range []struct{ tool, summary, command, want string }{
+		{"Bash", "Bash: " + cmd, cmd, ""},
+		{"Bash", "Bash: " + cmd[:18] + "...", cmd, ""},
+		{"execute", "pwsh: git status", "git status", ""},
+		{"run_command", "run_command: npm test", "npm test", ""},
+		{"Bash", "Build release: npm run build", "npm run build", "Build release: npm run build"},
+		{"shell", "Format Go sources", "gofmt -w *.go", "Format Go sources"},
+		{"Bash", "Bash: ...", "git status", "Bash: ..."},
+		{"Write", "Write a.go", "", "Write a.go"},
+	} {
+		if got := distinctPanelApprovalSummary(tc.tool, tc.summary, tc.command); got != tc.want {
+			t.Fatalf("distinctPanelApprovalSummary(%q, %q, %q) = %q, want %q", tc.tool, tc.summary, tc.command, got, tc.want)
+		}
 	}
 }

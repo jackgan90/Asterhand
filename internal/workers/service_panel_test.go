@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,13 @@ import (
 
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
+
+type panelHarnessAdapter struct {
+	*fakeAdapter
+	id string
+}
+
+func (a *panelHarnessAdapter) HarnessID() string { return a.id }
 
 func newPanelStore(t *testing.T, home string) *Service {
 	t.Helper()
@@ -502,19 +511,28 @@ func TestArchiveTurnCommentariesRespectsProtocolFlagEvenWhenPanelLinked(t *testi
 	}
 }
 
-func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
-	if !supportsDesktopPanelPair(harnesses.HarnessCodex, harnesses.HarnessAntigravity) ||
-		!supportsDesktopPanelPair(harnesses.HarnessAntigravity, harnesses.HarnessCodex) {
-		t.Fatal("verified desktop panel pairs must be allowed")
+func TestPanelCapabilityMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
+	probe := &Service{}
+	for _, allowed := range [][2]string{
+		{harnesses.HarnessCodex, harnesses.HarnessAntigravity},
+		{harnesses.HarnessCodex, harnesses.HarnessCodex},
+		{harnesses.HarnessAntigravity, harnesses.HarnessCodex},
+		{harnesses.HarnessAntigravity, harnesses.HarnessAntigravity},
+	} {
+		if !probe.supportsPanelView(allowed[0], allowed[1]) {
+			t.Fatalf("capable pair (%s -> %s) must be allowed", allowed[0], allowed[1])
+		}
 	}
 	for _, disallowed := range [][2]string{
-		{harnesses.HarnessCodex, harnesses.HarnessCodex},
-		{harnesses.HarnessAntigravity, harnesses.HarnessAntigravity},
 		{harnesses.HarnessCodex, harnesses.HarnessClaudeCode},
+		{harnesses.HarnessCodex, harnesses.HarnessDeepSeek},
+		{harnesses.HarnessAntigravity, harnesses.HarnessClaudeCode},
 		{harnesses.HarnessAntigravity, harnesses.HarnessDeepSeek},
+		{harnesses.HarnessClaudeCode, harnesses.HarnessCodex},
+		{harnesses.HarnessDeepSeek, harnesses.HarnessAntigravity},
 	} {
-		if supportsDesktopPanelPair(disallowed[0], disallowed[1]) {
-			t.Fatalf("unverified pair (%s -> %s) must be rejected", disallowed[0], disallowed[1])
+		if probe.supportsPanelView(disallowed[0], disallowed[1]) {
+			t.Fatalf("incapable pair (%s -> %s) must be rejected", disallowed[0], disallowed[1])
 		}
 	}
 
@@ -544,11 +562,12 @@ func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 		t.Fatalf("interrupted partialOutput items mismatch: src=%s avail=%v partial=%q ids=%v", src, avail, partial, ids)
 	}
 
-	// End-to-end Antigravity -> Codex panel persistence, reopen, and trigger cascade cleanup.
+	// End-to-end panel binding for both same-vendor (codex->codex, agy->agy)
+	// and cross-vendor (antigravity->codex) pairs plus mixed-target thread listing.
 	var nextItems []NativeItem
 	var nextState = TurnCompleted
-	fa := &fakeAdapter{
-		startFn: func(_ context.Context, _ ThreadHandle, _ TurnStartSpec, onEvent func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
+	makeStartFn := func(nativeID string) func(context.Context, ThreadHandle, TurnStartSpec, func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
+		return func(_ context.Context, _ ThreadHandle, _ TurnStartSpec, onEvent func(AdapterEvent)) (string, <-chan TurnOutcome, error) {
 			ch := make(chan TurnOutcome, 1)
 			items := append([]NativeItem(nil), nextItems...)
 			st := nextState
@@ -560,18 +579,36 @@ func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 						onEvent(AdapterEvent{Kind: "final_answer", ItemID: it.ItemID, Phase: it.Phase, Summary: it.Text, Item: &it})
 					}
 				}
-				ch <- TurnOutcome{State: st, NativeTurnID: "codex-nt", Items: items}
+				ch <- TurnOutcome{State: st, NativeTurnID: nativeID, Items: items}
 			}()
-			return "codex-nt", ch, nil
-		},
+			return nativeID, ch, nil
+		}
 	}
-	svc, _, ws := setupTestService(t, fa)
+	fa := &fakeAdapter{startFn: makeStartFn("codex-nt")}
+	svc, hs, ws := setupTestService(t, fa)
+	agyExe := filepath.Join(t.TempDir(), "agy.exe")
+	if err := os.WriteFile(agyExe, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc.adapters[harnesses.HarnessAntigravity] = &panelHarnessAdapter{
+		fakeAdapter: &fakeAdapter{startFn: makeStartFn("agy-nt")},
+		id:          harnesses.HarnessAntigravity,
+	}
+	if _, err := hs.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID: harnesses.HarnessAntigravity, CollabWorkerEnabled: new(true), ManualPath: &agyExe,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	w, err := svc.Create(context.Background(), CreateInput{HarnessID: harnesses.HarnessCodex, WorkspaceRoot: ws.RootPath, Alias: "codex-rev"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	wAGY, err := svc.Create(context.Background(), CreateInput{HarnessID: harnesses.HarnessAntigravity, WorkspaceRoot: ws.RootPath, Alias: "agy-rev"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// Same-vendor pair (codex -> codex) must NOT bind panel thread.
+	// Same-vendor pair (codex -> codex) binds panel thread and opens on first dispatch.
 	nextItems = []NativeItem{{ItemID: "self-1", Type: "agentMessage", Phase: "final_answer", Text: "self"}}
 	selfTurn, err := svc.Send(context.Background(), SendInput{
 		OperationID: "op_self", WorkerID: w.ID, CallerID: harnesses.HarnessCodex, PanelThread: "th-self", Prompt: "self",
@@ -579,12 +616,16 @@ func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selfTurn.OpenPanel() {
-		t.Fatal("codex -> codex must not bind desktop panel")
+	if !selfTurn.OpenPanel() {
+		t.Fatal("codex -> codex first dispatch must bind desktop panel and set OpenPanel")
 	}
 	_, _, _, _ = svc.Wait(context.Background(), selfTurn.ID, ws.ID, 5*time.Second)
+	if selfLoaded, err := svc.PanelTurn("th-self", selfTurn.ID); err != nil || len(selfLoaded.PanelAnswerItemIDs()) != 1 || selfLoaded.PanelAnswerItemIDs()[0] != "self-1" {
+		t.Fatalf("codex -> codex panel turn/answer_item_ids mismatch: turn=%+v err=%v", selfLoaded, err)
+	}
 
-	// Verified pair (antigravity -> codex) binds panel thread and persists answer_item_ids.
+	// Mixed targets in one Antigravity conversation (codex + antigravity):
+	// first dispatch opens the panel, second joins the same directory without reopening.
 	nextItems = []NativeItem{
 		{ItemID: "c-note", Type: "agentMessage", Phase: "commentary", Text: "Final text"},
 		{ItemID: "m-empty", Type: "agentMessage", Phase: "", Text: "Final text"},
@@ -599,6 +640,20 @@ func TestPanelPairMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 		t.Fatal("antigravity -> codex first dispatch must set OpenPanel")
 	}
 	_, _, _, _ = svc.Wait(context.Background(), agTurn.ID, ws.ID, 5*time.Second)
+	nextItems = []NativeItem{{ItemID: "ag-self-1", Type: "agentMessage", Phase: "final_answer", Text: "agy reply"}}
+	agSelfTurn, err := svc.Send(context.Background(), SendInput{
+		OperationID: "op_ag_self", WorkerID: wAGY.ID, CallerID: harnesses.HarnessAntigravity, PanelThread: "th-ag", Prompt: "check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agSelfTurn.OpenPanel() {
+		t.Fatal("second dispatch in already-opened conversation must not reopen panel")
+	}
+	_, _, _, _ = svc.Wait(context.Background(), agSelfTurn.ID, ws.ID, 5*time.Second)
+	if mixed, err := svc.PanelWorkers("th-ag"); err != nil || len(mixed) != 2 {
+		t.Fatalf("expected both codex and antigravity workers in shared thread, got %+v err=%v", mixed, err)
+	}
 	loaded, err := svc.PanelTurn("th-ag", agTurn.ID)
 	if err != nil {
 		t.Fatal(err)

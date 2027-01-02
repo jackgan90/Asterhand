@@ -147,7 +147,7 @@ EXEC-HARNESS-17  Harness 能力画像应声明支持的显式速度档位，支�
 
 ## 桌面宿主中的协作者面板（Codex Desktop 与 Antigravity App）
 
-EXEC-HARNESS-15  桌面集成已启用且来源可核对时，仅对已验证的桌面协作组合（当前限定 `Codex Desktop → Antigravity CLI` 与 `Antigravity App → Codex CLI`）在派发接纳时记录发起线程关联。同一对话仅首个接纳的轮次可请求自动展示，手动先打开后不再请求。展示只包含该线程的轮次、统计、活动和待办。复用同一协作者不转移历史归属，缺少来源的旧轮次继续在原入口查看。面板读取不认领提问，不改变审批和转人工计时，不触发执行。仅当发起宿主支持原生审批表单且目标支持面板审批（当前为 Codex Desktop 审批 AGY）时，宿主表单可对该线程当前待审批请求允许本次或拒绝本次；发起宿主或目标不支持表单审批时（含 Antigravity App 下的 Codex 权限审批），完整权限详情（含工作目录、分列读写路径与网络请求）供面板与 Web 展示并由原人工浮窗/Web 零延迟处理。原人工队列与其他入口共用，只有首次有效决定生效。桌面浮窗仅按面板实际展示且可就地处理的请求去重，不得影响 Web 队列、秘密提醒或不支持面板审批的权限请求。
+EXEC-HARNESS-15  桌面集成已启用且来源可核对时，由发起方宿主桌面面板能力（`SupportsDesktopPanel`）与目标协作者面板视图能力（`SupportsPanelView`）交集决定是否记录发起线程关联（不再通过宿主×目标白名单限制；当前 Codex Desktop 与 Antigravity App 均可展示 AGY 与 Codex CLI，含同系与同对话混用组合）。同一对话仅首个接纳的受支持轮次可请求自动展示，手动先打开后不再请求。展示只包含该线程的轮次、统计、活动和待办。复用同一协作者不转移历史归属，缺少来源的旧轮次继续在原入口查看。面板读取不认领提问，不改变审批和转人工计时，不触发执行。仅当发起宿主支持原生审批表单（`SupportsDesktopPanelReview`）且目标支持面板审批（`SupportsPanelApproval`）时（当前 Codex Desktop 可原生审批 AGY 与 Codex CLI），宿主表单可对该线程当前待审批请求允许本次或拒绝本次；发起宿主或目标不支持表单审批时（含 Antigravity App 下的 AGY 与 Codex 权限审批），完整权限详情（含工作目录、分列读写路径与网络请求）供面板与 Web 展示并由原人工浮窗/Web 零延迟处理。原人工队列与其他入口共用，只有首次有效决定生效。桌面浮窗仅按面板实际展示且可就地处理的请求去重，不得影响 Web 队列、秘密提醒或不支持面板审批的权限请求。
 
 EXEC-HARNESS-16  面板可读受支持目标 CLI（AGY 与 Codex CLI）正在生成的有界可见文字。工具调用前的说明保留原条目标识，工具进展按结构化协议状态与退出码显示。终态以正式结果或中断前部分输出为准，并持久化入选终答条目标识避免面板日志与结果区重复。思考内容、秘密问题、命令原始 stdout 流和原始协议帧不进入预览。参见[Codex 首期设计](../development/features/codex-desktop-antigravity/plan.md)与[Antigravity App 接入计划](../development/features/antigravity-desktop-codex/plan.md)。
 

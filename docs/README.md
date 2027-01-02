@@ -10,7 +10,7 @@
 
 [桌面协作侧栏流式 Markdown](development/features/desktop-panel-streaming-markdown/plan.md)说明生成中的表格、代码块、行内格式、自适应吐字与终答切换。
 
-[桌面 Harness 原生协作总计划](development/features/desktop-harness-collaboration/plan.md)限定四家桌面发起方和受管 CLI 协作者。已落地与在研组合见 [Codex Desktop 调用 Antigravity CLI](development/features/codex-desktop-antigravity/plan.md)（[原型验证](development/features/codex-desktop-antigravity/preflight.md)）、[Antigravity App 调用 Codex CLI](development/features/antigravity-desktop-codex/plan.md)（[原型验证](development/features/antigravity-desktop-codex/preflight.md)）、[桌面协作面板前后端架构重构计划](development/features/desktop-panel-architecture-refactor/plan.md)、[桌面协作面板前端交互体验优化](development/features/desktop-panel-ux-polish/plan.md)和[协作视图决策](automation/adr/007-desktop-harness-panels.md)。
+[桌面 Harness 原生协作总计划](development/features/desktop-harness-collaboration/plan.md)限定四家桌面发起方和受管 CLI 协作者。已落地与在研计划见 [Codex Desktop 调用 Antigravity CLI](development/features/codex-desktop-antigravity/plan.md)（[原型验证](development/features/codex-desktop-antigravity/preflight.md)）、[Antigravity App 调用 Codex CLI](development/features/antigravity-desktop-codex/plan.md)（[原型验证](development/features/antigravity-desktop-codex/preflight.md)）、[桌面协作面板前后端架构重构计划](development/features/desktop-panel-architecture-refactor/plan.md)、[桌面协作面板能力交集解耦计划](development/features/desktop-panel-capability-matrix/plan.md)、[桌面协作面板前端交互体验优化](development/features/desktop-panel-ux-polish/plan.md)和[协作视图决策](automation/adr/007-desktop-harness-panels.md)。
 
 [Windows 本地录屏](development/features/screen-recording/plan.md)提供选区录制、音频混合、回看与另存。见[使用说明](web/screen-capture.md#本地录屏)和[进程、文件与回收](installation/screen-recording.md)。
 

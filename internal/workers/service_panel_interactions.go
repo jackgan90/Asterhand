@@ -8,9 +8,22 @@ import (
 	"github.com/jackgan90/Asterhand/internal/harnesses"
 )
 
+// supportsPanelView decides desktop panel eligibility strictly from the
+// intersection of caller host capabilities and target adapter capabilities.
+func (s *Service) supportsPanelView(callerID, harnessID string) bool {
+	callerCaps, ok := harnesses.StaticCapabilities(callerID)
+	return ok && callerCaps.SupportsDesktopPanel && s.descriptorFor(harnessID).SupportsPanelView
+}
+
+// supportsPanelApproval requires panel view eligibility plus native approval
+// form support on both the calling host and target worker adapter.
 func (s *Service) supportsPanelApproval(callerID, harnessID string) bool {
 	callerCaps, ok := harnesses.StaticCapabilities(callerID)
-	return ok && callerCaps.SupportsDesktopPanelReview && s.descriptorFor(harnessID).SupportsPanelApproval
+	if !ok || !callerCaps.SupportsDesktopPanel || !callerCaps.SupportsDesktopPanelReview {
+		return false
+	}
+	desc := s.descriptorFor(harnessID)
+	return desc.SupportsPanelView && desc.SupportsPanelApproval
 }
 
 // CanReviewPanelApproval reports whether v is a complete, non-secret approval

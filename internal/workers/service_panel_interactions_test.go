@@ -23,9 +23,11 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			}})
 		}
 		add("approval", InteractionApproval, harnesses.HarnessAntigravity, linked)
+		add("codex-codex-approval", InteractionApproval, harnesses.HarnessCodex, linked)
 		add("question", InteractionInput, harnesses.HarnessAntigravity, linked)
 		add("other", InteractionApproval, harnesses.HarnessAntigravity, linked)
 		add("unsupported", InteractionApproval, harnesses.HarnessDeepSeek, linked)
+		add("ag-agy-approval", InteractionApproval, harnesses.HarnessAntigravity, agLinked)
 		add("ag-codex-approval", InteractionApproval, harnesses.HarnessCodex, agLinked)
 		add("ag-codex-question", InteractionInput, harnesses.HarnessCodex, agLinked)
 		add("cli", InteractionApproval, harnesses.HarnessAntigravity, previewOnly)
@@ -47,10 +49,11 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			}
 		}
 		s.notifyInteractionsChanged()
-		// Antigravity->Codex approvals pop up immediately (zero delay) while
-		// ordinary Codex questions still get the 6s deferral when shown in panel.
-		check("ag-codex-approval", "cli", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 8 {
+		// Antigravity host approvals (for both AGY and Codex targets) pop up
+		// immediately (zero delay), while Codex host approvals (AGY & Codex)
+		// and ordinary questions get the 6s deferral when shown in panel.
+		check("ag-agy-approval", "ag-codex-approval", "cli", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 10 {
 			t.Fatal("popup filtering changed the Web queue")
 		}
 		// Virtual time. Continued panel reads suppress only the matching
@@ -59,25 +62,27 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			synctest.Wait()
 			s.PanelShowing("approval-turn", []string{"approval", "other"})
+			s.PanelShowing("codex-codex-approval-turn", []string{"codex-codex-approval"})
 			s.PanelShowing("question-turn", []string{"question"})
 			s.PanelShowing("ag-codex-question-turn", []string{"ag-codex-question"})
 			s.PanelShowing("unsupported-turn", []string{"unsupported"})
 		}
-		check("ag-codex-approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
 		s.mu.Lock()
 		s.interactions.deletePendingLocked("question")
 		s.interactions.deletePendingLocked("ag-codex-question")
+		s.interactions.deletePendingLocked("codex-codex-approval")
 		s.mu.Unlock()
 		s.notifyInteractionsChanged()
 		time.Sleep(6*time.Second - time.Millisecond)
-		check("ag-codex-approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
 		time.Sleep(time.Millisecond)
-		check("ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
 		// Reopening a panel must not withdraw a popup already in use.
 		s.PanelShowing("approval-turn", []string{"approval"})
 		s.notifyInteractionsChanged()
-		check("ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 6 {
+		check("ag-agy-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 7 {
 			t.Fatal("popup fallback consumed a pending request")
 		}
 	})
@@ -117,29 +122,28 @@ func TestPanelApprovalRequiresOriginalPendingItem(t *testing.T) {
 	if _, err := s.PanelApproval(turn, v.RequestID); err == nil {
 		t.Fatal("secret question exposed to approval form")
 	}
-	nonPanelTarget := Turn{ID: "t2", WorkerID: "w2", WorkspaceID: "project", CallerID: harnesses.HarnessCodex, HarnessID: harnesses.HarnessDeepSeek}
-	nonPanelApproval := InteractionView{
-		TurnID: nonPanelTarget.ID, WorkerID: nonPanelTarget.WorkerID, WorkspaceID: nonPanelTarget.WorkspaceID,
-		HarnessID: nonPanelTarget.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "ds-perm",
-	}
-	if s.CanReviewPanelApproval(nonPanelTarget, nonPanelApproval) {
-		t.Fatal("target without SupportsPanelApproval should not be reviewable in panel")
-	}
-	agCallerTurn := Turn{ID: "t3", WorkerID: "w3", WorkspaceID: "project", CallerID: harnesses.HarnessAntigravity, HarnessID: harnesses.HarnessAntigravity}
-	agCallerApproval := InteractionView{
-		TurnID: agCallerTurn.ID, WorkerID: agCallerTurn.WorkerID, WorkspaceID: agCallerTurn.WorkspaceID,
-		HarnessID: agCallerTurn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "ag-caller-perm",
-	}
-	if s.CanReviewPanelApproval(agCallerTurn, agCallerApproval) {
-		t.Fatal("caller without SupportsDesktopPanelReview should not be reviewable in panel")
-	}
-	codexTargetTurn := Turn{ID: "t4", WorkerID: "w4", WorkspaceID: "project", CallerID: harnesses.HarnessAntigravity, HarnessID: harnesses.HarnessCodex}
-	codexTargetApproval := InteractionView{
-		TurnID: codexTargetTurn.ID, WorkerID: codexTargetTurn.WorkerID, WorkspaceID: codexTargetTurn.WorkspaceID,
-		HarnessID: codexTargetTurn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "codex-perm",
-	}
-	if s.CanReviewPanelApproval(codexTargetTurn, codexTargetApproval) {
-		t.Fatal("Codex target under Antigravity should not be reviewable in panel")
+	for _, tc := range []struct {
+		name      string
+		callerID  string
+		harnessID string
+		want      bool
+	}{
+		{"codex->agy", harnesses.HarnessCodex, harnesses.HarnessAntigravity, true},
+		{"codex->codex", harnesses.HarnessCodex, harnesses.HarnessCodex, true},
+		{"codex->deepseek", harnesses.HarnessCodex, harnesses.HarnessDeepSeek, false},
+		{"codex->claude", harnesses.HarnessCodex, harnesses.HarnessClaudeCode, false},
+		{"agy->agy", harnesses.HarnessAntigravity, harnesses.HarnessAntigravity, false},
+		{"agy->codex", harnesses.HarnessAntigravity, harnesses.HarnessCodex, false},
+		{"claude->codex", harnesses.HarnessClaudeCode, harnesses.HarnessCodex, false},
+	} {
+		candTurn := Turn{ID: "t-" + tc.name, WorkerID: "w-" + tc.name, WorkspaceID: "project", CallerID: tc.callerID, HarnessID: tc.harnessID}
+		candApproval := InteractionView{
+			TurnID: candTurn.ID, WorkerID: candTurn.WorkerID, WorkspaceID: candTurn.WorkspaceID,
+			HarnessID: candTurn.HarnessID, VisibleToHuman: true, Kind: InteractionApproval, RequestID: "req-" + tc.name,
+		}
+		if got := s.CanReviewPanelApproval(candTurn, candApproval); got != tc.want {
+			t.Fatalf("%s CanReviewPanelApproval = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

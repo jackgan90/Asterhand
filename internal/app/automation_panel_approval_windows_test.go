@@ -7,6 +7,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -232,5 +234,82 @@ func checkPanelApprovalGuards(s *testPanelSession, a *App, args map[string]any, 
 		if got["unavailable"] != !dismissed {
 			t.Fatalf("unexpected popup fallback for %+v: %v", response, got)
 		}
+	}
+}
+
+func TestCodexPanelApprovesCodexWorker(t *testing.T) {
+	decided := make(chan workers.InteractionDecision, 1)
+	adapter := &stubWorkerAdapter{
+		startFn: func(_ context.Context, _ workers.ThreadHandle, spec workers.TurnStartSpec, _ func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+			done := make(chan workers.TurnOutcome, 1)
+			go func() {
+				d, err := spec.OnInteraction(t.Context(), workers.InteractionRequest{
+					Kind:             workers.InteractionApproval,
+					ToolName:         "item/permissions/requestApproval",
+					Summary:          "Grant permissions",
+					Command:          "go test ./...",
+					Workdir:          "packages/codex",
+					WritePaths:       []string{"packages/codex/out.go"},
+					ReadPaths:        []string{"docs/spec.md"},
+					NetworkRequested: true,
+					NetworkTarget:    "https://api.example.com",
+					Reason:           "Run tests and update fixture",
+				})
+				if err != nil {
+					t.Errorf("Codex approval: %v", err)
+				}
+				decided <- d
+				done <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "codex-approval"}
+			}()
+			return "codex-approval", done, nil
+		},
+	}
+	a, dir := panelTestNode(t, adapter)
+	codexExe := filepath.Join(a.Config.Home, "codex.exe")
+	if err := os.WriteFile(codexExe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Harnesses.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID:           harnesses.HarnessCodex,
+		ManualPath:          &codexExe,
+		CollabWorkerEnabled: new(true),
+		AllowWorkspaceWrite: new(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var formMsg string
+	elicit := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		formMsg = req.Params.Message
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"decision": "允许本次"}}, nil
+	}
+	s := connectTestPanelWithForm(t, a, true, elicit)
+	w := s.data(approvalThread, "workers_create", map[string]any{
+		"harness_id": "codex", "workspace_root": dir,
+		"access_mode": "workspace_write", "approval_mode": "ask_human",
+	})
+	turnID := s.data(approvalThread, "workers_send", map[string]any{"worker_id": w["worker_id"], "prompt": "Run tests"})["turn_id"].(string)
+	await(t, "Codex approval", func() bool { return len(a.Workers.ListHumanInteractions()) == 1 })
+	requestID := a.Workers.ListHumanInteractions()[0].RequestID
+
+	detail := s.data(approvalThread, "panel_read", map[string]any{"action": "detail", "turn_id": turnID})
+	items, _ := detail["interactions"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["can_review"] != true {
+		t.Fatalf("expected Codex approval under Codex host to project can_review=true: %+v", items)
+	}
+
+	res := s.data(approvalThread, "panel_review", map[string]any{"turn_id": turnID, "request_id": requestID, "locale": "zh-CN"})
+	if res["status"] != workers.DecisionAllowOnce {
+		t.Fatalf("unexpected review status: %+v", res)
+	}
+	for _, want := range []string{"Codex", "packages/codex", "packages/codex/out.go", "docs/spec.md", "https://api.example.com", "go test ./..."} {
+		if !strings.Contains(formMsg, want) {
+			t.Fatalf("Codex native approval form missing %q:\n%s", want, formMsg)
+		}
+	}
+	await(t, "Codex finished after approval", func() bool { v, _ := a.Workers.GetTurn(turnID, ""); return v.State == workers.TurnCompleted })
+	d := <-decided
+	if d.Decision != workers.DecisionAllowOnce || d.Actor != "human" {
+		t.Fatalf("Codex received %s from %s, want %s from human", d.Decision, d.Actor, workers.DecisionAllowOnce)
 	}
 }

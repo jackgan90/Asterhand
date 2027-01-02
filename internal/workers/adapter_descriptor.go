@@ -67,6 +67,7 @@ func codexAdapterDescriptor() AdapterDescriptor {
 		SupportsSteering:           true,
 		SupportsHiddenModels:       true,
 		SupportsPanelView:          true,
+		SupportsPanelApproval:      true,
 		StartTurnTimeout:           defaultStartTurnTimeout,
 		ContextAckOnStartReturn:    true,
 		BuildWireEstimateFrame:     buildCodexWireEstimateFrame,

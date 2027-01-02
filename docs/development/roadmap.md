@@ -12,7 +12,7 @@
 
 [桌面协作侧栏流式 Markdown](features/desktop-panel-streaming-markdown/plan.md)让 Codex Desktop 和 Antigravity App 在生成期间显示表格、代码与段落格式，保留自适应逐字显示。两端宿主的实际使用体验待本机验收。
 
-[桌面 Harness 原生协作](features/desktop-harness-collaboration/plan.md)首期 [Codex Desktop → Antigravity CLI](features/codex-desktop-antigravity/plan.md) 与二期 [Antigravity App → Codex CLI](features/antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收，由现有受管 MCP 提供线程/侧栏面板、宿主主题色板融合与人工审批入口（支持运行期免重启热开启与停用清屏）；[桌面协作面板前端交互体验优化](features/desktop-panel-ux-polish/plan.md)补充工具调用默认折叠展开、处理中 1→2→3 点循环动效、多 Worker 指针切换无残留外框与自适应流式吐字体验（已完成工程验证及 Windows 本机 Antigravity App 实机用户验收）。发起方 CLI 维持现状，后续分阶段扩展其余桌面应用和目标 CLI。
+[桌面 Harness 原生协作](features/desktop-harness-collaboration/plan.md)首期 [Codex Desktop → Antigravity CLI](features/codex-desktop-antigravity/plan.md) 与二期 [Antigravity App → Codex CLI](features/antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收，由现有受管 MCP 提供线程/侧栏面板、宿主主题色板融合与人工审批入口（支持运行期免重启热开启与停用清屏）；[能力交集解耦](features/desktop-panel-capability-matrix/plan.md)将面板展示与审批收口为双侧能力交集模型，移除宿主×目标白名单使 Codex Desktop 与 Antigravity App 各自自由支持 AGY 与 Codex CLI（Codex Desktop 支持原生表单审批两类协作者，已完成工程验证与本机宿主用户验收）；[桌面协作面板前端交互体验优化](features/desktop-panel-ux-polish/plan.md)补充工具调用默认折叠展开、处理中 1→2→3 点循环动效、多 Worker 指针切换无残留外框与自适应流式吐字体验（已完成工程验证及 Windows 本机 Antigravity App 实机用户验收）。发起方 CLI 维持现状，后续分阶段扩展其余桌面应用和目标 CLI。
 
 [Codex 侧栏热更新](features/codex-panel-bridge-reload/plan.md)通过 MCP Apps 桥在每次启动时读取最新业务内容。兼容引导生效后，Fast 保存修改并重开一次即可验证，Antigravity 保留直接加载。
 

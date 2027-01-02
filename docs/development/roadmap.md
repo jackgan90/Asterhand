@@ -1,5 +1,7 @@
 # 开发路线图
 
+[桌面协作面板新增 Claude Code CLI 协作者](features/desktop-panel-claude-code/plan.md)（已完成实现、工程验证、三轮独立代码审查收敛与 Windows 本机 Codex Desktop / Antigravity App 实机用户验收）沿用双侧能力交集将受支持目标 CLI 由 2 家扩展至 3 家（Codex Desktop 与 Antigravity App 同步支持 AGY、Codex CLI 与 Claude Code CLI，形成 2×3 矩阵，Codex Desktop 原生表单审批覆盖三者，Antigravity 保持浮窗/Web；Claude Desktop 暂不作为面板宿主），补齐 Claude Code `stream_event` 可见流预览、多文本块唯一 `ItemID`、工具前阶段说明隔离与终答去重、审批详情归一化、含插话轮次保守常驻回收、候选终答横向滚动交接保活、工具边界插话提示及 LobeHub Claude 图标。
+
 [桌面协作面板增量实时预览同步](features/desktop-panel-incremental-preview/plan.md)（已完成实现、工程验证与独立代码审查收敛，待宿主实机用户验收）将桌面协作侧栏运行中实时预览由 `16 KiB` 全量重传升级为三方能力协商（节点 + MCP + 页面）驱动的 `2 MiB` 有界缓冲与段代次 UTF-8 游标增量同步，支持折叠态零字节跳过、旁白优先的 `64 KiB` 整包无损预算裁剪、前端批次合并渲染的有界前向追赶，以及长预览向分页正式答案重绘保活的横向滚动位置移交。
 
 [编程协作者动作生命周期原地更新与双端统一展示](features/worker-action-lifecycle-display/plan.md)（已完成并验收）对齐 Codex、Antigravity（AGY）、DeepSeek Harness（DSH）与 Claude Code 四家协作者及公共人工审批/提问的结构化动作生命周期字段（含 Codex `autoApprovalReview` `reviewId` 合并与精确 `guardianWarning` 去重、ACP 退出码与安全脱敏、Claude `tool_result` 完成态），在 `web/sharedweb/workers-action-log.mjs` 沉淀双端共享的按 `firstSeq` 定位原地动作归并模型，将桌面协作侧栏升级为去重后的「动作 / Actions」折叠摘要（运行中前置透出当前动作）并同步桌面管理中心/Web 界面的原地 DOM 复用、四家统一状态标签与红/绿/黄状态着色。

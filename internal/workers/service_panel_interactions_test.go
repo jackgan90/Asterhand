@@ -24,12 +24,15 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 		}
 		add("approval", InteractionApproval, harnesses.HarnessAntigravity, linked)
 		add("codex-codex-approval", InteractionApproval, harnesses.HarnessCodex, linked)
+		add("codex-claude-approval", InteractionApproval, harnesses.HarnessClaudeCode, linked)
 		add("question", InteractionInput, harnesses.HarnessAntigravity, linked)
 		add("other", InteractionApproval, harnesses.HarnessAntigravity, linked)
 		add("unsupported", InteractionApproval, harnesses.HarnessDeepSeek, linked)
 		add("ag-agy-approval", InteractionApproval, harnesses.HarnessAntigravity, agLinked)
 		add("ag-codex-approval", InteractionApproval, harnesses.HarnessCodex, agLinked)
+		add("ag-claude-approval", InteractionApproval, harnesses.HarnessClaudeCode, agLinked)
 		add("ag-codex-question", InteractionInput, harnesses.HarnessCodex, agLinked)
+		add("ag-claude-question", InteractionInput, harnesses.HarnessClaudeCode, agLinked)
 		add("cli", InteractionApproval, harnesses.HarnessAntigravity, previewOnly)
 		add("secret", InteractionInput, harnesses.HarnessAntigravity, linked, InteractionQuestion{IsSecret: true})
 
@@ -49,11 +52,11 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			}
 		}
 		s.notifyInteractionsChanged()
-		// Antigravity host approvals (for both AGY and Codex targets) pop up
-		// immediately (zero delay), while Codex host approvals (AGY & Codex)
-		// and ordinary questions get the 6s deferral when shown in panel.
-		check("ag-agy-approval", "ag-codex-approval", "cli", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 10 {
+		// Antigravity host approvals (AGY, Codex, Claude Code) pop up immediately
+		// (zero delay), while Codex host approvals (AGY, Codex, Claude Code) and
+		// ordinary questions get the 6s deferral when shown in panel.
+		check("ag-agy-approval", "ag-claude-approval", "ag-codex-approval", "cli", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 13 {
 			t.Fatal("popup filtering changed the Web queue")
 		}
 		// Virtual time. Continued panel reads suppress only the matching
@@ -63,26 +66,30 @@ func TestPanelPopupFollowsOnlyVisibleRequests(t *testing.T) {
 			synctest.Wait()
 			s.PanelShowing("approval-turn", []string{"approval", "other"})
 			s.PanelShowing("codex-codex-approval-turn", []string{"codex-codex-approval"})
+			s.PanelShowing("codex-claude-approval-turn", []string{"codex-claude-approval"})
 			s.PanelShowing("question-turn", []string{"question"})
 			s.PanelShowing("ag-codex-question-turn", []string{"ag-codex-question"})
+			s.PanelShowing("ag-claude-question-turn", []string{"ag-claude-question"})
 			s.PanelShowing("unsupported-turn", []string{"unsupported"})
 		}
-		check("ag-agy-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-claude-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
 		s.mu.Lock()
 		s.interactions.deletePendingLocked("question")
 		s.interactions.deletePendingLocked("ag-codex-question")
+		s.interactions.deletePendingLocked("ag-claude-question")
 		s.interactions.deletePendingLocked("codex-codex-approval")
+		s.interactions.deletePendingLocked("codex-claude-approval")
 		s.mu.Unlock()
 		s.notifyInteractionsChanged()
 		time.Sleep(6*time.Second - time.Millisecond)
-		check("ag-agy-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-claude-approval", "ag-codex-approval", "cli", "other", "secret", "unsupported")
 		time.Sleep(time.Millisecond)
-		check("ag-agy-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
+		check("ag-agy-approval", "ag-claude-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
 		// Reopening a panel must not withdraw a popup already in use.
 		s.PanelShowing("approval-turn", []string{"approval"})
 		s.notifyInteractionsChanged()
-		check("ag-agy-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
-		if len(s.ListHumanInteractions()) != 7 {
+		check("ag-agy-approval", "ag-claude-approval", "ag-codex-approval", "approval", "cli", "other", "secret", "unsupported")
+		if len(s.ListHumanInteractions()) != 8 {
 			t.Fatal("popup fallback consumed a pending request")
 		}
 	})
@@ -131,9 +138,10 @@ func TestPanelApprovalRequiresOriginalPendingItem(t *testing.T) {
 		{"codex->agy", harnesses.HarnessCodex, harnesses.HarnessAntigravity, true},
 		{"codex->codex", harnesses.HarnessCodex, harnesses.HarnessCodex, true},
 		{"codex->deepseek", harnesses.HarnessCodex, harnesses.HarnessDeepSeek, false},
-		{"codex->claude", harnesses.HarnessCodex, harnesses.HarnessClaudeCode, false},
+		{"codex->claude", harnesses.HarnessCodex, harnesses.HarnessClaudeCode, true},
 		{"agy->agy", harnesses.HarnessAntigravity, harnesses.HarnessAntigravity, false},
 		{"agy->codex", harnesses.HarnessAntigravity, harnesses.HarnessCodex, false},
+		{"agy->claude", harnesses.HarnessAntigravity, harnesses.HarnessClaudeCode, false},
 		{"claude->codex", harnesses.HarnessClaudeCode, harnesses.HarnessCodex, false},
 	} {
 		candTurn := Turn{ID: "t-" + tc.name, WorkerID: "w-" + tc.name, WorkspaceID: "project", CallerID: tc.callerID, HarnessID: tc.harnessID}

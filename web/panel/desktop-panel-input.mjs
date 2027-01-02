@@ -367,16 +367,17 @@ function panelQuestions(dom, act, hooks) {
  * Coordinates write operations and lost-response reconciliation per worker.
  * @param {Record<string, any>} dom
  * @param {{transport: PanelTransport, refresh: () => void, disposed: () => boolean}} hooks
- * @param {{message: (text: string) => void, render: () => void, clearDraft: (turnID: string) => void, selected: () => any}} controls
+ * @param {{message: (text: string) => void, setMessageKey: (key: string) => void, render: () => void, clearDraft: (turnID: string) => void, selected: () => any}} controls
  */
-function panelActions(dom, {transport, refresh, disposed}, {message, render, clearDraft, selected}) {
+function panelActions(dom, {transport, refresh, disposed}, {message, setMessageKey, render, clearDraft, selected}) {
   const reconciler = createActionReconciler();
   const current = () => reconciler.forWorker(selected()?.worker_id);
 
   async function operate(worker, request, checking) {
     reconciler.begin(worker, request);
     render();
-    let outcome = "";
+    let outcomeKey = "";
+    let outcomeText = "";
     try {
       const result = checking
         ? await transport.read({action: "receipt", turn_id: request.turn_id, operation_id: request.operation_id})
@@ -384,14 +385,20 @@ function panelActions(dom, {transport, refresh, disposed}, {message, render, cle
       if (disposed()) return;
       const done = reconciler.finish(worker, {result, checking});
       if (done.clearDraftTurnID) clearDraft(done.clearDraftTurnID);
-      if (done.resolved && done.messageKey) outcome = t(done.messageKey);
+      if (done.resolved && done.messageKey) outcomeKey = done.messageKey;
     } catch (err) {
       if (disposed()) return;
       const done = reconciler.finish(worker, {error: err, checking});
-      if (done.resolved) outcome = localizeError(err, done.messageKey || "web.desktop_panel.rejected");
+      if (done.resolved) outcomeText = localizeError(err, done.messageKey || "web.desktop_panel.rejected");
     } finally {
-      if (outcome && selected()?.worker_id === worker) {
-        message(selected().turn_id === request.turn_id ? outcome : "");
+      if ((outcomeKey || outcomeText) && selected()?.worker_id === worker) {
+        if (selected().turn_id !== request.turn_id) {
+          message("");
+        } else if (outcomeKey) {
+          setMessageKey(outcomeKey);
+        } else {
+          message(outcomeText);
+        }
       }
       if (!disposed()) { render(); refresh(); }
     }
@@ -450,9 +457,11 @@ export function createPanelInput(dom, hooks) {
   /** @type {PanelDetailView | null} */
   let current = null;
   let busy = false;
+  let activeMessageKey = "";
 
   const actions = panelActions(dom, hooks, {
     message,
+    setMessageKey,
     render,
     selected: () => target,
     clearDraft(id) {
@@ -462,14 +471,29 @@ export function createPanelInput(dom, hooks) {
   });
   const questions = panelQuestions(dom, actions.act, hooks);
 
+  /** @param {string} text */
+  function applyNotice(text) {
+    const next = text || "";
+    const hidden = !next;
+    if (dom.notice.hidden !== hidden) dom.notice.hidden = hidden;
+    if (dom.message.textContent !== next) dom.message.textContent = next;
+  }
+
   function message(text) {
-    dom.notice.hidden = !text;
-    dom.message.textContent = text || "";
+    activeMessageKey = "";
+    applyNotice(text);
+  }
+
+  /** @param {string} key */
+  function setMessageKey(key) {
+    activeMessageKey = key || "";
+    applyNotice(activeMessageKey ? t(activeMessageKey) : "");
   }
 
   function render() {
     const locked = actions.locked;
     actions.sync();
+    if (!locked && activeMessageKey) applyNotice(t(activeMessageKey));
     questions.update(current, locked, target?.turn_id);
     const draft = target ? drafts.get(target.turn_id) : undefined;
     const composer = panelComposerState({target, worker, draft, locked, busy});
@@ -496,7 +520,7 @@ export function createPanelInput(dom, hooks) {
    * @param {PanelWorkerView | null | undefined} nextWorker
    */
   function update(latest, detail, nextWorker) {
-    const changed = target?.turn_id !== latest?.turn_id;
+    const changed = target?.turn_id !== latest?.turn_id || target?.worker_id !== nextWorker?.worker_id;
     const ended = target?.state === "running" && TERMINAL_STATES.has(latest?.state || "");
     worker = nextWorker || null;
     target = latest && nextWorker
@@ -510,8 +534,8 @@ export function createPanelInput(dom, hooks) {
       dom.draft.value = (latest && drafts.get(latest.turn_id)?.value) || "";
       if (!actions.locked) message("");
     }
-    if (!actions.locked && busy) message(t("web.desktop_panel.busy"));
-    if (!actions.locked && ended && target && drafts.get(target.turn_id)?.steer) message(t("web.desktop_panel.old"));
+    if (!actions.locked && busy) setMessageKey("web.desktop_panel.busy");
+    if (!actions.locked && ended && target && drafts.get(target.turn_id)?.steer) setMessageKey("web.desktop_panel.old");
     render();
   }
 
@@ -550,6 +574,7 @@ export function createPanelInput(dom, hooks) {
     visibleRequests,
     clear() {
       target = worker = current = null;
+      activeMessageKey = "";
       actions.clear();
       questions.clear();
       drafts.clear();

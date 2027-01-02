@@ -18,7 +18,7 @@
 
 `TestCodexPanelFirstDispatch` 核对 `workers_send` 成功结果上的面板地址、拒绝后重试、回执重放、跨连接与跨对话派发、非 UI 客户端及手动先打开。`TestPanelFirstOpenConcurrentAndReopen` 和 `TestPanelThreadsUpgradeAndRetention` 检查并发、重启、升级与清理轮次。实机在一个新对话中先后派发给两个协作者，检查首次显示、未读、切走和关闭后不打断当前工作。再在另一新对话中手动先开面板，确认首轮派发只在原面板刷新。
 
-在 Windows 上运行以下命令。默认使用临时节点、真实 MCP 子进程和可控的 AGY 适配器。测试派发与续聊、按线程隔离、授权开关、操作回执、被动读问题、回答、插话与停止。默认不注册到日常 Codex 实例。`TestCodexPanelApproval` 从客户端协议探测到原生表单，再到 Worker 回调，验证单次允许和拒绝、暂不处理后重开、取消、无效选择、Web 抢先处理、权限变化及其他线程隔离。`TestPanelPopupFollowsOnlyVisibleRequests` 用虚拟时钟验证面板持续展示时浮窗去重、6 秒回退及不支持面板审批的目标、秘密输入与 CLI 的即时提醒。
+在 Windows 上运行以下命令。默认使用临时节点、真实 MCP 子进程和可控的 AGY / Codex / Claude Code 适配器。测试派发与续聊、按线程隔离、授权开关、操作回执（含 Claude Code `delivery_mode="tool_boundary"`）、被动读问题、回答、插话与停止。默认不注册到日常 Codex 实例。`TestCodexPanelApproval` 从客户端协议探测到原生表单，再到 Worker 回调，验证单次允许和拒绝、暂不处理后重开、取消、无效选择、Web 抢先处理、权限变化及其他线程隔离（覆盖 AGY、Codex CLI 与 Claude Code CLI）。`TestPanelPopupFollowsOnlyVisibleRequests` 用虚拟时钟验证面板持续展示时浮窗去重、6 秒回退及不支持面板审批的目标、秘密输入与 CLI 的即时提醒。[internal/workers/claude_panel_test.go](../internal/workers/claude_panel_test.go) 专门覆盖 Claude Code 流式 `text_delta` 预览、多文本块唯一 `ItemID`、工具前阶段说明与终答去重、审批详情归一化、含插话轮次保守 `LocalClose` 回收与同线程三目标混用。
 
 ```powershell
 go test -count=1 -run '^TestCodexPanel|^TestAntigravityPanel|^TestPanel|^TestDesktopPanel|^TestBundleESModules' -v ./internal/automation ./internal/app ./internal/workers ./internal/harnesses ./web/panel

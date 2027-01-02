@@ -516,17 +516,17 @@ func TestPanelCapabilityMatrixAnswerItemIDsAndCleanupTrigger(t *testing.T) {
 	for _, allowed := range [][2]string{
 		{harnesses.HarnessCodex, harnesses.HarnessAntigravity},
 		{harnesses.HarnessCodex, harnesses.HarnessCodex},
+		{harnesses.HarnessCodex, harnesses.HarnessClaudeCode},
 		{harnesses.HarnessAntigravity, harnesses.HarnessCodex},
 		{harnesses.HarnessAntigravity, harnesses.HarnessAntigravity},
+		{harnesses.HarnessAntigravity, harnesses.HarnessClaudeCode},
 	} {
 		if !probe.supportsPanelView(allowed[0], allowed[1]) {
 			t.Fatalf("capable pair (%s -> %s) must be allowed", allowed[0], allowed[1])
 		}
 	}
 	for _, disallowed := range [][2]string{
-		{harnesses.HarnessCodex, harnesses.HarnessClaudeCode},
 		{harnesses.HarnessCodex, harnesses.HarnessDeepSeek},
-		{harnesses.HarnessAntigravity, harnesses.HarnessClaudeCode},
 		{harnesses.HarnessAntigravity, harnesses.HarnessDeepSeek},
 		{harnesses.HarnessClaudeCode, harnesses.HarnessCodex},
 		{harnesses.HarnessDeepSeek, harnesses.HarnessAntigravity},

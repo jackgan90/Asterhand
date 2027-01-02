@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,8 +13,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackgan90/Asterhand/internal/automation"
 	"github.com/jackgan90/Asterhand/internal/harnesses"
+	"github.com/jackgan90/Asterhand/internal/operations"
 	"github.com/jackgan90/Asterhand/internal/workers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -311,5 +315,197 @@ func TestCodexPanelApprovesCodexWorker(t *testing.T) {
 	d := <-decided
 	if d.Decision != workers.DecisionAllowOnce || d.Actor != "human" {
 		t.Fatalf("Codex received %s from %s, want %s from human", d.Decision, d.Actor, workers.DecisionAllowOnce)
+	}
+}
+
+func waitPanelTurnReleased(t *testing.T, a *App, label, tid string) {
+	t.Helper()
+	await(t, label, func() bool {
+		trn, err := a.Workers.GetTurn(tid, "")
+		return err == nil && trn.State == workers.TurnCompleted &&
+			!slices.ContainsFunc(a.Workers.ActiveTurnsSnapshot(), func(at workers.Turn) bool { return at.ID == tid })
+	})
+}
+
+func TestPanelApprovesClaudeCodeDualHostContrast(t *testing.T) {
+	decided := make(chan workers.InteractionDecision, 2)
+	adapter := &panelFakeClaude{}
+	adapter.startFn = func(_ context.Context, _ workers.ThreadHandle, spec workers.TurnStartSpec, _ func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		done := make(chan workers.TurnOutcome, 1)
+		go func() {
+			d, err := spec.OnInteraction(t.Context(), workers.InteractionRequest{
+				Kind: workers.InteractionApproval, ToolName: "Bash", Summary: "Bash: touch outside.txt",
+				Command: "touch outside.txt", Paths: []string{`C:\outside\marker.txt`},
+				Reason: "Command requires approval — Create marker file",
+			})
+			if err != nil {
+				t.Errorf("Claude approval: %v", err)
+			}
+			decided <- d
+			done <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "cl-approval"}
+		}()
+		return "cl-approval", done, nil
+	}
+	a, dir := panelTestNode(t, adapter)
+	claudeExe := filepath.Join(a.Config.Home, "claude.exe")
+	if err := os.WriteFile(claudeExe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []harnesses.UpdatePolicyInput{
+		{HarnessID: harnesses.HarnessClaudeCode, ManualPath: &claudeExe, CollabWorkerEnabled: new(true), AllowWorkspaceWrite: new(true)},
+		{HarnessID: harnesses.HarnessAntigravity, CollabCallerEnabled: new(true), DesktopPanelEnabled: new(true)},
+	} {
+		if _, err := a.Harnesses.UpdatePolicy(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Codex Desktop -> Claude Code: can_review=true, native form displays Claude Code details & approves once.
+	var formMsg string
+	elicit := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		formMsg = req.Params.Message
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"decision": "允许本次"}}, nil
+	}
+	codexSess := connectTestPanelWithForm(t, a, true, elicit)
+	workerID := codexSess.data(approvalThread, "workers_create", map[string]any{
+		"harness_id": "claude-code", "workspace_root": dir, "access_mode": "workspace_write", "approval_mode": "ask_human",
+	})["worker_id"].(string)
+	turnID := codexSess.data(approvalThread, "workers_send", map[string]any{"worker_id": workerID, "prompt": "Touch file"})["turn_id"].(string)
+	await(t, "Claude approval under Codex", func() bool { return len(a.Workers.ListHumanInteractions()) == 1 })
+	reqID := a.Workers.ListHumanInteractions()[0].RequestID
+	if items, _ := codexSess.data(approvalThread, "panel_read", map[string]any{"action": "detail", "turn_id": turnID})["interactions"].([]any); len(items) != 1 || items[0].(map[string]any)["can_review"] != true {
+		t.Fatalf("expected Codex -> Claude approval can_review=true: %+v", items)
+	}
+	if res := codexSess.data(approvalThread, "panel_review", map[string]any{"turn_id": turnID, "request_id": reqID, "locale": "zh-CN"}); res["status"] != workers.DecisionAllowOnce {
+		t.Fatalf("unexpected Codex -> Claude review result: %+v", res)
+	}
+	for _, want := range []string{"Claude Code", "touch outside.txt", `C:\outside\marker.txt`, "Command requires approval — Create marker file"} {
+		if !strings.Contains(formMsg, want) {
+			t.Fatalf("Claude native approval form missing %q:\n%s", want, formMsg)
+		}
+	}
+	waitPanelTurnReleased(t, a, "Claude completed under Codex", turnID)
+	if d := <-decided; d.Decision != workers.DecisionAllowOnce || d.Actor != "human" {
+		t.Fatalf("unexpected Claude decision: %+v", d)
+	}
+
+	// 2. Antigravity App -> Claude Code: can_review=false and popup observer fires immediately (zero 6s delay).
+	popupFired := make(chan string, 2)
+	a.Workers.SetInteractionsObserver(func(views []workers.InteractionView) {
+		for _, v := range views {
+			select {
+			case popupFired <- v.RequestID:
+			default:
+			}
+		}
+	})
+	agTurn, err := a.Workers.Send(t.Context(), workers.SendInput{
+		OperationID: "op_ag_cl_app", WorkerID: workerID, CallerID: harnesses.HarnessAntigravity, PanelThread: "th-ag-cl-app", Prompt: "Touch again",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	await(t, "Claude approval under Antigravity", func() bool { return len(a.Workers.ListHumanInteractions()) == 1 })
+	agReq := a.Workers.ListHumanInteractions()[0]
+	if a.Workers.CanReviewPanelApproval(agTurn, agReq) {
+		t.Fatal("Antigravity -> Claude Code must NOT allow native panel approval")
+	}
+	select {
+	case gotID := <-popupFired:
+		if gotID != agReq.RequestID {
+			t.Fatalf("popup fired for %s, want %s", gotID, agReq.RequestID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Antigravity -> Claude Code approval must trigger immediate popup (no 6s deferral)")
+	}
+	webDenyPanelRequest(t, a, agReq.RequestID)
+	waitPanelTurnReleased(t, a, "Claude completed under Antigravity", agTurn.ID)
+	if d := <-decided; d.Decision != workers.DecisionDeny || d.Actor != "human" {
+		t.Fatalf("unexpected Antigravity->Claude Web decision: %+v", d)
+	}
+}
+
+func TestPanelClaudeAskUserQuestionDualHostReply(t *testing.T) {
+	decided := make(chan workers.InteractionDecision, 2)
+	adapter := &panelFakeClaude{}
+	adapter.startFn = func(_ context.Context, _ workers.ThreadHandle, spec workers.TurnStartSpec, _ func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		done := make(chan workers.TurnOutcome, 1)
+		go func() {
+			d, err := spec.OnInteraction(t.Context(), workers.InteractionRequest{
+				Kind: workers.InteractionInput, ToolName: "AskUserQuestion", Summary: "Pick target and note",
+				Questions: []workers.InteractionQuestion{
+					{ID: "q1", Question: "Pick color", IsOther: true, Options: []workers.InteractionOption{{Label: "Blue"}, {Label: "Green"}}},
+					{ID: "q2", Question: "Extra note", IsOther: true},
+				},
+			})
+			if err != nil {
+				t.Errorf("Claude AskUserQuestion: %v", err)
+			}
+			decided <- d
+			done <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "cl-ask"}
+		}()
+		return "cl-ask", done, nil
+	}
+	a, dir := panelTestNode(t, adapter)
+	claudeExe := filepath.Join(a.Config.Home, "claude.exe")
+	if err := os.WriteFile(claudeExe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []harnesses.UpdatePolicyInput{
+		{HarnessID: harnesses.HarnessClaudeCode, ManualPath: &claudeExe, CollabWorkerEnabled: new(true)},
+		{HarnessID: harnesses.HarnessAntigravity, CollabCallerEnabled: new(true), DesktopPanelEnabled: new(true)},
+	} {
+		if _, err := a.Harnesses.UpdatePolicy(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Codex Desktop -> Claude Code AskUserQuestion via panel_action(reply).
+	codexSess := connectTestPanel(t, a, true)
+	workerID := codexSess.data("th-ask-cx", "workers_create", map[string]any{"harness_id": "claude-code", "workspace_root": dir, "alias": "cl-ask"})["worker_id"].(string)
+	cxTurn := codexSess.data("th-ask-cx", "workers_send", map[string]any{"worker_id": workerID, "prompt": "ask"})["turn_id"].(string)
+	await(t, "Codex AskUserQuestion pending", func() bool { return len(a.Workers.ListAllPendingInteractions()) == 1 })
+	cxReqID := a.Workers.ListAllPendingInteractions()[0].RequestID
+	cxReply := codexSess.data("th-ask-cx", "panel_action", map[string]any{
+		"action": "reply", "turn_id": cxTurn, "request_id": cxReqID, "operation_id": operations.NewID(time.Now()),
+		"answers": map[string][]string{"q1": {"Blue"}, "q2": {"codex free text"}},
+	})
+	if cxReply["status"] != "completed" {
+		t.Fatalf("Codex AskUserQuestion reply failed: %+v", cxReply)
+	}
+	waitPanelTurnReleased(t, a, "Codex AskUserQuestion done", cxTurn)
+	if d := <-decided; !slices.Equal(d.Answers["q1"], []string{"Blue"}) || !slices.Equal(d.Answers["q2"], []string{"codex free text"}) {
+		t.Fatalf("Codex AskUserQuestion answers mismatch: %+v", d)
+	}
+
+	// 2. Antigravity App -> Claude Code AskUserQuestion via panel_action(reply).
+	agCtx, agCS := connectCallerPanelStdio(t, a.Config.Home, "antigravity")
+	agSend, err := agCS.CallTool(agCtx, &mcp.CallToolParams{
+		Meta: mcp.Meta{"antigravity.google/conversation_id": "conv-ask-ag"},
+		Name: "workers_send", Arguments: map[string]any{"worker_id": workerID, "prompt": "ask ag"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agSendEnv automation.Response
+	if err := json.Unmarshal(compactResult(agSend.StructuredContent), &agSendEnv); err != nil || agSendEnv.Error != nil {
+		t.Fatalf("decode ag workers_send: err=%v env=%+v", err, agSendEnv)
+	}
+	agTurn := agSendEnv.Data.(map[string]any)["turn_id"].(string)
+	await(t, "Antigravity AskUserQuestion pending", func() bool { return len(a.Workers.ListAllPendingInteractions()) == 1 })
+	agReqID := a.Workers.ListAllPendingInteractions()[0].RequestID
+	agReplyRes, err := agCS.CallTool(agCtx, &mcp.CallToolParams{
+		Meta: mcp.Meta{"antigravity.google/conversation_id": "conv-ask-ag"},
+		Name: "panel_action", Arguments: map[string]any{
+			"action": "reply", "turn_id": agTurn, "request_id": agReqID, "operation_id": operations.NewID(time.Now()),
+			"answers": map[string][]string{"q1": {"Green"}, "q2": {"ag free text"}},
+		},
+	})
+	if err != nil || agReplyRes.IsError {
+		t.Fatalf("Antigravity AskUserQuestion reply failed: err=%v res=%+v", err, agReplyRes)
+	}
+	waitPanelTurnReleased(t, a, "Antigravity AskUserQuestion done", agTurn)
+	if d := <-decided; !slices.Equal(d.Answers["q1"], []string{"Green"}) || !slices.Equal(d.Answers["q2"], []string{"ag free text"}) {
+		t.Fatalf("Antigravity AskUserQuestion answers mismatch: %+v", d)
 	}
 }

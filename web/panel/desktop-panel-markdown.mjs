@@ -86,9 +86,12 @@ export function restoreHorizontalScroll(container, items, claimed = new Set(), {
  */
 export function applyScrollHandoff(handoff, result, text, {complete = true, expired = false, claimed = new Set()} = {}) {
   if (!handoff || !handoff.raw || !handoff.items.length || !text) return null;
+  const normRaw = handoff.raw.trim();
+  const normText = complete ? text.trim() : text.trimStart();
+  if (!normRaw || !normText) return null;
   const aligned = complete
-    ? text.startsWith(handoff.raw)
-    : (text.startsWith(handoff.raw) || handoff.raw.startsWith(text));
+    ? normText.startsWith(normRaw)
+    : (normText.startsWith(normRaw) || normRaw.startsWith(normText));
   if (!aligned) return null;
   const remaining = restoreHorizontalScroll(result, handoff.items, claimed, {
     allowPrefixGrowth: true,

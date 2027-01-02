@@ -224,6 +224,8 @@ export function createTurnStreamState() {
   const summaryItemIDs = new Set();
   /** @type {Set<string>} */
   const answerItemIDs = new Set();
+  /** @type {string[]} */
+  const answerItemOrder = [];
   let beforeSeq = 0;
   let lastSeq = 0;
   let commentSeq = 0;
@@ -244,6 +246,7 @@ export function createTurnStreamState() {
       const id = String(raw || "");
       if (!id || answerItemIDs.has(id)) continue;
       answerItemIDs.add(id);
+      answerItemOrder.push(id);
       summaryItemIDs.delete(id);
       added.push(id);
     }
@@ -332,6 +335,26 @@ export function createTurnStreamState() {
     return comments.has(previewID) || summaryItemIDs.has(previewID);
   }
 
+  /**
+   * Reports whether a preview item ID belongs to a commentary that was NOT
+   * selected into the authoritative final/partial answer.
+   * @param {string | undefined} previewID
+   */
+  function isConfirmedNonAnswerCommentary(previewID) {
+    if (!previewID || answerItemIDs.has(previewID)) return false;
+    return comments.has(previewID) || summaryItemIDs.has(previewID);
+  }
+
+  /**
+   * Reports whether a preview item ID is a non-first segment of a multi-block
+   * joined final answer whose horizontal scroll must not bleed onto block 0.
+   * @param {string | undefined} previewID
+   */
+  function isLaterMultiBlockAnswer(previewID) {
+    if (!previewID || answerItemOrder.length <= 1) return false;
+    return answerItemOrder.indexOf(previewID) > 0;
+  }
+
   return {
     syncAnswerItemIDs,
     mergeActivity,
@@ -339,6 +362,8 @@ export function createTurnStreamState() {
     applyLogPage,
     markFinalGap,
     isPreviewConfirmed,
+    isConfirmedNonAnswerCommentary,
+    isLaterMultiBlockAnswer,
     get commentSeq() { return commentSeq; },
     get beforeSeq() { return beforeSeq; },
     get lastSeq() { return lastSeq; },
@@ -467,7 +492,7 @@ export function createActionReconciler() {
 
   /**
    * @param {string} workerID
-   * @param {{result?: {status?: string}, error?: {code?: string, message?: string}, checking?: boolean}} outcome
+   * @param {{result?: {status?: string, delivery_mode?: string}, error?: {code?: string, message?: string}, checking?: boolean}} outcome
    * @returns {{resolved: boolean, clearDraftTurnID: string, messageKey: string, error?: any}}
    */
   function finish(workerID, {result, error, checking = false}) {
@@ -489,7 +514,11 @@ export function createActionReconciler() {
       pending.delete(workerID);
       const action = record.request.action;
       const clearDraftTurnID = action === "steer" || action === "send" ? String(record.request.turn_id || "") : "";
-      const messageKey = action === "cancel" ? "web.desktop_panel.stopped" : "web.desktop_panel.submitted";
+      const messageKey = action === "cancel"
+        ? "web.desktop_panel.stopped"
+        : (action === "steer" && result.delivery_mode === "tool_boundary"
+          ? "web.desktop_panel.submitted_tool_boundary"
+          : "web.desktop_panel.submitted");
       return {resolved: true, clearDraftTurnID, messageKey};
     }
     if (result?.status === "rejected") {

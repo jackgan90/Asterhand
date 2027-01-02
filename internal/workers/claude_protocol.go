@@ -169,32 +169,59 @@ func claudeMessageHasToolResult(raw json.RawMessage) bool {
 	return len(extractClaudeToolResults(raw)) > 0
 }
 
-func isClaudeMessageStart(line string) bool {
-	var env struct {
-		Event struct {
-			Type string `json:"type"`
-		} `json:"event"`
-	}
-	return json.Unmarshal([]byte(line), &env) == nil && env.Event.Type == "message_start"
+type claudeStreamEvent struct {
+	ParentToolUseID  string
+	EventType        string
+	Index            int
+	MessageID        string
+	ContentBlockType string
+	ContentBlockName string
+	DeltaType        string
+	DeltaText        string
 }
 
-func summarizeClaudeStreamStart(line string) string {
+func parseClaudeStreamEvent(line string) (claudeStreamEvent, bool) {
 	var env struct {
-		Event struct {
-			Type         string `json:"type"`
+		ParentToolUseID string `json:"parent_tool_use_id"`
+		Event           struct {
+			Type    string `json:"type"`
+			Index   int    `json:"index"`
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
 			ContentBlock struct {
 				Type string `json:"type"`
 				Name string `json:"name"`
 			} `json:"content_block"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
 		} `json:"event"`
 	}
-	if json.Unmarshal([]byte(line), &env) != nil || env.Event.Type != "content_block_start" {
+	if json.Unmarshal([]byte(line), &env) != nil || strings.TrimSpace(env.Event.Type) == "" {
+		return claudeStreamEvent{}, false
+	}
+	return claudeStreamEvent{
+		ParentToolUseID:  strings.TrimSpace(env.ParentToolUseID),
+		EventType:        strings.TrimSpace(env.Event.Type),
+		Index:            env.Event.Index,
+		MessageID:        strings.TrimSpace(env.Event.Message.ID),
+		ContentBlockType: strings.TrimSpace(env.Event.ContentBlock.Type),
+		ContentBlockName: strings.TrimSpace(env.Event.ContentBlock.Name),
+		DeltaType:        strings.TrimSpace(env.Event.Delta.Type),
+		DeltaText:        env.Event.Delta.Text,
+	}, true
+}
+
+func summarizeClaudeStreamEventStart(ev claudeStreamEvent) string {
+	if ev.EventType != "content_block_start" {
 		return ""
 	}
-	switch env.Event.ContentBlock.Type {
+	switch ev.ContentBlockType {
 	case "tool_use":
-		if name := strings.TrimSpace(env.Event.ContentBlock.Name); name != "" {
-			return "Generating " + name + " tool input..."
+		if ev.ContentBlockName != "" {
+			return "Generating " + ev.ContentBlockName + " tool input..."
 		}
 		return "Generating tool input..."
 	case "thinking":
@@ -206,17 +233,33 @@ func summarizeClaudeStreamStart(line string) string {
 	}
 }
 
+func claudeTextItemID(msgID string, ord int) string {
+	return fmt.Sprintf("%s:text:%d", msgID, ord)
+}
+
+func formatClaudeMCPToolSummary(name string) string {
+	rest := strings.TrimPrefix(name, "mcp__")
+	server, tool, ok := strings.Cut(rest, "__")
+	server = strings.TrimSpace(server)
+	tool = strings.TrimSpace(tool)
+	if ok && server != "" && tool != "" {
+		return "MCP: " + server + "/" + tool
+	}
+	return "MCP: " + name
+}
+
 func summarizeClaudeToolUse(name string, raw json.RawMessage) (string, string) {
 	var in struct {
-		FilePath string `json:"file_path"`
-		Path     string `json:"path"`
-		Pattern  string `json:"pattern"`
-		Command  string `json:"command"`
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+		Path         string `json:"path"`
+		Pattern      string `json:"pattern"`
+		Command      string `json:"command"`
 	}
 	_ = json.Unmarshal(raw, &in)
 	switch name {
-	case "Edit", "Write", "NotebookEdit":
-		target := firstNonEmpty(in.FilePath, in.Path)
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		target := firstNonEmpty(in.FilePath, in.NotebookPath, in.Path)
 		if target != "" {
 			return "edit", truncateSummary(name+" "+target, 160)
 		}
@@ -243,6 +286,9 @@ func summarizeClaudeToolUse(name string, raw json.RawMessage) (string, string) {
 		}
 		return "tool", "Read"
 	default:
+		if strings.HasPrefix(name, "mcp__") {
+			return "mcp", truncateSummary(formatClaudeMCPToolSummary(name), 160)
+		}
 		return "tool", truncateSummary("Tool: "+firstNonEmpty(name, "unknown"), 160)
 	}
 }

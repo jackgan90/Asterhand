@@ -79,6 +79,8 @@ func claudeAdapterDescriptor() AdapterDescriptor {
 		HarnessID:                  harnesses.HarnessClaudeCode,
 		SupportsTurnHistoryInspect: false,
 		SupportsSteering:           true,
+		SupportsPanelView:          true,
+		SupportsPanelApproval:      true,
 		StartTurnTimeout:           defaultStartTurnTimeout,
 		BuildWireEstimateFrame:     buildClaudeWireEstimateFrame,
 	}

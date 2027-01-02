@@ -676,6 +676,97 @@ test("scroll handoff discards confirmed commentary segments, survives running em
   assert.equal(divTurn.root.querySelectorAll(".result .md-table-wrap")[0].scrollLeft, 0);
 });
 
+test("scroll handoff preserves candidate answer across trimmed whitespace and discards later multi-block segments", async t => {
+  withFakeDOM(t);
+  const tableOnly = "| ColA | ColB |\n| --- | --- |\n| val1 | val2 |\n";
+
+  // 1. Candidate final text with trailing newline in preview -> commentary poll -> Go strings.TrimSpace final answer.
+  let candPhase = "preview";
+  const turnCandAnswer = createPanelTurn({turn_id: "t-cand-ans", turn_seq: 5, state: "running", prompt_preview: "p"}, makeTurnHooks(async args => {
+    if (args.action === "detail") {
+      if (candPhase === "preview") {
+        return {
+          turn: {turn_id: "t-cand-ans", worker_id: "w1", harness_id: "claude-code", state: "running"},
+          activity: {preview: tableOnly, preview_id: "msg_1:text:0", preview_delta: false, preview_cursor: `1:${Buffer.byteLength(tableOnly)}`, preview_has_more: false, commentaries: []},
+          interactions: [],
+        };
+      }
+      if (candPhase === "confirmed") {
+        return {
+          turn: {turn_id: "t-cand-ans", worker_id: "w1", harness_id: "claude-code", state: "running"},
+          activity: {preview: "", preview_id: "", commentaries: [{seq: 1, item_id: "msg_1:text:0", text: tableOnly.trim()}]},
+          interactions: [],
+        };
+      }
+      return {
+        turn: {turn_id: "t-cand-ans", worker_id: "w1", harness_id: "claude-code", state: "completed", answer_item_ids: ["msg_1:text:0"]},
+        activity: {preview: "", preview_id: "", commentaries: []},
+        interactions: [],
+      };
+    }
+    if (args.action === "logs") {
+      return candPhase === "preview"
+        ? {entries: [], has_more: false}
+        : {entries: [{seq: 1, kind: "commentary", item_id: "msg_1:text:0", summary: tableOnly.trim()}], has_more: false};
+    }
+    if (args.part === "prompt") return {text: "p", complete: true};
+    return {text: tableOnly.trim(), complete: true};
+  }));
+  turnCandAnswer.root.open = true;
+  await turnCandAnswer.refresh(true);
+  turnCandAnswer.root.querySelectorAll(".live-body .md-table-wrap")[0].scrollLeft = 48;
+  candPhase = "confirmed";
+  await turnCandAnswer.refresh(true);
+  candPhase = "completed";
+  await turnCandAnswer.refresh(true);
+  assert.equal(turnCandAnswer.root.querySelectorAll(".result .md-table-wrap")[0].scrollLeft, 48, "candidate answer with trailing newline must preserve scroll handoff against trimmed final answer");
+
+  // 2. Multi-block joined final answer: later block (index > 0) sharing identical/same-prefix table with block 0
+  //    must discard handoff so scrollLeft never bleeds onto block 0's table.
+  let multiPhase = "preview";
+  const turnMultiBlock = createPanelTurn({turn_id: "t-multi-ans", turn_seq: 6, state: "running", prompt_preview: "p"}, makeTurnHooks(async args => {
+    if (args.action === "detail") {
+      if (multiPhase === "preview") {
+        return {
+          turn: {turn_id: "t-multi-ans", worker_id: "w1", harness_id: "claude-code", state: "running"},
+          activity: {preview: tableOnly, preview_id: "msg_2:text:1", preview_delta: false, preview_cursor: `2:${Buffer.byteLength(tableOnly)}`, preview_has_more: false, commentaries: [{seq: 1, item_id: "msg_2:text:0", text: tableOnly.trim()}]},
+          interactions: [],
+        };
+      }
+      if (multiPhase === "confirmed") {
+        return {
+          turn: {turn_id: "t-multi-ans", worker_id: "w1", harness_id: "claude-code", state: "running"},
+          activity: {preview: "", preview_id: "", commentaries: [{seq: 2, item_id: "msg_2:text:1", text: tableOnly.trim()}]},
+          interactions: [],
+        };
+      }
+      return {
+        turn: {turn_id: "t-multi-ans", worker_id: "w1", harness_id: "claude-code", state: "completed", answer_item_ids: ["msg_2:text:0", "msg_2:text:1"]},
+        activity: {preview: "", preview_id: "", commentaries: []},
+        interactions: [],
+      };
+    }
+    if (args.action === "logs") {
+      return multiPhase === "preview"
+        ? {entries: [{seq: 1, kind: "commentary", item_id: "msg_2:text:0", summary: tableOnly.trim()}], has_more: false}
+        : {entries: [{seq: 1, kind: "commentary", item_id: "msg_2:text:0", summary: tableOnly.trim()}, {seq: 2, kind: "commentary", item_id: "msg_2:text:1", summary: tableOnly.trim()}], has_more: false};
+    }
+    if (args.part === "prompt") return {text: "p", complete: true};
+    return {text: tableOnly.trim() + "\n\n" + tableOnly.trim(), complete: true};
+  }));
+  turnMultiBlock.root.open = true;
+  await turnMultiBlock.refresh(true);
+  turnMultiBlock.root.querySelectorAll(".live-body .md-table-wrap")[0].scrollLeft = 64;
+  multiPhase = "confirmed";
+  await turnMultiBlock.refresh(true);
+  multiPhase = "completed";
+  await turnMultiBlock.refresh(true);
+  const multiTables = turnMultiBlock.root.querySelectorAll(".result .md-table-wrap");
+  assert.equal(multiTables.length, 2);
+  assert.equal(multiTables[0].scrollLeft, 0, "later multi-block preview must not bleed scroll onto block 0");
+  assert.equal(multiTables[1].scrollLeft, 0);
+});
+
 test("mountDesktopPanel negotiates 3-party preview_incremental, skips preview when collapsed, and degrades cleanly on old MCP", async t => {
   const winStub = {navigator: {language: "en-US"}, addEventListener() {}, removeEventListener() {}, performance: {now: () => 0}, matchMedia: () => ({matches: true})};
 

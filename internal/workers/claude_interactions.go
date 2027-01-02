@@ -3,77 +3,128 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
 func parseClaudeInteractionRequest(toolName string, input json.RawMessage) InteractionRequest {
+	return parseClaudeInteractionRequestWithMeta(claudeCanUseToolMeta{ToolName: toolName}, input)
+}
+
+func parseClaudeInteractionRequestWithMeta(meta claudeCanUseToolMeta, input json.RawMessage) InteractionRequest {
+	toolName := strings.TrimSpace(meta.ToolName)
 	if strings.EqualFold(toolName, "AskUserQuestion") {
-		var p struct {
-			Questions []struct {
-				ID          string `json:"id"`
-				Header      string `json:"header"`
-				Question    string `json:"question"`
-				MultiSelect bool   `json:"multiSelect"`
-				Options     []struct {
-					Label       string `json:"label"`
-					Description string `json:"description"`
-				} `json:"options"`
-			} `json:"questions"`
-		}
-		_ = json.Unmarshal(input, &p)
-		qs := make([]InteractionQuestion, 0, len(p.Questions))
-		for i, q := range p.Questions {
-			id := firstNonEmpty(q.ID, q.Question, fmt.Sprintf("q%d", i+1))
-			opts := make([]InteractionOption, 0, len(q.Options))
-			for _, o := range q.Options {
-				opts = append(opts, InteractionOption{Label: o.Label, Description: o.Description})
-			}
-			qs = append(qs, InteractionQuestion{
-				ID:       id,
-				Header:   q.Header,
-				Question: q.Question,
-				Multi:    q.MultiSelect,
-				IsOther:  true,
-				Options:  opts,
-			})
-		}
-		summary := "Claude Code asked a question"
-		if len(qs) > 0 && strings.TrimSpace(qs[0].Question) != "" {
-			summary = truncateSummary(qs[0].Question, 160)
-		}
-		return InteractionRequest{
-			Kind:      InteractionInput,
-			ToolName:  toolName,
-			Summary:   summary,
-			Questions: qs,
-		}
+		return parseClaudeAskUserQuestion(toolName, input)
 	}
 
 	var fields struct {
-		Command     string `json:"command"`
-		Description string `json:"description"`
-		FilePath    string `json:"file_path"`
-		Path        string `json:"path"`
-		URL         string `json:"url"`
+		Command      string `json:"command"`
+		Description  string `json:"description"`
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+		Path         string `json:"path"`
+		URL          string `json:"url"`
 	}
 	_ = json.Unmarshal(input, &fields)
-	var paths []string
-	if fields.FilePath != "" {
-		paths = append(paths, fields.FilePath)
+
+	var paths, readPaths, writePaths []string
+	for _, raw := range []string{fields.FilePath, fields.NotebookPath, fields.Path, meta.BlockedPath} {
+		paths = appendUniquePath(paths, raw)
 	}
-	if fields.Path != "" && fields.Path != fields.FilePath {
-		paths = append(paths, fields.Path)
+	var scopeIncomplete bool
+	switch toolName {
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		writePaths = append(writePaths, paths...)
+		if len(writePaths) == 0 {
+			scopeIncomplete = true
+		}
+	case "Read", "Glob", "Grep":
+		readPaths = append(readPaths, paths...)
 	}
+
+	networkRequested := toolName == "WebFetch" || toolName == "WebSearch" || strings.TrimSpace(fields.URL) != ""
+	networkTarget := sanitizeClaudeNetworkTarget(fields.URL)
+	reason := formatClaudeApprovalReason(meta.DecisionReason, fields.Description, meta.Description)
+
 	_, toolDesc := summarizeClaudeToolUse(toolName, input)
-	summary := firstNonEmpty(toolDesc, fields.Description, truncateSummary(fields.Command, 160), fields.URL, toolName)
+	summary := firstNonEmpty(toolDesc, fields.Description, truncateSummary(fields.Command, 160), networkTarget, meta.DisplayName, toolName)
 	return InteractionRequest{
-		Kind:     InteractionApproval,
-		ToolName: toolName,
-		Summary:  truncateSummary(summary, 160),
-		Command:  fields.Command,
-		Paths:    paths,
-		Reason:   fields.Description,
+		Kind:             InteractionApproval,
+		ToolName:         toolName,
+		Summary:          truncateSummary(summary, 160),
+		Command:          fields.Command,
+		Paths:            paths,
+		ReadPaths:        readPaths,
+		WritePaths:       writePaths,
+		NetworkRequested: networkRequested,
+		NetworkTarget:    networkTarget,
+		ScopeIncomplete:  scopeIncomplete,
+		Reason:           reason,
 	}
+}
+
+func parseClaudeAskUserQuestion(toolName string, input json.RawMessage) InteractionRequest {
+	var p struct {
+		Questions []struct {
+			ID          string `json:"id"`
+			Header      string `json:"header"`
+			Question    string `json:"question"`
+			MultiSelect bool   `json:"multiSelect"`
+			Options     []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	_ = json.Unmarshal(input, &p)
+	qs := make([]InteractionQuestion, 0, len(p.Questions))
+	for i, q := range p.Questions {
+		id := firstNonEmpty(q.ID, q.Question, fmt.Sprintf("q%d", i+1))
+		opts := make([]InteractionOption, 0, len(q.Options))
+		for _, o := range q.Options {
+			opts = append(opts, InteractionOption{Label: o.Label, Description: o.Description})
+		}
+		qs = append(qs, InteractionQuestion{
+			ID:       id,
+			Header:   q.Header,
+			Question: q.Question,
+			Multi:    q.MultiSelect,
+			IsOther:  true,
+			Options:  opts,
+		})
+	}
+	summary := "Claude Code asked a question"
+	if len(qs) > 0 && strings.TrimSpace(qs[0].Question) != "" {
+		summary = truncateSummary(qs[0].Question, 160)
+	}
+	return InteractionRequest{
+		Kind:      InteractionInput,
+		ToolName:  toolName,
+		Summary:   summary,
+		Questions: qs,
+	}
+}
+
+func sanitizeClaudeNetworkTarget(raw string) string {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return ""
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return truncateSummary(u.Scheme+"://"+u.Host+u.EscapedPath(), 160)
+}
+
+func formatClaudeApprovalReason(decisionReason, inputDesc, metaDesc string) string {
+	decisionReason = strings.TrimSpace(decisionReason)
+	inputDesc = strings.TrimSpace(inputDesc)
+	metaDesc = strings.TrimSpace(metaDesc)
+	if decisionReason != "" && inputDesc != "" && !strings.EqualFold(decisionReason, inputDesc) {
+		return decisionReason + " — " + inputDesc
+	}
+	return firstNonEmpty(decisionReason, inputDesc, metaDesc)
 }
 
 func buildClaudeInteractionReply(toolName string, origInput json.RawMessage, req InteractionRequest, dec InteractionDecision) (map[string]any, bool) {

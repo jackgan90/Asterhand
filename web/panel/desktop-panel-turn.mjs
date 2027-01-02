@@ -254,6 +254,8 @@ function panelEvents(turnID, hooks, getHarnessID = () => "") {
     area, syncAnswerItemIDs, load, merge, finish, setTurnState, relocalize,
     get seq() { return stream.commentSeq; },
     confirmed: (state, id) => stream.isPreviewConfirmed(state, id),
+    isConfirmedNonAnswerCommentary: id => stream.isConfirmedNonAnswerCommentary(id),
+    isLaterMultiBlockAnswer: id => stream.isLaterMultiBlockAnswer(id),
   };
 }
 
@@ -440,7 +442,7 @@ async function catchUpIncrementalPreview({
  * Coordinates preview-to-answer horizontal scroll handoff across paginated
  * result loads, retiring the live preview on first answer load.
  */
-function createAnswerScrollHandoff(liveView, previewSync, isConfirmedCommentary) {
+function createAnswerScrollHandoff(liveView, previewSync, shouldDiscardHandoff) {
   let captured = false;
   /** @type {{raw: string, items: Array<{selector: string, index: number, scrollLeft: number, snippet: string}>} | null} */
   let handoff = null;
@@ -451,7 +453,7 @@ function createAnswerScrollHandoff(liveView, previewSync, isConfirmedCommentary)
         captured = true;
         const cand = liveView.finish();
         previewSync.reset();
-        handoff = cand && !(cand.id && isConfirmedCommentary(cand.id)) ? cand : null;
+        handoff = cand && !(cand.id && shouldDiscardHandoff(cand.id)) ? cand : null;
       }
       if (handoff) {
         handoff = applyScrollHandoff(handoff, body, page.text, {
@@ -504,7 +506,6 @@ async function runPanelTurnRefresh({
     return;
   }
   let currentTurn = next.turn;
-  const prevPreviewID = previewSync.id;
   let confirmed = logs.confirmed(currentTurn.state, next.activity?.preview_id);
   let previewState = previewSync.apply(next.activity, confirmed, incremental);
   let catchUpError = null;
@@ -536,10 +537,9 @@ async function runPanelTurnRefresh({
     }
   }
   if (!handoff.captured) {
-    const discardHandoff = confirmed || Boolean(prevPreviewID && logs.confirmed(currentTurn.state, prevPreviewID));
     const atEndBeforeFinalize = follow && root.open && hooks.scrolling.nearEnd();
     logs.setTurnState(currentTurn.state, more);
-    liveView.render(currentTurn, previewState, discardHandoff);
+    liveView.render(currentTurn, previewState, false);
     if (atEndBeforeFinalize) hooks.scrolling.jump();
   }
   if (catchUpError) throw catchUpError;
@@ -561,7 +561,11 @@ export function createPanelTurn(item, hooks) {
   const logs = panelEvents(id, hooks, () => detail?.turn?.harness_id || hooks.harnessID?.() || "");
   const liveView = panelLiveView(hooks), issue = node("p", null, "issue");
   const previewSync = createPreviewSyncState();
-  const handoff = createAnswerScrollHandoff(liveView, previewSync, segID => logs.confirmed("", segID));
+  const handoff = createAnswerScrollHandoff(
+    liveView,
+    previewSync,
+    segID => logs.isConfirmedNonAnswerCommentary(segID) || logs.isLaterMultiBlockAnswer(segID),
+  );
   // Retire the preview with the answer, even if log pagination stalls or fails.
   const prompt = panelText(id, "prompt", hooks);
   const answer = panelText(id, "answer", hooks, handoff.onLoaded);

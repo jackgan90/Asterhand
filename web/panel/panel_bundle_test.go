@@ -46,6 +46,9 @@ func TestDesktopPanelHTML(t *testing.T) {
 						t.Fatalf("hosts differ: %s", field)
 					}
 				}
+				if !strings.Contains(data["body_html"].(string), `data-harness="claude-code"`) {
+					t.Fatal("missing claude-code brand icon in Codex body_html")
+				}
 				for _, name := range []string{"desktop-panel-app.mjs", "desktop-panel-state.mjs", "desktop-panel-stream.mjs", "desktop-panel-markdown.mjs", "desktop-panel-copy.mjs", "desktop-panel-turn.mjs", "desktop-panel-input.mjs"} {
 					marker := `__mods["./` + name + `"] = (() => {`
 					_, code, ok := strings.Cut(app, marker)

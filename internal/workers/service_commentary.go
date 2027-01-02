@@ -57,12 +57,16 @@ func (s *Service) archiveTurnCommentaries(rt *runningTurn, finalAnswer string, a
 	cp := append([]CommentaryEntry(nil), rt.commentaries...)
 	// Protocol adapters with tool-bounded commentary (ACP) separate commentaries
 	// from the final segment even when their text matches. On panel-linked turns
-	// with authoritative answer item IDs (Codex), dedupe strictly by selected item
-	// ID so explicit commentaries with coincidentally identical text stay intact,
-	// while non-panel turns (including Claude Code) keep text-equality dedup.
+	// with authoritative answer item IDs (Codex, Claude Code), dedupe strictly by
+	// selected trailing item IDs so explicit commentaries with coincidentally
+	// identical text stay intact, while non-panel turns keep text-equality dedup.
 	if !rt.commentarySeparatedByTools {
 		if rt.panelLinked && len(answerItemIDs) > 0 {
-			if lastID := cp[len(cp)-1].itemID; lastID != "" && slices.Contains(answerItemIDs, lastID) {
+			for len(cp) > 0 {
+				lastID := cp[len(cp)-1].itemID
+				if lastID == "" || !slices.Contains(answerItemIDs, lastID) {
+					break
+				}
 				cp = cp[:len(cp)-1]
 			}
 		} else if finalAnswer != "" && cp[len(cp)-1].Text == truncateSummary(finalAnswer, maxCommentaryBytes) {

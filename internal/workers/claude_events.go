@@ -2,6 +2,7 @@ package workers
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/jackgan90/Asterhand/internal/model"
@@ -17,18 +18,19 @@ func (s *claudeSession) handleLine(proc workerProcess, line string) {
 	s.mu.Unlock()
 
 	var env struct {
-		Type           string          `json:"type"`
-		Subtype        string          `json:"subtype"`
-		RequestID      string          `json:"request_id"`
-		SessionID      string          `json:"session_id"`
-		Model          string          `json:"model"`
-		PermissionMode string          `json:"permissionMode"`
-		IsError        *bool           `json:"is_error"`
-		Result         string          `json:"result"`
-		Errors         []string        `json:"errors"`
-		Request        json.RawMessage `json:"request"`
-		Response       json.RawMessage `json:"response"`
-		Message        json.RawMessage `json:"message"`
+		Type            string          `json:"type"`
+		Subtype         string          `json:"subtype"`
+		RequestID       string          `json:"request_id"`
+		SessionID       string          `json:"session_id"`
+		ParentToolUseID string          `json:"parent_tool_use_id"`
+		Model           string          `json:"model"`
+		PermissionMode  string          `json:"permissionMode"`
+		IsError         *bool           `json:"is_error"`
+		Result          string          `json:"result"`
+		Errors          []string        `json:"errors"`
+		Request         json.RawMessage `json:"request"`
+		Response        json.RawMessage `json:"response"`
+		Message         json.RawMessage `json:"message"`
 	}
 	if err := json.Unmarshal([]byte(line), &env); err != nil {
 		return
@@ -62,20 +64,14 @@ func (s *claudeSession) handleLine(proc workerProcess, line string) {
 		if sessionMismatch {
 			return
 		}
-		if sessionMatch && isClaudeMessageStart(line) {
-			s.emitAcceptedForProc(proc)
-		}
-		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
-		if prog := summarizeClaudeStreamStart(line); prog != "" {
-			s.emit(AdapterEvent{Kind: "progress", Summary: prog})
-		}
+		s.handleStreamEvent(proc, line, sessionMatch)
 	case "assistant":
-		if sessionMismatch {
+		if sessionMismatch || strings.TrimSpace(env.ParentToolUseID) != "" {
 			return
 		}
 		s.handleAssistant(proc, env.Message, sessionMatch)
 	case "user":
-		if sessionMismatch {
+		if sessionMismatch || strings.TrimSpace(env.ParentToolUseID) != "" {
 			return
 		}
 		s.handleUserToolResults(proc, env.Message)
@@ -102,41 +98,164 @@ func mapClaudePermissionMode(raw string) string {
 	}
 }
 
+func (t *claudeActiveTurn) ensureStreamMsgIDLocked() string {
+	if t.streamMsgID == "" {
+		t.streamFallbackSeq++
+		t.streamMsgID = fmt.Sprintf("%s:stream:%d", t.turnID, t.streamFallbackSeq)
+	}
+	return t.streamMsgID
+}
+
+func (t *claudeActiveTurn) allocStreamTextItemIDLocked(index int) string {
+	msgID := t.ensureStreamMsgIDLocked()
+	if t.streamTextOrd == nil {
+		t.streamTextOrd = map[string]int{}
+	}
+	if t.streamBlockItemID == nil {
+		t.streamBlockItemID = map[int]string{}
+	}
+	ord := t.streamTextOrd[msgID]
+	t.streamTextOrd[msgID] = ord + 1
+	id := claudeTextItemID(msgID, ord)
+	t.streamBlockItemID[index] = id
+	return id
+}
+
+func (t *claudeActiveTurn) markTrailingTextCommentaryLocked() {
+	for _, idx := range t.trailingTextIndices {
+		if idx >= 0 && idx < len(t.items) {
+			t.items[idx].Phase = "commentary"
+		}
+	}
+	t.trailingTextIndices = nil
+}
+
+func (s *claudeSession) handleStreamEvent(proc workerProcess, line string, sessionMatch bool) {
+	ev, ok := parseClaudeStreamEvent(line)
+	if !ok || ev.ParentToolUseID != "" {
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+		return
+	}
+	switch ev.EventType {
+	case "message_start":
+		if sessionMatch {
+			s.emitAcceptedForProc(proc)
+		}
+		s.mu.Lock()
+		if s.proc == proc && s.active != nil {
+			msgID := ev.MessageID
+			if msgID == "" {
+				s.active.streamFallbackSeq++
+				msgID = fmt.Sprintf("%s:stream:%d", s.active.turnID, s.active.streamFallbackSeq)
+			}
+			s.active.streamMsgID = msgID
+			s.active.streamBlockItemID = map[int]string{}
+		}
+		s.mu.Unlock()
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+	case "content_block_start":
+		switch ev.ContentBlockType {
+		case "text":
+			s.mu.Lock()
+			if s.proc == proc && s.active != nil {
+				s.active.allocStreamTextItemIDLocked(ev.Index)
+			}
+			s.mu.Unlock()
+		case "tool_use":
+			s.mu.Lock()
+			if s.proc == proc && s.active != nil {
+				s.active.markTrailingTextCommentaryLocked()
+			}
+			s.mu.Unlock()
+		}
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+		if prog := summarizeClaudeStreamEventStart(ev); prog != "" {
+			s.emit(AdapterEvent{Kind: "progress", Summary: prog})
+		}
+	case "content_block_delta":
+		if ev.DeltaType == "text_delta" && ev.DeltaText != "" {
+			var itemID string
+			s.mu.Lock()
+			if s.proc == proc && s.active != nil {
+				itemID = s.active.streamBlockItemID[ev.Index]
+				if itemID == "" {
+					itemID = s.active.allocStreamTextItemIDLocked(ev.Index)
+				}
+			}
+			s.mu.Unlock()
+			s.emit(AdapterEvent{Kind: "delta", ItemID: itemID, VisibleDelta: ev.DeltaText, Bytes: len(line)})
+			return
+		}
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+	case "content_block_stop":
+		s.mu.Lock()
+		if s.proc == proc && s.active != nil && s.active.streamBlockItemID != nil {
+			delete(s.active.streamBlockItemID, ev.Index)
+		}
+		s.mu.Unlock()
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+	default:
+		s.emit(AdapterEvent{Kind: "delta", Bytes: len(line)})
+	}
+}
+
+type claudeAssistantBlock struct {
+	Type     string          `json:"type"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Text     string          `json:"text"`
+	Thinking string          `json:"thinking"`
+	Input    json.RawMessage `json:"input"`
+}
+
+func claudeAssistantHasPayload(blocks []claudeAssistantBlock) bool {
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) != "" {
+				return true
+			}
+		case "thinking":
+			if strings.TrimSpace(b.Thinking) != "" || strings.TrimSpace(b.Text) != "" {
+				return true
+			}
+		case "tool_use":
+			if strings.TrimSpace(b.Name) != "" && strings.TrimSpace(b.ID) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *claudeSession) resolveAssistantMsgID(proc workerProcess, rawID string) string {
+	if msgID := strings.TrimSpace(rawID); msgID != "" {
+		return msgID
+	}
+	s.mu.Lock()
+	var streamID string
+	if s.proc == proc && s.active != nil {
+		streamID = s.active.streamMsgID
+	}
+	s.mu.Unlock()
+	if streamID != "" {
+		return streamID
+	}
+	return "clmsg_" + model.ID()[:8]
+}
+
 func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage, sessionMatch bool) {
 	var msg struct {
-		ID      string `json:"id"`
-		Content []struct {
-			Type     string          `json:"type"`
-			ID       string          `json:"id"`
-			Name     string          `json:"name"`
-			Text     string          `json:"text"`
-			Thinking string          `json:"thinking"`
-			Input    json.RawMessage `json:"input"`
-		} `json:"content"`
+		ID      string                 `json:"id"`
+		Content []claudeAssistantBlock `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return
 	}
-	hasBusinessPayload := false
-	for _, b := range msg.Content {
-		switch b.Type {
-		case "text":
-			if strings.TrimSpace(b.Text) != "" {
-				hasBusinessPayload = true
-			}
-		case "thinking":
-			if strings.TrimSpace(b.Thinking) != "" || strings.TrimSpace(b.Text) != "" {
-				hasBusinessPayload = true
-			}
-		case "tool_use":
-			if strings.TrimSpace(b.Name) != "" && strings.TrimSpace(b.ID) != "" {
-				hasBusinessPayload = true
-			}
-		}
-	}
-	if sessionMatch && hasBusinessPayload {
+	if sessionMatch && claudeAssistantHasPayload(msg.Content) {
 		s.emitAcceptedForProc(proc)
 	}
+	msgID := s.resolveAssistantMsgID(proc, msg.ID)
 	for _, b := range msg.Content {
 		switch b.Type {
 		case "thinking":
@@ -144,9 +263,10 @@ func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage,
 		case "tool_use":
 			kind, summary := summarizeClaudeToolUse(b.Name, b.Input)
 			id := strings.TrimSpace(b.ID)
-			if id != "" {
-				s.mu.Lock()
-				if s.proc == proc && s.active != nil {
+			s.mu.Lock()
+			if s.proc == proc && s.active != nil {
+				s.active.markTrailingTextCommentaryLocked()
+				if id != "" {
 					if s.active.toolKinds == nil {
 						s.active.toolKinds = map[string]string{}
 					}
@@ -156,28 +276,47 @@ func (s *claudeSession) handleAssistant(proc workerProcess, raw json.RawMessage,
 					s.active.toolKinds[id] = kind
 					s.active.toolSummaries[id] = summary
 				}
-				s.mu.Unlock()
-			}
-			s.emit(AdapterEvent{Kind: kind, ItemID: id, Summary: summary, ToolStatus: "running"})
-		case "text":
-			txt := strings.TrimSpace(b.Text)
-			if txt == "" {
-				continue
-			}
-			item := NativeItem{
-				ItemID: firstNonEmpty(msg.ID, "clmsg_"+model.ID()[:8]),
-				Type:   "agentMessage",
-				Phase:  "partial_answer",
-				Text:   txt,
-			}
-			s.mu.Lock()
-			if s.proc == proc && s.active != nil {
-				s.active.items = append(s.active.items, item)
 			}
 			s.mu.Unlock()
-			s.emit(AdapterEvent{Kind: "commentary", ItemID: item.ItemID, Summary: truncateSummary(txt, 160), Item: &item})
+			s.emit(AdapterEvent{Kind: kind, ItemID: id, Summary: summary, ToolStatus: "running"})
+		case "text":
+			s.handleAssistantTextBlock(proc, msgID, b.Text)
 		}
 	}
+}
+
+func (s *claudeSession) handleAssistantTextBlock(proc workerProcess, msgID, rawText string) {
+	var itemID string
+	s.mu.Lock()
+	if s.proc == proc && s.active != nil {
+		if s.active.assistantTextOrd == nil {
+			s.active.assistantTextOrd = map[string]int{}
+		}
+		ord := s.active.assistantTextOrd[msgID]
+		s.active.assistantTextOrd[msgID] = ord + 1
+		itemID = claudeTextItemID(msgID, ord)
+	}
+	s.mu.Unlock()
+	txt := strings.TrimSpace(rawText)
+	if txt == "" {
+		return
+	}
+	if itemID == "" {
+		itemID = claudeTextItemID(msgID, 0)
+	}
+	item := NativeItem{
+		ItemID: itemID,
+		Type:   "agentMessage",
+		Phase:  "partial_answer",
+		Text:   txt,
+	}
+	s.mu.Lock()
+	if s.proc == proc && s.active != nil {
+		s.active.items = append(s.active.items, item)
+		s.active.trailingTextIndices = append(s.active.trailingTextIndices, len(s.active.items)-1)
+	}
+	s.mu.Unlock()
+	s.emit(AdapterEvent{Kind: "commentary", ItemID: item.ItemID, Summary: truncateSummary(txt, 160), Item: &item})
 }
 
 func (s *claudeSession) handleUserToolResults(proc workerProcess, raw json.RawMessage) {
@@ -185,6 +324,11 @@ func (s *claudeSession) handleUserToolResults(proc workerProcess, raw json.RawMe
 	if len(results) == 0 {
 		return
 	}
+	s.mu.Lock()
+	if s.proc == proc && s.active != nil {
+		s.active.markTrailingTextCommentaryLocked()
+	}
+	s.mu.Unlock()
 	for _, tr := range results {
 		if tr.ToolUseID == "" {
 			continue
@@ -214,6 +358,42 @@ func (s *claudeSession) handleUserToolResults(proc workerProcess, raw json.RawMe
 	s.emit(AdapterEvent{Kind: "progress", Summary: "Tool completed; waiting for model..."})
 }
 
+func promoteClaudeFinalAnswer(active *claudeActiveTurn, txt string) NativeItem {
+	n := len(active.trailingTextIndices)
+	if n > 0 {
+		lastIdx := active.trailingTextIndices[n-1]
+		if lastIdx >= 0 && lastIdx < len(active.items) && active.items[lastIdx].Text == txt {
+			active.items[lastIdx].Phase = "final_answer"
+			return active.items[lastIdx]
+		}
+		if n > 1 {
+			parts := make([]string, 0, n)
+			valid := true
+			for _, idx := range active.trailingTextIndices {
+				if idx < 0 || idx >= len(active.items) {
+					valid = false
+					break
+				}
+				parts = append(parts, active.items[idx].Text)
+			}
+			if valid && strings.Join(parts, "\n\n") == txt {
+				for _, idx := range active.trailingTextIndices {
+					active.items[idx].Phase = "final_answer"
+				}
+				return active.items[lastIdx]
+			}
+		}
+	}
+	finalItem := NativeItem{
+		ItemID: active.turnID + "_final",
+		Type:   "agentMessage",
+		Phase:  "final_answer",
+		Text:   txt,
+	}
+	active.items = append(active.items, finalItem)
+	return finalItem
+}
+
 func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError, explicitNotError bool, resultText string, errList []string, sessionMatch bool) {
 	s.mu.Lock()
 	if s.proc != proc {
@@ -222,6 +402,14 @@ func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError
 	}
 	active := s.active
 	s.active = nil
+	var blockedCode, blockedMsg string
+	var interrupted, localClose bool
+	if active != nil {
+		blockedCode = active.blockedCode
+		blockedMsg = active.blockedMsg
+		interrupted = active.interrupted
+		localClose = active.steered || active.steerInFlight > 0
+	}
 	stderrText := s.transport.stderrString()
 	s.mu.Unlock()
 	if active == nil {
@@ -231,23 +419,25 @@ func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError
 		s.emitAcceptedFor(active)
 	}
 
-	if active.blockedCode != "" {
+	if blockedCode != "" {
 		active.finish(TurnOutcome{
-			State:        active.blockedCode,
+			State:        blockedCode,
 			NativeTurnID: active.turnID,
 			Items:        active.items,
-			ErrorCode:    active.blockedCode,
-			ErrorMessage: active.blockedMsg,
+			ErrorCode:    blockedCode,
+			ErrorMessage: blockedMsg,
+			LocalClose:   localClose,
 		})
 		return
 	}
-	if active.interrupted {
+	if interrupted {
 		active.finish(TurnOutcome{
 			State:        TurnInterrupted,
 			NativeTurnID: active.turnID,
 			Items:        active.items,
 			ErrorCode:    "cancelled",
 			ErrorMessage: "Interrupted",
+			LocalClose:   localClose,
 		})
 		return
 	}
@@ -263,17 +453,12 @@ func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError
 			Items:        active.items,
 			ErrorCode:    code,
 			ErrorMessage: errMsg,
+			LocalClose:   localClose,
 		})
 		return
 	}
 	if txt := strings.TrimSpace(resultText); txt != "" {
-		finalItem := NativeItem{
-			ItemID: active.turnID + "_final",
-			Type:   "agentMessage",
-			Phase:  "final_answer",
-			Text:   txt,
-		}
-		active.items = append(active.items, finalItem)
+		finalItem := promoteClaudeFinalAnswer(active, txt)
 		if active.onEvent != nil {
 			active.onEvent(AdapterEvent{Kind: "item", ItemID: finalItem.ItemID, Phase: "final_answer", Summary: truncateSummary(txt, 160), Item: &finalItem})
 		}
@@ -282,6 +467,7 @@ func (s *claudeSession) handleResult(proc workerProcess, subtype string, isError
 		State:        TurnCompleted,
 		NativeTurnID: active.turnID,
 		Items:        active.items,
+		LocalClose:   localClose,
 	})
 }
 

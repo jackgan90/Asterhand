@@ -48,22 +48,30 @@ type claudeSession struct {
 }
 
 type claudeActiveTurn struct {
-	turnID        string
-	attemptTurnID string
-	sessionID     string
-	acceptedSent  bool
-	items         []NativeItem
-	toolKinds     map[string]string
-	toolSummaries map[string]string
-	onEvent       func(AdapterEvent)
-	onInteraction InteractionHandler
-	turnCtx       context.Context
-	turnCancel    context.CancelFunc
-	done          chan TurnOutcome
-	doneOnce      sync.Once
-	interrupted   bool
-	blockedCode   string
-	blockedMsg    string
+	turnID              string
+	attemptTurnID       string
+	sessionID           string
+	acceptedSent        bool
+	items               []NativeItem
+	trailingTextIndices []int
+	streamMsgID         string
+	streamFallbackSeq   int
+	streamBlockItemID   map[int]string
+	streamTextOrd       map[string]int
+	assistantTextOrd    map[string]int
+	toolKinds           map[string]string
+	toolSummaries       map[string]string
+	steerInFlight       int
+	steered             bool
+	onEvent             func(AdapterEvent)
+	onInteraction       InteractionHandler
+	turnCtx             context.Context
+	turnCancel          context.CancelFunc
+	done                chan TurnOutcome
+	doneOnce            sync.Once
+	interrupted         bool
+	blockedCode         string
+	blockedMsg          string
 }
 
 func (t *claudeActiveTurn) finish(out TurnOutcome) {
@@ -288,24 +296,51 @@ func (a *ClaudeAdapter) InterruptTurn(ctx context.Context, handle ThreadHandle, 
 	return sess.sendControl(intCtx, map[string]any{"subtype": "interrupt"})
 }
 
-func (a *ClaudeAdapter) SteerTurn(_ context.Context, handle ThreadHandle, nativeTurnID, text string) error {
+func (a *ClaudeAdapter) SteerTurn(ctx context.Context, handle ThreadHandle, nativeTurnID, text string) error {
 	sess, ok := handle.ProcessRef.(*claudeSession)
 	if !ok || sess == nil {
 		return errors.New("claude session is not active")
 	}
 	sess.mu.Lock()
-	running := sess.proc != nil && sess.active != nil && (nativeTurnID == "" || sess.active.turnID == nativeTurnID)
+	running := !sess.closed && sess.proc != nil && sess.active != nil &&
+		(nativeTurnID == "" || sess.active.turnID == nativeTurnID)
 	sess.mu.Unlock()
 	if !running {
 		return errors.New("claude turn is no longer running")
 	}
-	return sess.writeJSON(map[string]any{
+	payload := map[string]any{
 		"type": "user",
 		"message": map[string]any{
 			"role":    "user",
 			"content": text,
 		},
+	}
+	var target *claudeActiveTurn
+	err := sess.writeJSONCtxWithTransportGuard(ctx, payload, 0, func(tr *ndjsonRPCTransport) error {
+		if checkCaller := steerCallerCheck(ctx); checkCaller != nil {
+			if err := checkCaller(); err != nil {
+				return err
+			}
+		}
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		if sess.closed || sess.proc == nil || sess.transport != tr || sess.active == nil ||
+			(nativeTurnID != "" && sess.active.turnID != nativeTurnID) {
+			return errors.New("claude turn is no longer running")
+		}
+		target = sess.active
+		target.steerInFlight++
+		return nil
 	})
+	if target != nil {
+		sess.mu.Lock()
+		target.steerInFlight--
+		if err == nil {
+			target.steered = true
+		}
+		sess.mu.Unlock()
+	}
+	return err
 }
 
 func (a *ClaudeAdapter) ForceKill(handle ThreadHandle) error {

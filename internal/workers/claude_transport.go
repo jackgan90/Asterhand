@@ -24,6 +24,14 @@ func (s *claudeSession) writeJSONCtx(ctx context.Context, v any) error {
 }
 
 func (s *claudeSession) writeJSONCtxWithGuard(ctx context.Context, v any, maxWireBytes int, beforeWrite func() error) error {
+	var guard func(*ndjsonRPCTransport) error
+	if beforeWrite != nil {
+		guard = func(*ndjsonRPCTransport) error { return beforeWrite() }
+	}
+	return s.writeJSONCtxWithTransportGuard(ctx, v, maxWireBytes, guard)
+}
+
+func (s *claudeSession) writeJSONCtxWithTransportGuard(ctx context.Context, v any, maxWireBytes int, beforeWrite func(*ndjsonRPCTransport) error) error {
 	s.mu.Lock()
 	closed := s.closed
 	tr := s.ensureTransportLocked()
@@ -39,5 +47,9 @@ func (s *claudeSession) writeJSONCtxWithGuard(ctx context.Context, v any, maxWir
 		}
 		return fmt.Errorf("%w: claude process is not running", ErrPreStartFailed)
 	}
-	return tr.writeJSONGuarded(ctx, v, maxWireBytes, "claude process is not running", beforeWrite)
+	var guard func() error
+	if beforeWrite != nil {
+		guard = func() error { return beforeWrite(tr) }
+	}
+	return tr.writeJSONGuarded(ctx, v, maxWireBytes, "claude process is not running", guard)
 }

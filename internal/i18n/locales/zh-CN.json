@@ -1498,6 +1498,7 @@
   "web.desktop_panel.steer": "补充",
   "web.desktop_panel.ask": "追问",
   "web.desktop_panel.submitted": "已发送",
+  "web.desktop_panel.submitted_tool_boundary": "已排队，将在下个工具边界生效；若本轮已进入终答，请核对结果后再追问",
   "web.desktop_panel.stopped": "已提交停止请求",
   "web.desktop_panel.unread": "新动态",
   "web.desktop_panel.review": "在 {host} 中审批",

@@ -77,11 +77,25 @@ func (s *claudeSession) handleControlResponse(raw json.RawMessage) {
 	}
 }
 
+type claudeCanUseToolMeta struct {
+	ToolName       string
+	DisplayName    string
+	Description    string
+	DecisionReason string
+	BlockedPath    string
+	ToolUseID      string
+}
+
 func (s *claudeSession) handleControlRequest(reqID string, raw json.RawMessage) {
 	var req struct {
-		Subtype  string          `json:"subtype"`
-		ToolName string          `json:"tool_name"`
-		Input    json.RawMessage `json:"input"`
+		Subtype        string          `json:"subtype"`
+		ToolName       string          `json:"tool_name"`
+		DisplayName    string          `json:"display_name"`
+		Description    string          `json:"description"`
+		DecisionReason string          `json:"decision_reason"`
+		BlockedPath    string          `json:"blocked_path"`
+		ToolUseID      string          `json:"tool_use_id"`
+		Input          json.RawMessage `json:"input"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	if req.Subtype != "can_use_tool" {
@@ -107,7 +121,15 @@ func (s *claudeSession) handleControlRequest(reqID string, raw json.RawMessage) 
 	s.mu.Unlock()
 
 	if handler != nil && active != nil {
-		ireq := parseClaudeInteractionRequest(req.ToolName, req.Input)
+		meta := claudeCanUseToolMeta{
+			ToolName:       req.ToolName,
+			DisplayName:    req.DisplayName,
+			Description:    req.Description,
+			DecisionReason: req.DecisionReason,
+			BlockedPath:    req.BlockedPath,
+			ToolUseID:      req.ToolUseID,
+		}
+		ireq := parseClaudeInteractionRequestWithMeta(meta, req.Input)
 		if turnCtx == nil {
 			turnCtx = context.Background()
 		}

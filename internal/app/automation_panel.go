@@ -144,8 +144,9 @@ func (a *App) panelAction(ctx context.Context, call automation.Call, thread stri
 
 func (a *App) panelReceipt(thread string, t workers.Turn, r operations.Receipt) (any, error) {
 	var result struct {
-		TurnID string `json:"turn_id"`
-		State  string `json:"state"`
+		TurnID       string `json:"turn_id"`
+		State        string `json:"state"`
+		DeliveryMode string `json:"delivery_mode"`
 	}
 	if len(r.Result) > 0 {
 		if err := json.Unmarshal(r.Result, &result); err != nil {
@@ -169,5 +170,9 @@ func (a *App) panelReceipt(thread string, t workers.Turn, r operations.Receipt) 
 	if result.TurnID == "" && r.Name != "workers_send" {
 		result.TurnID = t.ID
 	}
-	return map[string]any{"status": r.State, "code": r.Code, "turn_id": result.TurnID, "state": result.State}, nil
+	out := map[string]any{"status": r.State, "code": r.Code, "turn_id": result.TurnID, "state": result.State}
+	if result.DeliveryMode != "" {
+		out["delivery_mode"] = result.DeliveryMode
+	}
+	return out, nil
 }

@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -678,5 +680,157 @@ func TestAntigravityPanelStdio(t *testing.T) {
 	})
 	if err == nil && !resAfterOff.IsError {
 		t.Fatalf("expected disabled panel to fail panel_read, got %+v", resAfterOff)
+	}
+}
+
+type panelFakeClaude struct {
+	stubWorkerAdapter
+	steerFn func(context.Context, workers.ThreadHandle, string, string) error
+}
+
+func (*panelFakeClaude) HarnessID() string { return harnesses.HarnessClaudeCode }
+
+func (c *panelFakeClaude) SteerTurn(ctx context.Context, handle workers.ThreadHandle, nativeTurnID, text string) error {
+	if c.steerFn != nil {
+		return c.steerFn(ctx, handle, nativeTurnID, text)
+	}
+	return nil
+}
+
+func connectCallerPanelStdio(t *testing.T, home, caller string) (context.Context, *mcp.ClientSession) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPanelStdioChild$")
+	cmd.Env = append(os.Environ(), "ASTERHAND_PANEL_CHILD=1", "ASTERHAND_PANEL_HOME="+home, "ASTERHAND_PANEL_CALLER="+caller)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	client := mcp.NewClient(&mcp.Implementation{Name: caller + "-panel-test", Version: "1.0"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{Extensions: map[string]any{"io.modelcontextprotocol/ui": map[string]any{"mimeTypes": []string{"text/html;profile=mcp-app"}}}},
+	})
+	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return ctx, cs
+}
+
+func TestPanelClaudeCodeDualHostSteerReceiptAndCallerIsolation(t *testing.T) {
+	started := make(chan struct{}, 3)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unlock()
+	adapter := &panelFakeClaude{}
+	adapter.startFn = func(_ context.Context, _ workers.ThreadHandle, _ workers.TurnStartSpec, onEvent func(workers.AdapterEvent)) (string, <-chan workers.TurnOutcome, error) {
+		ch := make(chan workers.TurnOutcome, 1)
+		go func() {
+			started <- struct{}{}
+			<-release
+			it := workers.NativeItem{ItemID: "msg_cl:text:0", Type: "agentMessage", Phase: "final_answer", Text: "Claude panel answer"}
+			onEvent(workers.AdapterEvent{Kind: "item", ItemID: it.ItemID, Phase: "final_answer", Summary: it.Text, Item: &it})
+			ch <- workers.TurnOutcome{State: workers.TurnCompleted, NativeTurnID: "cl-turn-1", Items: []workers.NativeItem{it}}
+		}()
+		return "cl-turn-1", ch, nil
+	}
+	a, dir := panelTestNode(t, adapter)
+	claudeExe := filepath.Join(a.Config.Home, "claude.exe")
+	if err := os.WriteFile(claudeExe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []harnesses.UpdatePolicyInput{
+		{HarnessID: harnesses.HarnessClaudeCode, ManualPath: &claudeExe, CollabWorkerEnabled: new(true), CollabCallerEnabled: new(true)},
+		{HarnessID: harnesses.HarnessAntigravity, CollabCallerEnabled: new(true), DesktopPanelEnabled: new(true)},
+	} {
+		if _, err := a.Harnesses.UpdatePolicy(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitTurnDone := func(label, tid string) {
+		await(t, label, func() bool {
+			trn, err := a.Workers.GetTurn(tid, "")
+			if err != nil || trn.State != workers.TurnCompleted {
+				return false
+			}
+			return !slices.ContainsFunc(a.Workers.ActiveTurnsSnapshot(), func(at workers.Turn) bool { return at.ID == tid })
+		})
+	}
+
+	// 1. Codex Desktop -> Claude Code: first-open, no reopen, steer & receipt carry delivery_mode=tool_boundary.
+	codexSess := connectTestPanel(t, a, true)
+	workerID := codexSess.data("th-cx-cl", "workers_create", map[string]any{"harness_id": "claude-code", "workspace_root": dir, "alias": "cl"})["worker_id"].(string)
+	firstEnv, firstMeta := codexSess.callWithMeta("th-cx-cl", "workers_send", map[string]any{"worker_id": workerID, "prompt": "check"})
+	if firstEnv.Error != nil || !strings.Contains(string(compactResult(firstMeta)), "ui://asterhand/codex/panel-v1.html") {
+		t.Fatalf("expected Codex -> Claude first dispatch resourceUri: err=%+v meta=%+v", firstEnv.Error, firstMeta)
+	}
+	turnID := firstEnv.Data.(map[string]any)["turn_id"].(string)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for claude adapter turn start")
+	}
+	await(t, "codex->claude steerable", func() bool {
+		trn, err := a.Workers.GetTurn(turnID, "")
+		return err == nil && trn.State == workers.TurnRunning && trn.NativeTurnID != ""
+	})
+	opID := operations.NewID(time.Now())
+	if steerData := codexSess.data("th-cx-cl", "panel_action", map[string]any{"action": "steer", "turn_id": turnID, "operation_id": opID, "text": "focus"}); steerData["status"] != "completed" || steerData["delivery_mode"] != "tool_boundary" {
+		t.Fatalf("expected panel_action steer delivery_mode=tool_boundary, got %+v", steerData)
+	}
+	if receiptData := codexSess.data("th-cx-cl", "panel_read", map[string]any{"action": "receipt", "turn_id": turnID, "operation_id": opID}); receiptData["delivery_mode"] != "tool_boundary" {
+		t.Fatalf("expected panel_read receipt delivery_mode=tool_boundary, got %+v", receiptData)
+	}
+	unlock()
+	waitTurnDone("codex->claude done", turnID)
+	detail := codexSess.data("th-cx-cl", "panel_read", map[string]any{"action": "detail", "turn_id": turnID})
+	if ansIDs, _ := detail["turn"].(map[string]any)["answer_item_ids"].([]any); len(ansIDs) != 1 || ansIDs[0] != "msg_cl:text:0" {
+		t.Fatalf("expected Claude answer_item_ids on Codex detail: %+v", detail["turn"])
+	}
+	secondEnv, secondMeta := codexSess.callWithMeta("th-cx-cl", "workers_send", map[string]any{"worker_id": workerID, "prompt": "second"})
+	if secondEnv.Error != nil || strings.Contains(string(compactResult(secondMeta)), "panel-v1.html") {
+		t.Fatalf("second dispatch must not reopen panel: err=%+v meta=%+v", secondEnv.Error, secondMeta)
+	}
+	waitTurnDone("codex->claude second done", secondEnv.Data.(map[string]any)["turn_id"].(string))
+
+	// 2. Antigravity App -> Claude Code: first dispatch emits one-time panel_open hint and detail sees answer_item_ids.
+	agCtx, agCS := connectCallerPanelStdio(t, a.Config.Home, "antigravity")
+	agSend, err := agCS.CallTool(agCtx, &mcp.CallToolParams{
+		Meta: mcp.Meta{"antigravity.google/conversation_id": "conv-ag-cl"},
+		Name: "workers_send", Arguments: map[string]any{"worker_id": workerID, "prompt": "ag-check"},
+	})
+	if err != nil || !strings.Contains(agSend.Content[0].(*mcp.TextContent).Text, "Call panel_open({}) once now") {
+		t.Fatalf("expected Antigravity -> Claude first dispatch panel_open hint: err=%v res=%+v", err, agSend)
+	}
+	var agSendEnv automation.Response
+	if err := json.Unmarshal(compactResult(agSend.StructuredContent), &agSendEnv); err != nil || agSendEnv.Error != nil {
+		t.Fatalf("decode ag workers_send: err=%v env=%+v", err, agSendEnv)
+	}
+	agTurnID := agSendEnv.Data.(map[string]any)["turn_id"].(string)
+	waitTurnDone("ag->claude done", agTurnID)
+	agDetailRes, err := agCS.CallTool(agCtx, &mcp.CallToolParams{
+		Meta: mcp.Meta{"antigravity.google/conversation_id": "conv-ag-cl"},
+		Name: "panel_read", Arguments: map[string]any{"action": "detail", "turn_id": agTurnID},
+	})
+	if err != nil || !strings.Contains(string(compactResult(agDetailRes.StructuredContent)), `"msg_cl:text:0"`) {
+		t.Fatalf("expected Antigravity -> Claude detail answer_item_ids: err=%v res=%+v", err, agDetailRes)
+	}
+}
+
+func TestPanelClaudeCallerZeroExposure(t *testing.T) {
+	a, _ := panelTestNode(t, &panelFakeClaude{})
+	if _, err := a.Harnesses.UpdatePolicy(harnesses.UpdatePolicyInput{
+		HarnessID: harnesses.HarnessClaudeCode, CollabCallerEnabled: new(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clCtx, clCS := connectCallerPanelStdio(t, a.Config.Home, "claude-code")
+	listed, err := clCS.ListTools(clCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if strings.HasPrefix(tool.Name, "panel_") {
+			t.Fatalf("Claude caller must not expose panel tool %s", tool.Name)
+		}
 	}
 }

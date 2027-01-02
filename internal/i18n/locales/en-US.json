@@ -1498,6 +1498,7 @@
   "web.desktop_panel.steer": "Guide",
   "web.desktop_panel.ask": "Follow up",
   "web.desktop_panel.submitted": "Sent",
+  "web.desktop_panel.submitted_tool_boundary": "Queued for the next tool boundary; if this turn is already finishing, check the answer and follow up",
   "web.desktop_panel.stopped": "Stop requested",
   "web.desktop_panel.unread": "New activity",
   "web.desktop_panel.review": "Review in {host}",

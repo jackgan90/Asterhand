@@ -2,7 +2,7 @@
 
 在一个桌面开发会话里委派任务、看另一位协作者的工作过程、插话和处理待办。用户可以一直留在发起方的桌面应用内写代码。Asterhand 在后台运行目标 CLI，Web 和桌面交互浮窗继续独立可用。
 
-**阶段**　[Codex Desktop 调用 Antigravity CLI](../codex-desktop-antigravity/plan.md) 与 [Antigravity App 调用 Codex CLI](../antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收（后者原型记录见 [preflight.md](../antigravity-desktop-codex/preflight.md)）；[能力交集解耦计划](../desktop-panel-capability-matrix/plan.md)已移除宿主×目标白名单，改由双侧能力交集驱动（当前 Codex Desktop 与 Antigravity App 各自支持展示 AGY 与 Codex CLI，且 Codex Desktop 同时支持原生表单审批 AGY 与 Codex CLI）。后续新宿主与新目标 CLI 仍按真实协议能力分别补齐契约后接入。
+**阶段**　[Codex Desktop 调用 Antigravity CLI](../codex-desktop-antigravity/plan.md) 与 [Antigravity App 调用 Codex CLI](../antigravity-desktop-codex/plan.md) 均已通过 Windows 桌面主流程验收（后者原型记录见 [preflight.md](../antigravity-desktop-codex/preflight.md)）；[能力交集解耦计划](../desktop-panel-capability-matrix/plan.md)已移除宿主×目标白名单，改由双侧能力交集驱动；[Claude Code CLI 协作者接入计划](../desktop-panel-claude-code/plan.md)在现有双侧能力交集上新增第三个受支持目标 CLI（形成 Codex Desktop / Antigravity App × AGY / Codex CLI / Claude Code CLI 的 2×3 能力矩阵，Codex Desktop 支持原生表单审批三者，Antigravity App 保持浮窗/Web 审批）。后续新宿主（如 Claude Desktop、DeepSeek Harness Desktop）与其余目标 CLI 仍按真实协议能力分别补齐契约后接入。
 
 ## 产品范围
 

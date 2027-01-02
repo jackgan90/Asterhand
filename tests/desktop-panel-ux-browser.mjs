@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 
 export async function checkPanelBrand(page, mountHost, fx) {
   // Keep the host fixed while changing the selected worker and the directory.
-  let workers = [fx.worker("a"), fx.worker("b", {harness_id: "codex"})];
+  let workers = [
+    fx.worker("a"),
+    fx.worker("b", {harness_id: "codex"}),
+    fx.worker("c", {harness_id: "claude-code"}),
+  ];
   const {view, errors} = await mountHost(page, {
     call(params) {
       if (params.arguments.action === "workers") return {data: {host: fx.state.host, workers}};
@@ -23,9 +27,11 @@ export async function checkPanelBrand(page, mountHost, fx) {
   await checkIcon("AGY", "antigravity");
   await select.selectOption("b");
   await checkIcon("Codex", "codex");
+  await select.selectOption("c");
+  await checkIcon("Claude Code", "claude-code");
   await page.evaluate(() => window.notify({theme: "dark", locale: "en-US"}));
   await view.locator('html[lang="en-US"]').waitFor();
-  await checkIcon("Codex", "codex");
+  await checkIcon("Claude Code", "claude-code");
   await select.selectOption("a");
   await checkIcon("AGY", "antigravity");
   workers = [fx.worker("a", {harness_id: "deepseek-harness"})];

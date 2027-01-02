@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createMCPAppTransport} from "../web/panel/desktop-panel-bridge-mcp.mjs";
 import {desktopPanelElements, mountDesktopPanel} from "../web/panel/desktop-panel-app.mjs";
+import {createPanelInput} from "../web/panel/desktop-panel-input.mjs";
+import {setLocale, t} from "../web/sharedweb/i18n.mjs";
 import {
   computeVisibleRequestIDs,
   createActionReconciler,
@@ -560,4 +562,137 @@ test("createPreviewSyncState handles incremental deltas, empty catch-up, zero-by
   assert.deepEqual(sync.apply({preview_id: "m2", preview: "tail"}, true, true), {
     id: "", text: "", cursor: "", hasMore: false, truncated: false,
   });
+});
+
+test("createActionReconciler returns tool_boundary message key for Claude steer and createTurnStreamState guards scroll handoff", () => {
+  const rec = createActionReconciler();
+  rec.begin("w-cl", {action: "steer", turn_id: "t1", operation_id: "op1"});
+  const tb = rec.finish("w-cl", {result: {status: "completed", delivery_mode: "tool_boundary"}});
+  assert.deepEqual(tb, {resolved: true, clearDraftTurnID: "t1", messageKey: "web.desktop_panel.submitted_tool_boundary"});
+
+  rec.begin("w-cx", {action: "steer", turn_id: "t2", operation_id: "op2"});
+  const rpc = rec.finish("w-cx", {result: {status: "completed", delivery_mode: "rpc"}});
+  assert.deepEqual(rpc, {resolved: true, clearDraftTurnID: "t2", messageKey: "web.desktop_panel.submitted"});
+
+  rec.begin("w-cl", {action: "cancel", turn_id: "t1", operation_id: "op3"});
+  const stop = rec.finish("w-cl", {result: {status: "completed"}});
+  assert.deepEqual(stop, {resolved: true, clearDraftTurnID: "", messageKey: "web.desktop_panel.stopped"});
+
+  const stream = createTurnStreamState();
+  stream.mergeActivity({
+    commentaries: [
+      {seq: 1, item_id: "c-pre", text: "pre-tool"},
+      {seq: 2, item_id: "a-0", text: "part 1"},
+      {seq: 3, item_id: "a-1", text: "part 2"},
+    ],
+  });
+  stream.applyLogPage({entries: [{seq: 10, kind: "commentary", item_id: "c-summary", summary: "summary-only"}]});
+  assert.equal(stream.isConfirmedNonAnswerCommentary("c-pre"), true);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("c-summary"), true);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("a-0"), true);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("unseen"), false);
+
+  stream.syncAnswerItemIDs(["a-0", "a-1"]);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("c-pre"), true);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("c-summary"), true);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("a-0"), false);
+  assert.equal(stream.isConfirmedNonAnswerCommentary("a-1"), false);
+  assert.equal(stream.isLaterMultiBlockAnswer("a-0"), false);
+  assert.equal(stream.isLaterMultiBlockAnswer("a-1"), true);
+  assert.equal(stream.isLaterMultiBlockAnswer("c-pre"), false);
+});
+
+test("createPanelInput relocalizes tool_boundary steer notice in place and clears activeMessageKey on raw text or turn change", async () => {
+  const prevDoc = globalThis.document;
+  const makeEl = (tag = "div") => ({
+    tagName: tag.toUpperCase(),
+    textContent: "",
+    value: "",
+    placeholder: "",
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    dataset: {},
+    children: [],
+    setAttribute() {},
+    addEventListener() {},
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    append(...nodes) { this.children.push(...nodes); },
+  });
+  const dom = {
+    notice: makeEl("div"),
+    message: makeEl("output"),
+    retry: makeEl("button"),
+    dismiss: makeEl("button"),
+    composer: makeEl("section"),
+    noSteer: makeEl("p"),
+    draft: makeEl("textarea"),
+    stop: makeEl("button"),
+    send: makeEl("button"),
+    questions: makeEl("section"),
+    questionsSecret: makeEl("p"),
+    questionsMore: makeEl("p"),
+    questionItems: makeEl("div"),
+    reviewOutcome: makeEl("output"),
+    pending: makeEl("span"),
+  };
+  globalThis.document = /** @type {any} */ ({createElement: tag => makeEl(tag)});
+  try {
+    setLocale("zh-CN");
+    const input = createPanelInput(dom, {
+      transport: {
+        connect: async () => {},
+        dispose() {},
+        read: async () => ({}),
+        write: async () => ({status: "completed", delivery_mode: "tool_boundary"}),
+        review: async () => ({status: "pending"}),
+      },
+      refresh() {},
+      visible: () => true,
+      disposed: () => false,
+      getHost: () => ({id: "codex", name: "Codex", review_available: true}),
+    });
+    const worker = {worker_id: "w1", harness_id: "claude-code", state: "running", supports_steer: true, workspace_root: "F:/Asterhand", access_mode: "read_only"};
+    const turn = {turn_id: "t1", turn_seq: 1, state: "running"};
+    input.update(turn, {turn: {...turn, worker_id: "w1", harness_id: "claude-code"}, interactions: []}, worker);
+    dom.draft.value = "focus on tests";
+    dom.draft.oninput();
+    dom.send.onclick();
+    await new Promise(r => setImmediate(r));
+    assert.equal(dom.notice.hidden, false);
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary"));
+    assert.match(dom.message.textContent, /工具边界/);
+
+    // Idle renders under the same locale must not rewrite dom.message.textContent (aria-live="polite").
+    let textWrites = 0;
+    let storedText = dom.message.textContent;
+    Object.defineProperty(dom.message, "textContent", {
+      get() { return storedText; },
+      set(v) { textWrites++; storedText = String(v); },
+      configurable: true,
+    });
+    for (let i = 0; i < 5; i++) input.render();
+    assert.equal(textWrites, 0, "idle render must not rewrite identical notice textContent");
+
+    // Runtime locale switch re-localizes the completed notice in place (exactly 1 write).
+    setLocale("en-US");
+    input.render();
+    assert.equal(textWrites, 1);
+    assert.equal(dom.message.textContent, t("web.desktop_panel.submitted_tool_boundary"));
+    assert.match(dom.message.textContent, /tool boundary/i);
+
+    // Raw text notice clears activeMessageKey so subsequent render() does not clobber it.
+    input.message("Copied table");
+    setLocale("zh-CN");
+    input.render();
+    assert.equal(dom.message.textContent, "Copied table");
+
+    // Switching turn clears notice and activeMessageKey cleanly.
+    input.update({turn_id: "t2", turn_seq: 2, state: "completed"}, {turn: {turn_id: "t2", worker_id: "w1", harness_id: "claude-code", state: "completed"}, interactions: []}, {...worker, state: "idle"});
+    assert.equal(dom.notice.hidden, true);
+    assert.equal(dom.message.textContent, "");
+  } finally {
+    setLocale("en-US");
+    globalThis.document = prevDoc;
+  }
 });
